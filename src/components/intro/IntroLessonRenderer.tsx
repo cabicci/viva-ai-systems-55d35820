@@ -286,6 +286,13 @@ function ContextualLessonVisual({
  * Adding a new intro lesson = writing a new IntroLessonContent
  * array. No new components or JSX wiring needed.
  */
+const sameGreetingExample = {
+  "ar-EG": "تخيّل برنامجين بيقولوا «أهلًا بيك». الأول بيعرض جملة محفوظة لما تدوس زرار، والتاني نموذج اتدرّب على أمثلة وولّد نفس الجملة. من جملة الترحيب لوحدها ما تقدرش تعرف مين فيهم استخدم ذكاء اصطناعي. علشان تحكم، محتاج تعرف الرد اتعمل إزاي.",
+  "ar-MSA": "تخيّل برنامجين يعرضان «مرحبًا بك». يستدعي الأول عبارة محفوظة عند الضغط على زر، ويولّد نموذج مدرّب في الثاني العبارة نفسها. لا تكشف التحية وحدها أيهما يستخدم الذكاء الاصطناعي. يتطلب الحكم معرفة كيفية إنتاج الرد.",
+  "ar-Gulf": "تخيّل برنامجين يقولون «حيّاك الله». الأول يعرض عبارة محفوظة إذا ضغطت زر، والثاني نموذج تدرّب على أمثلة وولّد نفس العبارة. من التحية بروحها ما تقدر تعرف أي واحد استخدم ذكاء اصطناعي. تحتاج تعرف شلون طلع الرد.",
+  en: "Imagine two apps that both say “Welcome.” One displays a saved greeting when you press a button. The other uses a trained model that generates the same words. The greeting alone cannot tell you which app used AI. You need evidence of how the reply was produced.",
+};
+
 export function IntroLessonRenderer({
   content,
   lessonId,
@@ -412,6 +419,9 @@ export function IntroLessonRenderer({
                 lessonTitle={lessonTitle}
                 videoLocale={videoLocale}
               />
+              {lessonId === "intro-m1-l1-what-is-ai" && i === 2 && (
+                <p className="mt-4 leading-relaxed">{sameGreetingExample[locale]}</p>
+              )}
             </IntroSection>
           );
         const insertContextualAfter =

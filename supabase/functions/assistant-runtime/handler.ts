@@ -1022,6 +1022,20 @@ export async function handleAssistantRuntimeRequest(
           };
         } else {
           semanticChunks = retrieved.chunks;
+          // Search the whole card first. A cluster from a later lesson can otherwise
+          // displace every on-topic passage from the learner's introductory LLM lesson.
+          if (resolvedPathId === "builder" && resolvedLessonId === "builder-m1-l1-what-is-llm" &&
+              !semanticChunks.some(c => c.lessonId === resolvedLessonId && c.similarity >= SEMANTIC_MIN_SIMILARITY && admitsAuthoritativeChunk(c, resolvedLocale))) {
+            const local = await deps.localeSemanticRetrieve(embedding, resolvedLocale, resolvedPathId,
+              null, resolvedLessonId, resolvedContentVersion, false);
+            if (local.ok) {
+              const additions = local.chunks.filter(c => c.lessonId === resolvedLessonId &&
+                c.pathId === resolvedPathId && c.similarity >= SEMANTIC_MIN_SIMILARITY &&
+                admitsAuthoritativeChunk(c, resolvedLocale)).slice(0, 2);
+              const ids = new Set(additions.map(c => c.sourceId));
+              semanticChunks = [...additions, ...semanticChunks.filter(c => !ids.has(c.sourceId))];
+            }
+          }
         }
       }
 
@@ -1066,7 +1080,10 @@ export async function handleAssistantRuntimeRequest(
 
       if (!groundingFailClosed) {
         const retrievalBlock = buildEvidenceBlock(authoritative);
-        const systemPrompt = buildSystemPrompt(resolvedLocale);
+        let systemPrompt = buildSystemPrompt(resolvedLocale);
+        if (resolvedPathId === "intro" && resolvedLessonId === "intro-m1-l1-what-is-ai") {
+          systemPrompt += "\nWhen explaining how to identify AI, distinguish an illustration from evidence of the mechanism. A fixed program and a generative model can display the same greeting. One observed output, repeated or varied, does not establish which mechanism produced it. Label hypothetical examples clearly, and ground descriptions of how the systems work in the supplied teaching sources.";
+        }
         const ctxBlock = buildContextBlock(learnerContext);
 
         const userPrompt = `سؤال المتعلم:

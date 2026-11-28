@@ -39,6 +39,21 @@ function fixture(locale: string = "ar-EG") {
 const result = (value: unknown): LlmResult => ({ ok: true, answer: JSON.stringify(value) });
 
 describe("answer grounding belongs to the current turn", () => {
+  it("recovers admitted current LLM evidence when the card search returns only embeddings lessons", async () => {
+    const f = fixture();
+    const byLesson = (lesson: string) => currentSample(CURRENT_CHUNKS.find(c => c.locale === "ar-EG" && c.lessonId === lesson)!.chunkId);
+    const local = byLesson("builder-m1-l1-what-is-llm"), later = byLesson("builder-m9-l2-embeddings");
+    f.chunks.splice(0, f.chunks.length, local, later);
+    vi.mocked(f.deps.localeSemanticRetrieve).mockResolvedValueOnce({ ok: true, chunks: [later] })
+      .mockResolvedValueOnce({ ok: true, chunks: [local] });
+    const input = await f.request("Why predict a word?").json();
+    input.learnerContext.currentPath = "builder";
+    const req = new Request(f.request("unused"), { body: JSON.stringify(input) });
+    const body = await (await handleAssistantRuntimeRequest(req, f.deps)).json();
+    expect(body.retrieval.topLessonIds).toEqual([local.lessonId, later.lessonId]);
+    expect(body.citations[0].lessonId).toBe(local.lessonId);
+    expect(f.deps.embedQuery).toHaveBeenCalledTimes(1);
+  });
   it("refuses an unrelated recipe without attaching retrieved lesson citations", async () => {
     const f = fixture();
     vi.mocked(f.deps.callLlm).mockResolvedValue(result({ grounding: "insufficient", answer: "No recipe in these lessons.", sourceIds: [] }));
