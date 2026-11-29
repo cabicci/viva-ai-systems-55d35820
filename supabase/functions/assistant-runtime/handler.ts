@@ -800,7 +800,20 @@ export async function handleAssistantRuntimeRequest(
   // Retrieve for the current question. Unconditionally prepending a short
   // turn's predecessor can make an unrelated new question retrieve old support.
   // Validated history remains delimited context for generation, never evidence.
-  const retrievalQuery = query;
+  let retrievalQuery = query;
+  if (scope.lessonId === "builder-m1-l1-what-is-llm") {
+    // Map colloquial prediction questions to the terminology in this lesson's index.
+    // Only enrich the search text. The learner question sent to the model stays verbatim.
+    const normalized = query.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase();
+    const predictsText = /(?:توقع|يكمل|بيكمل|تكميل|اكمال|predict|complet)/u.test(normalized)
+      && /(?:كلم|جمل|الكلام|نص|word|sentence|text|token)/u.test(normalized);
+    if (predictsText) {
+      const terms = localeGate.locale === "en"
+        ? "LLM (large language model), intelligent autocomplete predicting likely text."
+        : "LLM (نموذج لغوي كبير) = autocomplete ذكي على مستوى جمل كاملة. بيتوقّع الكلام الأنسب.";
+      retrievalQuery = query + "\n" + terms;
+    }
+  }
 
   // Server env required before any billing/provider call — fail closed and
   // never leak which specific secret is missing. OPENAI_API_KEY is required

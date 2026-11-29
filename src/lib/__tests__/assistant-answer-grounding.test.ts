@@ -57,13 +57,16 @@ describe("answer grounding belongs to the current turn", () => {
     f.chunks.splice(0, f.chunks.length, local, later);
     vi.mocked(f.deps.localeSemanticRetrieve).mockResolvedValueOnce({ ok: true, chunks: [later] })
       .mockResolvedValueOnce({ ok: true, chunks: [local] });
-    const input = await f.request("Why predict a word?").json();
+    const question = "لما النموذج اللغوي يتوقّع بقية الجملة، هل بيراجع الحقيقة قبل ما يرد؟";
+    const input = await f.request(question).json();
     input.learnerContext.currentPath = "builder";
     const req = new Request(f.request("unused"), { body: JSON.stringify(input) });
     const body = await (await handleAssistantRuntimeRequest(req, f.deps)).json();
     expect(body.retrieval.topLessonIds).toEqual([local.lessonId, later.lessonId]);
     expect(body.citations[0].lessonId).toBe(local.lessonId);
     expect(f.deps.embedQuery).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(f.deps.embedQuery).mock.calls[0][0]).toContain(question + "\nLLM");
+    expect(vi.mocked(f.deps.callLlm).mock.calls[0][1]).not.toContain(question + "\nLLM");
   });
   it("refuses an unrelated recipe without attaching retrieved lesson citations", async () => {
     const f = fixture();
