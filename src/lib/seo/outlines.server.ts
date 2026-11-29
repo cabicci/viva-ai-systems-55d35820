@@ -131,13 +131,16 @@ async function loadCatalogue(group: Group, locale: SupportedLocale): Promise<Out
         title: c.title,
         entry,
         description:
-          courseOverview(c.id, locale)?.catalogue || summary(c.title, c.stations, locale),
+          c.publicSummary ||
+          courseOverview(c.id, locale)?.catalogue ||
+          summary(c.title, c.stations, locale),
         stations: c.stations.map((s) => ({
           id: s.id,
           title: s.title,
           steps: s.steps.map((l) => ({
             id: l.id,
             title: l.title,
+            ...(l.publicObjective && { publicObjective: l.publicObjective }),
             entry: entry + "?lesson=" + encodeURIComponent(l.id),
           })),
         })),

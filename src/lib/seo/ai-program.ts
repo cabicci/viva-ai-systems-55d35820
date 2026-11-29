@@ -38,12 +38,13 @@ export function aiProgramSeo(course: CurriculumSummary, locale: SupportedLocale)
     .map((s) => s.title)
     .join(en ? ", " : "، ");
   const description =
-    course.id === "ai-store-studio"
+    course.publicSummary ??
+    (course.id === "ai-store-studio"
       ? storeDescription[locale]
       : (courseOverview(course.id, locale)?.catalogue ??
         (en
           ? `${course.title} on Masaarat. Explore ${total} lessons covering ${subjects}.`
-          : `${course.title} على مسارات. اكتشف ${new Intl.NumberFormat("ar-EG").format(total)} درسًا تشمل ${subjects}.`));
+          : `${course.title} على مسارات. اكتشف ${new Intl.NumberFormat("ar-EG").format(total)} درسًا تشمل ${subjects}.`)));
   const url = localizedUrl(aiProgramPath(course.id), locale);
   const title = course.title + (en ? " | Masaarat" : " | مسارات");
   const image =

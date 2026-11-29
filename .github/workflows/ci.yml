@@ -59,7 +59,9 @@ jobs:
           node --test scripts/assistant/indexer-build.test.mjs
 
       - name: Curriculum admission, student activities and native migration (isolated; no provider calls)
-        run: bun run test:run -- src/lib/course-system/intake src/components/course-intake
+        run: |
+          bun run test:run -- src/lib/course-system/intake src/components/course-intake src/lib/seo
+          python -B scripts/test_verify_curriculum_seo.py
 
       - name: Canonical review retry and checkpoint safety (synthetic requests)
         run: bun run test:run -- tests/adaptive-canonical

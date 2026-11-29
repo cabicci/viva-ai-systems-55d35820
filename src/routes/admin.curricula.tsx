@@ -28,6 +28,8 @@ import { CurriculumHero } from "@/components/site/CurriculumLayout";
 import { getLineCopy } from "@/lib/learning-lines";
 import { Navbar } from "@/components/site/Navbar";
 import { Button } from "@/components/ui/button";
+import { CurriculumSeoStatus } from "@/components/CurriculumSeoStatus";
+import type { SeoStatus } from "@/lib/seo/verification";
 import type { Preparation } from "@/lib/course-system/intake/preparation";
 export const Route = createFileRoute("/admin/curricula")({
   beforeLoad: requireAdminBeforeLoad,
@@ -44,6 +46,7 @@ type Entry = {
   id: string;
   titles: Record<string, string>;
   activeVersion: string | null;
+  seo?: SeoStatus | null;
   versions: {
     version: string;
     state: "draft" | "approved" | "ready";
@@ -194,6 +197,12 @@ function CurriculumAdminSession() {
             {entry.versions.map((v) => (
               <div key={v.version} className="mt-3 flex flex-wrap items-center gap-4">
                 <span>{v.preparation ? c[`prep_${v.preparation.state}`] : c[v.state]}</span>
+                {entry.activeVersion === v.version && (
+                  <CurriculumSeoStatus
+                    status={entry.seo?.version === v.version ? entry.seo : undefined}
+                    en={locale === "en"}
+                  />
+                )}
                 {v.preparation?.total ? (
                   <span className="text-sm text-muted-foreground">
                     {c.progress}: {v.preparation.done}/{v.preparation.total}
@@ -241,6 +250,18 @@ function CurriculumAdminSession() {
                   version={review.version}
                   account={auth.user.id}
                 />
+              )}
+              {course.publicSummary?.[lang] && (
+                <p>
+                  <strong>{lang === "en" ? "Public course summary" : "ملخص المنهج للزائر"}</strong>{" "}
+                  — {course.publicSummary[lang]}
+                </p>
+              )}
+              {step.publicObjective?.[lang] && (
+                <p>
+                  <strong>{lang === "en" ? "Public lesson objective" : "هدف الدرس للزائر"}</strong>{" "}
+                  — {step.publicObjective[lang]}
+                </p>
               )}
               <p>
                 {c.source}: {review.source.reference}

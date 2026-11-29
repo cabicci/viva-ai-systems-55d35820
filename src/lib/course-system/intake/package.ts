@@ -22,6 +22,7 @@ const text = z.string().trim().min(1).max(20000);
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
 const locale = z.enum(intakeLocales);
 const localized = z.partialRecord(locale, text).refine((x) => Object.keys(x).length > 0);
+const publicCopy = z.partialRecord(locale, z.string().trim().min(1).max(360));
 const asset = z
   .object({
     id,
@@ -235,6 +236,7 @@ const lesson = z
   .object({
     id,
     title: localized,
+    publicObjective: publicCopy.optional(),
     content: z.partialRecord(
       locale,
       z
@@ -261,6 +263,7 @@ export const intakePackageSchema = z
     area: z.enum(COURSE_AREAS),
     id,
     title: localized,
+    publicSummary: publicCopy.optional(),
     locales: z.array(locale).min(1).max(4),
     source: z.object({ reference: text, sha256: digest }).strict(),
     stations: z.array(station).min(1).max(100),
@@ -321,7 +324,12 @@ export function validateIntake(input: unknown): IntakePackage {
     if (Object.keys(x).sort().join() !== p.locales.slice().sort().join())
       throw new Error("INTAKE_LOCALE_INCOMPLETE");
   };
+  const checkPublicLocales = (copy?: Record<string, string>) => {
+    if (copy && Object.keys(copy).some((key) => !p.locales.some((locale) => locale === key)))
+      throw new Error("INTAKE_PUBLIC_LOCALE_INVALID");
+  };
   exactLocales(p.title);
+  checkPublicLocales(p.publicSummary);
   p.stations.forEach((s) => exactLocales(s.title));
   unique(
     p.assessmentKeys.map((k) => `${k.lessonId}:${k.locale}`),
@@ -330,6 +338,7 @@ export function validateIntake(input: unknown): IntakePackage {
   const usedKeys = new Set<string>();
   for (const step of steps) {
     exactLocales(step.title);
+    checkPublicLocales(step.publicObjective);
     exactLocales(step.content);
     let shape: string | null = null;
     for (const lang of p.locales) {
@@ -530,6 +539,7 @@ export function publicIntake(p: IntakePackage): PublicIntake {
     area: safe.area,
     id: safe.id,
     title: safe.title,
+    ...(safe.publicSummary && { publicSummary: safe.publicSummary }),
     locales: safe.locales,
     stations: safe.stations,
     notesEnabled: safe.notesEnabled,

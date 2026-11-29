@@ -28,9 +28,10 @@ export const Route = createFileRoute("/lessons/$group/$courseId/$lessonId")({
     const position = numbers.format(index + 1),
       count = numbers.format(station.steps.length);
     const description =
-      locale === "en"
+      lesson.publicObjective ||
+      (locale === "en"
         ? `“${lesson.title}” is lesson ${position} of ${count} in ${station.title}, part of the ${c.title} course.`
-        : `«${lesson.title}» هو الدرس ${position} من ${count} في وحدة «${station.title}» ضمن منهج «${c.title}».`;
+        : `«${lesson.title}» هو الدرس ${position} من ${count} في وحدة «${station.title}» ضمن منهج «${c.title}».`);
     return {
       group,
       courseTitle: c.title,

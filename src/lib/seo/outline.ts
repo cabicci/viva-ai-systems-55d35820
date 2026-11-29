@@ -31,7 +31,7 @@ export const areaForGroup: Record<Group, CourseArea> = {
   workshop: "technical",
   levels: "kids",
 };
-export type OutlineStep = { id: string; title: string; entry: string };
+export type OutlineStep = { id: string; title: string; entry: string; publicObjective?: string };
 export type Outline = {
   id: string;
   group: Group;

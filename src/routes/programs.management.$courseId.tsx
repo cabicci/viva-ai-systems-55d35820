@@ -21,7 +21,7 @@ export const Route = createFileRoute("/programs/management/$courseId")({
   head: ({ loaderData }) => {
     if (!loaderData) return { meta: [{ name: "robots", content: "noindex" }] };
     const { course, locale } = loaderData;
-    const description = summary(course.title, course.stations, locale);
+    const description = course.publicSummary || summary(course.title, course.stations, locale);
     return pageHead(managementProgramPath(course.id), course.title, description, locale, {
       "@type": "Course",
       name: course.title,
@@ -41,7 +41,7 @@ function ManagementProgram() {
     <CurriculumLayout
       line="academic"
       title={course.title}
-      subtitle={`${number.format(count)} ${copy.lessons}`}
+      subtitle={course.publicSummary || `${number.format(count)} ${copy.lessons}`}
     >
       <a
         className="mb-8 inline-flex min-h-11 items-center self-start rounded-full bg-primary px-6 py-3 font-bold text-primary-foreground"

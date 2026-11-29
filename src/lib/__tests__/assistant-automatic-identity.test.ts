@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { beforeAll, describe, expect, it, vi } from "vitest";
-import { INDEXER_AUDIENCE, verifyIndexerIdentity } from "../assistant-automation/github-identity.server";
+import { INDEXER_AUDIENCE, verifyIndexerIdentity, verifySeoIdentity } from "../assistant-automation/github-identity.server";
 import { handleAutomaticIndexing } from "../assistant-automation/endpoint.server";
 let pair: CryptoKeyPair, jwk: JsonWebKey & { kid: string };
 const now = 1800000000000;
@@ -23,6 +23,16 @@ describe("short-lived automatic-indexing principal", () => {
   it("accepts the exact signed trusted-main workflow without a human JWT", async () => {
     expect(await verifyIndexerIdentity(new Request(INDEXER_AUDIENCE, { headers: { authorization: `Bearer ${await signed()}` } }), dependencies))
       .toEqual({ runId: "123", attempt: "1", sha: "a".repeat(40) });
+  });
+  it("binds SEO verification to its own signed audience and main workflow", async () => {
+    const audience = "https://masaarat.ai/api/public/curriculum-seo";
+    const workflow_ref = claims().workflow_ref.replace("assistant-auto-index.yml", "curriculum-seo.yml");
+    const req = async (claims: Record<string, unknown>) => new Request(audience, {headers:{authorization:"Bearer " + await signed(claims)}});
+    const valid = await req({aud:audience,workflow_ref});
+    expect((await verifySeoIdentity(valid,dependencies)).runId).toBe("123");
+    await expect(verifyIndexerIdentity(valid,dependencies)).rejects.toThrow();
+    await expect(verifySeoIdentity(await req({aud:audience}),dependencies)).rejects.toThrow();
+    await expect(verifySeoIdentity(await req({workflow_ref}),dependencies)).rejects.toThrow();
   });
   it.each([
     { repository_id: "another-repository" }, { repository_owner_id: "another-owner" }, { ref: "refs/heads/other" },

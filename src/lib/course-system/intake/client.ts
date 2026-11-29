@@ -77,7 +77,12 @@ export type CurriculumSummary = {
   area: CourseArea;
   title: string;
   version: string;
-  stations: { id: string; title: string; steps: { id: string; title: string }[] }[];
+  publicSummary?: string;
+  stations: {
+    id: string;
+    title: string;
+    steps: { id: string; title: string; publicObjective?: string }[];
+  }[];
 };
 export async function curriculumCatalogue(
   area: CourseArea,

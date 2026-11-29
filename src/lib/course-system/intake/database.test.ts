@@ -12,7 +12,7 @@ import { commercialPolicyBaseline } from "@/lib/billing/__tests__/commercial-pol
 import { prepareIntake } from "./prepare.server";
 import { intakeFixture } from "./test-fixture";
 import { curriculumChunks } from "./corpus";
-import { intakeCanonical, type IntakePackage } from "./package";
+import { intakeCanonical, validateIntake, type IntakePackage } from "./package";
 import { trainingFixture } from "./training-fixture";
 import { sha256 } from "@/lib/card-assistant/corpus";
 
@@ -49,7 +49,12 @@ beforeAll(async () => {
     "CREATE SCHEMA extensions;CREATE EXTENSION vector WITH SCHEMA extensions;CREATE FUNCTION extensions.digest(bytea,text) RETURNS bytea LANGUAGE sql IMMUTABLE AS $$SELECT sha256($1)$$",
   );
   await db.exec(commercialPolicyBaseline);
-  await db.exec(readFileSync("drizzle/migrations/0027_commercial_policy_20261102.sql", "utf8"));
+  await db.exec(
+    readFileSync("drizzle/migrations/0027_commercial_policy_20261102.sql", "utf8").replaceAll(
+      "\r\n",
+      "\n",
+    ),
+  );
   await db.exec(`GRANT USAGE ON SCHEMA auth TO authenticated; GRANT EXECUTE ON FUNCTION auth.uid() TO authenticated;
    ALTER TABLE public.academic_lesson_content ADD COLUMN source_sha256 text, ADD COLUMN payload jsonb;
    ALTER TABLE public.technical_lesson_content ADD COLUMN source_sha256 text, ADD COLUMN payload jsonb;
@@ -889,6 +894,111 @@ describe.sequential(
           user,
         ]),
       ).toBe(ownerCount);
+    });
+    it("checks each active edition against its public projection and rejects obsolete verification receipts", async () => {
+      await service();
+      await db.exec(
+        readFileSync("drizzle/migrations/0076_published_curriculum_summaries.sql", "utf8"),
+      );
+      await db.exec(
+        readFileSync("drizzle/migrations/0078_curriculum_search_publication.sql", "utf8"),
+      );
+      // Isolate this course from the backfilled queue in this disposable database.
+      await db.exec("UPDATE curriculum_private.seo_checks SET due_at=now()+interval '1 day'");
+      const pkg = validateIntake({
+        ...intakeFixture(),
+        id: "seo-lifecycle",
+        publicSummary: { en: "Public course summary" },
+      });
+      const step = pkg.stations[0].steps[0];
+      step.publicObjective = { en: "Public lesson objective" };
+      const summary = () =>
+        value("SELECT public.curriculum_course_summary('technical','en',$1) v", [pkg.id]);
+      const claim = () => value("SELECT public.curriculum_seo_claim() v");
+      const receipt = (lease: string, report: object) =>
+        value("SELECT public.curriculum_seo_finish($1,$2) v", [lease, JSON.stringify(report)]);
+      const passed = { checked: 2, failures: 0, issues: [] };
+      const first = await prepareCourse(pkg);
+      expect(await summary()).toBeNull();
+      expect(await claim()).toBeNull();
+      await finishCourse(pkg.area, pkg.id);
+      await db.exec("SET ROLE anon");
+      const publicCourse = await summary();
+      expect(publicCourse.publicSummary).toBe("Public course summary");
+      expect(publicCourse.stations[0].steps).toEqual([
+        { id: step.id, title: "Step", publicObjective: "Public lesson objective" },
+      ]);
+      expect(JSON.stringify(publicCourse)).not.toContain("Grounded instruction");
+      await expect(claim()).rejects.toThrow(/permission denied/);
+      await expect(value("SELECT public.curriculum_seo_admin_status() v")).rejects.toThrow(
+        /permission denied/,
+      );
+      await service();
+      const job = await claim();
+      expect(job).toMatchObject({
+        version: first,
+        locales: ["en"],
+        summary: pkg.publicSummary,
+        lessons: [{ id: step.id, objective: step.publicObjective }],
+      });
+      expect(await claim()).toBeNull();
+      step.title.en = "Renamed lesson";
+      const second = { ...structuredClone(step), id: "step-two", title: { en: "Second lesson" } };
+      pkg.stations[0].steps.push(second);
+      pkg.assessmentKeys.push({ ...structuredClone(pkg.assessmentKeys[0]), lessonId: second.id });
+      const next = await prepareCourse(pkg, first);
+      expect((await summary()).stations[0].steps[0].title).toBe("Step");
+      await finishCourse(pkg.area, pkg.id);
+      expect(await receipt(job.lease, passed)).toBe(false);
+      const nextJob = await claim();
+      expect(nextJob.version).toBe(next);
+      expect((await summary()).stations[0].steps.map((s: any) => s.title)).toEqual([
+        "Renamed lesson",
+        "Second lesson",
+      ]);
+      expect(
+        await receipt(nextJob.lease, {
+          checked: 3,
+          failures: 1,
+          issues: [
+            {
+              locale: "en",
+              code: "missing",
+              path: "/lessons/technical/seo-lifecycle/step-two?locale=en",
+            },
+          ],
+        }),
+      ).toBe(true);
+      expect(
+        (await value("SELECT public.curriculum_seo_admin_status() v")).find(
+          (s: any) => s.course === pkg.id,
+        ),
+      ).toMatchObject({ state: "failed", report: { failures: 1 } });
+      expect(await claim()).toBeNull();
+      await db.query("UPDATE curriculum_private.seo_checks SET due_at=now() WHERE course=$1", [
+        pkg.id,
+      ]);
+      const retry = await claim();
+      expect(retry.lease).not.toBe(nextJob.lease);
+      expect(await receipt(retry.lease, { ...passed, checked: 3 })).toBe(true);
+      pkg.stations[0].steps.shift();
+      pkg.assessmentKeys.shift();
+      const last = await prepareCourse(pkg, next);
+      await finishCourse(pkg.area, pkg.id);
+      const lastJob = await claim();
+      expect(lastJob.version).toBe(last);
+      expect(lastJob.previous).toMatchObject({
+        locales: ["en"],
+        lessons: expect.arrayContaining(["step-one", "step-two"]),
+      });
+      expect(lastJob.lessons.map((s: any) => s.id)).toEqual(["step-two"]);
+      expect((await summary()).stations[0].steps.map((s: any) => s.id)).toEqual(["step-two"]);
+      expect(await receipt(lastJob.lease, passed)).toBe(true);
+      expect(
+        (await value("SELECT public.curriculum_seo_admin_status() v")).find(
+          (s: any) => s.course === pkg.id,
+        ),
+      ).toMatchObject({ version: last, state: "passed", report: passed });
     });
     it("keeps all new storage private, RLS protected and service-only operations inaccessible to learners", async () => {
       await service();
