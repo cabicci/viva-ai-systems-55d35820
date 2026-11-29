@@ -1,3 +1,4 @@
+import { languageLinks, localizedUrl } from "@/lib/seo/language-urls";
 import { readFileSync } from "node:fs";
 import {
   createMemoryHistory,
@@ -62,6 +63,9 @@ describe("settled localized page-view metadata", () => {
   it.each([
     "/kids",
     "/courses/kids/reviewed-course",
+    "/lessons/levels/level-1/1",
+    "/outlines/kids/KAI-01",
+    "/directory/kids",
     "/courses/technical/reviewed-course",
     "/admin/curricula",
   ])(
@@ -228,9 +232,9 @@ describe("public route identity", () => {
       ["technicalCurriculum", "/technical"],
     ] as const) {
       const head = buildLocalizedPublicMeta(locale, kind);
-      expect(head.links).toEqual([{ rel: "canonical", href: `https://masaarat.ai${path}` }]);
+      expect(head.links).toEqual(languageLinks(path, locale));
       expect(head.meta.filter((tag) => "property" in tag && tag.property === "og:url")).toEqual([
-        { property: "og:url", content: `https://masaarat.ai${path}` },
+        { property: "og:url", content: localizedUrl(path, locale) },
       ]);
     }
     expect(readFileSync("src/routes/ai.paths.applied.tsx", "utf8")).toContain('"aiApplied"');
@@ -238,12 +242,14 @@ describe("public route identity", () => {
   it.each(SUPPORTED_LOCALES)(
     "keeps localized metadata and one sitemap-aligned identity for %s",
     (locale) => {
-      expect(Object.values(PUBLIC_ROUTE_PATHS)).toEqual(PUBLIC_SITEMAP_PATHS);
+      expect(PUBLIC_SITEMAP_PATHS).toEqual(
+        expect.arrayContaining(Object.values(PUBLIC_ROUTE_PATHS)),
+      );
       for (const [kind, path] of Object.entries(PUBLIC_ROUTE_PATHS)) {
         const head = publicHead(locale, kind as PublicKind);
-        expect(head.links).toEqual([{ rel: "canonical", href: `https://masaarat.ai${path}` }]);
+        expect(head.links).toEqual(languageLinks(path, locale));
         expect(head.meta.filter((tag) => "property" in tag && tag.property === "og:url")).toEqual([
-          { property: "og:url", content: `https://masaarat.ai${path}` },
+          { property: "og:url", content: localizedUrl(path, locale) },
         ]);
         expect(head.meta.find((tag) => "title" in tag)).toBeTruthy();
         expect(head.meta.find((tag) => "name" in tag && tag.name === "description")).toBeTruthy();
@@ -274,7 +280,10 @@ describe("public route identity", () => {
       createRoute({
         getParentRoute: () => root,
         path,
-        head: () => publicHead("en", kind as PublicKind),
+        validateSearch: (raw) => ({
+          locale: raw.locale === "ar-MSA" ? ("ar-MSA" as const) : ("en" as const),
+        }),
+        head: ({ match }) => publicHead(match.search.locale, kind as PublicKind),
         component: () => <main>Public route</main>,
       }),
     );
@@ -290,12 +299,12 @@ describe("public route identity", () => {
         expect(document.querySelectorAll('link[rel="canonical"]')).toHaveLength(1);
         expect(document.querySelector('link[rel="canonical"]')).toHaveAttribute(
           "href",
-          `https://masaarat.ai${path}`,
+          localizedUrl(path, "ar-MSA"),
         );
         expect(document.querySelectorAll('meta[property="og:url"]')).toHaveLength(1);
         expect(document.querySelector('meta[property="og:url"]')).toHaveAttribute(
           "content",
-          `https://masaarat.ai${path}`,
+          localizedUrl(path, "ar-MSA"),
         );
       });
     }

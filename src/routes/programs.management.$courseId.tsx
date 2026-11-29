@@ -1,10 +1,12 @@
+import { pageHead, provider, summary } from "@/lib/seo/outline";
+import { lessonPath, withLocale } from "@/lib/seo/outline";
 import { createFileRoute, notFound } from "@tanstack/react-router";
 import { CurriculumLayout } from "@/components/site/CurriculumLayout";
 import { curriculumCourseSummary } from "@/lib/course-system/intake/client";
 import { getCourseCatalogueCopy } from "@/lib/course-catalogue-copy";
 import { resolveRouteHeadLocale } from "@/lib/locale/resolve-route-head-locale";
 import { programSearch } from "@/lib/seo/ai-program";
-import { isManagementCourse, managementProgramUrl } from "@/lib/seo/management-program";
+import { isManagementCourse, managementProgramPath } from "@/lib/seo/management-program";
 
 export const Route = createFileRoute("/programs/management/$courseId")({
   validateSearch: programSearch,
@@ -19,20 +21,13 @@ export const Route = createFileRoute("/programs/management/$courseId")({
   head: ({ loaderData }) => {
     if (!loaderData) return { meta: [{ name: "robots", content: "noindex" }] };
     const { course, locale } = loaderData;
-    const url = managementProgramUrl(course.id);
-    const title = course.title + (locale === "en" ? " | Masaarat" : " | مسارات");
-    const description = course.stations.map((s) => s.title).join(locale === "en" ? ", " : "، ");
-    return {
-      meta: [
-        { title },
-        { name: "description", content: description },
-        { name: "robots", content: "index,follow" },
-        { property: "og:title", content: title },
-        { property: "og:description", content: description },
-        { property: "og:url", content: url },
-      ],
-      links: [{ rel: "canonical", href: url }],
-    };
+    const description = course.publicSummary || summary(course.title, course.stations, locale);
+    return pageHead(managementProgramPath(course.id), course.title, description, locale, {
+      "@type": "Course",
+      name: course.title,
+      description,
+      provider,
+    });
   },
   component: ManagementProgram,
 });
@@ -46,7 +41,7 @@ function ManagementProgram() {
     <CurriculumLayout
       line="academic"
       title={course.title}
-      subtitle={`${number.format(count)} ${copy.lessons}`}
+      subtitle={course.publicSummary || `${number.format(count)} ${copy.lessons}`}
     >
       <a
         className="mb-8 inline-flex min-h-11 items-center self-start rounded-full bg-primary px-6 py-3 font-bold text-primary-foreground"
@@ -60,7 +55,14 @@ function ManagementProgram() {
             <h2 className="mb-3 text-lg font-bold">{station.title}</h2>
             <ol className="list-decimal space-y-1 ps-6">
               {station.steps.map((step) => (
-                <li key={step.id}>{step.title}</li>
+                <li key={step.id}>
+                  <a
+                    className="text-primary underline"
+                    href={withLocale(lessonPath("academic", course.id, step.id), locale)}
+                  >
+                    {step.title}
+                  </a>
+                </li>
               ))}
             </ol>
           </section>

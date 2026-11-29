@@ -28,10 +28,16 @@ Disallow: /signup
 Disallow: /start
 Disallow: /system-state
 
-Sitemap: https://masaarat.ai/sitemap.xml
-Sitemap: https://masaarat.ai/ai-programs-sitemap.xml
-Sitemap: https://masaarat.ai/management-programs-sitemap.xml
-
-Disallow: /academic
-
+Disallow: /academic/courses/
+Disallow: /academic/learn/
 Disallow: /technical/courses/
+
+Sitemap: https://masaarat.ai/sitemap.xml
+Sitemap: https://masaarat.ai/outline-ai-sitemap.xml
+Sitemap: https://masaarat.ai/outline-academic-sitemap.xml
+Sitemap: https://masaarat.ai/outline-technical-sitemap.xml
+Sitemap: https://masaarat.ai/outline-kids-sitemap.xml
+Sitemap: https://masaarat.ai/outline-paths-sitemap.xml
+Sitemap: https://masaarat.ai/outline-studies-sitemap.xml
+Sitemap: https://masaarat.ai/outline-workshop-sitemap.xml
+Sitemap: https://masaarat.ai/outline-levels-sitemap.xml

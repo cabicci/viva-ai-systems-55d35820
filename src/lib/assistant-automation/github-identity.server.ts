@@ -1,6 +1,7 @@
 /** A closed maintenance identity. No learner/admin JWT is impersonated, and no
  * persistent database/provider credential is sent to the workflow runner. */
 import { INDEXER_PUBLIC_ENDPOINT } from "./public-indexer-target";
+import { SEO_ENDPOINT } from "../seo/verification";
 export const INDEXER_AUDIENCE = INDEXER_PUBLIC_ENDPOINT;
 const ISSUER = "https://token.actions.githubusercontent.com";
 const REPOSITORY = "cabicci/viva-ai-systems-55d35820";
@@ -41,7 +42,13 @@ function object(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("AUTOMATION_FORBIDDEN");
   return value as Record<string, unknown>;
 }
-export async function verifyIndexerIdentity(request: Request, dependencies: IdentityDependencies = {}): Promise<IndexerIdentity> {
+export function verifyIndexerIdentity(request: Request, dependencies: IdentityDependencies = {}) {
+  return verifyIdentity(request, dependencies, INDEXER_AUDIENCE, WORKFLOW);
+}
+export function verifySeoIdentity(request: Request, dependencies: IdentityDependencies = {}) {
+  return verifyIdentity(request, dependencies, SEO_ENDPOINT, REPOSITORY + "/.github/workflows/curriculum-seo.yml@refs/heads/main");
+}
+async function verifyIdentity(request: Request, dependencies: IdentityDependencies, audience: string, workflow: string): Promise<IndexerIdentity> {
   let stage: IdentityReason = "HEADER";
   try {
     const authorization = request.headers.get("authorization");
@@ -55,9 +62,9 @@ export async function verifyIndexerIdentity(request: Request, dependencies: Iden
     stage = "CLAIMS";
     const now = Math.floor((dependencies.now?.() ?? Date.now()) / 1000);
     if (claims.iss !== ISSUER) reject("ISSUER");
-    if (claims.aud !== INDEXER_AUDIENCE) reject("AUDIENCE");
+    if (claims.aud !== audience) reject("AUDIENCE");
     if (claims.repository !== REPOSITORY || claims.repository_id !== "1272666418" || claims.repository_owner_id !== "236468702") reject("REPOSITORY");
-    if (claims.ref !== "refs/heads/main" || claims.workflow_ref !== WORKFLOW) reject("WORKFLOW");
+    if (claims.ref !== "refs/heads/main" || claims.workflow_ref !== workflow) reject("WORKFLOW");
     if (!["workflow_run", "schedule", "workflow_dispatch"].includes(String(claims.event_name))) reject("EVENT");
     if (typeof claims.exp !== "number" || claims.exp <= now || typeof claims.iat !== "number" ||
       claims.iat > now + 30 || claims.iat < now - 600 || claims.exp - claims.iat > 600 ||

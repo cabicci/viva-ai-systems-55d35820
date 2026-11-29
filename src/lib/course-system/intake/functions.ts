@@ -1,3 +1,4 @@
+import type { SeoStatus } from "@/lib/seo/verification";
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
@@ -274,8 +275,12 @@ export const curriculumAdmin = createServerFn({ method: "POST" })
         }[]
       ).map((j) => [j.job_id, j]),
     );
+    const checks = await supabaseAdmin.rpc("curriculum_seo_admin_status" as never);
+    const seoRows = (Array.isArray(checks.data) ? checks.data : []) as unknown as SeoStatus[];
+    const byCourse = new Map(seoRows.map((row) => [row.area + "/" + row.course, row]));
     return entries.map((e) => ({
       ...e,
+      seo: byCourse.get(e.area + "/" + e.id) ?? null,
       versions: e.versions.map((v) => {
         if (e.area === "ai")
           return {

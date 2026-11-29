@@ -1,3 +1,5 @@
+import { groups } from "./lib/seo/outline";
+import { isRestrictedSearchPath } from "./lib/seo/route-catalog";
 import "./lib/error-capture";
 
 import { renderErrorPage } from "./lib/error-page";
@@ -112,6 +114,15 @@ export default {
         return await handleBillingMode(request);
       }
       const pathname = new URL(request.url).pathname;
+      if (pathname === "/api/public/curriculum-seo") {
+        const { handleCurriculumSeo } = await import("./lib/seo/verification.server");
+        return handleCurriculumSeo(request);
+      }
+      const group = groups.find((name) => pathname === `/outline-${name}-sitemap.xml`);
+      if (group) {
+        const { serveOutlineSitemap } = await import("./lib/seo/outline-sitemap.server");
+        return serveOutlineSitemap(request, group);
+      }
       if (pathname === "/management-programs-sitemap.xml") {
         const { serveManagementSitemap } = await import("./lib/seo/management-program-sitemap.server");
         return serveManagementSitemap(request);
@@ -150,6 +161,14 @@ export default {
       }
       const handler = await getServerEntry();
       const response = await handler.fetch(request, env, ctx);
+      if (
+        isRestrictedSearchPath(pathname) &&
+        response.headers.get("content-type")?.includes("text/html")
+      ) {
+        const result = new Response(response.body, response);
+        result.headers.set("X-Robots-Tag", "noindex, nofollow");
+        return result;
+      }
       return await normalizeCatastrophicSsrResponse(response);
     } catch {
       console.error("SERVER_REQUEST_FAILED");

@@ -4,6 +4,7 @@
   "sideEffects": false,
   "type": "module",
   "scripts": {
+    "seo:check": "node scripts/check-built-seo.mjs",
     "course:check": "bun run scripts/assistant/check-course.ts",
     "dev": "vite dev",
     "build": "bun run assistant:verify && bun run contextual-visuals:verify && vite build",

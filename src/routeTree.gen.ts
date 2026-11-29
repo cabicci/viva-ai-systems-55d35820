@@ -46,6 +46,7 @@ import { Route as AdminCommunicationsRouteImport } from './routes/admin.communic
 import { Route as AdminCurriculaRouteImport } from './routes/admin.curricula'
 import { Route as AdminKidsParentsRouteImport } from './routes/admin.kids-parents'
 import { Route as AiIndexRouteImport } from './routes/ai.index'
+import { Route as DirectoryAreaRouteImport } from './routes/directory.$area'
 import { Route as ImageGalleryIndexRouteImport } from './routes/image-gallery.index'
 import { Route as ImageGalleryPathRouteImport } from './routes/image-gallery.$path'
 import { Route as InvitationsInvitationIdRouteImport } from './routes/invitations.$invitationId'
@@ -75,11 +76,13 @@ import { Route as KidsLevelIdIndexRouteImport } from './routes/kids.$levelId.ind
 import { Route as KidsLevelIdLessonNumberRouteImport } from './routes/kids.$levelId.$lessonNumber'
 import { Route as KidsLevelIdContentsRouteImport } from './routes/kids.$levelId.contents'
 import { Route as LearnPathIdLessonIdRouteImport } from './routes/learn.$pathId.$lessonId'
+import { Route as OutlinesGroupCourseIdRouteImport } from './routes/outlines.$group.$courseId'
 import { Route as ProgramsAiCourseIdRouteImport } from './routes/programs.ai.$courseId'
 import { Route as ProgramsManagementCourseIdRouteImport } from './routes/programs.management.$courseId'
 import { Route as TechnicalLearnLessonIdRouteImport } from './routes/technical.learn.$lessonId'
 import { Route as AcademicCoursesCourseIdIndexRouteImport } from './routes/academic.courses.$courseId.index'
 import { Route as AcademicCoursesCourseIdContentsRouteImport } from './routes/academic.courses.$courseId.contents'
+import { Route as LessonsGroupCourseIdLessonIdRouteImport } from './routes/lessons.$group.$courseId.$lessonId'
 import { Route as LovableEmailAuthPreviewRouteImport } from './routes/lovable/email/auth/preview'
 import { Route as LovableEmailAuthWebhookRouteImport } from './routes/lovable/email/auth/webhook'
 import { Route as TechnicalCoursesFurnitureIndexRouteImport } from './routes/technical.courses.furniture.index'
@@ -270,6 +273,11 @@ const AiIndexRoute = AiIndexRouteImport.update({
   path: '/ai/',
   getParentRoute: () => rootRouteImport,
 } as any)
+const DirectoryAreaRoute = DirectoryAreaRouteImport.update({
+  id: '/directory/$area',
+  path: '/directory/$area',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ImageGalleryIndexRoute = ImageGalleryIndexRouteImport.update({
   id: '/',
   path: '/',
@@ -419,6 +427,11 @@ const LearnPathIdLessonIdRoute = LearnPathIdLessonIdRouteImport.update({
   path: '/learn/$pathId/$lessonId',
   getParentRoute: () => rootRouteImport,
 } as any)
+const OutlinesGroupCourseIdRoute = OutlinesGroupCourseIdRouteImport.update({
+  id: '/outlines/$group/$courseId',
+  path: '/outlines/$group/$courseId',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ProgramsAiCourseIdRoute = ProgramsAiCourseIdRouteImport.update({
   id: '/programs/ai/$courseId',
   path: '/programs/ai/$courseId',
@@ -446,6 +459,12 @@ const AcademicCoursesCourseIdContentsRoute =
     id: '/courses/$courseId/contents',
     path: '/courses/$courseId/contents',
     getParentRoute: () => AcademicRoute,
+  } as any)
+const LessonsGroupCourseIdLessonIdRoute =
+  LessonsGroupCourseIdLessonIdRouteImport.update({
+    id: '/lessons/$group/$courseId/$lessonId',
+    path: '/lessons/$group/$courseId/$lessonId',
+    getParentRoute: () => rootRouteImport,
   } as any)
 const LovableEmailAuthPreviewRoute = LovableEmailAuthPreviewRouteImport.update({
   id: '/lovable/email/auth/preview',
@@ -505,6 +524,7 @@ export interface FileRoutesByFullPath {
   '/admin/communications': typeof AdminCommunicationsRoute
   '/admin/curricula': typeof AdminCurriculaRoute
   '/admin/kids-parents': typeof AdminKidsParentsRoute
+  '/directory/$area': typeof DirectoryAreaRoute
   '/image-gallery/$path': typeof ImageGalleryPathRoute
   '/invitations/$invitationId': typeof InvitationsInvitationIdRoute
   '/kids/$levelId': typeof KidsLevelIdRouteWithChildren
@@ -536,11 +556,13 @@ export interface FileRoutesByFullPath {
   '/kids/$levelId/$lessonNumber': typeof KidsLevelIdLessonNumberRoute
   '/kids/$levelId/contents': typeof KidsLevelIdContentsRoute
   '/learn/$pathId/$lessonId': typeof LearnPathIdLessonIdRoute
+  '/outlines/$group/$courseId': typeof OutlinesGroupCourseIdRoute
   '/programs/ai/$courseId': typeof ProgramsAiCourseIdRoute
   '/programs/management/$courseId': typeof ProgramsManagementCourseIdRoute
   '/technical/learn/$lessonId': typeof TechnicalLearnLessonIdRoute
   '/kids/$levelId/': typeof KidsLevelIdIndexRoute
   '/academic/courses/$courseId/contents': typeof AcademicCoursesCourseIdContentsRoute
+  '/lessons/$group/$courseId/$lessonId': typeof LessonsGroupCourseIdLessonIdRoute
   '/lovable/email/auth/preview': typeof LovableEmailAuthPreviewRoute
   '/lovable/email/auth/webhook': typeof LovableEmailAuthWebhookRoute
   '/technical/courses/furniture/contents': typeof TechnicalCoursesFurnitureContentsRoute
@@ -578,6 +600,7 @@ export interface FileRoutesByTo {
   '/admin/communications': typeof AdminCommunicationsRoute
   '/admin/curricula': typeof AdminCurriculaRoute
   '/admin/kids-parents': typeof AdminKidsParentsRoute
+  '/directory/$area': typeof DirectoryAreaRoute
   '/image-gallery/$path': typeof ImageGalleryPathRoute
   '/invitations/$invitationId': typeof InvitationsInvitationIdRoute
   '/kids/curriculum': typeof KidsCurriculumRoute
@@ -608,11 +631,13 @@ export interface FileRoutesByTo {
   '/kids/$levelId/$lessonNumber': typeof KidsLevelIdLessonNumberRoute
   '/kids/$levelId/contents': typeof KidsLevelIdContentsRoute
   '/learn/$pathId/$lessonId': typeof LearnPathIdLessonIdRoute
+  '/outlines/$group/$courseId': typeof OutlinesGroupCourseIdRoute
   '/programs/ai/$courseId': typeof ProgramsAiCourseIdRoute
   '/programs/management/$courseId': typeof ProgramsManagementCourseIdRoute
   '/technical/learn/$lessonId': typeof TechnicalLearnLessonIdRoute
   '/kids/$levelId': typeof KidsLevelIdIndexRoute
   '/academic/courses/$courseId/contents': typeof AcademicCoursesCourseIdContentsRoute
+  '/lessons/$group/$courseId/$lessonId': typeof LessonsGroupCourseIdLessonIdRoute
   '/lovable/email/auth/preview': typeof LovableEmailAuthPreviewRoute
   '/lovable/email/auth/webhook': typeof LovableEmailAuthWebhookRoute
   '/technical/courses/furniture/contents': typeof TechnicalCoursesFurnitureContentsRoute
@@ -655,6 +680,7 @@ export interface FileRoutesById {
   '/admin/communications': typeof AdminCommunicationsRoute
   '/admin/curricula': typeof AdminCurriculaRoute
   '/admin/kids-parents': typeof AdminKidsParentsRoute
+  '/directory/$area': typeof DirectoryAreaRoute
   '/image-gallery/$path': typeof ImageGalleryPathRoute
   '/invitations/$invitationId': typeof InvitationsInvitationIdRoute
   '/kids/$levelId': typeof KidsLevelIdRouteWithChildren
@@ -686,11 +712,13 @@ export interface FileRoutesById {
   '/kids/$levelId/$lessonNumber': typeof KidsLevelIdLessonNumberRoute
   '/kids/$levelId/contents': typeof KidsLevelIdContentsRoute
   '/learn/$pathId/$lessonId': typeof LearnPathIdLessonIdRoute
+  '/outlines/$group/$courseId': typeof OutlinesGroupCourseIdRoute
   '/programs/ai/$courseId': typeof ProgramsAiCourseIdRoute
   '/programs/management/$courseId': typeof ProgramsManagementCourseIdRoute
   '/technical/learn/$lessonId': typeof TechnicalLearnLessonIdRoute
   '/kids/$levelId/': typeof KidsLevelIdIndexRoute
   '/academic/courses/$courseId/contents': typeof AcademicCoursesCourseIdContentsRoute
+  '/lessons/$group/$courseId/$lessonId': typeof LessonsGroupCourseIdLessonIdRoute
   '/lovable/email/auth/preview': typeof LovableEmailAuthPreviewRoute
   '/lovable/email/auth/webhook': typeof LovableEmailAuthWebhookRoute
   '/technical/courses/furniture/contents': typeof TechnicalCoursesFurnitureContentsRoute
@@ -734,6 +762,7 @@ export interface FileRouteTypes {
     | '/admin/communications'
     | '/admin/curricula'
     | '/admin/kids-parents'
+    | '/directory/$area'
     | '/image-gallery/$path'
     | '/invitations/$invitationId'
     | '/kids/$levelId'
@@ -765,11 +794,13 @@ export interface FileRouteTypes {
     | '/kids/$levelId/$lessonNumber'
     | '/kids/$levelId/contents'
     | '/learn/$pathId/$lessonId'
+    | '/outlines/$group/$courseId'
     | '/programs/ai/$courseId'
     | '/programs/management/$courseId'
     | '/technical/learn/$lessonId'
     | '/kids/$levelId/'
     | '/academic/courses/$courseId/contents'
+    | '/lessons/$group/$courseId/$lessonId'
     | '/lovable/email/auth/preview'
     | '/lovable/email/auth/webhook'
     | '/technical/courses/furniture/contents'
@@ -807,6 +838,7 @@ export interface FileRouteTypes {
     | '/admin/communications'
     | '/admin/curricula'
     | '/admin/kids-parents'
+    | '/directory/$area'
     | '/image-gallery/$path'
     | '/invitations/$invitationId'
     | '/kids/curriculum'
@@ -837,11 +869,13 @@ export interface FileRouteTypes {
     | '/kids/$levelId/$lessonNumber'
     | '/kids/$levelId/contents'
     | '/learn/$pathId/$lessonId'
+    | '/outlines/$group/$courseId'
     | '/programs/ai/$courseId'
     | '/programs/management/$courseId'
     | '/technical/learn/$lessonId'
     | '/kids/$levelId'
     | '/academic/courses/$courseId/contents'
+    | '/lessons/$group/$courseId/$lessonId'
     | '/lovable/email/auth/preview'
     | '/lovable/email/auth/webhook'
     | '/technical/courses/furniture/contents'
@@ -883,6 +917,7 @@ export interface FileRouteTypes {
     | '/admin/communications'
     | '/admin/curricula'
     | '/admin/kids-parents'
+    | '/directory/$area'
     | '/image-gallery/$path'
     | '/invitations/$invitationId'
     | '/kids/$levelId'
@@ -914,11 +949,13 @@ export interface FileRouteTypes {
     | '/kids/$levelId/$lessonNumber'
     | '/kids/$levelId/contents'
     | '/learn/$pathId/$lessonId'
+    | '/outlines/$group/$courseId'
     | '/programs/ai/$courseId'
     | '/programs/management/$courseId'
     | '/technical/learn/$lessonId'
     | '/kids/$levelId/'
     | '/academic/courses/$courseId/contents'
+    | '/lessons/$group/$courseId/$lessonId'
     | '/lovable/email/auth/preview'
     | '/lovable/email/auth/webhook'
     | '/technical/courses/furniture/contents'
@@ -959,6 +996,7 @@ export interface RootRouteChildren {
   AdminCommunicationsRoute: typeof AdminCommunicationsRoute
   AdminCurriculaRoute: typeof AdminCurriculaRoute
   AdminKidsParentsRoute: typeof AdminKidsParentsRoute
+  DirectoryAreaRoute: typeof DirectoryAreaRoute
   InvitationsInvitationIdRoute: typeof InvitationsInvitationIdRoute
   RoadmapIdRoute: typeof RoadmapIdRoute
   AdminIndexRoute: typeof AdminIndexRoute
@@ -975,8 +1013,10 @@ export interface RootRouteChildren {
   ApiStripeLivePortalRoute: typeof ApiStripeLivePortalRoute
   CoursesAreaCourseIdRoute: typeof CoursesAreaCourseIdRoute
   LearnPathIdLessonIdRoute: typeof LearnPathIdLessonIdRoute
+  OutlinesGroupCourseIdRoute: typeof OutlinesGroupCourseIdRoute
   ProgramsAiCourseIdRoute: typeof ProgramsAiCourseIdRoute
   ProgramsManagementCourseIdRoute: typeof ProgramsManagementCourseIdRoute
+  LessonsGroupCourseIdLessonIdRoute: typeof LessonsGroupCourseIdLessonIdRoute
   LovableEmailAuthPreviewRoute: typeof LovableEmailAuthPreviewRoute
   LovableEmailAuthWebhookRoute: typeof LovableEmailAuthWebhookRoute
 }
@@ -1242,6 +1282,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AiIndexRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/directory/$area': {
+      id: '/directory/$area'
+      path: '/directory/$area'
+      fullPath: '/directory/$area'
+      preLoaderRoute: typeof DirectoryAreaRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/image-gallery/': {
       id: '/image-gallery/'
       path: '/'
@@ -1445,6 +1492,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof LearnPathIdLessonIdRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/outlines/$group/$courseId': {
+      id: '/outlines/$group/$courseId'
+      path: '/outlines/$group/$courseId'
+      fullPath: '/outlines/$group/$courseId'
+      preLoaderRoute: typeof OutlinesGroupCourseIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/programs/ai/$courseId': {
       id: '/programs/ai/$courseId'
       path: '/programs/ai/$courseId'
@@ -1479,6 +1533,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/academic/courses/$courseId/contents'
       preLoaderRoute: typeof AcademicCoursesCourseIdContentsRouteImport
       parentRoute: typeof AcademicRoute
+    }
+    '/lessons/$group/$courseId/$lessonId': {
+      id: '/lessons/$group/$courseId/$lessonId'
+      path: '/lessons/$group/$courseId/$lessonId'
+      fullPath: '/lessons/$group/$courseId/$lessonId'
+      preLoaderRoute: typeof LessonsGroupCourseIdLessonIdRouteImport
+      parentRoute: typeof rootRouteImport
     }
     '/lovable/email/auth/preview': {
       id: '/lovable/email/auth/preview'
@@ -1639,6 +1700,7 @@ const rootRouteChildren: RootRouteChildren = {
   AdminCommunicationsRoute: AdminCommunicationsRoute,
   AdminCurriculaRoute: AdminCurriculaRoute,
   AdminKidsParentsRoute: AdminKidsParentsRoute,
+  DirectoryAreaRoute: DirectoryAreaRoute,
   InvitationsInvitationIdRoute: InvitationsInvitationIdRoute,
   RoadmapIdRoute: RoadmapIdRoute,
   AdminIndexRoute: AdminIndexRoute,
@@ -1655,8 +1717,10 @@ const rootRouteChildren: RootRouteChildren = {
   ApiStripeLivePortalRoute: ApiStripeLivePortalRoute,
   CoursesAreaCourseIdRoute: CoursesAreaCourseIdRoute,
   LearnPathIdLessonIdRoute: LearnPathIdLessonIdRoute,
+  OutlinesGroupCourseIdRoute: OutlinesGroupCourseIdRoute,
   ProgramsAiCourseIdRoute: ProgramsAiCourseIdRoute,
   ProgramsManagementCourseIdRoute: ProgramsManagementCourseIdRoute,
+  LessonsGroupCourseIdLessonIdRoute: LessonsGroupCourseIdLessonIdRoute,
   LovableEmailAuthPreviewRoute: LovableEmailAuthPreviewRoute,
   LovableEmailAuthWebhookRoute: LovableEmailAuthWebhookRoute,
 }

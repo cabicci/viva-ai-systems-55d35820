@@ -299,10 +299,15 @@ export function trackLessonOpened(scope: {
   }
 }
 
+export function isKidsDiscoveryPath(path:string) {
+  return /^\/(?:directory\/kids|(?:lessons|outlines)\/(?:kids|levels))(?:\/|$)/.test(path);
+}
+
 /** Trackers must not read an authentication URL or a prefilled identity. */
 export function isSensitiveAnalyticsUrl(href: string): boolean {
   try {
     const url = new URL(href, "https://masaarat.ai");
+    if (isKidsDiscoveryPath(url.pathname)) return true;
     if (url.pathname.startsWith("/courses/") || url.pathname === "/admin/curricula") return true;
     if (["/signup", "/login", "/forgot-password", "/reset-password"].includes(url.pathname)) {
       return true;

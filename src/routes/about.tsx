@@ -24,6 +24,56 @@ function About() {
         <p className="my-8 max-w-3xl text-lg leading-relaxed text-muted-foreground">
           {c.aboutIntro}
         </p>
+        <section aria-labelledby="learning-features" className="my-10">
+          <h2 id="learning-features" className="mb-5 text-2xl font-bold">
+            {locale === "en" ? "How learning works on Masaarat" : "إزاي تتعلّم على مسارات"}
+          </h2>
+          <dl className="grid gap-5 sm:grid-cols-2">
+            {(locale === "en"
+              ? [
+                  [
+                    "Lesson assistant",
+                    "Ask a question about the lesson you’re studying and use its material to review a concept.",
+                  ],
+                  [
+                    "Quizzes and practice",
+                    "Check your understanding with lesson questions and apply what you learned in the course activities.",
+                  ],
+                  [
+                    "Notes and progress",
+                    "Save notes as you work and return to your learning dashboard to continue studying.",
+                  ],
+                  [
+                    "Parent-managed learning",
+                    "Choose an age level and follow your child’s learning from the family account.",
+                  ],
+                ]
+              : [
+                  [
+                    "مساعد الدرس",
+                    "اسأل عن فكرة في الدرس اللي بتدرسه، وارجع للمادة التعليمية عشان تراجعها.",
+                  ],
+                  [
+                    "الاختبارات والتطبيق العملي",
+                    "اختبر فهمك بأسئلة الدرس، وطبّق اللي اتعلّمته في الأنشطة المتاحة في المنهج.",
+                  ],
+                  [
+                    "الملاحظات ومتابعة التقدّم",
+                    "احفظ ملاحظاتك أثناء الدراسة، وارجع للوحة التعلّم عشان تكمّل.",
+                  ],
+                  [
+                    "متابعة وليّ الأمر",
+                    "اختار المستوى المناسب لعمر طفلك وتابع تعلّمه من حساب الأسرة.",
+                  ],
+                ]
+            ).map(([name, description]) => (
+              <div key={name}>
+                <dt className="font-bold">{name}</dt>
+                <dd className="mt-1 text-muted-foreground">{description}</dd>
+              </div>
+            ))}
+          </dl>
+        </section>
         <PathStory full />
         <LearningLineCards />
         <p className="mt-8 font-bold">{c.shared}</p>

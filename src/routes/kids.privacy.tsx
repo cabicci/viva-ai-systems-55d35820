@@ -1,3 +1,6 @@
+import { languageLinks } from "@/lib/seo/language-urls";
+import { pageHead } from "@/lib/seo/outline";
+import { resolveRouteHeadLocale } from "@/lib/locale/resolve-route-head-locale";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { Navbar } from "@/components/site/Navbar";
 import { Footer } from "@/components/site/Footer";
@@ -8,7 +11,14 @@ import { getKidsPrivacyCopy } from "@/lib/kids/privacy-copy";
 
 export const Route = createFileRoute("/kids/privacy")({
   validateSearch: (raw: Record<string, unknown>) => parseLocaleSearchParam(raw),
-  head: () => ({ meta: [{ title: "سياسة خصوصية مسارات كيدز | Masaarat Kids Privacy" }] }),
+  head: async ({ match }) => {
+    const locale = await resolveRouteHeadLocale({ searchLocale: match.search.locale });
+    const copy = getKidsPrivacyCopy(locale);
+    return {
+      ...pageHead("/kids/privacy", copy.title, copy.intro, locale),
+      links: languageLinks("/kids/privacy", locale),
+    };
+  },
   component: KidsPrivacyPage,
 });
 
