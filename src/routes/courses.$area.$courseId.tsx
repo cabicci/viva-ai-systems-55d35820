@@ -1,3 +1,4 @@
+import { StageTranslationLab } from "@/components/course-intake/StageTranslationLab";
 import { RiddleLab } from "@/components/course-intake/RiddleLab";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import {
@@ -492,6 +493,11 @@ function LearnerStep({
               )}
               {s.id === "trip-transfer" && scope.area === "ai" && scope.course === "trip-planning" && scope.lesson === "l30" && auth.user && (
                 <TripTransfer key={archiveScope} locale={locale} storageKey={archiveScope + ":transfer"} />
+              )}
+              {active && scope.area === "kids" && scope.course === "KAI-06" && s.id === "stage-lab" && auth.user && scope.profileId && (
+                <StageTranslationLab key={archiveScope} scope={archiveScope} locale={locale}
+                  source={delivery.lesson.sections.find(section => section.id === "egyptian-source")?.paragraphs ?? []}
+                  drafts={["draft-close", "draft-stage"].map(id => delivery.lesson.sections.find(section => section.id === id)?.paragraphs ?? [])} />
               )}
               {active && scope.area === "kids" && scope.course === "KAI-04" && s.id === "riddle-lab" && auth.user && (
                 <RiddleLab key={archiveScope} scope={archiveScope} locale={locale}
