@@ -1,0 +1,134 @@
+.riddle-lab {
+  color: #182939;
+  background: #fff9ed;
+  border: 1px solid #b9af96;
+  border-radius: 16px;
+  padding: clamp(12px, 3vw, 28px);
+  font-family: inherit;
+  line-height: 1.65;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.riddle-lab h3,
+.riddle-lab h4 {
+  font-weight: 700;
+  margin: 0.85em 0 0.4em;
+}
+.riddle-lab h3 {
+  font-size: 1.5em;
+}
+.riddle-lab p,
+.riddle-lab ol {
+  margin: 0.7em 0;
+}
+.riddle-lab ol {
+  padding-inline-start: 1.6em;
+  list-style: decimal;
+}
+.riddle-lab li {
+  margin-block: 0.45em;
+}
+.riddle-lab select,
+.riddle-lab textarea {
+  width: 100%;
+  padding: 8px;
+  border: 1px solid #879499;
+  border-radius: 6px;
+  background: white;
+  color: #182939;
+  font: inherit;
+}
+.riddle-lab textarea {
+  min-height: 64px;
+}
+.riddle-lab button {
+  border: 1px solid #385267;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: #213e51;
+  color: #fff;
+  min-height: 44px;
+  margin: 3px;
+  font: inherit;
+  cursor: pointer;
+}
+.riddle-lab button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.riddle-lab :focus-visible {
+  outline: 3px solid #a75213;
+  outline-offset: 2px;
+}
+.riddle-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr));
+  gap: 5px;
+}
+.riddle-grid > div,
+.riddle-grid > button {
+  background: white;
+  color: #182939;
+  text-align: start;
+  border: 1px solid #b4b3a9;
+  border-radius: 8px;
+  padding: 5px;
+}
+.riddle-grid > button[aria-pressed="true"] {
+  border: 3px solid #1f6265;
+  background: #e0f3ee;
+}
+.riddle-badge {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.riddle-badge small,
+.riddle-lab > small {
+  display: block;
+}
+.riddle-chip {
+  display: inline-grid;
+  place-content: center;
+  min-width: 34px;
+  height: 34px;
+  font-family: Arial;
+  color: #152430;
+  font-size: 23px;
+}
+.riddle-chip.c0 {
+  background: #e5b955;
+}
+.riddle-chip.c1 {
+  background: #8fc4e5;
+}
+.riddle-chip.s0 {
+  border-radius: 50%;
+}
+.riddle-lab fieldset,
+.riddle-draft {
+  border: 1px solid #c8c1b1;
+  border-radius: 8px;
+  padding: 10px;
+  margin-block: 12px;
+  min-width: 0;
+}
+.riddle-axes {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.riddle-axes label {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  min-height: 40px;
+}
+.riddle-lab blockquote {
+  white-space: pre-line;
+  border-inline-start: 3px solid #ae8732;
+  padding-inline-start: 10px;
+}
+.riddle-lab > small {
+  margin-top: 12px;
+}
