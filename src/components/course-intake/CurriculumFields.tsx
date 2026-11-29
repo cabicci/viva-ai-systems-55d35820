@@ -16,6 +16,7 @@ export type RenderFields = (beforeField?: BeforeField) => ReactNode;
 
 export function CurriculumFields({
   beforeField,
+  replaceField,
   section,
   values,
   onChange,
@@ -23,6 +24,7 @@ export function CurriculumFields({
   locale,
 }: {
   beforeField?: BeforeField;
+  replaceField?: BeforeField;
   section: IntakeSection;
   values: Record<string, string | number>;
   onChange: (id: string, value: string) => void;
@@ -37,53 +39,54 @@ export function CurriculumFields({
       {section.fields.map((f) => (
         <Fragment key={f.id}>
           {beforeField?.(f.id)}
-          {f.input === "choice" ? (
-            <fieldset className={CARD} disabled={disabled}>
-              <legend className="px-2 font-bold leading-8">
+          {replaceField?.(f.id) ??
+            (f.input === "choice" ? (
+              <fieldset className={CARD} disabled={disabled}>
+                <legend className="px-2 font-bold leading-8">
+                  <CourseInlineText text={f.label} />
+                </legend>
+                {f.options?.map((o) => (
+                  <label key={o.id} className={CHOICE}>
+                    <input
+                      type="radio"
+                      className="mt-2 h-4 w-4 shrink-0"
+                      name={`${section.id}-${f.id}`}
+                      value={o.id}
+                      checked={String(values[f.id] ?? "") === o.id}
+                      onChange={() => onChange(f.id, o.id)}
+                    />
+                    <span className="min-w-0 flex-1">
+                      <CourseInlineText text={o.label} />
+                    </span>
+                  </label>
+                ))}
+              </fieldset>
+            ) : (
+              <label className="block font-bold">
                 <CourseInlineText text={f.label} />
-              </legend>
-              {f.options?.map((o) => (
-                <label key={o.id} className={CHOICE}>
+                {f.input === "number" ? (
                   <input
-                    type="radio"
-                    className="mt-2 h-4 w-4 shrink-0"
-                    name={`${section.id}-${f.id}`}
-                    value={o.id}
-                    checked={String(values[f.id] ?? "") === o.id}
-                    onChange={() => onChange(f.id, o.id)}
+                    disabled={disabled}
+                    type="text"
+                    inputMode="decimal"
+                    dir="ltr"
+                    className={`${INPUT} min-h-11`}
+                    maxLength={200}
+                    value={values[f.id] ?? ""}
+                    onChange={(e) => onChange(f.id, e.target.value)}
                   />
-                  <span className="min-w-0 flex-1">
-                    <CourseInlineText text={o.label} />
-                  </span>
-                </label>
-              ))}
-            </fieldset>
-          ) : (
-            <label className="block font-bold">
-              <CourseInlineText text={f.label} />
-              {f.input === "number" ? (
-                <input
-                  disabled={disabled}
-                  type="text"
-                  inputMode="decimal"
-                  dir="ltr"
-                  className={`${INPUT} min-h-11`}
-                  maxLength={200}
-                  value={values[f.id] ?? ""}
-                  onChange={(e) => onChange(f.id, e.target.value)}
-                />
-              ) : (
-                <textarea
-                  disabled={disabled}
-                  rows={4}
-                  className={INPUT}
-                  value={values[f.id] ?? ""}
-                  maxLength={5000}
-                  onChange={(e) => onChange(f.id, e.target.value)}
-                />
-              )}
-            </label>
-          )}
+                ) : (
+                  <textarea
+                    disabled={disabled}
+                    rows={4}
+                    className={INPUT}
+                    value={values[f.id] ?? ""}
+                    maxLength={5000}
+                    onChange={(e) => onChange(f.id, e.target.value)}
+                  />
+                )}
+              </label>
+            ))}
         </Fragment>
       ))}
       {section.training && (
@@ -121,6 +124,7 @@ export function CurriculumFields({
  * admin preview so both render identical inputs. Holds no answer keys. */
 export function ActivityForm({
   beforeField,
+  replaceField,
   section,
   values,
   onChange,
@@ -128,6 +132,7 @@ export function ActivityForm({
   locale,
 }: {
   beforeField?: BeforeField;
+  replaceField?: BeforeField;
   section: IntakeSection;
   values: Record<string, string | number>;
   onChange: (id: string, value: string | number) => void;
@@ -159,6 +164,7 @@ export function ActivityForm({
       ))}
       <CurriculumFields
         beforeField={beforeField}
+        replaceField={replaceField}
         section={section}
         values={values}
         disabled={disabled}
