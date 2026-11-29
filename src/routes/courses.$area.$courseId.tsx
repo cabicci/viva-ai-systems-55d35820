@@ -1,3 +1,4 @@
+import { RiddleLab } from "@/components/course-intake/RiddleLab";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import {
   CourseContents,
@@ -491,6 +492,11 @@ function LearnerStep({
               )}
               {s.id === "trip-transfer" && scope.area === "ai" && scope.course === "trip-planning" && scope.lesson === "l30" && auth.user && (
                 <TripTransfer key={archiveScope} locale={locale} storageKey={archiveScope + ":transfer"} />
+              )}
+              {active && scope.area === "kids" && scope.course === "KAI-04" && s.id === "riddle-lab" && auth.user && (
+                <RiddleLab key={archiveScope} scope={archiveScope} locale={locale}
+                  board={delivery.lesson.sections.find(section => section.id === "badge-board")?.paragraphs ?? []}
+                  drafts={delivery.lesson.sections.filter(section => ["draft-all", "draft-colour"].includes(section.id)).map(section => section.paragraphs)} />
               )}
               {scope.area === "kids" && scope.course === "KAI-03" && s.id === "shelf-lab" && auth.user && (
                 <ShelfClassifierLab key={archiveScope} scope={archiveScope} locale={locale} />
