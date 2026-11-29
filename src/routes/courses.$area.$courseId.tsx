@@ -29,6 +29,7 @@ import { curriculumCourseSummary, curriculumCommand } from "@/lib/course-system/
 import { askCurriculumAssistant, curriculumAsset } from "@/lib/course-system/intake/functions";
 import { PictureColourLab } from "@/components/course-intake/PictureColourLab";
 import { LessonLoadNotice } from "@/components/course-intake/LessonLoadNotice";
+import { ShelfClassifierLab } from "@/components/course-intake/ShelfClassifierLab";
 import { PictureGalleryLab } from "@/components/course-intake/PictureGalleryLab";
 import { AudioStoryWorkspace } from "@/components/course-intake/AudioStoryWorkspace";
 import { LanternMarketTable } from "@/components/course-intake/LanternMarketTable";
@@ -496,6 +497,9 @@ function LearnerStep({
                 <RiddleLab key={archiveScope} scope={archiveScope} locale={locale}
                   board={delivery.lesson.sections.find(section => section.id === "badge-board")?.paragraphs ?? []}
                   drafts={delivery.lesson.sections.filter(section => ["draft-all", "draft-colour"].includes(section.id)).map(section => section.paragraphs)} />
+              )}
+              {scope.area === "kids" && scope.course === "KAI-03" && s.id === "shelf-lab" && auth.user && (
+                <ShelfClassifierLab key={archiveScope} scope={archiveScope} locale={locale} />
               )}
               <Activity key={s.id} section={s} delivery={delivery} scope={scope}
                 renderTools={scope.area === "kids" && scope.course === "KAI-02" && s.id === "evidence" ? (values, renderFields) => {
