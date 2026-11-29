@@ -39,6 +39,17 @@ function fixture(locale: string = "ar-EG") {
 const result = (value: unknown): LlmResult => ({ ok: true, answer: JSON.stringify(value) });
 
 describe("answer grounding belongs to the current turn", () => {
+  it("binds the visible greeting example once to evidence from the current introductory lesson", async () => {
+    const f = fixture();
+    const records = CURRENT_CHUNKS.filter(c => c.locale === "ar-EG" && c.lessonId === "intro-m1-l1-what-is-ai").slice(0, 2);
+    f.chunks.splice(0, f.chunks.length, ...records.map(c => currentSample(c.chunkId)));
+    await handleAssistantRuntimeRequest(f.request("إزاي أعرف إن البرنامج بيستخدم ذكاء اصطناعي؟"), f.deps);
+    expect(vi.mocked(f.deps.callLlm).mock.calls[0][1].split("تخيّل برنامجين").length).toBe(2);
+    const other = CURRENT_CHUNKS.find(c => c.locale === "ar-EG" && c.trackId === "intro" && c.lessonId !== "intro-m1-l1-what-is-ai")!;
+    f.chunks.splice(0, f.chunks.length, currentSample(other.chunkId));
+    await handleAssistantRuntimeRequest(f.request("Explain this lesson"), f.deps);
+    expect(vi.mocked(f.deps.callLlm).mock.calls[1][1]).not.toContain("تخيّل برنامجين");
+  });
   it("recovers admitted current LLM evidence when the card search returns only embeddings lessons", async () => {
     const f = fixture();
     const byLesson = (lesson: string) => currentSample(CURRENT_CHUNKS.find(c => c.locale === "ar-EG" && c.lessonId === lesson)!.chunkId);

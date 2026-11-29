@@ -1,3 +1,4 @@
+import { INTRO_AI_LESSON, sameGreetingExample } from "./intro-greeting.ts";
 // Assistant Runtime — testable request handler with injectable deps.
 //
 // Receives: { query, learnerContext, retrievalResults? }
@@ -556,15 +557,20 @@ function wrapUntrustedEvidence(body: string): string {
 }
 
 /** Evidence uses admitted sources; the answer may cite only selected members. */
-function buildEvidenceBlock(authoritative: SemanticChunk[]): string {
+function buildEvidenceBlock(authoritative: SemanticChunk[], currentLesson: string | null): string {
   if (authoritative.length === 0) {
     return wrapUntrustedEvidence("— no authoritative server-side evidence —");
   }
+  // Companion copy is owned by the lesson renderer. Bind it once, and only
+  // to admitted evidence from the same accessible lesson and language.
+  const companionIndex = currentLesson === INTRO_AI_LESSON
+    ? authoritative.findIndex(c => c.pathId === "intro" && c.lessonId === INTRO_AI_LESSON) : -1;
   const inner = authoritative
     .map((c, i) => {
       const strong = c.similarity >= SEMANTIC_STRONG_SIMILARITY ? "★" : "";
       const path = c.packagePath ? ` | source: ${c.packagePath}` : "";
-      return `[E#${i + 1}${strong}] id=${c.sourceId} | title=${c.title} | similarity=${c.similarity.toFixed(2)}${path}\ntext: ${c.content.slice(0, CITATION_EXCERPT_MAX)}`;
+      const companion = i === companionIndex ? sameGreetingExample[c.locale as keyof typeof sameGreetingExample] : undefined;
+      return `[E#${i + 1}${strong}] id=${c.sourceId} | title=${c.title} | similarity=${c.similarity.toFixed(2)}${path}\ntext: ${c.content.slice(0, CITATION_EXCERPT_MAX)}${companion ? `\nWorked example shown in this lesson: ${companion}` : ""}`;
     })
     .join("\n\n");
   return wrapUntrustedEvidence(escapeUntrustedText(inner));
@@ -1079,10 +1085,10 @@ export async function handleAssistantRuntimeRequest(
       }
 
       if (!groundingFailClosed) {
-        const retrievalBlock = buildEvidenceBlock(authoritative);
+        const retrievalBlock = buildEvidenceBlock(authoritative, resolvedLessonId);
         let systemPrompt = buildSystemPrompt(resolvedLocale);
-        if (resolvedPathId === "intro" && resolvedLessonId === "intro-m1-l1-what-is-ai") {
-          systemPrompt += "\nWhen explaining how to identify AI, distinguish an illustration from evidence of the mechanism. A fixed program and a generative model can display the same greeting. One observed output, repeated or varied, does not establish which mechanism produced it. Label hypothetical examples clearly, and ground descriptions of how the systems work in the supplied teaching sources.";
+        if (resolvedPathId === "intro" && resolvedLessonId === INTRO_AI_LESSON) {
+          systemPrompt += "\nWhen explaining how to identify AI, distinguish an illustration from evidence of the mechanism. A fixed program and a generative model can display the same greeting. One observed output, repeated or varied, does not establish which mechanism produced it. For identification questions, use the paired worked example in the teaching evidence. State explicitly that observing a clever, varied, or repeated reply cannot establish the mechanism; identify what the learner can check in the tool documentation. Never present inviting the tool to generate a greeting as a detection test.";
         }
         const ctxBlock = buildContextBlock(learnerContext);
 
