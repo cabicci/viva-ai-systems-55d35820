@@ -1,4 +1,3 @@
-import { SITE_STRUCTURED_DATA } from "@/lib/seo/site-structured-data";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Outlet, createRootRouteWithContext, HeadContent, Scripts } from "@tanstack/react-router";
 
@@ -63,12 +62,6 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient; jour
         {
           rel: "stylesheet",
           href: "https://fonts.googleapis.com/css2?family=Tajawal:wght@300;400;500;700;800;900&display=swap",
-        },
-      ],
-      scripts: [
-        {
-          type: "application/ld+json",
-          children: JSON.stringify(SITE_STRUCTURED_DATA),
         },
       ],
     };

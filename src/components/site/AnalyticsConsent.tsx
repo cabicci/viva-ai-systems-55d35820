@@ -12,6 +12,7 @@ import {
 import {
   applyAnalyticsConsent,
   isSensitiveAnalyticsUrl,
+  isKidsDiscoveryPath,
   persistAnalyticsConsent,
   readAnalyticsConsent,
   trackPageViewOnce,
@@ -24,7 +25,10 @@ export function AnalyticsConsentGate() {
   const pathname = useRouterState({ select: (state) => state.location.pathname });
   const locationHref = useRouterState({ select: (state) => state.location.href });
   const onKidsPage =
-    pathname === "/kids" || pathname.startsWith("/kids/") || pathname.startsWith("/courses/kids/");
+    isKidsDiscoveryPath(pathname) ||
+    pathname === "/kids" ||
+    pathname.startsWith("/kids/") ||
+    pathname.startsWith("/courses/kids/");
   const sensitivePage = isSensitiveAnalyticsUrl(locationHref);
   const copy = ANALYTICS_CONSENT_COPY[locale];
   const pageView = useRouterState({

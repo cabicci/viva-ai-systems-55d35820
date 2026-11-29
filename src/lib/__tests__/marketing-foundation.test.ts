@@ -305,8 +305,8 @@ describe("route classification and crawler files", () => {
     const locations = Array.from(parsed.getElementsByTagName("loc")).map(
       (node) => node.textContent,
     );
-    const expected = PUBLIC_SITEMAP_PATHS.map((path) =>
-      path === "/" ? "https://masaarat.ai/" : "https://masaarat.ai" + path,
+    const expected = PUBLIC_SITEMAP_PATHS.flatMap((path) =>
+      SUPPORTED_LOCALES.map((locale) => "https://masaarat.ai" + path + "?locale=" + locale),
     );
     expect(locations).toEqual(expected);
   });

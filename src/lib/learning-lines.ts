@@ -1,3 +1,4 @@
+import { languageLinks, localizedUrl } from "@/lib/seo/language-urls";
 import type { SupportedLocale } from "@/lib/locale/types";
 import { getPathDefinition } from "@/lib/path-story";
 
@@ -267,18 +268,32 @@ export function lineMeta(
                   ? `${c.technical} — ${c.plans}`
                   : c[kind];
   const description =
-    kind === "platform"
-      ? c.platformIntro
-      : kind === "about"
-        ? c.aboutIntro
-        : kind.startsWith("kids")
-          ? c.kidsIntro
-          : kind.startsWith("academic")
-            ? c.academicIntro
-            : kind.startsWith("technical")
-              ? c.technicalIntro
-              : c.aiIntro;
-  const url = `https://masaarat.ai${path}`;
+    kind === "aiApplied"
+      ? getPathDefinition("ai", locale).goals
+      : kind === "technicalPricing"
+        ? c.technicalPrice
+        : kind === "kidsPricing"
+          ? locale === "en"
+            ? "Compare Masaarat Kids plans for age-based AI lessons and manage each child's learning from a parent account."
+            : "تعرّف على باقات مسارات كيدز لتعلّم الذكاء الاصطناعي حسب العمر، وخيارات الاشتراك لكل طفل من حساب وليّ الأمر."
+          : kind === "academicPricing"
+            ? locale === "en"
+              ? "Explore Masaarat Academic subscription options, billing periods and payment methods for academic courses."
+              : "تعرّف على خيارات اشتراك مسارات أكاديمي ومدد الاشتراك وطرق الدفع المتاحة لدراسة المناهج الأكاديمية."
+            : kind === "platform"
+              ? c.platformIntro
+              : kind === "about"
+                ? locale === "en"
+                  ? "Discover how Masaarat courses work, from lesson assistants and practical exercises to progress tracking and parent-managed learning."
+                  : "تعرّف على طريقة التعلّم في مسارات، من مساعد الدرس والتمارين العملية إلى تسجيل الملاحظات ومتابعة التقدّم وإدارة تعلّم الأطفال من حساب الأسرة."
+                : kind.startsWith("kids")
+                  ? c.kidsIntro
+                  : kind.startsWith("academic")
+                    ? c.academicIntro
+                    : kind.startsWith("technical")
+                      ? c.technicalIntro
+                      : c.aiIntro;
+  const url = localizedUrl(path, locale);
   return {
     meta: [
       { title: `${title} | Masaarat` },
@@ -286,7 +301,9 @@ export function lineMeta(
       { property: "og:title", content: title },
       { property: "og:description", content: description },
       { property: "og:url", content: url },
+      { name: "twitter:title", content: title },
+      { name: "twitter:description", content: description },
     ],
-    links: [{ rel: "canonical", href: url }],
+    links: languageLinks(path, locale),
   };
 }

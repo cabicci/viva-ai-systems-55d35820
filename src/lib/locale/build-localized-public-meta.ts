@@ -100,7 +100,7 @@ export function buildLocalizedPublicMeta(
   }
   if (kind === "kids") {
     const copy = getKidsCopy(locale);
-    const identity = buildPublicRouteIdentity(kind);
+    const identity = buildPublicRouteIdentity(kind, locale);
     return {
       meta: [...withSocialTags(`${copy.title} — Masaarat`, copy.intro), ...identity.meta],
       links: identity.links,
@@ -111,6 +111,6 @@ export function buildLocalizedPublicMeta(
   const description = getUiString(locale, keys.description);
   const meta = withSocialTags(title, description);
   if (kind === "root" || kind === "login") return { meta };
-  const identity = buildPublicRouteIdentity(kind);
+  const identity = buildPublicRouteIdentity(kind, locale);
   return { meta: [...meta, ...identity.meta], links: identity.links };
 }

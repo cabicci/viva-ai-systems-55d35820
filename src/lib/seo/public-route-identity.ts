@@ -1,3 +1,5 @@
+import { languageLinks, localizedUrl } from "./language-urls";
+import type { SupportedLocale } from "@/lib/locale/types";
 export const PUBLIC_ROUTE_PATHS = {
   ai: "/ai",
   aiApplied: "/ai/paths/applied",
@@ -14,11 +16,14 @@ export const PUBLIC_ROUTE_PATHS = {
   technicalPricing: "/technical/pricing",
 } as const;
 
-/** Keep the existing language-neutral sitemap policy; never copy search/hash. */
-export function buildPublicRouteIdentity(kind: keyof typeof PUBLIC_ROUTE_PATHS) {
-  const url = `https://masaarat.ai${PUBLIC_ROUTE_PATHS[kind]}`;
+/** Build identity only from the public path and the resolved edition. */
+export function buildPublicRouteIdentity(
+  kind: keyof typeof PUBLIC_ROUTE_PATHS,
+  locale: SupportedLocale,
+) {
+  const url = localizedUrl(PUBLIC_ROUTE_PATHS[kind], locale);
   return {
     meta: [{ property: "og:url", content: url }],
-    links: [{ rel: "canonical", href: url }],
+    links: languageLinks(PUBLIC_ROUTE_PATHS[kind], locale),
   };
 }

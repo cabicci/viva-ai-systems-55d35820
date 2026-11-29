@@ -44,6 +44,14 @@ export function Footer() {
               </Link>
             ))
           )}
+          {line && (
+            <a
+              className="hover:text-foreground transition"
+              href={`/directory/${line}?locale=${locale}`}
+            >
+              {locale === "en" ? "Course directory" : "دليل المناهج والدروس"}
+            </a>
+          )}
           <Link to="/contact" search={localeSearch()} className="hover:text-foreground transition">
             {t("nav.contact")}
           </Link>

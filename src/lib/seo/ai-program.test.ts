@@ -22,7 +22,9 @@ describe("public programme identity", () => {
       lesson: "private",
     });
     expect(params).toEqual({ locale: "en", utm_campaign: "store_launch", utm_source: "facebook" });
-    expect(aiProgramSeo(course, "en").url).toBe("https://masaarat.ai/programs/ai/ai-store-studio");
+    expect(aiProgramSeo(course, "en").url).toBe(
+      "https://masaarat.ai/programs/ai/ai-store-studio?locale=en",
+    );
     expect(aiProgramSeo(course, "en").description).toContain("WooCommerce");
   });
   it("emits unique clean URLs for valid active AI catalogue entries", () => {

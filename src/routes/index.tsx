@@ -1,3 +1,4 @@
+import { SITE_STRUCTURED_DATA } from "@/lib/seo/site-structured-data";
 import { createFileRoute } from "@tanstack/react-router";
 import { Navbar } from "@/components/site/Navbar";
 import { Footer } from "@/components/site/Footer";
@@ -11,11 +12,13 @@ import { parseLocaleSearchParam } from "@/lib/locale/locale-search";
 import { resolveRouteHeadLocale } from "@/lib/locale/resolve-route-head-locale";
 export const Route = createFileRoute("/")({
   validateSearch: parseLocaleSearchParam,
-  head: async ({ match }) =>
-    buildLocalizedPublicMeta(
+  head: async ({ match }) => ({
+    ...buildLocalizedPublicMeta(
       await resolveRouteHeadLocale({ searchLocale: match.search.locale }),
       "home",
     ),
+    scripts: [{ type: "application/ld+json", children: JSON.stringify(SITE_STRUCTURED_DATA) }],
+  }),
   component: Index,
 });
 export function Index() {

@@ -18,6 +18,6 @@ it("only lists distinct public management course outlines", () => {
     { ...course, id: "AC-MGT-<&" },
   ]);
   expect(xml.match(/<loc>/g)).toHaveLength(1);
-  expect(xml).toContain("<loc>https://masaarat.ai/programs/management/AC-MGT-TEST</loc>");
+  expect(xml).toContain("<loc>https://masaarat.ai/programs/management/AC-MGT-TEST?locale=ar-EG</loc>");
   expect(managementSitemap([])).not.toContain("<loc>");
 });

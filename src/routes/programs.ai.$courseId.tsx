@@ -1,3 +1,4 @@
+import { lessonPath, withLocale } from "@/lib/seo/outline";
 import { createFileRoute, notFound } from "@tanstack/react-router";
 import { courseOverview } from "@/lib/course-system/intake/course-overviews";
 import { getPathStoryCopy } from "@/lib/path-story";
@@ -86,7 +87,14 @@ function ProgramOverview() {
             <h2 className="mb-3 text-lg font-bold">{station.title}</h2>
             <ol className="list-decimal space-y-1 ps-6">
               {station.steps.map((step) => (
-                <li key={step.id}>{step.title}</li>
+                <li key={step.id}>
+                  <a
+                    className="text-primary underline"
+                    href={withLocale(lessonPath("ai", course.id, step.id), locale)}
+                  >
+                    {step.title}
+                  </a>
+                </li>
               ))}
             </ol>
           </section>

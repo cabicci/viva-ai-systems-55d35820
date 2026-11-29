@@ -9,8 +9,31 @@ export type RouteCatalogEntry = {
 };
 
 export const ROUTE_CATALOG = [
-  { source: "programs.ai.$courseId.tsx", pattern: "/programs/ai/*", visibility: "public", sitemap: false },
-  { source: "programs.management.$courseId.tsx", pattern: "/programs/management/*", visibility: "public", sitemap: false },
+  { source: "directory.$area.tsx", pattern: "/directory/*", visibility: "public", sitemap: false },
+  {
+    source: "outlines.$group.$courseId.tsx",
+    pattern: "/outlines/*/*",
+    visibility: "public",
+    sitemap: false,
+  },
+  {
+    source: "lessons.$group.$courseId.$lessonId.tsx",
+    pattern: "/lessons/*/*/*",
+    visibility: "public",
+    sitemap: false,
+  },
+  {
+    source: "programs.ai.$courseId.tsx",
+    pattern: "/programs/ai/*",
+    visibility: "public",
+    sitemap: false,
+  },
+  {
+    source: "programs.management.$courseId.tsx",
+    pattern: "/programs/management/*",
+    visibility: "public",
+    sitemap: false,
+  },
   {
     source: "admin.curricula.tsx",
     pattern: "/admin/curricula",
@@ -44,14 +67,14 @@ export const ROUTE_CATALOG = [
     pattern: "/academic/courses/*",
     visibility: "private",
     sitemap: false,
-    robotsPath: "/academic",
+    robotsPath: "/academic/courses/",
   },
   {
     source: "academic.courses.$courseId.contents.tsx",
     pattern: "/academic/courses/*/contents",
     visibility: "private",
     sitemap: false,
-    robotsPath: "/academic",
+    robotsPath: "/academic/courses/",
   },
   {
     source: "technical.courses.furniture.index.tsx",
@@ -72,7 +95,7 @@ export const ROUTE_CATALOG = [
   { source: "curriculum.tsx", pattern: "/curriculum", visibility: "public", sitemap: true },
   { source: "kids.tsx", pattern: "/kids", visibility: "public", sitemap: false },
   { source: "kids.index.tsx", pattern: "/kids", visibility: "public", sitemap: true },
-  { source: "kids.privacy.tsx", pattern: "/kids/privacy", visibility: "public", sitemap: false },
+  { source: "kids.privacy.tsx", pattern: "/kids/privacy", visibility: "public", sitemap: true },
   {
     source: "kids.family.tsx",
     pattern: "/kids/family",
@@ -332,40 +355,48 @@ export const ROUTE_CATALOG = [
   {
     source: "academic.tsx",
     pattern: "/academic",
-    visibility: "private",
+    visibility: "public",
     sitemap: false,
-    robotsPath: "/academic",
   },
   {
     source: "academic.index.tsx",
     pattern: "/academic",
-    visibility: "private",
-    sitemap: false,
-    robotsPath: "/academic",
+    visibility: "public",
+    sitemap: true,
   },
   {
     source: "academic.curriculum.tsx",
     pattern: "/academic/curriculum",
-    visibility: "private",
+    visibility: "public",
     sitemap: false,
-    robotsPath: "/academic",
   },
   {
     source: "academic.pricing.tsx",
     pattern: "/academic/pricing",
-    visibility: "private",
-    sitemap: false,
-    robotsPath: "/academic",
+    visibility: "public",
+    sitemap: true,
   },
   {
     source: "academic.learn.$lessonId.tsx",
     pattern: "/academic/learn/*",
     visibility: "private",
     sitemap: false,
-    robotsPath: "/academic",
+    robotsPath: "/academic/learn/",
   },
 ] as const satisfies readonly RouteCatalogEntry[];
 
-export const PUBLIC_SITEMAP_PATHS = ROUTE_CATALOG.filter((route) => route.sitemap).map(
-  (route) => route.pattern,
-);
+const staticPaths = ROUTE_CATALOG.filter((route) => route.sitemap).map((route) => route.pattern);
+
+// The directory route has four fixed, public instances.
+export const DIRECTORY_PATHS = [
+  "/directory/ai",
+  "/directory/academic",
+  "/directory/technical",
+  "/directory/kids",
+] as const;
+export const PUBLIC_SITEMAP_PATHS = [...staticPaths, ...DIRECTORY_PATHS];
+const restrictedPrefixes = [
+  ...new Set(ROUTE_CATALOG.flatMap((route) => ("robotsPath" in route ? [route.robotsPath] : []))),
+];
+export const isRestrictedSearchPath = (path: string) =>
+  restrictedPrefixes.some((prefix) => path.startsWith(prefix));

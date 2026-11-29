@@ -60,7 +60,7 @@ export function buildLocalizedLearnerMeta(
   if (kind === "curriculum") {
     const title = getUiString(locale, "meta.curriculum.title");
     const description = getUiString(locale, "meta.curriculum.description");
-    const identity = buildPublicRouteIdentity("curriculum");
+    const identity = buildPublicRouteIdentity("curriculum", locale);
     return {
       meta: [...withSocialTags(title, description), ...identity.meta],
       links: identity.links,

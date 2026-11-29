@@ -1,3 +1,5 @@
+import { localizedUrl } from "./language-urls";
+import { courseOverview } from "@/lib/course-system/intake/course-overviews";
 import type { CurriculumSummary } from "@/lib/course-system/intake/client";
 import type { SupportedLocale } from "@/lib/locale/types";
 
@@ -38,10 +40,11 @@ export function aiProgramSeo(course: CurriculumSummary, locale: SupportedLocale)
   const description =
     course.id === "ai-store-studio"
       ? storeDescription[locale]
-      : en
-        ? `${course.title} on Masaarat. Explore ${total} lessons covering ${subjects}.`
-        : `${course.title} على مسارات. اكتشف ${new Intl.NumberFormat("ar-EG").format(total)} درسًا تشمل ${subjects}.`;
-  const url = origin + aiProgramPath(course.id);
+      : (courseOverview(course.id, locale)?.catalogue ??
+        (en
+          ? `${course.title} on Masaarat. Explore ${total} lessons covering ${subjects}.`
+          : `${course.title} على مسارات. اكتشف ${new Intl.NumberFormat("ar-EG").format(total)} درسًا تشمل ${subjects}.`));
+  const url = localizedUrl(aiProgramPath(course.id), locale);
   const title = course.title + (en ? " | Masaarat" : " | مسارات");
   const image =
     origin +
@@ -51,14 +54,16 @@ export function aiProgramSeo(course: CurriculumSummary, locale: SupportedLocale)
   return { description, url, title, image, total };
 }
 
-// URLs contain only validated public IDs, never UTM, locale or private lesson parameters.
+// URLs contain only validated public IDs, the published edition and no campaign or learner parameters.
 export function aiProgramSitemap(courses: CurriculumSummary[]) {
   const ids = [
     ...new Set(courses.filter((c) => c.area === "ai" && isProgramId(c.id)).map((c) => c.id)),
   ].sort();
   return (
     '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' +
-    ids.map((id) => "  <url><loc>" + origin + aiProgramPath(id) + "</loc></url>").join("\n") +
+    ids
+      .map((id) => "  <url><loc>" + localizedUrl(aiProgramPath(id), "ar-EG") + "</loc></url>")
+      .join("\n") +
     "\n</urlset>\n"
   );
 }
