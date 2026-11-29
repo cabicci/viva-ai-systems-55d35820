@@ -1,6 +1,6 @@
 import { createFileRoute, notFound } from "@tanstack/react-router";
 import { CurriculumLayout } from "@/components/site/CurriculumLayout";
-import { curriculumCatalogue } from "@/lib/course-system/intake/client";
+import { curriculumCourseSummary } from "@/lib/course-system/intake/client";
 import { getCourseCatalogueCopy } from "@/lib/course-catalogue-copy";
 import { resolveRouteHeadLocale } from "@/lib/locale/resolve-route-head-locale";
 import { programSearch } from "@/lib/seo/ai-program";
@@ -12,9 +12,7 @@ export const Route = createFileRoute("/programs/management/$courseId")({
   loader: async ({ params, deps }) => {
     if (!isManagementCourse({ area: "academic", id: params.courseId })) throw notFound();
     const locale = await resolveRouteHeadLocale({ searchLocale: deps.locale });
-    const course = (await curriculumCatalogue("academic", locale)).find(
-      (entry) => isManagementCourse(entry) && entry.id === params.courseId,
-    );
+    const course = await curriculumCourseSummary("academic", locale, params.courseId);
     if (!course) throw notFound();
     return { course, locale };
   },

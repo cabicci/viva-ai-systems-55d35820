@@ -4050,6 +4050,10 @@ export type Database = {
         Args: { p_action: string; p_data: Json }
         Returns: Json
       }
+      curriculum_course_summary: {
+        Args: { p_area: string; p_course: string; p_locale: string }
+        Returns: Json
+      }
       curriculum_index_metadata: { Args: never; Returns: Json }
       curriculum_index_operation: {
         Args: { p_action: string; p_data: Json }

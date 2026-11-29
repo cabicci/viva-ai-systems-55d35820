@@ -24,7 +24,7 @@ import {
 } from "@/lib/course-system/intake/use-activity-draft";
 import { useLocale } from "@/lib/locale/locale-context";
 import { COURSE_AREAS } from "@/lib/course-system/contract";
-import { curriculumCatalogue, curriculumCommand } from "@/lib/course-system/intake/client";
+import { curriculumCourseSummary, curriculumCommand } from "@/lib/course-system/intake/client";
 import { askCurriculumAssistant, curriculumAsset } from "@/lib/course-system/intake/functions";
 import { PictureColourLab } from "@/components/course-intake/PictureColourLab";
 import { LessonLoadNotice } from "@/components/course-intake/LessonLoadNotice";
@@ -107,10 +107,10 @@ function CurriculumPage({
   const setChild = (id: string) =>
     void navigate({ search: (prev) => ({ ...prev, profileId: id || undefined }), replace: true });
   const catalogue = useQuery({
-    queryKey: ["added-curricula", area, locale],
-    queryFn: () => curriculumCatalogue(area, locale),
+    queryKey: ["course-summary", area, locale, courseId],
+    queryFn: () => curriculumCourseSummary(area, locale, courseId),
   });
-  const course = catalogue.data?.find((x) => x.id === courseId);
+  const course = catalogue.data;
   const step =
     course?.stations.flatMap((s) => s.steps).find((s) => s.id === chosen) ??
     course?.stations[0].steps[0];

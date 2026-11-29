@@ -93,6 +93,20 @@ export async function curriculumCatalogue(
 }
 export class LessonReadUnavailable extends Error {}
 
+export async function curriculumCourseSummary(
+  area: CourseArea, locale: SupportedLocale, courseId: string,
+): Promise<CurriculumSummary | null> {
+  const { data, error } = await supabase.rpc("curriculum_course_summary", {
+    p_area: area, p_locale: locale, p_course: courseId,
+  });
+  if (error?.code === "PGRST202") {
+    const catalogue = await curriculumCatalogue(area, locale);
+    return catalogue.find((course) => course.id === courseId) ?? null;
+  }
+  if (error) throw new Error(error.message);
+  return data as CurriculumSummary | null;
+}
+
 export async function curriculumCommand<T>(action: string, data: object): Promise<T> {
   const r = await supabase.rpc(
     "curriculum_command" as never,
