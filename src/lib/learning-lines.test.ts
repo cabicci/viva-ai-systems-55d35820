@@ -22,11 +22,19 @@ describe("line identities and safe unified auth returns", () => {
         "technicalPricing",
       ] as const) {
         const h = lineMeta(locale, kind);
-        expect(h.links).toHaveLength(1);
+        const canonicals = h.links.filter((link) => link.rel === "canonical");
+        expect(canonicals).toHaveLength(1);
+        expect(new URL(canonicals[0].href).searchParams.get("locale")).toBe(locale);
+        for (const variant of SUPPORTED_LOCALES) {
+          expect(h.links).toContainEqual(expect.objectContaining({
+            rel: "alternate",
+            href: canonicals[0].href.split("?")[0] + "?locale=" + variant,
+          }));
+        }
         expect(h.meta.find((x) => "title" in x)).toBeTruthy();
       }
       expect(lineMeta(locale, "technicalPricing").links[0].href).toBe(
-        "https://masaarat.ai/technical/pricing",
+        "https://masaarat.ai/technical/pricing?locale=" + locale,
       );
     },
   );
