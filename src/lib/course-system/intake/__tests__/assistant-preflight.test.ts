@@ -93,6 +93,23 @@ beforeEach(() => {
   });
 });
 describe("M08 protected source preflight", () => {
+  it("keeps the authorized sizing rule with its worked tailoring example", async () => {
+    const source = { ...lesson, id: "TC-TAILOR-L02", sections: [
+      { ...lesson.sections[0], id: "worked", paragraphs: ["A 104 cm finished hip measures 26 cm at a quarter."] },
+      { ...lesson.sections[0], id: "method", paragraphs: ["Add seam allowance outside the stitching line."] },
+    ] };
+    const doc = { ...admitted, source };
+    const chunk = await retrievalChunk(source);
+    mock.rpc.mockResolvedValueOnce(ok(doc))
+      .mockResolvedValueOnce(ok({ version: doc.version, chunks: [chunk] }))
+      .mockResolvedValue(ok(doc));
+    mock.embed.mockResolvedValue([[0, 1]]);
+    mock.llm.mockResolvedValue({ content: JSON.stringify({ grounding: "supported", answer: "Reviewed", sourceIds: ["S2"] }) });
+    await invoke({ ...identity, area: "technical", course: "TC-TAILOR", lesson: source.id });
+    const sources = JSON.parse(mock.llm.mock.calls[0][0].messages[1].content).sources;
+    expect(sources).toHaveLength(2);
+    expect(sources[1].text).toContain("outside the stitching line");
+  });
   it("rejects an existing source-access refusal before any provider invocation", async () => {
     mock.rpc.mockResolvedValue({ data: null, error: { message: "ASSISTANT_ACCESS_DENIED" } });
     await expect(invoke()).rejects.toThrow("CURRICULUM_SOURCE_UNAVAILABLE");
