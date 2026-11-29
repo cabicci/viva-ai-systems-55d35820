@@ -1,3 +1,4 @@
+import { WeatherDesk } from "@/components/course-intake/WeatherDesk";
 import { RiddleLab } from "@/components/course-intake/RiddleLab";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import {
@@ -501,6 +502,11 @@ function LearnerStep({
               {scope.area === "kids" && scope.course === "KAI-03" && s.id === "shelf-lab" && auth.user && (
                 <ShelfClassifierLab key={archiveScope} scope={archiveScope} locale={locale} />
               )}
+              {active && auth.user && scope.area === "kids" && scope.course === "KAI-05" && scope.lesson === "KAI-05-L02" && s.id === "bulletin-desk" && (
+                <WeatherDesk key={archiveScope + ":" + locale} scope={archiveScope} locale={locale}
+                  review={delivery.lesson.sections.find(section => section.id === "editor-check")}
+                  examples={delivery.lesson.sections.filter(section => ["gemini-base", "gemini-edit"].includes(section.id)).map(section => section.paragraphs)} />
+              )}
               <Activity key={s.id} section={s} delivery={delivery} scope={scope}
                 renderTools={scope.area === "kids" && scope.course === "KAI-02" && s.id === "evidence" ? (values, renderFields) => {
                   if (scope.lesson === "KAI-02-L02") return <>{renderFields()}<PictureColourLab key={archiveScope} locale={locale} resolveAsset={resolveAsset} /></>;
@@ -533,3 +539,4 @@ function LearnerStep({
     </div>
   );
 }
+
