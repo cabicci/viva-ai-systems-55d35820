@@ -14,7 +14,9 @@ export const fetchOutline = createServerFn({ method: "GET" })
   )
   .handler(async ({ data }) => {
     const { readOutlines } = await import("./outlines.server");
-    return (await readOutlines(data.group, data.locale, data.id))[0] ?? null;
+    return (
+      (await readOutlines(data.group, data.locale)).find((course) => course.id === data.id) ?? null
+    );
   });
 export const fetchDirectory = createServerFn({ method: "GET" })
   .validator(z.object({ area: z.enum(COURSE_AREAS), locale }))

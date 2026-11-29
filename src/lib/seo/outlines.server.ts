@@ -1,4 +1,4 @@
-import { curriculumCatalogue, curriculumCourseSummary } from "@/lib/course-system/intake/client";
+import { curriculumCatalogue } from "@/lib/course-system/intake/client";
 import { courseOverview } from "@/lib/course-system/intake/course-overviews";
 import { academicCatalogue } from "@/lib/academic-education/client";
 import { getAcademicStationTitle } from "@/lib/academic-education/station-titles";
@@ -16,37 +16,39 @@ import { isProgramId } from "./ai-program";
 import { summary, type Outline, type Group } from "./outline";
 import type { SupportedLocale } from "@/lib/locale/types";
 
-const summaries = new Map<string, { expires: number; outline: Outline }>();
-const approvedLevels = new Map<string, { expires: number; outline: Outline }>();
+// At most eight public catalogue groups in four languages. Cache only completed anonymous
+// results. In-flight fetches belong to the Worker request that initiated them.
+const catalogueCache = new Map<string, { expires: number; courses: Outline[] }>();
+export async function readOutlines(group: Group, locale: SupportedLocale): Promise<Outline[]> {
+  const key = group + ":" + locale;
+  const cached = catalogueCache.get(key);
+  if (cached && cached.expires > Date.now()) return cached.courses;
+  const courses = await loadCatalogue(group, locale);
+  catalogueCache.set(key, { expires: Date.now() + 60_000, courses });
+  return courses;
+}
 
-export async function readOutlines(
-  group: Group,
-  locale: SupportedLocale,
-  id?: string,
-): Promise<Outline[]> {
+async function loadCatalogue(group: Group, locale: SupportedLocale): Promise<Outline[]> {
   if (group === "paths")
-    return PATHS.filter((p) => !id || p.id === id)
-      .map((p) => ({
-        id: p.id,
-        group,
-        title: getCurriculumPathLabel(locale, p.id, "title"),
-        description: getCurriculumPathLabel(locale, p.id, "tagline"),
-        entry: "/curriculum",
-        stations: p.modules
-          .map((m) => ({
-            id: m.id,
-            title: getCurriculumModuleLabel(locale, m.id, "title"),
-            steps: m.lessons.flatMap((l) =>
-              l.state === "available" && l.route
-                ? [{ id: l.id, title: getCurriculumLessonLabel(locale, l.id), entry: l.route }]
-                : [],
-            ),
-          }))
-          .filter((m) => m.steps.length),
-      }))
-      .filter((p) => p.stations.length);
+    return PATHS.map((p) => ({
+      id: p.id,
+      group,
+      title: getCurriculumPathLabel(locale, p.id, "title"),
+      description: getCurriculumPathLabel(locale, p.id, "tagline"),
+      entry: "/curriculum",
+      stations: p.modules
+        .map((m) => ({
+          id: m.id,
+          title: getCurriculumModuleLabel(locale, m.id, "title"),
+          steps: m.lessons.flatMap((l) =>
+            l.state === "available" && l.route
+              ? [{ id: l.id, title: getCurriculumLessonLabel(locale, l.id), entry: l.route }]
+              : [],
+          ),
+        }))
+        .filter((m) => m.steps.length),
+    })).filter((p) => p.stations.length);
   if (group === "workshop") {
-    if (id && id !== "furniture") return [];
     const copy = getPathDefinition("technical", locale);
     return [
       {
@@ -68,7 +70,7 @@ export async function readOutlines(
   if (group === "studies") {
     const courses = await academicCatalogue(locale);
     return courses
-      .filter((c) => c.released && !c.reviewOnly && (!id || c.id === id))
+      .filter((c) => c.released && !c.reviewOnly)
       .map((c) => {
         const stations = [...new Set(c.lessons.map((l) => l.moduleId))].map((mid) => ({
           id: mid,
@@ -89,10 +91,7 @@ export async function readOutlines(
   }
   if (group === "levels")
     return Promise.all(
-      KIDS_LEVELS.filter((l) => !id || l.id === id).map(async (level) => {
-        const key = level.id + ":" + locale;
-        const cached = approvedLevels.get(key);
-        if (cached && cached.expires > Date.now()) return cached.outline;
+      KIDS_LEVELS.map(async (level) => {
         const { data, error } = await supabase.functions.invoke("kids-catalogue", {
           body: { levelId: level.id, locale },
         });
@@ -111,7 +110,7 @@ export async function readOutlines(
             throw new Error("Invalid kids outline");
           return { id: String(i + 1), title: row.title, entry: entry + "/" + (i + 1) };
         });
-        const outline = {
+        return {
           group,
           id: level.id,
           title: copy.title,
@@ -119,18 +118,11 @@ export async function readOutlines(
           entry,
           stations: [{ id: level.id, title: copy.title, steps }],
         };
-        approvedLevels.set(key, { expires: Date.now() + 60_000, outline });
-        return outline;
       }),
     );
-  const cacheKey = group + ":" + locale + ":" + id;
-  const cached = id && summaries.get(cacheKey);
-  if (cached && cached.expires > Date.now()) return [cached.outline];
-  const courses = id
-    ? [await curriculumCourseSummary(group, locale, id)]
-    : await curriculumCatalogue(group, locale);
-  const outlines = courses.flatMap((c) => {
-    if (!c || c.area !== group || !isProgramId(c.id) || (id && c.id !== id)) return [];
+  const courses = await curriculumCatalogue(group, locale);
+  return courses.flatMap((c) => {
+    if (c.area !== group || !isProgramId(c.id)) return [];
     const entry = `/courses/${group}/${c.id}`;
     return [
       {
@@ -152,12 +144,4 @@ export async function readOutlines(
       },
     ];
   });
-  // Retain only successful public projections, never request-bound promises or missing IDs.
-  for (const outline of outlines) {
-    const key = group + ":" + locale + ":" + outline.id;
-    summaries.delete(key);
-    summaries.set(key, { expires: Date.now() + 60_000, outline });
-    if (summaries.size > 256) summaries.delete(summaries.keys().next().value!);
-  }
-  return outlines;
 }
