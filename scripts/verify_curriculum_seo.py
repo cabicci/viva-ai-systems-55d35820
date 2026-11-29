@@ -22,7 +22,8 @@ class NoRedirect(HTTPRedirectHandler):
 
 
 def request(url, data=None, headers=None):
-    req = Request(url, data=data, headers=headers or {})
+    headers = {"User-Agent": "Masaarat-Curriculum-SEO/1.0 (+https://masaarat.ai)", **(headers or {})}
+    req = Request(url, data=data, headers=headers)
     with build_opener(NoRedirect()).open(req, timeout=15) as response:
         content = response.read(16_000_001)
         if response.status != 200 or len(content) > 16_000_000:
