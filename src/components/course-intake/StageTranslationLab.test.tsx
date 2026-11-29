@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { StageTranslationLab } from "./StageTranslationLab";
+import { matchesStageQuote, StageTranslationLab } from "./StageTranslationLab";
 
 const props = { locale: "en" as const, scope: "user:child:edition:en",
   source: ["سلمى: صباح", "زياد: التصفيق", "سلمى: القمر"],
@@ -40,4 +40,14 @@ it("compares drafts, rehearses an edit, checks a quotation, and restores the sav
 it("requires both admitted translations", () => {
   render(<StageTranslationLab {...props} drafts={[]} />);
   expect(screen.queryByRole("combobox")).toBeNull();
+});
+
+it("requires whole source words and accepts vocalization and outer punctuation", () => {
+  const source = ["زياد: أصلها مستنية التصفيق.", "سلمى: طب صقّف بسرعة قبل ما نحتاج القمر!"];
+  for (const good of ["التصفيق", "«التَّصفيق!»", "صقف بسرعة", "القمر!"]) {
+    expect(matchesStageQuote(source, good)).toBe(true);
+  }
+  for (const bad of ["؟", "ت", "صف", "سلمى", "التصفيق طب", "بسرعة القمر"]) {
+    expect(matchesStageQuote(source, bad)).toBe(false);
+  }
 });

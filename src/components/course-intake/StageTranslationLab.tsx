@@ -14,6 +14,18 @@ function validLines(lines: unknown): lines is string[] {
     lines.every(line => typeof line === "string" && line.trim() && line.length <= 500);
 }
 
+function quoteTokens(text: string) {
+  return text.normalize("NFC").replace(/[\u064B-\u065F\u0670\u0640]/gu, "").match(/[\p{L}\p{N}]+/gu) ?? [];
+}
+
+export function matchesStageQuote(source: string[], quote: string) {
+  const tokens = quoteTokens(quote);
+  return tokens.length > 0 && source.some(line => {
+    const words = quoteTokens(line.slice(line.indexOf(":") + 1));
+    return words.some((_, start) => tokens.every((word, index) => word === words[start + index]));
+  });
+}
+
 export function StageTranslationLab(props: Props) {
   if (props.source.length !== 3 || props.drafts.length !== 2 ||
       props.drafts.some(draft => draft.length !== 4 || !validLines(draft.slice(1)))) return null;
@@ -55,7 +67,7 @@ function Rehearsal({ locale, scope, source, drafts }: Props) {
     show(null);
   }
   const snippet = quote.trim();
-  const hasSource = !!snippet && source.some(line => line.slice(line.indexOf(":") + 1).includes(snippet));
+  const hasSource = matchesStageQuote(source, snippet);
   const revised = lines.some((line, i) => line.trim() !== originals[choice][i]);
   function save() {
     if (!shown || !hasSource || !reason.trim() || !revised) return;
