@@ -1,0 +1,1 @@
+DO $check$ BEGIN IF to_regprocedure('public.curriculum_course_summary(text,text,text)') IS NULL THEN RAISE EXCEPTION 'missing public course summary'; END IF; END $check$;
