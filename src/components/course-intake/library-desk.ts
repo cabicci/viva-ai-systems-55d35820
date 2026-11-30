@@ -24,7 +24,8 @@ export function retrieve(cards: Card[], book: Book, field: Field) {
       value: c[field].trim(),
     }));
   const values = [...new Set(lines.map((l) => l.value).filter(Boolean))];
-  const status = values.length === 0 ? "missing" : values.length === 1 ? "supported" : "conflict";
+  const status: "missing" | "supported" | "conflict" =
+    values.length === 0 ? "missing" : values.length === 1 ? "supported" : "conflict";
   return { book, field, lines, status };
 }
 export function revise(previous: Card[], edits: Card[]) {
