@@ -1,3 +1,4 @@
+import { StationGame } from "@/components/course-intake/StationGame";
 import { LibraryDesk } from "@/components/course-intake/LibraryDesk";
 import { BookRankingLab, rememberBookProject } from "@/components/course-intake/BookRankingLab";
 import { ScheduleLab } from "@/components/course-intake/ScheduleLab";
@@ -541,6 +542,9 @@ function LearnerStep({
                 <WeatherDesk key={archiveScope + ":" + locale} scope={archiveScope} locale={locale}
                   review={delivery.lesson.sections.find(section => section.id === "editor-check")}
                   examples={delivery.lesson.sections.filter(section => ["gemini-base", "gemini-edit"].includes(section.id)).map(section => section.paragraphs)} />
+              )}
+              {active && auth.user && scope.profileId && scope.area === "kids" && scope.course === "KAI-12" && s.id === "station-game" && (
+                <StationGame key={archiveScope} scope={archiveScope} locale={locale} />
               )}
               <Activity key={s.id} section={s} delivery={delivery} scope={scope}
                 onSubmitted={active && isBookProject && s.id === "book-project" ? values => rememberBookProject(archiveScope, values) : undefined}
