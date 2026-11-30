@@ -1,3 +1,4 @@
+import { BookRankingLab, rememberBookProject } from "@/components/course-intake/BookRankingLab";
 import { ScheduleLab } from "@/components/course-intake/ScheduleLab";
 import { MuseumTour } from "@/components/course-intake/MuseumTour";
 import { WeatherDesk } from "@/components/course-intake/WeatherDesk";
@@ -414,6 +415,7 @@ function LearnerStep({
     delivery.version,
     locale,
   ].join(":");
+  const isBookProject = !!auth.user && !!scope.profileId && scope.area === "kids" && scope.course === "KAI-10" && scope.lesson === "KAI-10-L04";
   const renderMuseum = (values: Record<string, string | number>, savedOnly = false) => (
     <MuseumTour key={archiveScope} scope={archiveScope} values={values} savedOnly={savedOnly} locale={locale}
       cards={delivery.lesson.sections.filter(section => ["card-key", "card-bell"].includes(section.id))}
@@ -537,8 +539,9 @@ function LearnerStep({
                   examples={delivery.lesson.sections.filter(section => ["gemini-base", "gemini-edit"].includes(section.id)).map(section => section.paragraphs)} />
               )}
               <Activity key={s.id} section={s} delivery={delivery} scope={scope}
-                renderSubmitted={active && auth.user && scope.profileId && scope.area === "kids" && scope.course === "KAI-08" && s.id === "museum-tour" ? () => renderMuseum({}, true) : undefined}
-                renderTools={active && auth.user && scope.profileId && scope.area === "kids" && scope.course === "KAI-08" && s.id === "museum-tour" ?
+                onSubmitted={active && isBookProject && s.id === "book-project" ? values => rememberBookProject(archiveScope, values) : undefined}
+                renderSubmitted={active && isBookProject && s.id === "book-project" ? () => <BookRankingLab key={archiveScope} scope={archiveScope} locale={locale} /> : active && auth.user && scope.profileId && scope.area === "kids" && scope.course === "KAI-08" && s.id === "museum-tour" ? () => renderMuseum({}, true) : undefined}
+                renderTools={active && isBookProject && s.id === "book-project" ? (values, renderFields) => renderFields(id => id === "reason" ? <BookRankingLab key={archiveScope} scope={archiveScope} values={values} locale={locale} /> : null) : active && auth.user && scope.profileId && scope.area === "kids" && scope.course === "KAI-08" && s.id === "museum-tour" ?
                   (values, renderFields) => <>{renderFields()}{renderMuseum(values)}</> :
                   scope.area === "kids" && scope.course === "KAI-02" && s.id === "evidence" ? (values, renderFields) => {
                   if (scope.lesson === "KAI-02-L02") return <>{renderFields()}<PictureColourLab key={archiveScope} locale={locale} resolveAsset={resolveAsset} /></>;
