@@ -414,6 +414,11 @@ function LearnerStep({
     delivery.version,
     locale,
   ].join(":");
+  const renderMuseum = (values: Record<string, string | number>, savedOnly = false) => (
+    <MuseumTour key={archiveScope} scope={archiveScope} values={values} savedOnly={savedOnly} locale={locale}
+      cards={delivery.lesson.sections.filter(section => ["card-key", "card-bell"].includes(section.id))}
+      notice={delivery.lesson.sections.find(section => section.id === "intro")?.paragraphs[0] ?? ""} />
+  );
   const assistantScope = {
     admitted: true as const,
     area: scope.area,
@@ -532,10 +537,9 @@ function LearnerStep({
                   examples={delivery.lesson.sections.filter(section => ["gemini-base", "gemini-edit"].includes(section.id)).map(section => section.paragraphs)} />
               )}
               <Activity key={s.id} section={s} delivery={delivery} scope={scope}
+                renderSubmitted={active && auth.user && scope.profileId && scope.area === "kids" && scope.course === "KAI-08" && s.id === "museum-tour" ? () => renderMuseum({}, true) : undefined}
                 renderTools={active && auth.user && scope.profileId && scope.area === "kids" && scope.course === "KAI-08" && s.id === "museum-tour" ?
-                  (values, renderFields) => <>{renderFields()}<MuseumTour key={archiveScope} values={values} locale={locale} scope={archiveScope}
-                    cards={delivery.lesson.sections.filter(section => ["card-key", "card-bell"].includes(section.id))}
-                    notice={delivery.lesson.sections.find(section => section.id === "intro")?.paragraphs[0] ?? ""} /></> :
+                  (values, renderFields) => <>{renderFields()}{renderMuseum(values)}</> :
                   scope.area === "kids" && scope.course === "KAI-02" && s.id === "evidence" ? (values, renderFields) => {
                   if (scope.lesson === "KAI-02-L02") return <>{renderFields()}<PictureColourLab key={archiveScope} locale={locale} resolveAsset={resolveAsset} /></>;
                   if (scope.lesson === "KAI-02-L04" || scope.lesson === "KAI-02-L05") return <PictureGalleryLab key={archiveScope+scope.lesson} active={active} renderFields={renderFields} lesson={delivery.lesson} locale={locale} values={values} resolveAsset={resolveAsset} />;

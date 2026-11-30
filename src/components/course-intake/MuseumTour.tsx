@@ -23,7 +23,8 @@ function tour(values: Values, cards: MuseumCard[]): Stop[] | null {
   return stops;
 }
 
-export function MuseumTour({ values, cards, locale, scope, notice }: {
+export function MuseumTour({ values, cards, locale, scope, notice, savedOnly = false }: {
+  savedOnly?: boolean;
   values: Values; cards: MuseumCard[]; locale: Locale; scope: string; notice: string;
 }) {
   const w = labels[locale];
@@ -80,11 +81,11 @@ export function MuseumTour({ values, cards, locale, scope, notice }: {
     link.click();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
-  if (cards.length !== 2) return null;
+  if (cards.length !== 2 || (savedOnly && !shown)) return null;
   const button = "min-h-11 rounded border px-4 py-2 disabled:opacity-50";
   return <div className="space-y-3">
-    {!candidate && <p>{w.complete}</p>}
-    <button type="button" className={button} disabled={!candidate} onClick={publishPreview}>{w.preview}</button>
+    {!savedOnly && !candidate && <p>{w.complete}</p>}
+    {!savedOnly && <button type="button" className={button} disabled={!candidate} onClick={publishPreview}>{w.preview}</button>}
     {shown && <section aria-label={w.visitor} className="space-y-3 rounded-xl border p-4">
       <h3 className="font-bold">{w.visitor}</h3><p>{notice}</p>
       {shown.map(({card, description, story}, i) => <article key={card.id} className="space-y-2 border-t py-3">
