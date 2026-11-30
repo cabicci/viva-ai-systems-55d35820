@@ -1,3 +1,4 @@
+import { LibraryDesk } from "@/components/course-intake/LibraryDesk";
 import { BookRankingLab, rememberBookProject } from "@/components/course-intake/BookRankingLab";
 import { ScheduleLab } from "@/components/course-intake/ScheduleLab";
 import { MuseumTour } from "@/components/course-intake/MuseumTour";
@@ -514,6 +515,9 @@ function LearnerStep({
               )}
               {s.id === "trip-transfer" && scope.area === "ai" && scope.course === "trip-planning" && scope.lesson === "l30" && auth.user && (
                 <TripTransfer key={archiveScope} locale={locale} storageKey={archiveScope + ":transfer"} />
+              )}
+              {active && auth.user && scope.profileId && scope.area === "kids" && scope.course === "KAI-09" && s.id === "library-desk" && (
+                <LibraryDesk key={archiveScope} scope={archiveScope} locale={locale} />
               )}
               {active && auth.user && scope.profileId && scope.area === "kids" && scope.course === "KAI-07" && s.id === "schedule-lab" && (
                 <ScheduleLab key={archiveScope + ":" + scope.lesson} scope={archiveScope + ":" + scope.lesson} locale={locale}
