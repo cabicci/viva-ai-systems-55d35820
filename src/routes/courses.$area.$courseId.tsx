@@ -1,3 +1,4 @@
+import { StationGame } from "@/components/course-intake/StationGame";
 import { LibraryDesk } from "@/components/course-intake/LibraryDesk";
 import { MeetingAudio, MinutesExport, readMinutes, storeMinutes } from "@/components/course-intake/MeetingMinutes";
 import { BookRankingLab, rememberBookProject } from "@/components/course-intake/BookRankingLab";
@@ -547,6 +548,9 @@ function LearnerStep({
               )}
               {active && isMinutes && s.kind === "practice" && <MeetingAudio key={archiveScope + scope.lesson} locale={locale}
                 times={delivery.lesson.sections.find(row => row.id === "meeting-clock")?.paragraphs ?? []} resolve={resolveAsset} />}
+              {active && auth.user && scope.profileId && scope.area === "kids" && scope.course === "KAI-12" && s.id === "station-game" && (
+                <StationGame key={archiveScope} scope={archiveScope} locale={locale} />
+              )}
               <Activity key={s.id} section={s} delivery={delivery} scope={scope}
                 retryValues={active && isMinutesProject && s.id === "minutes-project" ? () => readMinutes(archiveScope) : undefined}
                 onSubmitted={active && isMinutesProject && s.id === "minutes-project" ? values => storeMinutes(archiveScope, values) : active && isBookProject && s.id === "book-project" ? values => rememberBookProject(archiveScope, values) : undefined}
