@@ -46,7 +46,9 @@ export function Activity({
   delivery,
   scope,
   renderTools,
+  renderSubmitted,
 }: {
+  renderSubmitted?: () => React.ReactNode;
   renderTools?: (values: ActivityValues, renderFields: RenderFields) => React.ReactNode;
   section: IntakeSection;
   delivery: Delivery;
@@ -228,6 +230,7 @@ export function Activity({
     return (
       <div className="space-y-3">
         <p role="status">{locale === "en" ? "Your answer was received." : "وصلت إجابتك."} {c.pending}</p>
+        {renderSubmitted?.()}
         <Button variant="outline" onClick={() => setRetrying(true)}>
           {locale === "en" ? "Start another attempt" : "ابدأ محاولة جديدة"}
         </Button>
