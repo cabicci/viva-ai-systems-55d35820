@@ -47,8 +47,10 @@ export function Activity({
   scope,
   renderTools,
   renderSubmitted,
+  onSubmitted,
 }: {
   renderSubmitted?: () => React.ReactNode;
+  onSubmitted?: (values: ActivityValues) => void;
   renderTools?: (values: ActivityValues, renderFields: RenderFields) => React.ReactNode;
   section: IntakeSection;
   delivery: Delivery;
@@ -192,6 +194,7 @@ export function Activity({
         setAttempt(r.attemptId);
       }
       setLastReply({ result: r, recordId: delivery.recordId, eventCount: sectionEvents.length });
+      if (action === "submit" && r.state === "awaiting_review") onSubmitted?.(values);
       if (action !== "start") {
         restore.current = null;
         if (id) closedAttempts.current.add(id);
