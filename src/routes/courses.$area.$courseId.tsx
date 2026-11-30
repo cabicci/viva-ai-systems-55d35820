@@ -1,3 +1,4 @@
+import { ScheduleLab } from "@/components/course-intake/ScheduleLab";
 import { WeatherDesk } from "@/components/course-intake/WeatherDesk";
 import { StageTranslationLab } from "@/components/course-intake/StageTranslationLab";
 import { RiddleLab } from "@/components/course-intake/RiddleLab";
@@ -494,6 +495,11 @@ function LearnerStep({
               )}
               {s.id === "trip-transfer" && scope.area === "ai" && scope.course === "trip-planning" && scope.lesson === "l30" && auth.user && (
                 <TripTransfer key={archiveScope} locale={locale} storageKey={archiveScope + ":transfer"} />
+              )}
+              {active && auth.user && scope.profileId && scope.area === "kids" && scope.course === "KAI-07" && s.id === "schedule-lab" && (
+                <ScheduleLab key={archiveScope + ":" + scope.lesson} scope={archiveScope + ":" + scope.lesson} locale={locale}
+                  initial={delivery.lesson.sections.find(section => section.id === "fixture-table")?.paragraphs ?? []}
+                  drafts={delivery.lesson.sections.filter(section => ["gemini-first", "gemini-follow", "editor-check"].includes(section.id))} />
               )}
               {active && scope.area === "kids" && scope.course === "KAI-06" && s.id === "stage-lab" && auth.user && scope.profileId && (
                 <StageTranslationLab key={archiveScope} scope={archiveScope} locale={locale}
