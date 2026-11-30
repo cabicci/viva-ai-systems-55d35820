@@ -48,8 +48,10 @@ export function Activity({
   renderTools,
   renderSubmitted,
   onSubmitted,
+  retryValues,
 }: {
   renderSubmitted?: () => React.ReactNode;
+  retryValues?: () => ActivityValues | undefined;
   onSubmitted?: (values: ActivityValues) => void;
   renderTools?: (values: ActivityValues, renderFields: RenderFields) => React.ReactNode;
   section: IntakeSection;
@@ -234,7 +236,11 @@ export function Activity({
       <div className="space-y-3">
         <p role="status">{locale === "en" ? "Your answer was received." : "وصلت إجابتك."} {c.pending}</p>
         {renderSubmitted?.()}
-        <Button variant="outline" onClick={() => setRetrying(true)}>
+        <Button variant="outline" onClick={() => {
+          const previous = retryValues?.();
+          if (previous) setSubmission(previous);
+          setRetrying(true);
+        }}>
           {locale === "en" ? "Start another attempt" : "ابدأ محاولة جديدة"}
         </Button>
       </div>
