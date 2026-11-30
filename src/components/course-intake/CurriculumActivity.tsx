@@ -13,6 +13,7 @@ import type { COURSE_AREAS } from "@/lib/course-system/contract";
 import type { IntakeSection } from "@/lib/course-system/intake/package";
 import type { LessonContent } from "./CurriculumContent";
 import { ActivityForm, type RenderFields } from "./CurriculumFields";
+import { DrawingAttachment } from "./DrawingAttachment";
 import { Button } from "@/components/ui/button";
 
 type ActivityResult = {
@@ -83,6 +84,7 @@ export function Activity({
     eventCount: number;
   } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [uploading, setUploading] = useState(false);
   const [error, setError] = useState(false);
   const running = useRef(false);
   const requests = useRef<Partial<Record<string, { data: object; requestId: string }>>>({});
@@ -154,7 +156,7 @@ export function Activity({
     return r;
   }
   async function perform(action: "start" | "submit" | "complete") {
-    if (running.current) return;
+    if (running.current || uploading) return;
     const generation = auth.authGeneration;
     const valid = () => owner.current && auth.isAuthGenerationCurrent(generation);
     running.current = true;
@@ -218,6 +220,28 @@ export function Activity({
     interactive && (
       <ActivityForm
         beforeField={beforeField}
+        replaceField={(id) =>
+          scope.area === "ai" &&
+          scope.course === "animation-film" &&
+          scope.lesson === "l01" &&
+          section.id === "make" &&
+          id === "work-1" &&
+          auth.user ? (
+            <DrawingAttachment
+              key={auth.user.id}
+              account={auth.user.id}
+              value={String(submission[id] ?? "")}
+              english={locale === "en"}
+              disabled={locked}
+              busy={uploading}
+              onBusy={setUploading}
+              onAttach={(reference) => {
+                if (owner.current && auth.isAuthGenerationCurrent(generation))
+                  setSubmission((prev) => ({ ...prev, [id]: reference }));
+              }}
+            />
+          ) : null
+        }
         section={section}
         values={submission}
         disabled={locked}
@@ -255,7 +279,7 @@ export function Activity({
         </div>
       )}
       <Button
-        disabled={busy || draft.state === "conflict"}
+        disabled={busy || uploading || draft.state === "conflict"}
         onClick={() => perform(!interactive ? "complete" : timed && !attempt ? "start" : "submit")}
       >
         {actionLabel}
