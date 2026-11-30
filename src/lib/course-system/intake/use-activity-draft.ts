@@ -36,6 +36,7 @@ export function readActivityDraft(raw: string | null, attemptId: string) {
  * exact request identity; another device's edits require an explicit choice. */
 export function useActivityDraft(options: {
   storageKey: string;
+  preAttemptKey?: string;
   attemptId: string | null;
   initial: ActivityValues;
   revision: number;
@@ -47,7 +48,9 @@ export function useActivityDraft(options: {
       return options.attemptId
         ? (readActivityDraft(localStorage.getItem(options.storageKey), options.attemptId)?.values ??
             options.initial)
-        : options.initial;
+        : (options.preAttemptKey &&
+            readActivityDraft(sessionStorage.getItem(options.preAttemptKey), "unstarted")?.values) ||
+            options.initial;
     } catch {
       return options.initial;
     }
@@ -199,6 +202,13 @@ export function useActivityDraft(options: {
       if (!mounted.current || !opts.current.current()) return;
       const next = typeof change === "function" ? change(latest.current) : change;
       latest.current = next;
+      // A mobile file chooser may suspend the tab before an effect can run.
+      if (!opts.current.attemptId && opts.current.preAttemptKey) {
+        try {
+          sessionStorage.setItem(opts.current.preAttemptKey,
+            JSON.stringify({ attemptId: "unstarted", values: next }));
+        } catch { /* Keep the in-memory draft when browser storage is unavailable. */ }
+      }
       setValues(next);
       if (!conflict.current) setState("dirty");
     },
@@ -222,7 +232,10 @@ export function useActivityDraft(options: {
       tick((x) => x + 1);
     },
     clear: () => {
+      latest.current = {};
+      setValues(latest.current);
       try {
+        if (opts.current.preAttemptKey) sessionStorage.removeItem(opts.current.preAttemptKey);
         localStorage.removeItem(opts.current.storageKey);
       } catch {
         /* Cloud submission remains authoritative. */

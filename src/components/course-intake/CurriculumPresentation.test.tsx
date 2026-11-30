@@ -189,6 +189,31 @@ describe("learner activity lifecycle", () => {
         <Activity section={choice} delivery={delivery} scope={scope} />
       </QueryClientProvider>,
     );
+  it("recovers an unsent practice on remount and shows the receipt after submission", async () => {
+    const task = section({ id: "make", kind: "practice", completion: "review",
+      fields: [{ id: "work-2", input: "text", label: "Viewer feedback" }] });
+    const open = (data: Delivery) => render(
+      <QueryClientProvider client={new QueryClient()}>
+        <Activity section={task} delivery={data} scope={scope} />
+      </QueryClientProvider>,
+    );
+    let view = open(delivery);
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Three poses" } });
+    view.unmount();
+    view = open(delivery);
+    expect(screen.getByRole("textbox")).toHaveValue("Three poses");
+    expect(command).not.toHaveBeenCalled();
+    command.mockImplementation(async (action) => action === "start"
+      ? { attemptId: "a1", state: "started", draft: {}, revision: 0 }
+      : { state: "awaiting_review" });
+    fireEvent.click(screen.getByRole("button"));
+    expect(await screen.findByText(/Your answer was received/)).toBeVisible();
+    view.unmount();
+    open({ ...delivery, events: [{ section: "make", completed: false, result: { state: "awaiting_review" } }] });
+    expect(screen.queryByRole("textbox")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Start another attempt" }));
+    expect(screen.getByRole("textbox")).toHaveValue("");
+  });
   it("creates no attempt on view and starts then submits the learner's input on submit", async () => {
     command.mockImplementation(async (action: string) =>
       action === "start"
