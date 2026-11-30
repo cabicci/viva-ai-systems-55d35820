@@ -107,7 +107,7 @@ function CurriculumPage({
   const chosen = search.lesson ?? "";
   const mode = search.lesson ? "lesson" : search.view === "contents" ? "contents" : "intro";
   const story = getPathStoryCopy(locale);
-  const [sectionId, selectSection] = useState("");
+  const [sectionId, setSectionId] = useState("");
   const navigate = Route.useNavigate();
   const child = search.profileId ?? "";
   const setChild = (id: string) =>
@@ -164,9 +164,20 @@ function CurriculumPage({
     auth.user && !auth.loading && delivery.isSuccess && delivery.isFetchedAfterMount
       ? delivery.data
       : undefined;
+  const sectionKey = auth.user && visible
+    ? JSON.stringify(["curriculum-section", auth.user.id, profileId, area, courseId, scope.lesson, locale, visible.version])
+    : null;
   useEffect(() => {
-    selectSection("");
-  }, [key]);
+    try {
+      setSectionId(sectionKey ? sessionStorage.getItem(sectionKey) ?? "" : "");
+    } catch { setSectionId(""); }
+  }, [sectionKey]);
+  function selectSection(id: string) {
+    setSectionId(id);
+    try {
+      if (sectionKey) sessionStorage.setItem(sectionKey, id);
+    } catch { /* Navigation still works when browser storage is unavailable. */ }
+  }
   const steps = course?.stations.flatMap((s) => s.steps) ?? [];
   const at = steps.findIndex((s) => s.id === step?.id);
   const stepLink = (id: string) => scopedSearch(locale, profileId, { lesson: id });

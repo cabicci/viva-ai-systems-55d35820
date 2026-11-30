@@ -97,8 +97,13 @@ export function Activity({
   }, []);
   const generation = auth.authGeneration;
   const seed = created && (!resumed || created.revision > resumed.revision) ? created : resumed;
+  const storageKey = `curriculum-draft:v1:${JSON.stringify([auth.user?.id, scope.profileId ?? null, scope.area, scope.course, scope.lesson, locale, delivery.version, section.id])}`;
+  const practiceDraft = !!auth.user && section.durationMinutes === undefined &&
+    (section.kind === "practice" || section.kind === "mission");
+  const [retrying, setRetrying] = useState(false);
   const draft = useActivityDraft({
-    storageKey: `curriculum-draft:v1:${JSON.stringify([auth.user?.id, scope.profileId ?? null, scope.area, scope.course, scope.lesson, locale, delivery.version, section.id])}`,
+    storageKey,
+    preAttemptKey: practiceDraft ? storageKey : undefined,
     attemptId: attempt,
     initial: seed?.draft ?? {},
     revision: seed?.revision ?? 0,
@@ -189,6 +194,8 @@ export function Activity({
         restore.current = null;
         if (id) closedAttempts.current.add(id);
         draft.clear();
+        setCreated(null);
+        setRetrying(false);
         setAttempt(null);
       }
       await client.invalidateQueries({ queryKey: ["curriculum-lesson"] });
@@ -216,6 +223,17 @@ export function Activity({
   // Optional reading/media sections carry no completion control (as in AC-BUS);
   // required ones keep their explicit completion so progress stays reachable.
   if (!interactive && !section.required) return null;
+  if (practiceDraft && !attempt && result?.state === "awaiting_review" &&
+      !retrying && !Object.keys(submission).length) {
+    return (
+      <div className="space-y-3">
+        <p role="status">{locale === "en" ? "Your answer was received." : "وصلت إجابتك."} {c.pending}</p>
+        <Button variant="outline" onClick={() => setRetrying(true)}>
+          {locale === "en" ? "Start another attempt" : "ابدأ محاولة جديدة"}
+        </Button>
+      </div>
+    );
+  }
   const renderFields: RenderFields = (beforeField) =>
     interactive && (
       <ActivityForm
