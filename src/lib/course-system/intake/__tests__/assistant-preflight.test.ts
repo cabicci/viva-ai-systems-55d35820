@@ -169,6 +169,49 @@ describe("M08 protected source preflight", () => {
 });
 
 describe("same-version source proof", () => {
+  const decisionQuestion = "في درس حدّث القرار بعد وصول دليل جديد، إيه الأرقام بعد تأكيد ساعتين دخول وموافقة صاحبي الطلبين؟ احسب تكلفة الإضافي والحمل المنقول.";
+  const measurementQuestion = "في درس النموذج الورقي l22، القراءات ٥٣ و٥١ و٥٢. أنهي فيهم المحددة؟ اشرح الحكم بالمقاسات أو المعايير المذكورة في الدرس وحدوده.";
+  it.each([decisionQuestion, "لو الدخول اتأكد لـ٣ ساعات وسعر الساعة ١٦٠ جنيه، احسب تكلفة الإضافي والحمل المنقول للطلبين."])(
+    "grounds the overtime rate, updated hours and transferred workload independently: %s", async query => {
+      const documents = [
+        ["AC-MGT-DEC-L39", "دخول مسائي مؤكد — ساعتان. عملاء وافقوا — طلبان. السعة لاحقًا — 4 ساعات."],
+        ["AC-MGT-DEC-L37", "إضافي مبدئي حتى 6 ساعات. السعر 140 جنيه للساعة. الميزانية 840 جنيه."],
+        ["AC-MGT-DEC-L36", "كل طلب قياسي يحتاج ساعتين."],
+      ].map(([id, paragraph]) => ({ ...lesson, id, sections: [
+        { ...lesson.sections[0], id: "example", paragraphs: [paragraph] },
+      ] }));
+      const original = await retrievalChunk(documents[1]);
+      mock.rpc.mockImplementation(async (_name, args) => args.p_embedding
+        ? ok({ version: admitted.version, chunks: [original] })
+        : ok({ version: admitted.version, source: documents.find(d => d.id === args.p_lesson) }));
+      mock.embed.mockResolvedValue([[0, 1]]);
+      mock.llm.mockResolvedValue({ content: JSON.stringify({ grounding: "supported", answer: "Reviewed", sourceIds: ["S1","S2","S3"] }) });
+      const result = await invoke({ ...identity, area: "academic", course: "AC-MGT-DEC", lesson: documents[0].id, locale: "ar-EG", query });
+      const messages = mock.llm.mock.calls[0][0].messages;
+      expect(messages[0].content).toContain("replace the preliminary overtime offer");
+      expect(JSON.parse(messages[1].content)).toMatchObject({
+        question: query, sources: documents.map(doc => ({ lesson: doc.id, text: expect.stringContaining(doc.sections[0].paragraphs[0]) })),
+      });
+      expect(result).toMatchObject({ status: 200, body: { citations: documents.map(doc => ({ stepId: doc.id })) } });
+    },
+  );
+  it.each([measurementQuestion, "القراءات ٤٩ و٥٤ و٥٢ مم. أنهي فيهم المحددة؟"])(
+    "keeps the learner's opening readings separate from a conflicting worked example: %s", async query => {
+      const source = { ...lesson, id: "l22", sections: [
+        { ...lesson.sections[0], paragraphs: ["استخدم أصغر قراءة. في المثال ٥٢ و٥١ و٥٠ مم."] },
+      ] };
+      const chunk = await retrievalChunk(source);
+      mock.rpc.mockImplementation(async (_name, args) => args.p_embedding
+        ? ok({ version: admitted.version, chunks: [chunk] }) : ok({ version: admitted.version, source }));
+      mock.embed.mockResolvedValue([[0, 1]]);
+      mock.llm.mockResolvedValue({ content: JSON.stringify({ grounding: "supported", answer: "Reviewed", sourceIds: ["S1"] }) });
+      await invoke({ ...identity, area: "ai", course: "physical-prototype", lesson: "l22", locale: "ar-EG",
+        query, history: [{ question: query, answer: "٥٠ مم" }] });
+      const messages = mock.llm.mock.calls[0][0].messages;
+      expect(messages[0].content).toContain("minimum belongs to that list");
+      expect(JSON.parse(messages[1].content)).toMatchObject({ question: query, history: [], sources: [{ text: chunk.content }] });
+    },
+  );
   it("does not generate an answer after the active version changes during embedding", async () => {
     mock.rpc.mockResolvedValueOnce(ok(admitted)).mockResolvedValueOnce(
       ok({
