@@ -189,6 +189,7 @@ describe("same-version source proof", () => {
       const result = await invoke({ ...identity, area: "academic", course: "AC-MGT-DEC", lesson: documents[0].id, locale: "ar-EG", query });
       const messages = mock.llm.mock.calls[0][0].messages;
       expect(messages[0].content).toContain("replace the preliminary overtime offer");
+      expect(messages[0].content).toContain("approved standard orders × hours per standard order");
       expect(JSON.parse(messages[1].content)).toMatchObject({
         question: query, sources: documents.map(doc => ({ lesson: doc.id, text: expect.stringContaining(doc.sections[0].paragraphs[0]) })),
       });
