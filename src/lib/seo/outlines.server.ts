@@ -11,7 +11,7 @@ import {
 import { getPathDefinition } from "@/lib/path-story";
 import { KIDS_LEVELS } from "@/lib/kids/catalogue";
 import { getTechnicalCurriculumPreview } from "@/lib/technical-track-preview";
-import { supabase } from "@/integrations/supabase/client";
+import { readKidsLevelOutline } from "./kids-level-outline.server";
 import { isProgramId } from "./ai-program";
 import { summary, type Outline, type Group } from "./outline";
 import type { SupportedLocale } from "@/lib/locale/types";
@@ -20,6 +20,8 @@ import type { SupportedLocale } from "@/lib/locale/types";
 // results. In-flight fetches belong to the Worker request that initiated them.
 const catalogueCache = new Map<string, { expires: number; courses: Outline[] }>();
 export async function readOutlines(group: Group, locale: SupportedLocale): Promise<Outline[]> {
+  // Each Kids level caches its own approved response for both detail and list reads.
+  if (group === "levels") return loadCatalogue(group, locale);
   const key = group + ":" + locale;
   const cached = catalogueCache.get(key);
   if (cached && cached.expires > Date.now()) return cached.courses;
@@ -89,37 +91,11 @@ async function loadCatalogue(group: Group, locale: SupportedLocale): Promise<Out
         };
       });
   }
-  if (group === "levels")
-    return Promise.all(
-      KIDS_LEVELS.map(async (level) => {
-        const { data, error } = await supabase.functions.invoke("kids-catalogue", {
-          body: { levelId: level.id, locale },
-        });
-        if (
-          error ||
-          data?.levelId !== level.id ||
-          data.locale !== locale ||
-          !Array.isArray(data.titles) ||
-          data.titles.length !== level.lessonCount
-        )
-          throw new Error("Kids catalogue unavailable");
-        const copy = getPathDefinition("kids", locale, level.ages);
-        const entry = "/kids/" + level.id;
-        const steps = data.titles.map((row: { lessonNumber: number; title: string }, i: number) => {
-          if (row.lessonNumber !== i + 1 || !row.title?.trim())
-            throw new Error("Invalid kids outline");
-          return { id: String(i + 1), title: row.title, entry: entry + "/" + (i + 1) };
-        });
-        return {
-          group,
-          id: level.id,
-          title: copy.title,
-          description: copy.intro,
-          entry,
-          stations: [{ id: level.id, title: copy.title, steps }],
-        };
-      }),
-    );
+  if (group === "levels") {
+    const levels: Outline[] = [];
+    for (const level of KIDS_LEVELS) levels.push(await readKidsLevelOutline(level, locale));
+    return levels;
+  }
   const courses = await curriculumCatalogue(group, locale);
   return courses.flatMap((c) => {
     if (c.area !== group || !isProgramId(c.id)) return [];
@@ -147,4 +123,12 @@ async function loadCatalogue(group: Group, locale: SupportedLocale): Promise<Out
       },
     ];
   });
+}
+
+export async function readOutline(group: Group, locale: SupportedLocale, id: string) {
+  if (group === "levels") {
+    const level = KIDS_LEVELS.find((entry) => entry.id === id);
+    return level ? readKidsLevelOutline(level, locale) : null;
+  }
+  return (await readOutlines(group, locale)).find((course) => course.id === id) ?? null;
 }
