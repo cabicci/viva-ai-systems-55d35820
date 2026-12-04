@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { Building2, LockKeyhole, Mail, MapPin, Phone, UserRoundCheck } from "lucide-react";
+import { Building2, FileText, LockKeyhole, Mail, MapPin, Phone, UserRoundCheck } from "lucide-react";
 import { ContactForm } from "@/components/site/ContactForm";
 import { Footer } from "@/components/site/Footer";
 import { Navbar } from "@/components/site/Navbar";
@@ -20,6 +20,7 @@ export const Route = createFileRoute("/contact")({
 
 const BUSINESS_PHONE_DISPLAY = "01222608682";
 const BUSINESS_PHONE_HREF = "tel:+201222608682";
+const BUSINESS_REGISTRATION_NUMBER = "31028";
 const SUPPORT_EMAIL_DISPLAY = "support@masaarat.ai";
 const SUPPORT_EMAIL_HREF = "mailto:support@masaarat.ai";
 
@@ -67,6 +68,23 @@ function ContactPage() {
                     </span>
                     <bdi dir={dir} className="mt-1 block text-lg font-black text-foreground">
                       {t("contact.company.name")}
+                    </bdi>
+                  </span>
+                </div>
+
+                <div className="flex items-start gap-3 py-3">
+                  <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary">
+                    <FileText className="h-5 w-5" aria-hidden="true" />
+                  </span>
+                  <span className="min-w-0">
+                    <span className="block text-xs font-bold uppercase tracking-[0.18em] text-muted-foreground">
+                      {t("contact.company.registrationLabel")}
+                    </span>
+                    <bdi
+                      dir="ltr"
+                      className="mt-1 block text-lg font-black tracking-wide text-foreground"
+                    >
+                      {BUSINESS_REGISTRATION_NUMBER}
                     </bdi>
                   </span>
                 </div>
