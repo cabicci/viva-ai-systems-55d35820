@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { LockKeyhole, UserRoundCheck } from "lucide-react";
+import { LockKeyhole, Phone, UserRoundCheck } from "lucide-react";
 import { ContactForm } from "@/components/site/ContactForm";
 import { Footer } from "@/components/site/Footer";
 import { Navbar } from "@/components/site/Navbar";
@@ -17,6 +17,9 @@ export const Route = createFileRoute("/contact")({
   },
   component: ContactPage,
 });
+
+const BUSINESS_PHONE_DISPLAY = "01222608682";
+const BUSINESS_PHONE_HREF = "tel:+201222608682";
 
 function ContactPage() {
   const t = useUiString();
@@ -39,6 +42,23 @@ function ContactPage() {
             <p className="mt-5 max-w-xl text-lg leading-8 text-muted-foreground">
               {t("contact.subtitle")}
             </p>
+
+            <a
+              href={BUSINESS_PHONE_HREF}
+              className="mt-9 flex items-center gap-3 rounded-2xl border border-border/60 bg-white/55 p-4 backdrop-blur transition-colors hover:border-primary/40"
+            >
+              <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary">
+                <Phone className="h-5 w-5" aria-hidden="true" />
+              </span>
+              <span className="min-w-0">
+                <span className="block text-xs font-bold uppercase tracking-[0.18em] text-muted-foreground">
+                  {t("contact.phone.label")}
+                </span>
+                <bdi dir="ltr" className="mt-1 block text-lg font-black tracking-wide text-foreground">
+                  {BUSINESS_PHONE_DISPLAY}
+                </bdi>
+              </span>
+            </a>
 
             <div className="mt-9 grid gap-3 text-sm text-foreground/75 sm:grid-cols-2 lg:grid-cols-1">
               <div className="flex items-center gap-3 rounded-2xl border border-border/60 bg-white/55 p-4 backdrop-blur">
