@@ -191,6 +191,13 @@ export const ROUTE_CATALOG = [
     robotsPath: "/payments",
   },
   {
+    source: "payments_.paymob-return.tsx",
+    pattern: "/payments/paymob-return",
+    visibility: "utility",
+    sitemap: false,
+    robotsPath: "/payments",
+  },
+  {
     source: "invitations.$invitationId.tsx",
     pattern: "/invitations/*",
     visibility: "private",

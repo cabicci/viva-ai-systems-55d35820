@@ -71,17 +71,32 @@ migration prerequisites; `paymob_command` is absent and the manual Paymob method
 is disabled. The new migration has not been applied and the website has not been
 published as part of this work.
 
-The account dashboard has existing keys, but the project's Secrets page contains
-no Paymob keys. A real provider Test checkout/callback and Live authenticated
-account verification are NOT yet complete. Do not report end-to-end success from
+With the owner's explicit approval, the eight existing Live/Test credentials
+were transferred directly from the Paymob dashboard to this project's Secrets.
+No keys were regenerated, no credentials were written to Git, and no checkout
+flags were enabled. Authenticated Live inquiry returned HTTP 201 for authentication
+and HTTP 200 for historic transaction 180260431: integration 4564356, merchant
+495245, owner 814821, success true, currency EGP. The server configuration stores
+these verified Live IDs with `PAYMOB_MODE=live` and `PAYMOB_LIVE_ENABLED=false`.
+A real Test Intention was created once: HTTP 201, integration 2766053, EGP 75,
+provider order 670059009, local QA order 44984e56-5388-4989-be58-c758c4417272.
+The supplied creation/response validation code accepted the Test mode, exact
+amount/reference/integration and returned a transient checkout URL. The secure
+QA runner retained only IDs and a request fingerprint, not credentials or payer
+details. Full checkout/callback verification is NOT yet complete. Do not report end-to-end success from
 mock tests, historic payment success, a successful build or key existence.
 
-Before release: complete authorized secure credential transfer, derive and verify
+Before release: derive and verify
 the owner binding, verify actual Test transport/callbacks, re-run focused checks,
 finish reviewed merge/native Drizzle migration while disabled, verify readiness,
 then ask the owner before publication. Never bypass GitHub protection, create
 another project/database, regenerate account keys, or modify existing rails.
 
-Lovable's pre-existing message queue is paused with two older messages. The secure
-setup request made during this work was removed from that queue without running
-it; the older queue was left paused. Do not resume stale queued implementation.
+Lovable's pre-existing message queue remains paused with two older messages.
+Only the new read-only credential/account verification request was started using
+its individual Send now action. Do not resume stale queued implementation.
+
+CI found an unsupported `redirect: "error"` option in the new Paymob database
+transport. It now uses `manual` and rejects non-OK responses, preserving the
+no-follow boundary. The regression verifies a 307 is rejected after one request;
+the Paymob and Worker compatibility checks pass (168 tests, six files).
