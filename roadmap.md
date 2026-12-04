@@ -1,5 +1,9 @@
 # Roadmap
 
+- [x] Prepare unconnected Paymob Egypt protocol/Test adapter and four-locale copy; 101 mocked Paymob tests and existing payment regressions pass; findings in docs/billing/paymob-review-2026-12-04.md. No activation, production writes or publication.
+- [ ] Complete canonical Paymob reservations, shared discounts, durable event store, atomic source-owned fulfillment and localized checkout/return handlers; native schema application requires separate production-write approval. This preparation is not a complete integration.
+- [ ] Verify legitimate isolated Paymob Test checkout/callbacks; blocked by secure Test credentials, a verified Test integration/merchant/owner and the reviewed isolated runtime/store. No real payment is claimed.
+
 - [x] Clarify secure credit/debit card payment in four locales with official Stripe marks across public selections/reviews; 81 focused tests and 32 signed-in desktop/mobile pricing checks passed with manual attribution preserved; no publication or billing changes.
 
 - [x] Apply shared paid coupon customer counts, confirmed-Live eligibility and cross-rail attempt guard; native installed-SQL journeys and concurrent bank/InstaPay vs Live cap/key races pass; evidence in docs/billing/shared-coupon-rail-verification.md. Live remains off.
