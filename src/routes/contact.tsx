@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { LockKeyhole, Phone, UserRoundCheck } from "lucide-react";
+import { LockKeyhole, MapPin, Phone, UserRoundCheck } from "lucide-react";
 import { ContactForm } from "@/components/site/ContactForm";
 import { Footer } from "@/components/site/Footer";
 import { Navbar } from "@/components/site/Navbar";
@@ -59,6 +59,20 @@ function ContactPage() {
                 </bdi>
               </span>
             </a>
+
+            <div className="mt-3 flex items-start gap-3 rounded-2xl border border-border/60 bg-white/55 p-4 backdrop-blur">
+              <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary">
+                <MapPin className="h-5 w-5" aria-hidden="true" />
+              </span>
+              <span className="min-w-0">
+                <span className="block text-xs font-bold uppercase tracking-[0.18em] text-muted-foreground">
+                  {t("contact.address.label")}
+                </span>
+                <bdi dir={dir} className="mt-1 block text-sm font-bold leading-6 text-foreground">
+                  {t("contact.address.value")}
+                </bdi>
+              </span>
+            </div>
 
             <div className="mt-9 grid gap-3 text-sm text-foreground/75 sm:grid-cols-2 lg:grid-cols-1">
               <div className="flex items-center gap-3 rounded-2xl border border-border/60 bg-white/55 p-4 backdrop-blur">
