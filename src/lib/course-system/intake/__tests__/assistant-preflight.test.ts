@@ -206,13 +206,57 @@ describe("same-version source proof", () => {
         ? ok({ version: admitted.version, chunks: [chunk] }) : ok({ version: admitted.version, source }));
       mock.embed.mockResolvedValue([[0, 1]]);
       mock.llm.mockResolvedValue({ content: JSON.stringify({ grounding: "supported", answer: "Reviewed", sourceIds: ["S1"] }) });
+      const earlier = { question: "أقيس الفتحة إزاي؟", answer: "قيس في أكثر من موضع." };
       await invoke({ ...identity, area: "ai", course: "physical-prototype", lesson: "l22", locale: "ar-EG",
-        query, history: [{ question: query, answer: "٥٠ مم" }] });
+        query, history: [earlier, { question: query, answer: "٥٠ مم" }] });
       const messages = mock.llm.mock.calls[0][0].messages;
       expect(messages[0].content).toContain("minimum belongs to that list");
-      expect(JSON.parse(messages[1].content)).toMatchObject({ question: query, history: [], sources: [{ text: chunk.content }] });
+      expect(JSON.parse(messages[1].content)).toMatchObject({ question: query, history: [earlier], sources: [{ text: chunk.content }] });
     },
   );
+  it.each(["denied", "changed-version"])(
+    "does not generate from an adjacent decision card that is %s", async failure => {
+      const source = { ...lesson, id: "AC-MGT-DEC-L39", sections: [
+        { ...lesson.sections[0], id: "example", paragraphs: ["دخول مؤكد ساعتان، وموافقة على نقل طلبين."] },
+      ] };
+      const chunk = await retrievalChunk(source);
+      mock.rpc.mockImplementation(async (_name, args) => {
+        if (args.p_embedding) return ok({ version: admitted.version, chunks: [chunk] });
+        if (args.p_lesson === "AC-MGT-DEC-L37") {
+          return failure === "denied"
+            ? { data: null, error: { message: "ASSISTANT_ACCESS_DENIED" } }
+            : ok({ version: "changed-v2", source: { ...source, id: args.p_lesson } });
+        }
+        return ok({ version: admitted.version, source });
+      });
+      mock.embed.mockResolvedValue([[0, 1]]);
+      await expect(invoke({ ...identity, area: "academic", course: "AC-MGT-DEC",
+        lesson: source.id, locale: "ar-EG", query: decisionQuestion })).rejects.toThrow(
+        failure === "denied" ? "CURRICULUM_SOURCE_UNAVAILABLE" : "CURRICULUM_SOURCE_CHANGED",
+      );
+      expect(mock.llm).not.toHaveBeenCalled();
+      expect(mock.provider).toHaveBeenCalledExactlyOnceWith("openai_embedding");
+      for (const [, args] of mock.rpc.mock.calls) {
+        expect(args).toMatchObject({ p_user: identity.userId, p_area: "academic",
+          p_course: "AC-MGT-DEC", p_locale: "ar-EG", p_child: identity.childId });
+      }
+    },
+  );
+  it.each([
+    ["AC-MGT-DEC", "AC-MGT-DEC-L39", "en"],
+    ["AC-MGT-DEC", "AC-MGT-DEC-L38", "ar-EG"],
+    ["another-course", "AC-MGT-DEC-L39", "ar-EG"],
+  ])("does not add decision cards outside the affected course, lesson and locale: %s/%s/%s", async (course, id, locale) => {
+    const source = { ...lesson, id };
+    const chunk = await retrievalChunk(source);
+    mock.rpc.mockImplementation(async (_name, args) => args.p_embedding
+      ? ok({ version: admitted.version, chunks: [chunk] }) : ok({ version: admitted.version, source }));
+    mock.embed.mockResolvedValue([[0, 1]]);
+    mock.llm.mockResolvedValue({ content: JSON.stringify({ grounding: "supported", answer: "Reviewed", sourceIds: ["S1"] }) });
+    await invoke({ ...identity, area: "academic", course, lesson: id, locale, query: decisionQuestion });
+    expect(mock.llm.mock.calls[0][0].messages[0].content).not.toContain("replace the preliminary overtime offer");
+    expect(mock.rpc.mock.calls.every(([, args]) => args.p_lesson === id)).toBe(true);
+  });
   it("does not generate an answer after the active version changes during embedding", async () => {
     mock.rpc.mockResolvedValueOnce(ok(admitted)).mockResolvedValueOnce(
       ok({

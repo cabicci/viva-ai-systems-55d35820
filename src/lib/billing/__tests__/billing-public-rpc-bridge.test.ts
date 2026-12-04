@@ -194,6 +194,7 @@ describe("public billing RPC bridge — static", () => {
       "20261101234350_original_ai_bounded_validation.sql",
       "20261102003309_original_ai_compact_activation.sql",
       "20261102003321_original_ai_verified_retirement.sql",
+      "20261129212021_learner_drawing_evidence.sql",
     ]);
 
     const snapshotValiditySql = readRepoFile(SNAPSHOT_VALIDITY_MIGRATION);
