@@ -70,7 +70,7 @@ jobs:
           node-version: "20"
 
       - name: Verify every reviewed build guard is enforced
-        run: node --test .github/scripts/b023_contextual_v2_validation/reviewed-build-sequence.test.mjs
+        run: node --test .github/scripts/b023_contextual_v2_validation/reviewed-build-sequence.test.mjs .github/scripts/b023_contextual_v2_validation/build-memory.test.mjs
 
       - name: Bind exact clean commit and allocate disposable directories
         run: node .github/scripts/b023_contextual_v2_validation/ci-local-environment.mjs prepare
@@ -118,6 +118,8 @@ jobs:
         run: node .github/scripts/b023_contextual_v2_validation/ci-local-environment.mjs local-status
 
       - name: Build product at the exact candidate
+        env:
+          NODE_OPTIONS: --max-old-space-size=6144
         run: node .github/scripts/b023_contextual_v2_validation/build-with-module-graph.mjs
 
       - name: Start localhost preview
