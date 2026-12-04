@@ -169,6 +169,94 @@ describe("M08 protected source preflight", () => {
 });
 
 describe("same-version source proof", () => {
+  const decisionQuestion = "في درس حدّث القرار بعد وصول دليل جديد، إيه الأرقام بعد تأكيد ساعتين دخول وموافقة صاحبي الطلبين؟ احسب تكلفة الإضافي والحمل المنقول.";
+  const measurementQuestion = "في درس النموذج الورقي l22، القراءات ٥٣ و٥١ و٥٢. أنهي فيهم المحددة؟ اشرح الحكم بالمقاسات أو المعايير المذكورة في الدرس وحدوده.";
+  it.each([decisionQuestion, "لو الدخول اتأكد لـ٣ ساعات وسعر الساعة ١٦٠ جنيه، احسب تكلفة الإضافي والحمل المنقول للطلبين."])(
+    "grounds the overtime rate, updated hours and transferred workload independently: %s", async query => {
+      const documents = [
+        ["AC-MGT-DEC-L39", "دخول مسائي مؤكد — ساعتان. عملاء وافقوا — طلبان. السعة لاحقًا — 4 ساعات."],
+        ["AC-MGT-DEC-L37", "إضافي مبدئي حتى 6 ساعات. السعر 140 جنيه للساعة. الميزانية 840 جنيه."],
+        ["AC-MGT-DEC-L36", "كل طلب قياسي يحتاج ساعتين."],
+      ].map(([id, paragraph]) => ({ ...lesson, id, sections: [
+        { ...lesson.sections[0], id: "example", paragraphs: [paragraph] },
+      ] }));
+      const original = await retrievalChunk(documents[1]);
+      mock.rpc.mockImplementation(async (_name, args) => args.p_embedding
+        ? ok({ version: admitted.version, chunks: [original] })
+        : ok({ version: admitted.version, source: documents.find(d => d.id === args.p_lesson) }));
+      mock.embed.mockResolvedValue([[0, 1]]);
+      mock.llm.mockResolvedValue({ content: JSON.stringify({ grounding: "supported", answer: "Reviewed", sourceIds: ["S1","S2","S3"] }) });
+      const result = await invoke({ ...identity, area: "academic", course: "AC-MGT-DEC", lesson: documents[0].id, locale: "ar-EG", query });
+      const messages = mock.llm.mock.calls[0][0].messages;
+      expect(messages[0].content).toContain("replace the preliminary overtime offer");
+      expect(messages[0].content).toContain("approved standard orders × hours per standard order");
+      expect(JSON.parse(messages[1].content)).toMatchObject({
+        question: query, sources: documents.map(doc => ({ lesson: doc.id, text: expect.stringContaining(doc.sections[0].paragraphs[0]) })),
+      });
+      expect(result).toMatchObject({ status: 200, body: { citations: documents.map(doc => ({ stepId: doc.id })) } });
+    },
+  );
+  it.each([measurementQuestion, "القراءات ٤٩ و٥٤ و٥٢ مم. أنهي فيهم المحددة؟"])(
+    "keeps the learner's opening readings separate from a conflicting worked example: %s", async query => {
+      const source = { ...lesson, id: "l22", sections: [
+        { ...lesson.sections[0], paragraphs: ["استخدم أصغر قراءة. في المثال ٥٢ و٥١ و٥٠ مم."] },
+      ] };
+      const chunk = await retrievalChunk(source);
+      mock.rpc.mockImplementation(async (_name, args) => args.p_embedding
+        ? ok({ version: admitted.version, chunks: [chunk] }) : ok({ version: admitted.version, source }));
+      mock.embed.mockResolvedValue([[0, 1]]);
+      mock.llm.mockResolvedValue({ content: JSON.stringify({ grounding: "supported", answer: "Reviewed", sourceIds: ["S1"] }) });
+      const earlier = { question: "أقيس الفتحة إزاي؟", answer: "قيس في أكثر من موضع." };
+      await invoke({ ...identity, area: "ai", course: "physical-prototype", lesson: "l22", locale: "ar-EG",
+        query, history: [earlier, { question: query, answer: "٥٠ مم" }] });
+      const messages = mock.llm.mock.calls[0][0].messages;
+      expect(messages[0].content).toContain("minimum belongs to that list");
+      expect(JSON.parse(messages[1].content)).toMatchObject({ question: query, history: [earlier], sources: [{ text: chunk.content }] });
+    },
+  );
+  it.each(["denied", "changed-version"])(
+    "does not generate from an adjacent decision card that is %s", async failure => {
+      const source = { ...lesson, id: "AC-MGT-DEC-L39", sections: [
+        { ...lesson.sections[0], id: "example", paragraphs: ["دخول مؤكد ساعتان، وموافقة على نقل طلبين."] },
+      ] };
+      const chunk = await retrievalChunk(source);
+      mock.rpc.mockImplementation(async (_name, args) => {
+        if (args.p_embedding) return ok({ version: admitted.version, chunks: [chunk] });
+        if (args.p_lesson === "AC-MGT-DEC-L37") {
+          return failure === "denied"
+            ? { data: null, error: { message: "ASSISTANT_ACCESS_DENIED" } }
+            : ok({ version: "changed-v2", source: { ...source, id: args.p_lesson } });
+        }
+        return ok({ version: admitted.version, source });
+      });
+      mock.embed.mockResolvedValue([[0, 1]]);
+      await expect(invoke({ ...identity, area: "academic", course: "AC-MGT-DEC",
+        lesson: source.id, locale: "ar-EG", query: decisionQuestion })).rejects.toThrow(
+        failure === "denied" ? "CURRICULUM_SOURCE_UNAVAILABLE" : "CURRICULUM_SOURCE_CHANGED",
+      );
+      expect(mock.llm).not.toHaveBeenCalled();
+      expect(mock.provider).toHaveBeenCalledExactlyOnceWith("openai_embedding");
+      for (const [, args] of mock.rpc.mock.calls) {
+        expect(args).toMatchObject({ p_user: identity.userId, p_area: "academic",
+          p_course: "AC-MGT-DEC", p_locale: "ar-EG", p_child: identity.childId });
+      }
+    },
+  );
+  it.each([
+    ["AC-MGT-DEC", "AC-MGT-DEC-L39", "en"],
+    ["AC-MGT-DEC", "AC-MGT-DEC-L38", "ar-EG"],
+    ["another-course", "AC-MGT-DEC-L39", "ar-EG"],
+  ])("does not add decision cards outside the affected course, lesson and locale: %s/%s/%s", async (course, id, locale) => {
+    const source = { ...lesson, id };
+    const chunk = await retrievalChunk(source);
+    mock.rpc.mockImplementation(async (_name, args) => args.p_embedding
+      ? ok({ version: admitted.version, chunks: [chunk] }) : ok({ version: admitted.version, source }));
+    mock.embed.mockResolvedValue([[0, 1]]);
+    mock.llm.mockResolvedValue({ content: JSON.stringify({ grounding: "supported", answer: "Reviewed", sourceIds: ["S1"] }) });
+    await invoke({ ...identity, area: "academic", course, lesson: id, locale, query: decisionQuestion });
+    expect(mock.llm.mock.calls[0][0].messages[0].content).not.toContain("replace the preliminary overtime offer");
+    expect(mock.rpc.mock.calls.every(([, args]) => args.p_lesson === id)).toBe(true);
+  });
   it("does not generate an answer after the active version changes during embedding", async () => {
     mock.rpc.mockResolvedValueOnce(ok(admitted)).mockResolvedValueOnce(
       ok({
