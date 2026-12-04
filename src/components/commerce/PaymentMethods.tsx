@@ -18,6 +18,9 @@ import { OfferPhone } from "./OfferPhone";
 import { normalizeOfferPhone } from "@/lib/commerce/offer-input";
 import { adminOfferCopy, offerError } from "@/lib/commerce/admin-offer-copy";
 import { ReceiptUpload } from "./ReceiptUpload";
+import { paymobAvailable, startPaymobCheckout } from "@/lib/billing/paymob/client";
+import { paymobCopy } from "@/lib/billing/paymob/copy";
+import { paymobCheckoutSchema } from "@/lib/billing/paymob/contracts";
 import {
   effectivePaymentMethod,
   isPaymentMethodList,
@@ -64,6 +67,13 @@ export function PaymentMethods({
     w = commerceCopy(locale),
     s = adminOfferCopy(locale);
   const command = useServerFn(commerceCommand);
+  const pm = paymobCopy(locale);
+  const [paymobEnabled, setPaymobEnabled] = useState(false);
+  const [billingName, setBillingName] = useState({
+    first_name: "",
+    last_name: "",
+    phone_number: "",
+  });
   const [methods, setMethods] = useState<PaymentMethod[]>([]),
     [requestedMethod, setMethod] = useState<string>(initialMethod),
     [code, setCode] = useState(""),
@@ -92,10 +102,18 @@ export function PaymentMethods({
   const [requestKey, setRequestKey] = useState(() => crypto.randomUUID());
   const [renewal, setRenewal] = useState(false);
   const availableMethods = inventoryState === "ready" ? methods : [];
-  const manualInventoryUnavailable = requestedMethod !== "stripe" && inventoryState !== "ready";
-  const method = manualInventoryUnavailable
-    ? requestedMethod
-    : effectivePaymentMethod(requestedMethod, availableMethods, market === "EG" ? "EGP" : "USD");
+  const manualInventoryUnavailable =
+    !["stripe", "paymob"].includes(requestedMethod) && inventoryState !== "ready";
+  const method =
+    requestedMethod === "paymob" && paymobEnabled && market === "EG"
+      ? "paymob"
+      : manualInventoryUnavailable
+        ? requestedMethod
+        : effectivePaymentMethod(
+            requestedMethod,
+            availableMethods,
+            market === "EG" ? "EGP" : "USD",
+          );
   const oneTimeKey = JSON.stringify(oneTime);
   const selection = JSON.stringify([
     packageKey,
@@ -122,6 +140,11 @@ export function PaymentMethods({
     (oneTime || quote?.offer_kind !== "complimentary") &&
     !quote?.live_stripe_available;
   const confirmationBlocked =
+    (method === "paymob" &&
+      quote?.offer_kind !== "complimentary" &&
+      (!billingName.first_name.trim() ||
+        !billingName.last_name.trim() ||
+        !/^\+[1-9][0-9]{7,14}$/.test(billingName.phone_number))) ||
     manualInventoryUnavailable ||
     ((method !== "stripe" || hasOfferCode) && !quote) ||
     codedCardUnavailable ||
@@ -148,6 +171,19 @@ export function PaymentMethods({
     setOrder(undefined);
     setRequestKey(crypto.randomUUID());
   }, [packageKey, market, interval, code, method, renewal, academicAssistant, oneTimeKey]);
+  useEffect(() => {
+    if (!inventoryEnabled || market !== "EG") {
+      setPaymobEnabled(false);
+      return;
+    }
+    let active = true;
+    void paymobAvailable().then((available) => {
+      if (active) setPaymobEnabled(available);
+    });
+    return () => {
+      active = false;
+    };
+  }, [inventoryEnabled, market, inventoryRevision]);
   useEffect(() => {
     if (!inventoryEnabled) return;
     let live = true;
@@ -194,6 +230,33 @@ export function PaymentMethods({
     if (confirmationBlocked) return;
     if (quote?.phone_required && !normalizeOfferPhone(phone)) {
       setError(s.phoneError);
+      return;
+    }
+    if (method === "paymob" && !free) {
+      try {
+        const input = paymobCheckoutSchema.parse({
+          selection: {
+            ...(oneTime ?? {
+              package: packageKey,
+              market,
+              billing_interval: interval,
+              renewal,
+              ...(academicAssistant ? { academicAssistant: true } : {}),
+            }),
+            code,
+            key: requestKey,
+            ...(quote?.phone_required ? { phone: normalizeOfferPhone(phone) } : {}),
+          },
+          billing: billingName,
+        });
+        window.location.assign(await startPaymobCheckout(input));
+      } catch (err) {
+        setError(
+          err instanceof Error && err.message === "PAYMOB_REVIEW_REQUIRED"
+            ? pm.review
+            : pm.unavailable,
+        );
+      }
       return;
     }
     if (oneTime && method === "stripe") {
@@ -381,11 +444,49 @@ export function PaymentMethods({
                 </option>
               );
             })}
-            <option disabled>{w.paymob}</option>
+            {paymobEnabled && market === "EG" ? (
+              <option value="paymob">{pm.method}</option>
+            ) : (
+              <option disabled>{w.paymob}</option>
+            )}
           </select>
         </label>
-        {checkout && method !== "stripe" && quote?.offer_kind !== "complimentary" && (
-          <p className="text-sm text-muted-foreground">{w.receiptNote}</p>
+        {checkout &&
+          method !== "stripe" &&
+          method !== "paymob" &&
+          quote?.offer_kind !== "complimentary" && (
+            <p className="text-sm text-muted-foreground">{w.receiptNote}</p>
+          )}
+        {method === "paymob" && quote?.offer_kind !== "complimentary" && (
+          <div className="space-y-3">
+            <p className="text-sm text-muted-foreground">{pm.oneTime}</p>
+            {(["first_name", "last_name", "phone_number"] as const).map((field) => (
+              <label key={field} className="block text-sm">
+                {field === "first_name"
+                  ? pm.firstName
+                  : field === "last_name"
+                    ? pm.lastName
+                    : pm.phone}
+                <input
+                  className="mt-1 min-h-11 w-full rounded border bg-background p-2"
+                  type={field === "phone_number" ? "tel" : "text"}
+                  autoComplete={
+                    field === "first_name"
+                      ? "given-name"
+                      : field === "last_name"
+                        ? "family-name"
+                        : "tel"
+                  }
+                  maxLength={field === "phone_number" ? 16 : 80}
+                  dir={field === "phone_number" ? "ltr" : undefined}
+                  value={billingName[field]}
+                  onChange={(event) =>
+                    setBillingName((value) => ({ ...value, [field]: event.target.value }))
+                  }
+                />
+              </label>
+            ))}
+          </div>
         )}
         {oneTime?.kind !== "lifetime_course" && (
           <>

@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { accountDeletionTestDb } from "../__tests__/fixtures/account-deletion-db";
 import { manualPurchaseDbCases } from "./manual-purchases-db-cases";
+import { paymobDbCases } from "./paymob-db-cases";
 let db: Awaited<ReturnType<typeof accountDeletionTestDb>>;
 const admin = randomUUID(),
   user = randomUUID(),
@@ -168,6 +169,7 @@ beforeAll(async () => {
   await db.exec(sql("supabase/migrations/20260520201444_9de74f71-3ab1-4408-811f-c96177dfdf75.sql"));
   await db.exec(sql("supabase/migrations/20261007072809_unified_learning_journey.sql"));
   await db.exec(sql("drizzle/migrations/0031_student_learning_records.sql"));
+  await db.exec(sql("drizzle/migrations/0080_paymob_verified_checkout.sql"));
 }, 60000);
 afterAll(async () => db?.close());
 beforeEach(async () => {
@@ -182,6 +184,7 @@ beforeEach(async () => {
   });
 });
 afterEach(async () => db.exec("ROLLBACK"));
+paymobDbCases({ user, other, actor, value, offer, manualCommand: command });
 manualPurchaseDbCases({
   user,
   other,

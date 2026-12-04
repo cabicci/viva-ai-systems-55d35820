@@ -22,6 +22,7 @@ import { Button } from "@/components/ui/button";
 import { RedeemOffer } from "@/components/commerce/RedeemOffer";
 import { ReceiptUpload, ReceiptView } from "@/components/commerce/ReceiptUpload";
 import { useUiString } from "@/lib/locale/use-ui-strings";
+import { paymobCopy, paymobStateMessage } from "@/lib/billing/paymob/copy";
 export const Route = createFileRoute("/payments")({
   head: () => ({
     meta: [
@@ -203,9 +204,11 @@ function Payments() {
             </h2>
             <p>
               {formatAmount(o.final_minor, o.currency, locale)} ·{" "}
-              {o.method === "admin" && o.review_status === "confirmed"
-                ? w.complimentary
-                : (w[o.review_status as "pending"] ?? o.review_status)}
+              {o.method === "paymob"
+                ? paymobStateMessage(locale, o.paymob_state)
+                : o.method === "admin" && o.review_status === "confirmed"
+                  ? w.complimentary
+                  : (w[o.review_status as "pending"] ?? o.review_status)}
             </p>
             <p>{o.review_reason}</p>
             {o.commercial_purchase && (
@@ -246,30 +249,34 @@ function Payments() {
                 Masaarat TECH
               </Link>
             )}
-            {["awaiting_receipt", "pending", "more_info", "rejected"].includes(o.review_status) && (
-              <>
-                <p className="whitespace-pre-wrap">
-                  {paymentInstructions(o.instructions_snapshot, locale)}
-                </p>
-                <bdi className="break-all">{o.instructions_snapshot.destination}</bdi>
-                {o.instructions_snapshot.qr_url && (
-                  <img
-                    src={o.instructions_snapshot.qr_url}
-                    alt={`${w.instapay} QR`}
-                    className="max-h-48"
-                  />
-                )}
-                <ReceiptUpload orderId={o.id} onUploaded={refresh} />
-                <Button
-                  variant="outline"
-                  disabled={busy}
-                  onClick={() => void run("cancel_order", { id: o.id })}
-                >
-                  {w.cancel}
-                </Button>
-              </>
-            )}
-            <OrderReceipts id={o.id} />
+            {o.method === "paymob" && <p>{paymobCopy(locale).method}</p>}
+            {o.method !== "paymob" &&
+              ["awaiting_receipt", "pending", "more_info", "rejected"].includes(
+                o.review_status,
+              ) && (
+                <>
+                  <p className="whitespace-pre-wrap">
+                    {paymentInstructions(o.instructions_snapshot, locale)}
+                  </p>
+                  <bdi className="break-all">{o.instructions_snapshot.destination}</bdi>
+                  {o.instructions_snapshot.qr_url && (
+                    <img
+                      src={o.instructions_snapshot.qr_url}
+                      alt={`${w.instapay} QR`}
+                      className="max-h-48"
+                    />
+                  )}
+                  <ReceiptUpload orderId={o.id} onUploaded={refresh} />
+                  <Button
+                    variant="outline"
+                    disabled={busy}
+                    onClick={() => void run("cancel_order", { id: o.id })}
+                  >
+                    {w.cancel}
+                  </Button>
+                </>
+              )}
+            {o.method !== "paymob" && <OrderReceipts id={o.id} />}
             {o.review_status === "confirmed" && !o.commercial_purchase_id && (
               <p>
                 {w.noAutopay}{" "}

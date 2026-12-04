@@ -56,6 +56,7 @@ import { Route as KidsCurriculumRouteImport } from './routes/kids.curriculum'
 import { Route as KidsFamilyRouteImport } from './routes/kids.family'
 import { Route as KidsPricingRouteImport } from './routes/kids.pricing'
 import { Route as KidsPrivacyRouteImport } from './routes/kids.privacy'
+import { Route as PaymentsPaymobReturnRouteImport } from './routes/payments_.paymob-return'
 import { Route as RoadmapIndexRouteImport } from './routes/roadmap.index'
 import { Route as RoadmapIdRouteImport } from './routes/roadmap.$id'
 import { Route as TechnicalIndexRouteImport } from './routes/technical.index'
@@ -82,6 +83,10 @@ import { Route as ProgramsManagementCourseIdRouteImport } from './routes/program
 import { Route as TechnicalLearnLessonIdRouteImport } from './routes/technical.learn.$lessonId'
 import { Route as AcademicCoursesCourseIdIndexRouteImport } from './routes/academic.courses.$courseId.index'
 import { Route as AcademicCoursesCourseIdContentsRouteImport } from './routes/academic.courses.$courseId.contents'
+import { Route as ApiBillingPaymobAvailableRouteImport } from './routes/api/billing/paymob/available'
+import { Route as ApiBillingPaymobCheckoutRouteImport } from './routes/api/billing/paymob/checkout'
+import { Route as ApiBillingPaymobStatusRouteImport } from './routes/api/billing/paymob/status'
+import { Route as ApiPublicPaymobNotificationRouteImport } from './routes/api/public/paymob/notification'
 import { Route as LessonsGroupCourseIdLessonIdRouteImport } from './routes/lessons.$group.$courseId.$lessonId'
 import { Route as LovableEmailAuthPreviewRouteImport } from './routes/lovable/email/auth/preview'
 import { Route as LovableEmailAuthWebhookRouteImport } from './routes/lovable/email/auth/webhook'
@@ -323,6 +328,11 @@ const KidsPrivacyRoute = KidsPrivacyRouteImport.update({
   path: '/privacy',
   getParentRoute: () => KidsRoute,
 } as any)
+const PaymentsPaymobReturnRoute = PaymentsPaymobReturnRouteImport.update({
+  id: '/payments_/paymob-return',
+  path: '/payments/paymob-return',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const RoadmapIndexRoute = RoadmapIndexRouteImport.update({
   id: '/roadmap/',
   path: '/roadmap/',
@@ -460,6 +470,29 @@ const AcademicCoursesCourseIdContentsRoute =
     path: '/courses/$courseId/contents',
     getParentRoute: () => AcademicRoute,
   } as any)
+const ApiBillingPaymobAvailableRoute =
+  ApiBillingPaymobAvailableRouteImport.update({
+    id: '/api/billing/paymob/available',
+    path: '/api/billing/paymob/available',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiBillingPaymobCheckoutRoute =
+  ApiBillingPaymobCheckoutRouteImport.update({
+    id: '/api/billing/paymob/checkout',
+    path: '/api/billing/paymob/checkout',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiBillingPaymobStatusRoute = ApiBillingPaymobStatusRouteImport.update({
+  id: '/api/billing/paymob/status',
+  path: '/api/billing/paymob/status',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiPublicPaymobNotificationRoute =
+  ApiPublicPaymobNotificationRouteImport.update({
+    id: '/api/public/paymob/notification',
+    path: '/api/public/paymob/notification',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const LessonsGroupCourseIdLessonIdRoute =
   LessonsGroupCourseIdLessonIdRouteImport.update({
     id: '/lessons/$group/$courseId/$lessonId',
@@ -532,6 +565,7 @@ export interface FileRoutesByFullPath {
   '/kids/family': typeof KidsFamilyRoute
   '/kids/pricing': typeof KidsPricingRoute
   '/kids/privacy': typeof KidsPrivacyRoute
+  '/payments/paymob-return': typeof PaymentsPaymobReturnRoute
   '/roadmap/$id': typeof RoadmapIdRoute
   '/technical/curriculum': typeof TechnicalCurriculumRoute
   '/technical/pricing': typeof TechnicalPricingRoute
@@ -562,6 +596,10 @@ export interface FileRoutesByFullPath {
   '/technical/learn/$lessonId': typeof TechnicalLearnLessonIdRoute
   '/kids/$levelId/': typeof KidsLevelIdIndexRoute
   '/academic/courses/$courseId/contents': typeof AcademicCoursesCourseIdContentsRoute
+  '/api/billing/paymob/available': typeof ApiBillingPaymobAvailableRoute
+  '/api/billing/paymob/checkout': typeof ApiBillingPaymobCheckoutRoute
+  '/api/billing/paymob/status': typeof ApiBillingPaymobStatusRoute
+  '/api/public/paymob/notification': typeof ApiPublicPaymobNotificationRoute
   '/lessons/$group/$courseId/$lessonId': typeof LessonsGroupCourseIdLessonIdRoute
   '/lovable/email/auth/preview': typeof LovableEmailAuthPreviewRoute
   '/lovable/email/auth/webhook': typeof LovableEmailAuthWebhookRoute
@@ -607,6 +645,7 @@ export interface FileRoutesByTo {
   '/kids/family': typeof KidsFamilyRoute
   '/kids/pricing': typeof KidsPricingRoute
   '/kids/privacy': typeof KidsPrivacyRoute
+  '/payments/paymob-return': typeof PaymentsPaymobReturnRoute
   '/roadmap/$id': typeof RoadmapIdRoute
   '/technical/curriculum': typeof TechnicalCurriculumRoute
   '/technical/pricing': typeof TechnicalPricingRoute
@@ -637,6 +676,10 @@ export interface FileRoutesByTo {
   '/technical/learn/$lessonId': typeof TechnicalLearnLessonIdRoute
   '/kids/$levelId': typeof KidsLevelIdIndexRoute
   '/academic/courses/$courseId/contents': typeof AcademicCoursesCourseIdContentsRoute
+  '/api/billing/paymob/available': typeof ApiBillingPaymobAvailableRoute
+  '/api/billing/paymob/checkout': typeof ApiBillingPaymobCheckoutRoute
+  '/api/billing/paymob/status': typeof ApiBillingPaymobStatusRoute
+  '/api/public/paymob/notification': typeof ApiPublicPaymobNotificationRoute
   '/lessons/$group/$courseId/$lessonId': typeof LessonsGroupCourseIdLessonIdRoute
   '/lovable/email/auth/preview': typeof LovableEmailAuthPreviewRoute
   '/lovable/email/auth/webhook': typeof LovableEmailAuthWebhookRoute
@@ -688,6 +731,7 @@ export interface FileRoutesById {
   '/kids/family': typeof KidsFamilyRoute
   '/kids/pricing': typeof KidsPricingRoute
   '/kids/privacy': typeof KidsPrivacyRoute
+  '/payments_/paymob-return': typeof PaymentsPaymobReturnRoute
   '/roadmap/$id': typeof RoadmapIdRoute
   '/technical/curriculum': typeof TechnicalCurriculumRoute
   '/technical/pricing': typeof TechnicalPricingRoute
@@ -718,6 +762,10 @@ export interface FileRoutesById {
   '/technical/learn/$lessonId': typeof TechnicalLearnLessonIdRoute
   '/kids/$levelId/': typeof KidsLevelIdIndexRoute
   '/academic/courses/$courseId/contents': typeof AcademicCoursesCourseIdContentsRoute
+  '/api/billing/paymob/available': typeof ApiBillingPaymobAvailableRoute
+  '/api/billing/paymob/checkout': typeof ApiBillingPaymobCheckoutRoute
+  '/api/billing/paymob/status': typeof ApiBillingPaymobStatusRoute
+  '/api/public/paymob/notification': typeof ApiPublicPaymobNotificationRoute
   '/lessons/$group/$courseId/$lessonId': typeof LessonsGroupCourseIdLessonIdRoute
   '/lovable/email/auth/preview': typeof LovableEmailAuthPreviewRoute
   '/lovable/email/auth/webhook': typeof LovableEmailAuthWebhookRoute
@@ -770,6 +818,7 @@ export interface FileRouteTypes {
     | '/kids/family'
     | '/kids/pricing'
     | '/kids/privacy'
+    | '/payments/paymob-return'
     | '/roadmap/$id'
     | '/technical/curriculum'
     | '/technical/pricing'
@@ -800,6 +849,10 @@ export interface FileRouteTypes {
     | '/technical/learn/$lessonId'
     | '/kids/$levelId/'
     | '/academic/courses/$courseId/contents'
+    | '/api/billing/paymob/available'
+    | '/api/billing/paymob/checkout'
+    | '/api/billing/paymob/status'
+    | '/api/public/paymob/notification'
     | '/lessons/$group/$courseId/$lessonId'
     | '/lovable/email/auth/preview'
     | '/lovable/email/auth/webhook'
@@ -845,6 +898,7 @@ export interface FileRouteTypes {
     | '/kids/family'
     | '/kids/pricing'
     | '/kids/privacy'
+    | '/payments/paymob-return'
     | '/roadmap/$id'
     | '/technical/curriculum'
     | '/technical/pricing'
@@ -875,6 +929,10 @@ export interface FileRouteTypes {
     | '/technical/learn/$lessonId'
     | '/kids/$levelId'
     | '/academic/courses/$courseId/contents'
+    | '/api/billing/paymob/available'
+    | '/api/billing/paymob/checkout'
+    | '/api/billing/paymob/status'
+    | '/api/public/paymob/notification'
     | '/lessons/$group/$courseId/$lessonId'
     | '/lovable/email/auth/preview'
     | '/lovable/email/auth/webhook'
@@ -925,6 +983,7 @@ export interface FileRouteTypes {
     | '/kids/family'
     | '/kids/pricing'
     | '/kids/privacy'
+    | '/payments_/paymob-return'
     | '/roadmap/$id'
     | '/technical/curriculum'
     | '/technical/pricing'
@@ -955,6 +1014,10 @@ export interface FileRouteTypes {
     | '/technical/learn/$lessonId'
     | '/kids/$levelId/'
     | '/academic/courses/$courseId/contents'
+    | '/api/billing/paymob/available'
+    | '/api/billing/paymob/checkout'
+    | '/api/billing/paymob/status'
+    | '/api/public/paymob/notification'
     | '/lessons/$group/$courseId/$lessonId'
     | '/lovable/email/auth/preview'
     | '/lovable/email/auth/webhook'
@@ -998,6 +1061,7 @@ export interface RootRouteChildren {
   AdminKidsParentsRoute: typeof AdminKidsParentsRoute
   DirectoryAreaRoute: typeof DirectoryAreaRoute
   InvitationsInvitationIdRoute: typeof InvitationsInvitationIdRoute
+  PaymentsPaymobReturnRoute: typeof PaymentsPaymobReturnRoute
   RoadmapIdRoute: typeof RoadmapIdRoute
   AdminIndexRoute: typeof AdminIndexRoute
   AiIndexRoute: typeof AiIndexRoute
@@ -1016,6 +1080,10 @@ export interface RootRouteChildren {
   OutlinesGroupCourseIdRoute: typeof OutlinesGroupCourseIdRoute
   ProgramsAiCourseIdRoute: typeof ProgramsAiCourseIdRoute
   ProgramsManagementCourseIdRoute: typeof ProgramsManagementCourseIdRoute
+  ApiBillingPaymobAvailableRoute: typeof ApiBillingPaymobAvailableRoute
+  ApiBillingPaymobCheckoutRoute: typeof ApiBillingPaymobCheckoutRoute
+  ApiBillingPaymobStatusRoute: typeof ApiBillingPaymobStatusRoute
+  ApiPublicPaymobNotificationRoute: typeof ApiPublicPaymobNotificationRoute
   LessonsGroupCourseIdLessonIdRoute: typeof LessonsGroupCourseIdLessonIdRoute
   LovableEmailAuthPreviewRoute: typeof LovableEmailAuthPreviewRoute
   LovableEmailAuthWebhookRoute: typeof LovableEmailAuthWebhookRoute
@@ -1352,6 +1420,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof KidsPrivacyRouteImport
       parentRoute: typeof KidsRoute
     }
+    '/payments_/paymob-return': {
+      id: '/payments_/paymob-return'
+      path: '/payments/paymob-return'
+      fullPath: '/payments/paymob-return'
+      preLoaderRoute: typeof PaymentsPaymobReturnRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/roadmap/': {
       id: '/roadmap/'
       path: '/roadmap'
@@ -1534,6 +1609,34 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AcademicCoursesCourseIdContentsRouteImport
       parentRoute: typeof AcademicRoute
     }
+    '/api/billing/paymob/available': {
+      id: '/api/billing/paymob/available'
+      path: '/api/billing/paymob/available'
+      fullPath: '/api/billing/paymob/available'
+      preLoaderRoute: typeof ApiBillingPaymobAvailableRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/billing/paymob/checkout': {
+      id: '/api/billing/paymob/checkout'
+      path: '/api/billing/paymob/checkout'
+      fullPath: '/api/billing/paymob/checkout'
+      preLoaderRoute: typeof ApiBillingPaymobCheckoutRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/billing/paymob/status': {
+      id: '/api/billing/paymob/status'
+      path: '/api/billing/paymob/status'
+      fullPath: '/api/billing/paymob/status'
+      preLoaderRoute: typeof ApiBillingPaymobStatusRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/public/paymob/notification': {
+      id: '/api/public/paymob/notification'
+      path: '/api/public/paymob/notification'
+      fullPath: '/api/public/paymob/notification'
+      preLoaderRoute: typeof ApiPublicPaymobNotificationRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/lessons/$group/$courseId/$lessonId': {
       id: '/lessons/$group/$courseId/$lessonId'
       path: '/lessons/$group/$courseId/$lessonId'
@@ -1702,6 +1805,7 @@ const rootRouteChildren: RootRouteChildren = {
   AdminKidsParentsRoute: AdminKidsParentsRoute,
   DirectoryAreaRoute: DirectoryAreaRoute,
   InvitationsInvitationIdRoute: InvitationsInvitationIdRoute,
+  PaymentsPaymobReturnRoute: PaymentsPaymobReturnRoute,
   RoadmapIdRoute: RoadmapIdRoute,
   AdminIndexRoute: AdminIndexRoute,
   AiIndexRoute: AiIndexRoute,
@@ -1720,6 +1824,10 @@ const rootRouteChildren: RootRouteChildren = {
   OutlinesGroupCourseIdRoute: OutlinesGroupCourseIdRoute,
   ProgramsAiCourseIdRoute: ProgramsAiCourseIdRoute,
   ProgramsManagementCourseIdRoute: ProgramsManagementCourseIdRoute,
+  ApiBillingPaymobAvailableRoute: ApiBillingPaymobAvailableRoute,
+  ApiBillingPaymobCheckoutRoute: ApiBillingPaymobCheckoutRoute,
+  ApiBillingPaymobStatusRoute: ApiBillingPaymobStatusRoute,
+  ApiPublicPaymobNotificationRoute: ApiPublicPaymobNotificationRoute,
   LessonsGroupCourseIdLessonIdRoute: LessonsGroupCourseIdLessonIdRoute,
   LovableEmailAuthPreviewRoute: LovableEmailAuthPreviewRoute,
   LovableEmailAuthWebhookRoute: LovableEmailAuthWebhookRoute,
