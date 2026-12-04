@@ -13,6 +13,9 @@ const bool = z.boolean();
 
 // These IDs are owner-reported LIVE integrations, not test credentials.
 export const OWNER_REPORTED_LIVE_INTEGRATIONS = [4564356, 2783594, 4866444] as const;
+// Dashboard facts verified by the owner; none of these enables a public rail.
+export const OWNER_REPORTED_TEST_INTEGRATIONS = [2766053, 2765991] as const;
+export const OWNER_REPORTED_MERCHANT_ID = 495245;
 export const SUBSCRIPTION_INTEGRATION = 4866444;
 
 const bindingSchema = z

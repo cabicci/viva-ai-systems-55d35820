@@ -1,5 +1,7 @@
 # Paymob Egypt review — 2026-12-04
 
+Historical preparation report. The subsequent owner-verified Test integration/merchant facts, offline ledger candidate and latest regression results are recorded in [the continuation report](./paymob-continuation-2026-12-04.md). The earlier missing-integration statement below describes the first preparation only; it is superseded, not an ongoing blocker. Paymob remains unconnected and unavailable.
+
 ## Status: incomplete preparation, not a checkout rollout
 
 Paymob is still unavailable to customers. This change adds an isolated protocol

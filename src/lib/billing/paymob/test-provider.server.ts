@@ -6,6 +6,8 @@ import {
   buildIntentionBody,
   verifyIntentionResponse,
   OWNER_REPORTED_LIVE_INTEGRATIONS,
+  OWNER_REPORTED_TEST_INTEGRATIONS,
+  OWNER_REPORTED_MERCHANT_ID,
   PAYMOB_EGYPT_API,
   PAYMOB_EGYPT_CHECKOUT,
   type PaymobCanonicalQuote,
@@ -23,6 +25,8 @@ export type PaymobTestConfiguration = {
   hmacSecret: string;
   apiKey: string;
   integrationId: number;
+  merchantId: number;
+  ownerId: number;
 };
 const token = z.string().min(1).max(20_000);
 
@@ -38,6 +42,7 @@ export function readPaymobTestConfiguration(
   const hmacSecret = getEnv("PAYMOB_TEST_HMAC_SECRET");
   const apiKey = getEnv("PAYMOB_TEST_API_KEY");
   const integrationId = Number(getEnv("PAYMOB_TEST_INTEGRATION_ID"));
+  const ownerId = Number(getEnv("PAYMOB_TEST_OWNER_ID"));
   if (
     !secretKey ||
     !publicKey ||
@@ -45,13 +50,24 @@ export function readPaymobTestConfiguration(
     !apiKey ||
     !Number.isSafeInteger(integrationId) ||
     integrationId <= 0 ||
+    !Number.isSafeInteger(ownerId) ||
+    ownerId <= 0 ||
+    !OWNER_REPORTED_TEST_INTEGRATIONS.some((id) => id === integrationId) ||
     OWNER_REPORTED_LIVE_INTEGRATIONS.some((id) => id === integrationId)
   )
     throw new Error("PAYMOB_TEST_CONFIGURATION_REQUIRED");
   // Fail before contacting Paymob if a Live key was supplied to test QA.
   if (!/^(egy_)?sk_test_/.test(secretKey) || !/^(egy_)?pk_test_/.test(publicKey))
     throw new Error("PAYMOB_TEST_CONFIGURATION_INVALID");
-  return { secretKey, publicKey, hmacSecret, apiKey, integrationId };
+  return {
+    secretKey,
+    publicKey,
+    hmacSecret,
+    apiKey,
+    integrationId,
+    merchantId: OWNER_REPORTED_MERCHANT_ID,
+    ownerId,
+  };
 }
 
 export interface IntentionPreparationStore {

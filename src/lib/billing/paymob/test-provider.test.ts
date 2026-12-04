@@ -15,7 +15,8 @@ const env: Record<string, string> = {
   PAYMOB_TEST_PUBLIC_KEY: "egy_pk_test_synthetic",
   PAYMOB_TEST_HMAC_SECRET: "synthetic",
   PAYMOB_TEST_API_KEY: "synthetic",
-  PAYMOB_TEST_INTEGRATION_ID: "900001",
+  PAYMOB_TEST_INTEGRATION_ID: "2766053",
+  PAYMOB_TEST_OWNER_ID: "900003",
 };
 const getEnv = (name: string) => env[name];
 const quote: PaymobCanonicalQuote = {
@@ -25,7 +26,7 @@ const quote: PaymobCanonicalQuote = {
   userId: "22222222-2222-4222-8222-222222222222",
   amountMinor: 7500,
   currency: "EGP",
-  integrationId: 900001,
+  integrationId: 2766053,
   title: "Synthetic",
 };
 const billing = {
@@ -47,7 +48,7 @@ function response() {
       special_reference: `masaarat-paymob-test-${quote.localOrderId}`,
       intention_detail: { amount: 7500, currency: "EGP" },
       payment_methods: [
-        { integration_id: 900001, method_type: "online", currency: "EGP", live: false },
+        { integration_id: 2766053, method_type: "online", currency: "EGP", live: false },
       ],
       client_secret: "egy_csk_test_synthetic",
     },
@@ -62,6 +63,23 @@ function store(): IntentionPreparationStore {
   };
 }
 describe("test-only provider adapter with mocked store and transport", () => {
+  it.each([2766053, 2765991])(
+    "accepts verified Test EGP integration %s without assuming merchant is owner",
+    (id) => {
+      expect(
+        readPaymobTestConfiguration((name) =>
+          name === "PAYMOB_TEST_INTEGRATION_ID" ? String(id) : getEnv(name),
+        ),
+      ).toMatchObject({ integrationId: id, merchantId: 495245, ownerId: 900003 });
+    },
+  );
+  it.each(["900001", "0", "NaN", "2766053.5"])("rejects unverified Test integration %s", (id) => {
+    expect(() =>
+      readPaymobTestConfiguration((name) =>
+        name === "PAYMOB_TEST_INTEGRATION_ID" ? id : getEnv(name),
+      ),
+    ).toThrow("PAYMOB_TEST_CONFIGURATION_REQUIRED");
+  });
   it("defaults QA off", () => {
     expect(() => readPaymobTestConfiguration(() => undefined)).toThrow("PAYMOB_TEST_QA_DISABLED");
   });
@@ -71,6 +89,7 @@ describe("test-only provider adapter with mocked store and transport", () => {
     "PAYMOB_TEST_HMAC_SECRET",
     "PAYMOB_TEST_API_KEY",
     "PAYMOB_TEST_INTEGRATION_ID",
+    "PAYMOB_TEST_OWNER_ID",
   ])("requires %s before any network call", async (missing) => {
     const transport = vi.fn();
     await expect(

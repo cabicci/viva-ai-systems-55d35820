@@ -1,8 +1,9 @@
 # Roadmap
 
+- [x] Continue isolated Paymob preparation using verified Test EGP integrations 2766053/2765991 and merchant 495245; add uninstalled durable Test-ledger candidate, HMAC/readback recording and 11 preview-storage regressions. Final focused run: 375 passed, 5 existing concurrency skips. All seven saved commits preserved; no publication, GitHub merge, activation or production writes. Evidence: docs/billing/paymob-continuation-2026-12-04.md.
 - [x] Prepare unconnected Paymob Egypt protocol/Test adapter and four-locale copy; 101 mocked Paymob tests and existing payment regressions pass; findings in docs/billing/paymob-review-2026-12-04.md. No activation, production writes or publication.
 - [ ] Complete canonical Paymob reservations, shared discounts, durable event store, atomic source-owned fulfillment and localized checkout/return handlers; native schema application requires separate production-write approval. This preparation is not a complete integration.
-- [ ] Verify legitimate isolated Paymob Test checkout/callbacks; blocked by secure Test credentials, a verified Test integration/merchant/owner and the reviewed isolated runtime/store. No real payment is claimed.
+- [ ] Verify legitimate isolated Paymob Test checkout/callbacks; Test integration/merchant are owner-verified, but secure Test credentials, a separately verified transaction owner ID and reviewed complete isolated runtime/store are still needed. No real payment is claimed.
 
 - [x] Clarify secure credit/debit card payment in four locales with official Stripe marks across public selections/reviews; 81 focused tests and 32 signed-in desktop/mobile pricing checks passed with manual attribution preserved; no publication or billing changes.
 
