@@ -114,6 +114,17 @@ export default {
         return await handleBillingMode(request);
       }
       const pathname = new URL(request.url).pathname;
+      if (
+        [
+          "/api/billing/paymob/available",
+          "/api/billing/paymob/checkout",
+          "/api/billing/paymob/status",
+          "/api/public/paymob/notification",
+        ].includes(pathname)
+      ) {
+        const { handlePaymob } = await import("./lib/billing/paymob/endpoints.server");
+        return await handlePaymob(request);
+      }
       if (pathname === "/api/public/curriculum-seo") {
         const { handleCurriculumSeo } = await import("./lib/seo/verification.server");
         return handleCurriculumSeo(request);
@@ -176,4 +187,3 @@ export default {
     }
   },
 };
-
