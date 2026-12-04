@@ -1,5 +1,7 @@
 # Roadmap
 
+- [ ] Complete full default-off Paymob canonical schema, fulfillment, server routes and UI; test concrete native SQL and reconcile documented naive timestamps through authenticated inquiry. Native rollout uses the project's tool, not an invented approval gate; no publication or real payments.
+- [ ] Diagnose PR416 dual-role Kids revalidation extra calls without weakening the assertion; narrowly fix CI build heap settings. Preserve owner-controlled PR/merge and existing payment/lifecycle behavior.
 - [x] Continue isolated Paymob preparation using verified Test EGP integrations 2766053/2765991 and merchant 495245; add uninstalled durable Test-ledger candidate, HMAC/readback recording and 11 preview-storage regressions. Final focused run: 375 passed, 5 existing concurrency skips. All seven saved commits preserved; no publication, GitHub merge, activation or production writes. Evidence: docs/billing/paymob-continuation-2026-12-04.md.
 - [x] Prepare unconnected Paymob Egypt protocol/Test adapter and four-locale copy; 101 mocked Paymob tests and existing payment regressions pass; findings in docs/billing/paymob-review-2026-12-04.md. No activation, production writes or publication.
 - [ ] Complete canonical Paymob reservations, shared discounts, durable event store, atomic source-owned fulfillment and localized checkout/return handlers; native schema application requires separate production-write approval. This preparation is not a complete integration.

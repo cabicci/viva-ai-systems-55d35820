@@ -281,18 +281,19 @@ export async function verifyPaymobEvidence(
     signed.amount_cents !== binding.amountMinor
   )
     fail("PAYMOB_PAYMENT_MISMATCH");
-  // Paymob documents timestamps both with and without timezone. A naive provider
-  // timestamp is not guessed as UTC/Egypt; it must be reconciled by an approved adapter.
-  if (!/(Z|[+-]\d{2}:\d{2})$/.test(signed.created_at)) fail("PAYMOB_TIMESTAMP_UNRESOLVED");
-  const created = Date.parse(signed.created_at);
-  const orderCreated = Date.parse(binding.createdAt);
-  if (
-    !Number.isFinite(now) ||
-    !Number.isFinite(created) ||
-    created < orderCreated - 300_000 ||
-    created > now + 300_000
-  )
-    fail("PAYMOB_PAYMENT_TIME_MISMATCH");
+  // Naive timestamps in Paymob's official examples are opaque provider-local
+  // values, NOT UTC or Cairo instants. Their exact signed representation must
+  // match authenticated inquiry below, together with the immutable order graph.
+  // Only explicit offsets permit a chronological comparison with our UTC binding.
+  if (!Number.isFinite(now)) fail("PAYMOB_PAYMENT_TIME_MISMATCH");
+  if (/(Z|[+-]\d{2}:\d{2})$/.test(signed.created_at)) {
+    const created = Date.parse(signed.created_at);
+    const orderCreated = Date.parse(binding.createdAt);
+    if (!Number.isFinite(created) || created < orderCreated - 300_000 || created > now + 300_000)
+      fail("PAYMOB_PAYMENT_TIME_MISMATCH");
+  } else if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?$/.test(signed.created_at)) {
+    fail("PAYMOB_TIMESTAMP_INVALID");
+  }
   const actualInput = await readback(signed.id);
   const actual = transactionSchema.parse(actualInput);
   const merchant = z

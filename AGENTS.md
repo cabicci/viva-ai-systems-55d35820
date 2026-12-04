@@ -1,6 +1,6 @@
 # Architecture rules
 
-- Paymob protocol and offline Test-ledger candidates remain unconnected to runtime payment routes and capabilities until a separately reviewed native schema rollout supplies authenticated canonical reservations and atomic provider-owned fulfillment; evidence-ledger paid states never authorize entitlement writes, so fixture success cannot enable public checkout.
+- Paymob checkout is default-off and source-owned: canonical reservation, verified HMAC plus authenticated inquiry, and atomic provider fulfillment are mandatory; protocol/evidence-only paid states never grant access. Schema rollout uses the native migration tool, while public activation remains an independent owner decision.
 
 - Live payment-risk handling validates the Stripe payment graph and uses service-only atomic holds in the existing LC09-classified webhook ledger; Live writers share lifecycle/user locks, access guards prevent restoration, and ordinary events never release a hold or invent refunds.
 - Risk snapshots are trusted only after raw webhook signature verification; validate their object/environment and optional PaymentIntent binding against permitted payment graph readbacks instead of requiring Disputes or Radar API access.

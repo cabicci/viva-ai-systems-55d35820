@@ -400,10 +400,11 @@ describe("Paymob callback authentication and evidence", () => {
       "PAYMOB_READBACK_MISMATCH",
     );
   });
-  it("does not infer a timezone from naive Paymob sample timestamps", async () => {
+  it("accepts documented naive timestamps only through exact authenticated inquiry and order binding, without guessing timezone", async () => {
     const t = transaction();
-    t.created_at = "2026-12-04T10:56:00";
-    await expect(verify(t)).rejects.toThrow("PAYMOB_TIMESTAMP_UNRESOLVED");
+    t.created_at = "2026-12-04T10:56:00.628623";
+    await expect(verify(t)).resolves.toMatchObject({ state:"paid", localOrderId });
+    await expect(verify(t,binding,{...t,created_at:"2026-12-04T10:56:01.628623"})).rejects.toThrow("PAYMOB_READBACK_MISMATCH");
   });
   it.each(["2026-12-04T10:40:00Z", "2026-12-04T11:20:00Z"])(
     "rejects transaction creation outside the bound order's time window",
