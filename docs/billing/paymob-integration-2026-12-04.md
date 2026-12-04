@@ -100,3 +100,34 @@ CI found an unsupported `redirect: "error"` option in the new Paymob database
 transport. It now uses `manual` and rejects non-OK responses, preserving the
 no-follow boundary. The regression verifies a 307 is rejected after one request;
 the Paymob and Worker compatibility checks pass (168 tests, six files).
+
+## Actual provider checkout outcome
+
+All four GitHub checks passed on 5539b9c7b2e4ddc896e6f1523e1fa97c22ac3517:
+verify, validate, commerce and disposable-deletion. The return route is classified
+as utility/non-sitemap and covered by the existing /payments robots exclusion.
+
+The first Test Intention's transient URL was discarded without payment. A second
+Test order 670061394 could not reach payment in the isolated browser. A third
+Test order 670064453 loaded normally in the owner's in-app browser, proving that
+the earlier browser error was environment-specific. Submitting Paymob's official
+Mastercard Test instrument produced transaction 588092919 with the hosted result
+`Payment declined / Invalid credentials.` No real card or real funds were used.
+
+Authenticated inquiry of this new Test transaction timed out, ultimately with
+HTTP 504. Its detailed backend error code and signed notification were therefore
+not independently obtained; the decline above is observed hosted-checkout evidence.
+Do not infer successful settlement or HMAC verification from it.
+
+Both Test integrations 2766053 and 2765991 were confirmed in the merchant dashboard
+as VPC, online, EGP, created 15 September 2022. Read-only provider metadata reported
+is_live=false and deprecated=false; no explicit enabled flag was present.
+A single separate Test Intention attempt on alternative 2765991 returned HTTP404:
+`Integration ID/Name does not exist in our system`. No provider order ID was
+returned. Local QA claim d42dff69-8c7f-43c6-acd2-c382f264ac06 is retained as ambiguous
+by the deliberately conservative generic transport; it must not be retried blindly.
+
+Provider-side Test configuration now needs clarification. No production migration,
+merge, checkout activation, global callback change or publication was performed.
+PR420 remains draft until successful Test checkout and signed/readback evidence.
+The two pre-existing Lovable queued requests remain paused; no new request is running.
