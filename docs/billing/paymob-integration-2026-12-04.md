@@ -60,8 +60,8 @@ one-time claims, duplicate/out-of-order/late events, top-ups, lifetime access,
 SQL ACLs, four-locale checkout behavior and existing rail regressions.
 
 Focused test run: **359 passed, one existing optional native-concurrency test
-skipped (12 files)**. TypeScript and focused ESLint passed. The production build
-passed; the final rebuild is checked separately after the last presentation edits.
+skipped (12 files)**. TypeScript and focused ESLint passed. The final production
+rebuild passed after the last presentation edits.
 The built Worker was exercised locally: availability returned JSON `false`,
 the three POST-only routes rejected GET with JSON 405, and the return page returned
 HTML 200. No remote database or provider credential was supplied to this smoke test.
