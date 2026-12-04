@@ -9,7 +9,7 @@ async function command<T>(action: string, userId: string | null, data: unknown =
   if (!url || !key) throw new Error("PAYMOB_DATABASE_UNAVAILABLE");
   const response = await fetch(`${url}/rest/v1/rpc/paymob_command`, {
     method: "POST",
-    redirect: "error",
+    redirect: "manual",
     signal: AbortSignal.timeout(20_000),
     headers: {
       apikey: key,
