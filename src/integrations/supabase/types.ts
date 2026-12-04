@@ -4072,6 +4072,15 @@ export type Database = {
         Args: { p_area: string; p_course: string }
         Returns: Json
       }
+      curriculum_seo_admin_status: {
+        Args: Record<PropertyKey, never>
+        Returns: Json
+      }
+      curriculum_seo_claim: { Args: Record<PropertyKey, never>; Returns: Json }
+      curriculum_seo_finish: {
+        Args: { p_lease: string; p_report: Json }
+        Returns: boolean
+      }
       delete_my_account_data: { Args: never; Returns: undefined }
       email_access_command: {
         Args: { p_action: string; p_data?: Json }
@@ -4273,6 +4282,10 @@ export type Database = {
           requested_profile: string
         }
         Returns: boolean
+      }
+      kids_catalogue_title_snapshot: {
+        Args: { p_level: string; p_locale: string }
+        Returns: Json
       }
       kids_claim_retention_notices: {
         Args: { p_limit?: number }
@@ -5067,6 +5080,15 @@ export type Database = {
       release_ai_quota: {
         Args: { p_idempotency_key: string; p_reservation_id: string }
         Returns: Json
+      }
+      remember_kids_catalogue_titles: {
+        Args: {
+          p_level: string
+          p_locale: string
+          p_revision: string
+          p_titles: Json
+        }
+        Returns: boolean
       }
       request_account_deletion: { Args: never; Returns: Json }
       reserve_assistant_question: {
