@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { LockKeyhole, MapPin, Phone, UserRoundCheck } from "lucide-react";
+import { Building2, LockKeyhole, Mail, MapPin, Phone, UserRoundCheck } from "lucide-react";
 import { ContactForm } from "@/components/site/ContactForm";
 import { Footer } from "@/components/site/Footer";
 import { Navbar } from "@/components/site/Navbar";
@@ -20,6 +20,8 @@ export const Route = createFileRoute("/contact")({
 
 const BUSINESS_PHONE_DISPLAY = "01222608682";
 const BUSINESS_PHONE_HREF = "tel:+201222608682";
+const SUPPORT_EMAIL_DISPLAY = "support@masaarat.ai";
+const SUPPORT_EMAIL_HREF = "mailto:support@masaarat.ai";
 
 function ContactPage() {
   const t = useUiString();
@@ -43,36 +45,81 @@ function ContactPage() {
               {t("contact.subtitle")}
             </p>
 
-            <a
-              href={BUSINESS_PHONE_HREF}
-              className="mt-9 flex items-center gap-3 rounded-2xl border border-border/60 bg-white/55 p-4 backdrop-blur transition-colors hover:border-primary/40"
+            <section
+              aria-labelledby="company-details-title"
+              className="mt-9 rounded-2xl border border-border/60 bg-white/55 p-5 backdrop-blur"
             >
-              <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary">
-                <Phone className="h-5 w-5" aria-hidden="true" />
-              </span>
-              <span className="min-w-0">
-                <span className="block text-xs font-bold uppercase tracking-[0.18em] text-muted-foreground">
-                  {t("contact.phone.label")}
-                </span>
-                <bdi dir="ltr" className="mt-1 block text-lg font-black tracking-wide text-foreground">
-                  {BUSINESS_PHONE_DISPLAY}
-                </bdi>
-              </span>
-            </a>
+              <h2
+                id="company-details-title"
+                className="text-sm font-black uppercase tracking-[0.12em] text-foreground"
+              >
+                {t("contact.company.title")}
+              </h2>
 
-            <div className="mt-3 flex items-start gap-3 rounded-2xl border border-border/60 bg-white/55 p-4 backdrop-blur">
-              <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary">
-                <MapPin className="h-5 w-5" aria-hidden="true" />
-              </span>
-              <span className="min-w-0">
-                <span className="block text-xs font-bold uppercase tracking-[0.18em] text-muted-foreground">
-                  {t("contact.address.label")}
-                </span>
-                <bdi dir={dir} className="mt-1 block text-sm font-bold leading-6 text-foreground">
-                  {t("contact.address.value")}
-                </bdi>
-              </span>
-            </div>
+              <div className="mt-4 divide-y divide-border/50">
+                <div className="flex items-start gap-3 pb-3">
+                  <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary">
+                    <Building2 className="h-5 w-5" aria-hidden="true" />
+                  </span>
+                  <span className="min-w-0">
+                    <span className="block text-xs font-bold uppercase tracking-[0.18em] text-muted-foreground">
+                      {t("contact.company.nameLabel")}
+                    </span>
+                    <bdi dir={dir} className="mt-1 block text-lg font-black text-foreground">
+                      {t("contact.company.name")}
+                    </bdi>
+                  </span>
+                </div>
+
+                <div className="flex items-start gap-3 py-3">
+                  <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary">
+                    <MapPin className="h-5 w-5" aria-hidden="true" />
+                  </span>
+                  <span className="min-w-0">
+                    <span className="block text-xs font-bold uppercase tracking-[0.18em] text-muted-foreground">
+                      {t("contact.company.addressLabel")}
+                    </span>
+                    <bdi dir={dir} className="mt-1 block text-sm font-bold leading-6 text-foreground">
+                      {t("contact.company.address")}
+                    </bdi>
+                  </span>
+                </div>
+
+                <a href={BUSINESS_PHONE_HREF} className="group flex items-start gap-3 py-3">
+                  <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary">
+                    <Phone className="h-5 w-5" aria-hidden="true" />
+                  </span>
+                  <span className="min-w-0">
+                    <span className="block text-xs font-bold uppercase tracking-[0.18em] text-muted-foreground">
+                      {t("contact.company.phoneLabel")}
+                    </span>
+                    <bdi
+                      dir="ltr"
+                      className="mt-1 block text-lg font-black tracking-wide text-foreground group-hover:underline"
+                    >
+                      {BUSINESS_PHONE_DISPLAY}
+                    </bdi>
+                  </span>
+                </a>
+
+                <a href={SUPPORT_EMAIL_HREF} className="group flex items-start gap-3 pt-3">
+                  <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary">
+                    <Mail className="h-5 w-5" aria-hidden="true" />
+                  </span>
+                  <span className="min-w-0">
+                    <span className="block text-xs font-bold uppercase tracking-[0.18em] text-muted-foreground">
+                      {t("contact.company.emailLabel")}
+                    </span>
+                    <bdi
+                      dir="ltr"
+                      className="mt-1 block text-sm font-bold text-foreground group-hover:underline"
+                    >
+                      {SUPPORT_EMAIL_DISPLAY}
+                    </bdi>
+                  </span>
+                </a>
+              </div>
+            </section>
 
             <div className="mt-9 grid gap-3 text-sm text-foreground/75 sm:grid-cols-2 lg:grid-cols-1">
               <div className="flex items-center gap-3 rounded-2xl border border-border/60 bg-white/55 p-4 backdrop-blur">
