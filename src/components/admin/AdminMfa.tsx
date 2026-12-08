@@ -68,9 +68,11 @@ async function readStage(userId: string): Promise<Stage> {
 export function AdminMfa({
   userId,
   locale,
+  onVerified,
 }: {
   userId: string;
   locale: string;
+  onVerified?: () => void;
 }) {
   const t = locale === "en" ? en : ar;
   const [stage, setStage] = useState<Stage>({ kind: "loading" });
@@ -78,6 +80,10 @@ export function AdminMfa({
   const [selected, setSelected] = useState("");
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    if (stage.kind === "active") onVerified?.();
+  }, [stage.kind, onVerified]);
 
   useEffect(() => {
     let mounted = true;
