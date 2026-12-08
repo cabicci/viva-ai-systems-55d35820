@@ -27,7 +27,12 @@ const mocks = vi.hoisted(() => ({
   toastError: vi.fn(),
   toastSuccess: vi.fn(),
   assertLearnerSession: vi.fn(),
+  assertAdminAccess: vi.fn(),
+  getUser: vi.fn(),
+  getAuthenticatorAssuranceLevel: vi.fn(),
+  challengeAndVerify: vi.fn(),
 }));
+vi.mock("@/lib/admin.functions", () => ({ assertAdminAccess: mocks.assertAdminAccess }));
 vi.mock("@/lib/learner-auth.functions", () => ({
   assertLearnerSession: mocks.assertLearnerSession,
 }));
@@ -35,6 +40,8 @@ vi.mock("@/integrations/supabase/client", () => ({
   supabase: {
     auth: {
       getSession: mocks.getSession,
+      getUser: mocks.getUser,
+      mfa: { getAuthenticatorAssuranceLevel: mocks.getAuthenticatorAssuranceLevel, challengeAndVerify: mocks.challengeAndVerify },
       onAuthStateChange: mocks.onAuthStateChange,
       signInWithPassword: mocks.signInWithPassword,
       signOut: mocks.signOut,
@@ -137,6 +144,7 @@ beforeEach(() => {
   );
   mocks.signOut.mockResolvedValue({ error: null });
   mocks.assertLearnerSession.mockResolvedValue(null);
+  mocks.assertAdminAccess.mockResolvedValue({ userId: SESSION.user.id, isAdmin: false });
   mocks.rpc.mockImplementation(async (name: string) => ({
     data:
       name === "get_my_commercial_access"
@@ -284,6 +292,33 @@ function fillLoginForm() {
 }
 
 describe("central1 auth integration", () => {
+  it("takes an enrolled admin from password to TOTP and opens administration only after verification", async () => {
+    const router = await renderAt("/login?locale=en");
+    const navigate = vi.spyOn(router, "navigate");
+    mocks.assertAdminAccess.mockResolvedValue({ userId: SESSION.user.id, isAdmin: false, needsVerification: true });
+    mocks.getUser.mockResolvedValue({ data: { user: { ...SESSION.user, factors: [
+      { id: "enrolled-factor", factor_type: "totp", status: "verified" },
+    ] } }, error: null });
+    mocks.getAuthenticatorAssuranceLevel.mockResolvedValue({ data: { currentLevel: "aal1" }, error: null });
+    mocks.signInWithPassword.mockImplementation(async () => {
+      mocks.authListener?.("SIGNED_IN", SESSION);
+      return { data: { user: SESSION.user, session: SESSION }, error: null };
+    });
+    fillLoginForm();
+    fireEvent.click(screen.getByRole("button", { name: "auth.login.submit" }));
+    const code = await screen.findByLabelText("Authenticator code");
+    expect(router.state.location.pathname).toBe("/login");
+    expect(screen.queryByLabelText("auth.field.password")).toBeNull();
+    const adminNavigation = expect.objectContaining({ to: "/admin", reloadDocument: true });
+    expect(navigate).not.toHaveBeenCalledWith(adminNavigation);
+    mocks.challengeAndVerify.mockImplementation(async () => {
+      mocks.getAuthenticatorAssuranceLevel.mockResolvedValue({ data: { currentLevel: "aal2" }, error: null });
+      return { error: null };
+    });
+    fireEvent.change(code, { target: { value: "123456" } });
+    fireEvent.click(screen.getByRole("button", { name: "Verify code" }));
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith(adminNavigation));
+  });
   it.each(
     ["ar-EG", "ar-MSA", "ar-Gulf", "en"].flatMap((locale) =>
       [true, false].map((guardLesson) => ({ locale, guardLesson })),

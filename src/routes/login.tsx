@@ -1,5 +1,5 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useAuth, type AuthGeneration } from "@/lib/auth-context";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -16,6 +16,8 @@ import { parsePaymentLoginSearch } from "@/lib/commerce/payment-links";
 import { authReturnNavigation, parseRecoveryIntentSearch } from "@/lib/auth-return";
 import { useLocale } from "@/lib/locale/locale-context";
 import { loginErrorPresentation } from "@/lib/login-error";
+import { assertAdminAccess } from "@/lib/admin.functions";
+import { AdminMfa } from "@/components/admin/AdminMfa";
 
 export const Route = createFileRoute("/login")({
   validateSearch: (raw) => ({ ...parseAuthIntentSearch(raw), ...parsePaymentLoginSearch(raw) }),
@@ -32,19 +34,39 @@ function LoginPage() {
   const { locale } = useLocale();
   const auth = useAuth();
   const search: AuthIntentSearch & ReturnType<typeof parsePaymentLoginSearch> = Route.useSearch();
-  const isOrdinaryReturn = search.intent !== "kids" && !(search.paymentView && search.order);
   const returnKey = JSON.stringify({ ...search, locale: search.locale ?? locale });
   const liveReturnKey = useRef(returnKey);
   liveReturnKey.current = returnKey;
   const recoverySearch = parseRecoveryIntentSearch({ ...search, locale: search.locale ?? locale });
+  const adminLocale = recoverySearch.locale;
+  const openAdministration = useCallback(() => {
+    // Start with fresh role queries after the assurance level changes.
+    if (search.paymentView === "admin" && search.order) {
+      void navigate({
+        to: "/admin/commerce",
+        search: { locale: adminLocale, order: search.order },
+        replace: true,
+        reloadDocument: true,
+      });
+      return;
+    }
+    void navigate({
+      to: search.returnTo === "/build-logs" ? "/build-logs" : "/admin",
+      search: { locale: adminLocale },
+      replace: true,
+      reloadDocument: true,
+    });
+  }, [navigate, adminLocale, search.paymentView, search.order, search.returnTo]);
   const [email, setEmail] = useState(search.email ?? "");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
+  const [verifyingUser, setVerifyingUser] = useState<string | null>(null);
   const [failure, setFailure] = useState<ReturnType<typeof loginErrorPresentation> | null>(null);
   type ReturnIntent = {
     active: boolean;
     startedGeneration: AuthGeneration;
     expectedUserId: string | null;
+    adminEntry?: "verify" | "open";
     publishedUsers: Set<string | null>;
     search: typeof search;
     key: string;
@@ -86,7 +108,7 @@ function LoginPage() {
   }, [auth.user?.id, auth.loading, auth.authGeneration]);
   useEffect(() => {
     const intent = pendingReturn?.intent;
-    if (!isOrdinaryReturn || !intent || !owns(intent) || !intent.expectedUserId ||
+    if (!intent || !owns(intent) || !intent.expectedUserId ||
       auth.loading || auth.authGeneration === intent.startedGeneration) return;
     if (
       auth.user?.id !== intent.expectedUserId ||
@@ -94,62 +116,74 @@ function LoginPage() {
       !auth.isAuthGenerationCurrent(auth.authGeneration)
     ) { retire(intent); return; }
     retire(intent);
-    navigate(authReturnNavigation(intent.search));
-  }, [pendingReturn, auth, navigate, isOrdinaryReturn]);
+    if (intent.adminEntry === "verify") {
+      setPassword("");
+      setVerifyingUser(intent.expectedUserId);
+    } else if (intent.adminEntry === "open") {
+      openAdministration();
+    } else if (intent.search.paymentView && intent.search.order && intent.search.intent !== "kids") {
+      navigate({
+        to: intent.search.paymentView === "admin" ? "/admin/commerce" : "/payments",
+        search: { order: intent.search.order, locale: intent.search.locale },
+        replace: true,
+      });
+    } else {
+      navigate(authReturnNavigation(intent.search));
+    }
+  }, [pendingReturn, auth, navigate, openAdministration]);
 
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (isOrdinaryReturn && (loading || pendingReturn)) return;
-    let intent: ReturnIntent | null = null;
-    if (isOrdinaryReturn) {
-      retire(latestReturn.current);
-      intent = {
-        active: true,
-        startedGeneration: auth.authGeneration,
-        expectedUserId: null,
-        publishedUsers: new Set(),
-        search: { ...search, locale: search.locale ?? locale },
-        key: returnKey,
-      };
-      latestReturn.current = intent;
-      setPendingReturn({ intent });
-    }
+    if (loading || pendingReturn) return;
+    retire(latestReturn.current);
+    const intent: ReturnIntent = {
+      active: true,
+      startedGeneration: auth.authGeneration,
+      expectedUserId: null,
+      publishedUsers: new Set(),
+      search: { ...search, locale: search.locale ?? locale },
+      key: returnKey,
+    };
+    latestReturn.current = intent;
+    setPendingReturn({ intent });
     setFailure(null);
     setLoading(true);
     try {
       const { data, error } = await supabase.auth.signInWithPassword({ email, password });
-      if (intent && !owns(intent)) return;
+      if (!owns(intent)) return;
       if (error) throw error;
-      if (intent) {
-        intent.expectedUserId = data.user!.id;
-        if ([...intent.publishedUsers].some(id => id !== intent!.expectedUserId)) {
-          retire(intent);
-          return;
-        }
-        setPendingReturn({ intent });
+      if (!data.session || !data.user) throw new Error("Missing authenticated session");
+      const access = await assertAdminAccess({
+        headers: { Authorization: `Bearer ${data.session.access_token}` },
+      });
+      if (!owns(intent)) return;
+      const userId = data.user.id;
+      if (access.userId !== userId) throw new Error("Session changed");
+      if ([...intent.publishedUsers].some(id => id !== userId)) {
+        retire(intent);
+        return;
       }
+      if (access.needsVerification) intent.adminEntry = "verify";
+      else if (access.isAdmin) intent.adminEntry = "open";
+      intent.expectedUserId = userId;
+      setPendingReturn({ intent });
+      if (!access.needsVerification) toast.success(t("auth.login.toast.success"));
     } catch (error) {
-      if (intent && !owns(intent)) return;
-      if (intent) retire(intent);
+      if (!owns(intent)) return;
+      retire(intent);
       const presentation = loginErrorPresentation(error);
       setFailure(presentation);
       toast.error(t(presentation.key));
-      return;
-    } finally {
-      if (!intent || owns(intent)) setLoading(false);
     }
-    if (intent && !owns(intent)) return;
-    toast.success(t("auth.login.toast.success"));
-    if (search.intent === "kids") {
-      navigate({ to: "/kids/family", search: { locale: search.locale }, replace: true });
-    } else if (search.paymentView && search.order) {
-      navigate({
-        to: search.paymentView === "admin" ? "/admin/commerce" : "/payments",
-        search: { order: search.order, locale: search.locale },
-        replace: true,
-      });
-    }
+  }
+
+  if (verifyingUser && auth.user?.id === verifyingUser) {
+    return (
+      <AuthShell title={t("auth.login.title")} subtitle={t("auth.login.subtitle")}>
+        <AdminMfa key={verifyingUser} userId={verifyingUser} locale={locale} onVerified={openAdministration} />
+      </AuthShell>
+    );
   }
 
   return (
@@ -183,8 +217,8 @@ function LoginPage() {
             required
           />
         </div>
-        <Button type="submit" variant="hero" size="lg" className="w-full" disabled={loading || (isOrdinaryReturn && pendingReturn !== null)}>
-          {loading || (isOrdinaryReturn && pendingReturn !== null) ? (
+        <Button type="submit" variant="hero" size="lg" className="w-full" disabled={loading || pendingReturn !== null}>
+          {loading || pendingReturn !== null ? (
             t("auth.login.submitting")
           ) : (
             <>
@@ -192,7 +226,7 @@ function LoginPage() {
             </>
           )}
         </Button>
-        {isOrdinaryReturn && pendingReturn && (
+        {pendingReturn && (
           <Button type="button" variant="glass" onClick={() => retire(pendingReturn.intent)}>
             {locale === "en" ? "Cancel continuation" : "إلغاء المتابعة"}
           </Button>
