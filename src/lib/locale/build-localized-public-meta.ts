@@ -2,6 +2,7 @@ import { getUiString } from "@/lib/locale/ui-strings";
 import { getKidsCopy } from "@/lib/kids/copy";
 import type { SupportedLocale } from "./types";
 import { buildPublicRouteIdentity } from "@/lib/seo/public-route-identity";
+import { purchasePolicies, type PurchasePolicy } from "@/lib/purchase-policies";
 import { lineMeta } from "@/lib/learning-lines";
 
 export type PublicRouteMetaKind =
@@ -76,8 +77,13 @@ const META_KEYS: Record<
 
 export function buildLocalizedPublicMeta(
   locale: SupportedLocale,
-  kind: PublicRouteMetaKind | LineMetaKind,
+  kind: PublicRouteMetaKind | LineMetaKind | PurchasePolicy,
 ): { meta: RouteMetaTag[]; links?: { rel: string; href: string }[] } {
+  if (kind === "exchange" || kind === "refund") {
+    const { title, intro } = purchasePolicies(locale)[kind];
+    const identity = buildPublicRouteIdentity(kind, locale);
+    return { meta: [...withSocialTags(title, intro), ...identity.meta], links: identity.links };
+  }
   if (kind === "home") return lineMeta(locale, "platform");
   if (
     kind === "ai" ||

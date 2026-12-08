@@ -5,6 +5,8 @@ import { buildLocalizedPublicMeta } from "@/lib/locale/build-localized-public-me
 import { parseLocaleSearchParam } from "@/lib/locale/locale-search";
 import { useLocale } from "@/lib/locale/locale-context";
 import { resolveRouteHeadLocale } from "@/lib/locale/resolve-route-head-locale";
+import { purchasePolicies } from "@/lib/purchase-policies";
+import { useLocaleLinkSearch } from "@/lib/locale/use-locale-link-search";
 import { useUiString } from "@/lib/locale/use-ui-strings";
 
 export const Route = createFileRoute("/terms")({
@@ -20,7 +22,8 @@ export const Route = createFileRoute("/terms")({
 
 function TermsPage() {
   const t = useUiString();
-  const { dir } = useLocale();
+  const { dir, locale } = useLocale();
+  const search = useLocaleLinkSearch();
 
   return (
     <div className="min-h-dvh flex flex-col" dir={dir}>
@@ -73,6 +76,10 @@ function TermsPage() {
           <section>
             <h2 className="text-lg font-bold mb-2">{t("terms.section.subscription.title")}</h2>
             <p className="text-muted-foreground">{t("terms.section.subscription.body")}</p>
+            <div className="mt-2 flex gap-4 text-primary underline">
+              <Link to="/exchange-policy" search={search()}>{purchasePolicies(locale).exchange.title}</Link>
+              <Link to="/refund-policy" search={search()}>{purchasePolicies(locale).refund.title}</Link>
+            </div>
           </section>
 
           <section>

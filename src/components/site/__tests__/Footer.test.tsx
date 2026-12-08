@@ -7,6 +7,7 @@ import {
 } from "@tanstack/react-router";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
+import { purchasePolicies } from "@/lib/purchase-policies";
 import { Footer } from "@/components/site/Footer";
 import { LocaleProvider } from "@/lib/locale/locale-context";
 import { parseLocaleSearchParam } from "@/lib/locale/locale-search";
@@ -27,7 +28,7 @@ async function renderFooterAt(
     ),
   });
 
-  const routes = ["/", "/ai", "/kids", "/technical", "/pricing", "/privacy", "/terms"].map((path) =>
+  const routes = ["/", "/ai", "/kids", "/technical", "/pricing", "/privacy", "/terms", "/refund-policy", "/exchange-policy"].map((path) =>
     createRoute({
       getParentRoute: () => rootRoute,
       path,
@@ -67,6 +68,11 @@ describe("Footer locale navigation", () => {
         screen.getByRole("link", { name: getUiString(locale, "footer.terms") }),
         locale,
       );
+      for (const kind of ["exchange", "refund"] as const) {
+        const link = screen.getByRole("link", { name: purchasePolicies(locale)[kind].title });
+        expectLocaleInHref(link, locale);
+        expect(new URL(link.getAttribute("href")!, "https://masaarat.ai").pathname).toBe(`/${kind}-policy`);
+      }
       expect(screen.getByRole("link", { name: "support@masaarat.ai" })).toHaveAttribute(
         "href",
         "mailto:support@masaarat.ai",

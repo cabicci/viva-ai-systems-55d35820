@@ -126,6 +126,8 @@ export const ROUTE_CATALOG = [
   },
   { source: "pricing.tsx", pattern: "/pricing", visibility: "public", sitemap: true },
   { source: "privacy.tsx", pattern: "/privacy", visibility: "public", sitemap: true },
+  { source: "exchange-policy.tsx", pattern: "/exchange-policy", visibility: "public", sitemap: true },
+  { source: "refund-policy.tsx", pattern: "/refund-policy", visibility: "public", sitemap: true },
   { source: "terms.tsx", pattern: "/terms", visibility: "public", sitemap: true },
   {
     source: "[index].tsx",

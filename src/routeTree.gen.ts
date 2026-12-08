@@ -21,6 +21,7 @@ import { Route as BuildLogsRouteImport } from './routes/build-logs'
 import { Route as ContactRouteImport } from './routes/contact'
 import { Route as CurriculumRouteImport } from './routes/curriculum'
 import { Route as DashboardRouteImport } from './routes/dashboard'
+import { Route as ExchangePolicyRouteImport } from './routes/exchange-policy'
 import { Route as ForgotPasswordRouteImport } from './routes/forgot-password'
 import { Route as ImageGalleryRouteImport } from './routes/image-gallery'
 import { Route as KidsRouteImport } from './routes/kids'
@@ -30,6 +31,7 @@ import { Route as OnboardingRouteImport } from './routes/onboarding'
 import { Route as PaymentsRouteImport } from './routes/payments'
 import { Route as PricingRouteImport } from './routes/pricing'
 import { Route as PrivacyRouteImport } from './routes/privacy'
+import { Route as RefundPolicyRouteImport } from './routes/refund-policy'
 import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as SignupRouteImport } from './routes/signup'
 import { Route as StartRouteImport } from './routes/start'
@@ -148,6 +150,11 @@ const DashboardRoute = DashboardRouteImport.update({
   path: '/dashboard',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ExchangePolicyRoute = ExchangePolicyRouteImport.update({
+  id: '/exchange-policy',
+  path: '/exchange-policy',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ForgotPasswordRoute = ForgotPasswordRouteImport.update({
   id: '/forgot-password',
   path: '/forgot-password',
@@ -191,6 +198,11 @@ const PricingRoute = PricingRouteImport.update({
 const PrivacyRoute = PrivacyRouteImport.update({
   id: '/privacy',
   path: '/privacy',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const RefundPolicyRoute = RefundPolicyRouteImport.update({
+  id: '/refund-policy',
+  path: '/refund-policy',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ResetPasswordRoute = ResetPasswordRouteImport.update({
@@ -501,6 +513,7 @@ export interface FileRoutesByFullPath {
   '/contact': typeof ContactRoute
   '/curriculum': typeof CurriculumRoute
   '/dashboard': typeof DashboardRoute
+  '/exchange-policy': typeof ExchangePolicyRoute
   '/forgot-password': typeof ForgotPasswordRoute
   '/image-gallery': typeof ImageGalleryRouteWithChildren
   '/index': typeof Char91indexChar93Route
@@ -511,6 +524,7 @@ export interface FileRoutesByFullPath {
   '/payments': typeof PaymentsRoute
   '/pricing': typeof PricingRoute
   '/privacy': typeof PrivacyRoute
+  '/refund-policy': typeof RefundPolicyRoute
   '/reset-password': typeof ResetPasswordRoute
   '/signup': typeof SignupRoute
   '/start': typeof StartRoute
@@ -580,6 +594,7 @@ export interface FileRoutesByTo {
   '/contact': typeof ContactRoute
   '/curriculum': typeof CurriculumRoute
   '/dashboard': typeof DashboardRoute
+  '/exchange-policy': typeof ExchangePolicyRoute
   '/forgot-password': typeof ForgotPasswordRoute
   '/index': typeof Char91indexChar93Route
   '/login': typeof LoginRoute
@@ -588,6 +603,7 @@ export interface FileRoutesByTo {
   '/payments': typeof PaymentsRoute
   '/pricing': typeof PricingRoute
   '/privacy': typeof PrivacyRoute
+  '/refund-policy': typeof RefundPolicyRoute
   '/reset-password': typeof ResetPasswordRoute
   '/signup': typeof SignupRoute
   '/start': typeof StartRoute
@@ -657,6 +673,7 @@ export interface FileRoutesById {
   '/contact': typeof ContactRoute
   '/curriculum': typeof CurriculumRoute
   '/dashboard': typeof DashboardRoute
+  '/exchange-policy': typeof ExchangePolicyRoute
   '/forgot-password': typeof ForgotPasswordRoute
   '/image-gallery': typeof ImageGalleryRouteWithChildren
   '/index': typeof Char91indexChar93Route
@@ -667,6 +684,7 @@ export interface FileRoutesById {
   '/payments': typeof PaymentsRoute
   '/pricing': typeof PricingRoute
   '/privacy': typeof PrivacyRoute
+  '/refund-policy': typeof RefundPolicyRoute
   '/reset-password': typeof ResetPasswordRoute
   '/signup': typeof SignupRoute
   '/start': typeof StartRoute
@@ -739,6 +757,7 @@ export interface FileRouteTypes {
     | '/contact'
     | '/curriculum'
     | '/dashboard'
+    | '/exchange-policy'
     | '/forgot-password'
     | '/image-gallery'
     | '/index'
@@ -749,6 +768,7 @@ export interface FileRouteTypes {
     | '/payments'
     | '/pricing'
     | '/privacy'
+    | '/refund-policy'
     | '/reset-password'
     | '/signup'
     | '/start'
@@ -818,6 +838,7 @@ export interface FileRouteTypes {
     | '/contact'
     | '/curriculum'
     | '/dashboard'
+    | '/exchange-policy'
     | '/forgot-password'
     | '/index'
     | '/login'
@@ -826,6 +847,7 @@ export interface FileRouteTypes {
     | '/payments'
     | '/pricing'
     | '/privacy'
+    | '/refund-policy'
     | '/reset-password'
     | '/signup'
     | '/start'
@@ -894,6 +916,7 @@ export interface FileRouteTypes {
     | '/contact'
     | '/curriculum'
     | '/dashboard'
+    | '/exchange-policy'
     | '/forgot-password'
     | '/image-gallery'
     | '/index'
@@ -904,6 +927,7 @@ export interface FileRouteTypes {
     | '/payments'
     | '/pricing'
     | '/privacy'
+    | '/refund-policy'
     | '/reset-password'
     | '/signup'
     | '/start'
@@ -975,6 +999,7 @@ export interface RootRouteChildren {
   ContactRoute: typeof ContactRoute
   CurriculumRoute: typeof CurriculumRoute
   DashboardRoute: typeof DashboardRoute
+  ExchangePolicyRoute: typeof ExchangePolicyRoute
   ForgotPasswordRoute: typeof ForgotPasswordRoute
   ImageGalleryRoute: typeof ImageGalleryRouteWithChildren
   Char91indexChar93Route: typeof Char91indexChar93Route
@@ -985,6 +1010,7 @@ export interface RootRouteChildren {
   PaymentsRoute: typeof PaymentsRoute
   PricingRoute: typeof PricingRoute
   PrivacyRoute: typeof PrivacyRoute
+  RefundPolicyRoute: typeof RefundPolicyRoute
   ResetPasswordRoute: typeof ResetPasswordRoute
   SignupRoute: typeof SignupRoute
   StartRoute: typeof StartRoute
@@ -1107,6 +1133,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof DashboardRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/exchange-policy': {
+      id: '/exchange-policy'
+      path: '/exchange-policy'
+      fullPath: '/exchange-policy'
+      preLoaderRoute: typeof ExchangePolicyRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/forgot-password': {
       id: '/forgot-password'
       path: '/forgot-password'
@@ -1168,6 +1201,13 @@ declare module '@tanstack/react-router' {
       path: '/privacy'
       fullPath: '/privacy'
       preLoaderRoute: typeof PrivacyRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/refund-policy': {
+      id: '/refund-policy'
+      path: '/refund-policy'
+      fullPath: '/refund-policy'
+      preLoaderRoute: typeof RefundPolicyRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/reset-password': {
@@ -1679,6 +1719,7 @@ const rootRouteChildren: RootRouteChildren = {
   ContactRoute: ContactRoute,
   CurriculumRoute: CurriculumRoute,
   DashboardRoute: DashboardRoute,
+  ExchangePolicyRoute: ExchangePolicyRoute,
   ForgotPasswordRoute: ForgotPasswordRoute,
   ImageGalleryRoute: ImageGalleryRouteWithChildren,
   Char91indexChar93Route: Char91indexChar93Route,
@@ -1689,6 +1730,7 @@ const rootRouteChildren: RootRouteChildren = {
   PaymentsRoute: PaymentsRoute,
   PricingRoute: PricingRoute,
   PrivacyRoute: PrivacyRoute,
+  RefundPolicyRoute: RefundPolicyRoute,
   ResetPasswordRoute: ResetPasswordRoute,
   SignupRoute: SignupRoute,
   StartRoute: StartRoute,

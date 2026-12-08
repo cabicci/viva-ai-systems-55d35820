@@ -9,6 +9,8 @@ export const PUBLIC_ROUTE_PATHS = {
   kids: "/kids",
   pricing: "/pricing",
   privacy: "/privacy",
+  exchange: "/exchange-policy",
+  refund: "/refund-policy",
   terms: "/terms",
   about: "/about",
   kidsPricing: "/kids/pricing",
