@@ -11,6 +11,7 @@ import { extractAccessTokenFromHeaders } from "@/lib/auth-access-token-cookie";
 
 export type VerifiedRequestUser = {
   userId: string;
+  verifiedSecondFactor: boolean;
   supabase: ReturnType<typeof createClient<Database>>;
 };
 
@@ -54,6 +55,7 @@ export async function resolveVerifiedRequestUser(): Promise<VerifiedRequestUser 
 
   return {
     userId: data.claims.sub,
+    verifiedSecondFactor: data.claims.aal === "aal2",
     supabase,
   };
 }

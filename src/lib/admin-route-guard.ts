@@ -22,7 +22,7 @@ function adminRedirectSearch(context?: AdminRouteContext, login = false) {
 
 export type AdminBeforeLoadDecision =
   | { type: "allow" }
-  | { type: "redirect"; to: "/login" | "/dashboard" };
+  | { type: "redirect"; to: "/login" | "/dashboard" | "/account" };
 
 /**
  * Pure decision boundary for admin beforeLoad.
@@ -30,10 +30,13 @@ export type AdminBeforeLoadDecision =
  * Client-provided role/state is ignored; only server assertAdminAccess outcomes apply.
  */
 export function decideAdminBeforeLoad(
-  outcome: { status: "authorized"; isAdmin: boolean } | { status: "unauthorized" },
+  outcome: { status: "authorized"; isAdmin: boolean; needsVerification?: boolean } | { status: "unauthorized" },
 ): AdminBeforeLoadDecision {
   if (outcome.status === "unauthorized") {
     return { type: "redirect", to: "/login" };
+  }
+  if (outcome.needsVerification) {
+    return { type: "redirect", to: "/account" };
   }
   if (!outcome.isAdmin) {
     return { type: "redirect", to: "/dashboard" };
@@ -48,6 +51,7 @@ function applyAdminBeforeLoadDecision(
   if (decision.type === "redirect") {
     throw redirect({
       to: decision.to,
+      ...(decision.to === "/account" ? { hash: "admin-verification" } : {}),
       search: adminRedirectSearch(context, decision.to === "/login"),
       replace: true,
     });
@@ -69,7 +73,7 @@ export async function requireAdminBeforeLoad(context?: AdminRouteContext) {
   try {
     const res = await assertAdminAccess();
     applyAdminBeforeLoadDecision(
-      decideAdminBeforeLoad({ status: "authorized", isAdmin: res.isAdmin }),
+      decideAdminBeforeLoad({ status: "authorized", isAdmin: res.isAdmin, needsVerification: res.needsVerification }),
       context,
     );
   } catch (err) {
@@ -83,10 +87,10 @@ export async function requireAdminBeforeLoad(context?: AdminRouteContext) {
  * unless assertAdminAccess confirms an admin.
  */
 export async function loadProtectedAdminPayloadIfAuthorized<T>(load: () => Promise<T>): Promise<T> {
-  let outcome: { status: "authorized"; isAdmin: boolean } | { status: "unauthorized" };
+  let outcome: { status: "authorized"; isAdmin: boolean; needsVerification?: boolean } | { status: "unauthorized" };
   try {
     const res = await assertAdminAccess();
-    outcome = { status: "authorized", isAdmin: res.isAdmin };
+    outcome = { status: "authorized", isAdmin: res.isAdmin, needsVerification: res.needsVerification };
   } catch {
     outcome = { status: "unauthorized" };
   }

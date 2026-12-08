@@ -134,6 +134,8 @@ jobs:
           src/lib/__tests__/recovery-return-context.test.tsx
           src/lib/__tests__/admin-locale-return.test.ts
           src/lib/__tests__/ssr-admin-auth.test.ts
+          src/lib/__tests__/admin-mfa-policy.test.ts
+          src/components/admin/AdminMfa.test.tsx
           src/lib/__tests__/learner-route-guard.test.ts
           src/lib/__tests__/learner-route-ssr.test.ts
           src/lib/kids/auth-intent.test.ts

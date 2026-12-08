@@ -134,6 +134,16 @@ function AccountContent() {
   const userId = user!.id;
   const email = user!.email ?? "";
   const admin = ent.isAdmin;
+  // An admin at password-only assurance still needs access to MFA setup.
+  const membership = useQuery({
+    queryKey: ["own-admin-membership", userId],
+    queryFn: async () => {
+      const { data, error } = await supabase.from("user_roles").select("role")
+        .eq("user_id", userId).eq("role", "admin").maybeSingle();
+      if (error) throw error;
+      return !!data;
+    },
+  });
 
   const ALL_LESSON_IDS = (() => {
     const ids = new Set<string>(LESSONS.map((l) => l.id));
@@ -325,7 +335,7 @@ function AccountContent() {
 
       <div className="mb-5"><KidsAiConsentControl hideWhenEmpty /></div>
 
-      {admin && <AdminMfa key={userId} userId={userId} locale={locale} />}
+      {(admin || membership.data) && <AdminMfa key={userId} userId={userId} locale={locale} />}
       <PhoneVerification key={userId} />
       <CommercialInvitations userId={userId} locale={locale} />
 
