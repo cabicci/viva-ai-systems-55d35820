@@ -213,7 +213,11 @@ export const commandSchemas = {
 export type CommerceAction = keyof typeof commandSchemas;
 export function parseCommand(input: unknown) {
   const { action, data, expectedAccountId } = z
-    .object({ action: z.string(), data: z.unknown().default({}), expectedAccountId: uuid.optional() })
+    .object({
+      action: z.string(),
+      data: z.unknown().default({}),
+      expectedAccountId: uuid.optional(),
+    })
     .parse(input);
   if (!(action in commandSchemas)) throw new Error("Invalid commerce action");
   const parsed = commandSchemas[action as CommerceAction].parse(data);
@@ -252,6 +256,15 @@ export interface Quote {
   billing_interval?: string;
 }
 export interface Order extends Quote {
+  paymob_state?:
+    | "new"
+    | "creating"
+    | "bound"
+    | "ambiguous"
+    | "pending"
+    | "failed"
+    | "paid"
+    | "held";
   id: string;
   reference: string;
   user_id: string | null;
