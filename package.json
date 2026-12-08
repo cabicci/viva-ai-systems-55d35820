@@ -127,10 +127,12 @@
     "launch-editor": "2.14.2",
     "vite": "7.3.7",
     "@react-email/render": "2.2.0",
-    "minimatch": "11.0.8",
+    "cross-spawn": "7.1.1",
+    "engine.io": "6.6.13",
+    "minimatch": "11.0.10",
     "react-email@6.11.8>chokidar": "^5.0.0"
   },
   "patchedDependencies": {
-    "minimatch@11.0.8": "patches/minimatch@11.0.8.patch"
+    "minimatch@11.0.10": "patches/minimatch@11.0.10.patch"
   }
 }

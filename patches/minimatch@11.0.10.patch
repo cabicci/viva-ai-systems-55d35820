@@ -1,8 +1,7 @@
 diff --git a/dist/esm/index.d.ts b/dist/esm/index.d.ts
-index 4a485677d293d846ea4f5dade134d166da200f16..03ce92150bd41c9bd356ec45b582482b28ce31f5 100644
 --- a/dist/esm/index.d.ts
 +++ b/dist/esm/index.d.ts
-@@ -185,4 +185,6 @@ export declare class Minimatch {
+@@ -185,4 +185,6 @@
  export { escape } from './escape.js';
  export { unescape } from './unescape.js';
  export type { Form };
@@ -11,10 +10,9 @@ index 4a485677d293d846ea4f5dade134d166da200f16..03ce92150bd41c9bd356ec45b582482b
  //# sourceMappingURL=index.d.ts.map
 \ No newline at end of file
 diff --git a/dist/esm/index.js b/dist/esm/index.js
-index 805b688d43f0cae527cb1101b77bcb5c37378db0..080639a2ab096dbcd309a3d622cfcde63e1903cc 100644
 --- a/dist/esm/index.js
 +++ b/dist/esm/index.js
-@@ -1839,4 +1839,6 @@ export { unescape } from './unescape.js';
+@@ -1868,4 +1868,6 @@
  minimatch.Minimatch = Minimatch;
  minimatch.escape = escape;
  minimatch.unescape = unescape;
