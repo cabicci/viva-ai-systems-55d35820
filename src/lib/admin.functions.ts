@@ -37,13 +37,21 @@ async function loadSupabaseAdmin() {
  * - masaarat_access_token cookie (SSR document requests after client sync)
  */
 export const assertAdminAccess = createServerFn({ method: "GET" }).handler(
-  async (): Promise<{ isAdmin: boolean; userId: string }> => {
+  async (): Promise<{ isAdmin: boolean; userId: string; needsVerification?: boolean }> => {
     const { resolveVerifiedRequestUser } = await import("@/lib/ssr-request-auth.server");
     const auth = await resolveVerifiedRequestUser();
     if (!auth) {
       throw new Error("Unauthorized: No valid session");
     }
 
+    if (!auth.verifiedSecondFactor) {
+      // RLS exposes only this caller's own role. This read can direct them to
+      // the challenge but can never authorize access to administrative data.
+      const { data, error } = await auth.supabase.from("user_roles")
+        .select("role").eq("user_id", auth.userId).eq("role", "admin").maybeSingle();
+      if (error) throw new Error("Authorization check failed");
+      return { userId: auth.userId, isAdmin: false, needsVerification: !!data };
+    }
     const { data, error } = await auth.supabase.rpc("has_role", {
       _user_id: auth.userId,
       _role: "admin",

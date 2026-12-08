@@ -171,6 +171,7 @@ export function AdminMfa({
   return (
     <section
       className="glass mb-5 space-y-3 rounded-2xl border border-border/50 p-6"
+      id="admin-verification"
       aria-labelledby="admin-mfa-heading"
       data-private
       data-clarity-mask="true"
@@ -179,7 +180,12 @@ export function AdminMfa({
         {t.heading}
       </h2>
       {stage.kind === "loading" && <p role="status">{t.loading}</p>}
-      {stage.kind === "active" && <p role="status">{t.active}</p>}
+      {stage.kind === "active" && (
+        <>
+          <p role="status">{t.active}</p>
+          <a href="/admin" className="underline">{locale === "en" ? "Open administration" : "فتح لوحة الإدارة"}</a>
+        </>
+      )}
       {stage.kind === "enroll" && (
         <>
           <p>{t.scan}</p>

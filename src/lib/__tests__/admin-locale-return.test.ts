@@ -64,3 +64,9 @@ it.each([
   });
   expect(isSafeAuthReturn(pathname)).toBe(false);
 });
+
+it("sends an identified password-only admin to the verification form", async () => {
+  mocks.assert.mockResolvedValue({ isAdmin: false, needsVerification: true });
+  await expect(requireAdminBeforeLoad({ location: { pathname: "/admin", search: { locale: "en" } } }))
+    .rejects.toEqual({ to: "/account", hash: "admin-verification", search: { locale: "en" }, replace: true });
+});
