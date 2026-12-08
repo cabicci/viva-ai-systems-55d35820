@@ -47,6 +47,7 @@ import type { SupportedLocale } from "@/lib/locale/types";
 import { KidsConsentControl } from "@/components/kids/KidsConsentControl";
 import { KidsAiConsentControl } from "@/components/kids/KidsAiConsentControl";
 import { CommercialInvitations } from "@/components/billing/CommercialInvitations";
+import { AdminMfa } from "@/components/admin/AdminMfa";
 import { PhoneVerification } from "@/components/communications/PhoneVerification";
 
 const DATE_LOCALE: Record<SupportedLocale, string> = {
@@ -324,6 +325,7 @@ function AccountContent() {
 
       <div className="mb-5"><KidsAiConsentControl hideWhenEmpty /></div>
 
+      {admin && <AdminMfa key={userId} userId={userId} locale={locale} />}
       <PhoneVerification key={userId} />
       <CommercialInvitations userId={userId} locale={locale} />
 
