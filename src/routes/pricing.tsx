@@ -1,3 +1,5 @@
+import { purchasePolicies } from "@/lib/purchase-policies";
+import { useLocaleLinkSearch } from "@/lib/locale/use-locale-link-search";
 import { useState } from "react";
 import { AddedCurricula } from "@/components/course-intake/AddedCurricula";
 import { CommercialPurchases } from "@/components/billing/CommercialPurchases";
@@ -105,6 +107,7 @@ export const Route = createFileRoute("/pricing")({
 function PricingPage() {
   const t = useUiString();
   const { dir, locale } = useLocale();
+  const localeSearch = useLocaleLinkSearch();
   const { user } = useAuth();
 
   return (
@@ -299,6 +302,10 @@ function PricingPage() {
               </Link>
               .
             </p>
+            <div className="mt-2 flex justify-center gap-4 text-primary underline">
+              <Link to="/exchange-policy" search={localeSearch()}>{purchasePolicies(locale).exchange.title}</Link>
+              <Link to="/refund-policy" search={localeSearch()}>{purchasePolicies(locale).refund.title}</Link>
+            </div>
           </section>
         </div>
       </main>

@@ -1,3 +1,4 @@
+import { purchasePolicies } from "@/lib/purchase-policies";
 import { Link } from "@tanstack/react-router";
 import { useLocaleLinkSearch } from "@/lib/locale/use-locale-link-search";
 import { useUiString } from "@/lib/locale/use-ui-strings";
@@ -60,6 +61,12 @@ export function Footer() {
           </Link>
           <Link to="/terms" search={localeSearch()} className="hover:text-foreground transition">
             {t("footer.terms")}
+          </Link>
+          <Link to="/exchange-policy" search={localeSearch()} className="hover:text-foreground transition">
+            {purchasePolicies(locale).exchange.title}
+          </Link>
+          <Link to="/refund-policy" search={localeSearch()} className="hover:text-foreground transition">
+            {purchasePolicies(locale).refund.title}
           </Link>
           <a href="mailto:support@masaarat.ai" className="hover:text-foreground transition">
             support@masaarat.ai

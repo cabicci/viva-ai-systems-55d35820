@@ -1,13 +1,13 @@
 # Roadmap sync marker
 
-[roadmap:6d1d1173-470e-46ed-b34d-227ec8c829e9]
+[roadmap:f010cc66-d1be-4c80-815b-ece66621b0ef]
 date: 2026-12-08
-base-head: 11fc51294fa5120d066817023895e74c49bb82f7
-state-sha256: d511b428eadb0a2ef8bce673540a83d5be111ca2d599108ca985df7d12c5914d
+base-head: 6ecb990f97ac439b5a35119680df4dd3e3219211
+state-sha256: 38b3a40aebffbe93adce954c5898d523228c90e6d63cb841bd9c2332a0ca421e
 database-write: not-verified-marker-only
-scope: db
+scope: ui
 source: ai
-summary: Require MFA for administrative access; retain learner paths and validate the staged database guard.
+summary: Add public exchange and refund policy pages under Egyptian consumer law; link the policies from pricing, terms and the footer.
 
 This record binds local scoped changes. The guard does not independently verify the remote roadmap row.
 Marker-only mode is an explicit operator assertion, not proof of a database write.
