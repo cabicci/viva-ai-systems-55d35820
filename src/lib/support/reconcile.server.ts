@@ -11,8 +11,8 @@ export const PILOT: PilotScope = {
   igMedia: ["18118806677170189"],
   testers: {
     messenger: ["8d7da3925e22a37504519f7ac76a3dd82633494126c23e6b2105ab0e6832c143"],
-    instagram: ["492d32ba141ff2b32f83c310651b6a6f7de0019c1de13f9c8c6b1bc781dcff57"],
-    instagramUsername: ["2c09b2152d2c23022e14bba39769e4e2ffe2d8a6f025cff42ade901047013ddb"],
+    instagram: ["03ea984bdd66fcdebc9967db4f14472c0cc43722092d4d752b15b829559bae03"],
+    instagramUsername: ["0e241c279461ed190e0b141ba5cfad048844afa00e54bb6fdb981142447ba9bc"],
   },
 };
 export type PilotScope = { fbPosts: readonly string[]; igMedia: readonly string[]; testers: { messenger: readonly string[]; instagram: readonly string[]; instagramUsername: readonly string[] } };
@@ -121,11 +121,7 @@ async function collect(pilot: PilotScope, source: ReconcileSource, graph: GraphG
           out.candidates.push({ at, item: { kind: "reply", provider: "meta_page_comment", key: id, family: "messenger", senderId: fromId, text, target: id, postId: `${FACEBOOK_PAGE_ID}_${target.owner}` } });
         } else if (source === "ig_comments") {
           if (fromId === INSTAGRAM_ACCOUNT_ID || hasOwnReply(node, "replies", INSTAGRAM_ACCOUNT_ID)) { counts.answered_already++; continue; }
-          // The additional owner tester is limited to this Reel, never the inbox or other media.
-          const ownerOnTestReel = pilot === PILOT && target.owner === "18118806677170189" &&
-            (await senderHash("instagram", fromId) === "03ea984bdd66fcdebc9967db4f14472c0cc43722092d4d752b15b829559bae03" ||
-             await senderHash("instagram-username", (str(from?.username) ?? "").toLowerCase()) === "0e241c279461ed190e0b141ba5cfad048844afa00e54bb6fdb981142447ba9bc");
-          if (!ownerOnTestReel && !(await isTester(pilot, "instagram", fromId, str(from?.username)))) { counts.outside_scope++; continue; }
+          if (!(await isTester(pilot, "instagram", fromId, str(from?.username)))) { counts.outside_scope++; continue; }
           out.candidates.push({ at, item: { kind: "reply", provider: "meta_instagram_comment", key: id, family: "instagram", senderId: fromId, text, target: id, postId: target.owner } });
         } else {
           // Latest message is ours (bot or staff) → already answered; outside 24h → messaging window closed.
