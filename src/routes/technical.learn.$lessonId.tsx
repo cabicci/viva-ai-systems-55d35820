@@ -1,3 +1,4 @@
+import { coursePlaybackUrl } from "@/lib/course-playback";
 import { JourneyVisitRecorder } from "@/components/journey/JourneyVisitRecorder";
 import { stampFreeDelivery, useFreeDeliveryDeadline } from "@/lib/commerce/free-access-client";
 import { createFileRoute } from "@tanstack/react-router";
@@ -93,7 +94,7 @@ export function TechnicalLessonPage() {
               key={`${user.id}:${lessonId}:${locale}`}
               locale={locale}
               copy={query.data.lesson as PilotCopy}
-              video={query.data.video}
+              video={coursePlaybackUrl(query.data.video, "technical", lessonId, locale)}
               files={query.data.files}
             />
           ) : (
@@ -105,7 +106,7 @@ export function TechnicalLessonPage() {
               <TechnicalLessonView
                 key={`${user.id}:${lessonId}:${locale}`}
                 lesson={query.data.lesson as TechnicalLesson}
-                video={query.data.video}
+                video={coursePlaybackUrl(query.data.video, "technical", lessonId, locale)}
                 files={query.data.files}
               />
             </main>

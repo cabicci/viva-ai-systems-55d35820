@@ -15,7 +15,7 @@ export type VerifiedRequestUser = {
   supabase: ReturnType<typeof createClient<Database>>;
 };
 
-export async function resolveVerifiedRequestUser(): Promise<VerifiedRequestUser | null> {
+export async function resolveVerifiedRequestUser(request: Request = getRequest()): Promise<VerifiedRequestUser | null> {
   const SUPABASE_URL = process.env.SUPABASE_URL;
   const SUPABASE_PUBLISHABLE_KEY = process.env.SUPABASE_PUBLISHABLE_KEY;
 
@@ -25,7 +25,6 @@ export async function resolveVerifiedRequestUser(): Promise<VerifiedRequestUser 
     );
   }
 
-  const request = getRequest();
   if (!request?.headers) {
     return null;
   }

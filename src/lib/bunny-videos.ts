@@ -1,3 +1,4 @@
+import { coursePlaybackUrl } from "@/lib/course-playback";
 /**
  * Bunny Stream video registry.
  * Auto-generated from /tmp/bunny-guids.json after upload.
@@ -417,7 +418,7 @@ export function getBunnyEmbedUrl(lessonId: string | undefined): string | undefin
   if (!lessonId) return undefined;
   const guid = BUNNY_VIDEO_GUIDS[lessonId];
   if (!guid) return undefined;
-  return `https://iframe.mediadelivery.net/embed/${BUNNY_LIBRARY_ID}/${guid}?autoplay=false&preload=true`;
+  return coursePlaybackUrl(`https://iframe.mediadelivery.net/embed/${BUNNY_LIBRARY_ID}/${guid}?autoplay=false&preload=true`, "ai", lessonId, "ar-EG");
 }
 
 /**
@@ -434,7 +435,7 @@ export function getBunnyEmbedUrlForLocale(
     const composite = `${lessonId}__${locale}`;
     const guid = BUNNY_VIDEO_GUIDS[composite];
     if (guid) {
-      return `https://iframe.mediadelivery.net/embed/${BUNNY_LIBRARY_ID}/${guid}?autoplay=false&preload=true`;
+      return coursePlaybackUrl(`https://iframe.mediadelivery.net/embed/${BUNNY_LIBRARY_ID}/${guid}?autoplay=false&preload=true`, "ai", lessonId, locale);
     }
   }
   return getBunnyEmbedUrl(lessonId);
@@ -469,7 +470,7 @@ export function getLocalizedBunnyEmbedUrl(
   }
   const guid = BUNNY_VIDEO_GUIDS[`${lessonId}__${locale}`];
   if (!guid) return undefined;
-  return `https://iframe.mediadelivery.net/embed/${BUNNY_LIBRARY_ID}/${guid}?autoplay=false&preload=true`;
+  return coursePlaybackUrl(`https://iframe.mediadelivery.net/embed/${BUNNY_LIBRARY_ID}/${guid}?autoplay=false&preload=true`, "ai", lessonId, locale);
 }
 
 /** Composite GUID only — no legacy lessonId fallback. */
