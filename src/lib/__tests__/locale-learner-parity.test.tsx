@@ -76,7 +76,12 @@ function expectActiveRegistryMapping(lessonId: string, locale: SupportedLocale) 
   expect(activeGuid, compositeKey(lessonId, locale)).toBeDefined();
   expect(activeGuid).toMatch(UUID_RE);
   expect(getBunnyGuidForLocale(lessonId, locale)).toBe(activeGuid);
-  expect(getLocalizedBunnyEmbedUrl(lessonId, locale)).toContain(activeGuid!);
+  const embed = getLocalizedBunnyEmbedUrl(lessonId, locale);
+  if (import.meta.env.VITE_SIGNED_COURSE_PLAYBACK === "true") {
+    expect(embed).toBe(`/api/course-playback?area=ai&lesson=${lessonId}&locale=${locale}`);
+  } else {
+    expect(embed).toContain(activeGuid!);
+  }
 }
 
 describe("localized learner-experience parity", () => {

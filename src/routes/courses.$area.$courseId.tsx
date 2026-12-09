@@ -61,6 +61,7 @@ import { MessageCircle } from "lucide-react";
 import { getUiString } from "@/lib/locale/ui-strings";
 import { Button } from "@/components/ui/button";
 import { Activity, type Delivery } from "@/components/course-intake/CurriculumActivity";
+import { curriculumPlaybackLesson } from "@/lib/course-playback";
 import { getAcademicCopy } from "@/lib/academic-education/copy";
 import { CoursePasswordGate } from "@/components/course-intake/CoursePasswordGate";
 import type { IntakeSection } from "@/lib/course-system/intake/package";
@@ -479,7 +480,7 @@ function LearnerStep({
         <LanternMarketTable key={archiveScope + ":" + scope.lesson} locale={locale} />
       )}
       <CurriculumContent
-        lesson={delivery.lesson}
+        lesson={curriculumPlaybackLesson(delivery.lesson, scope, locale, delivery.version)}
         activity={(s, active) =>
           delivery.reviewOnly ? null : (
             <>

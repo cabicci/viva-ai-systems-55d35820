@@ -8,7 +8,7 @@ The workflow checks out the exact PR head, not GitHub's synthetic merge commit. 
 
 - `local-guards.mjs`: clean candidate identity and local URL/public-key guards.
 - `build-with-module-graph.mjs`: original product build and active client graph observer.
-- `fixture-login-and-gate.mjs`: one temporary Auth/admin fixture, real form login, frozen browser gate and fixture cleanup.
+- `fixture-login-and-gate.mjs`: one temporary paid learner fixture, real form login, frozen browser gate and fixture cleanup.
 - `browser-network-gate.mjs`: unchanged accepted gate, SHA-256 `adc7d2add0d0951a7349300144ce2b4aa7b4ef9a5c3c6c7e1b5cc474932a8c49`.
 - `ci-local-environment.mjs`: external disposable directories and masked credentials from **local CLI status only**.
 
@@ -22,7 +22,7 @@ The local Supabase API must be `http://127.0.0.1:54321`; the product preview mus
 
 The original B023 build sequence is checked exactly. Vite keeps the existing product configuration and plugins, with a read-only graph observer added. Client dependency closures begin at `IntroLessonRenderer`, the localized package adapter and `GalleryGrid`. The receipt rejects reachable legacy visual resolvers/assets and checks that contextual resolution uses JSON metadata without importing images.
 
-The fixture runner creates a unique `@example.test` Auth user through the local admin API, inserts only that user's `public.user_roles(role=admin)` row, and logs in through the normal email/password form. It observes the exact returned user ID and the browser's successful `has_role` response. It saves only the storage state produced by normal login and supplies it to the unchanged 16-case gate. It then deletes the created user and credential file. No subscription or client entitlement is fabricated.
+The fixture runner creates a unique local learner, grants temporary Pro Plus and technical access in the disposable database, and signs in using the normal form. It checks the exact user ID, verifies that the learner has no administrator role, and checks the billing tier with the signed-in session. Only the browser's own state is passed to the unchanged gate. Cleanup removes the user, grants and credential file. No real subscriptions, transactions or administrative privileges are required.
 
 Preview and Supabase cleanup run with `always()`. The runner also removes any interrupted auth-state file. Uploads are limited to candidate, disposable-tree, build/module-graph, browser-network and fixture/cleanup JSON receipts. No complete temporary directory, state file, CLI status, raw log, service-role key or database password is uploaded.
 
@@ -35,7 +35,7 @@ The frozen matrix covers 4 lessons × 4 locales. It does not navigate the image 
 Review/execution must resolve these environment-specific assumptions:
 
 1. Supabase CLI status JSON exposes `API_URL`, `ANON_KEY` and `SERVICE_ROLE_KEY`; missing/changed keys fail closed.
-2. The local service-role API can create an Auth user and insert the existing public `user_roles` row. The normal dashboard issues the observed `has_role` request before the fixture timeout.
+2. The isolated database includes journey prerequisites, the learner can read their own roles under RLS, and login reaches My journey.
 3. Vite's `createBuilder().buildApp()` delivers the observer to the `client` environment, and all three roots are emitted. Missing evidence fails the build receipt.
 4. The Cloudflare/TanStack preview serves the real local login and lesson routes with the built local Supabase variables. Browser requests to external HTTP origins are blocked by the frozen gate.
 5. GitHub runner Chromium dependencies and disposable Supabase startup fit within the job timeout. No repeated installs, broader audit or local Docker workaround is implied.

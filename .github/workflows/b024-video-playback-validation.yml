@@ -5,6 +5,7 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'src/lib/bunny-videos.ts'
+      - 'src/lib/course-playback*.ts'
       - 'src/lib/__tests__/locale-pilot-video-*'
       - 'src/components/intro/IntroLessonRenderer.tsx'
       - 'src/components/locale/LocalePackageLessonRenderer.tsx'
@@ -83,6 +84,7 @@ jobs:
           node node_modules/vitest/vitest.mjs run \
             src/lib/__tests__/locale-pilot-video-placement.test.tsx \
             src/lib/__tests__/locale-learner-parity.test.tsx \
+            src/lib/course-playback.test.ts \
             tests/tools/lesson-tool.test.ts \
             --maxWorkers=2 --reporter=json --outputFile="$B023_RECEIPTS_ROOT/video-tests.json"
 

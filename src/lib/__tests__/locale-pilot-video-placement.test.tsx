@@ -52,7 +52,9 @@ function expectActiveRegistryMapping(lessonId: string, locale: SupportedLocale) 
 
   const embed = getLocalizedBunnyEmbedUrl(lessonId, locale);
   expect(embed).toBe(
-    `https://iframe.mediadelivery.net/embed/${BUNNY_LIBRARY_ID}/${activeGuid}?autoplay=false&preload=true`,
+    import.meta.env.VITE_SIGNED_COURSE_PLAYBACK === "true"
+      ? `/api/course-playback?area=ai&lesson=${lessonId}&locale=${locale}`
+      : `https://iframe.mediadelivery.net/embed/${BUNNY_LIBRARY_ID}/${activeGuid}?autoplay=false&preload=true`,
   );
   expect(getBunnyGuidForLocale(lessonId, locale)).toBe(activeGuid);
 }

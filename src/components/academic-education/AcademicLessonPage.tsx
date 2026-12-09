@@ -1,3 +1,4 @@
+import { coursePlaybackUrl } from "@/lib/course-playback";
 import { JourneyVisitRecorder } from "@/components/journey/JourneyVisitRecorder";
 import { stampFreeDelivery, useFreeDeliveryDeadline } from "@/lib/commerce/free-access-client";
 import { useEffect, useRef, useState } from "react";
@@ -337,7 +338,7 @@ function AuthorizedLesson({
           {tab === "video" && validVideo && (
             <iframe
               title={lesson.title}
-              src={validVideo}
+              src={coursePlaybackUrl(validVideo, "academic", lesson.id, locale, courseId)}
               className="aspect-video w-full rounded-xl border-0"
               allow="encrypted-media; picture-in-picture; fullscreen"
               allowFullScreen

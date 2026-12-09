@@ -114,6 +114,10 @@ export default {
         return await handleBillingMode(request);
       }
       const pathname = new URL(request.url).pathname;
+      if (pathname === "/api/course-playback") {
+        const { handleCoursePlayback } = await import("./lib/course-playback.server");
+        return await handleCoursePlayback(request);
+      }
       if (pathname === "/api/meta/connect/callback") {
         const { facebookReturn } = await import("./lib/support/facebook-connect.server");
         return facebookReturn(request);
