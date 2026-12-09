@@ -4,7 +4,6 @@ import {
   blockSource,
   exampleLayout,
   groupSections,
-  lessonLead,
   parseBlock,
   parseBlocks,
   resolveGroup,
@@ -130,13 +129,5 @@ describe("lossless semantic parsing", () => {
     ]);
     expect(layout.closing.map((b) => b.source)).toEqual(["So."]);
     expect(exampleLayout(parseBlocks(["No formulas", "here"]))).toBeNull();
-  });
-  it("uses only a plain first explanation paragraph as the hero intro", () => {
-    expect(lessonLead([s("r", "explanation", ["Lead?", "more"])])).toEqual({
-      sectionId: "r",
-      text: "Lead?",
-    });
-    expect(lessonLead([s("r", "explanation", ["1. Heading"])])).toBeNull();
-    expect(lessonLead([s("f", "faq")])).toBeNull();
   });
 });

@@ -8,7 +8,6 @@ import { PathStory } from "@/components/site/PathStory";
 import { getPathStoryCopy } from "@/lib/path-story";
 import { intakeCopy } from "@/lib/course-system/intake/copy";
 import type { SupportedLocale } from "@/lib/locale/types";
-import { CourseInlineText } from "./CourseInlineText";
 import { courseOverview } from "@/lib/course-system/intake/course-overviews";
 
 /** One-line catalogue description from reviewed station titles. */
@@ -141,13 +140,10 @@ export function CourseContents({
 export function LessonHero({
   eyebrow,
   title,
-  intro,
   level = 1,
 }: {
   eyebrow?: string;
   title: string;
-  /** Plain-prose opening taken from the step's own explanation. */
-  intro?: string;
   level?: 1 | 2;
 }) {
   const Heading = level === 1 ? "h1" : "h2";
@@ -155,11 +151,6 @@ export function LessonHero({
     <header className="my-6 rounded-3xl border bg-accent/20 p-6">
       {eyebrow && <p className="text-sm font-bold text-primary">{eyebrow}</p>}
       <Heading className="my-4 text-3xl font-black">{title}</Heading>
-      {intro && (
-        <p className="whitespace-pre-wrap leading-8">
-          <CourseInlineText text={intro} />
-        </p>
-      )}
     </header>
   );
 }

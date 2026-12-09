@@ -141,23 +141,22 @@ describe("admitted curriculum presentation", () => {
       /Optional|Required/,
     );
   });
-  it("moves the first explanation paragraph to the hero only when asked", () => {
-    const { container, rerender } = render(
-      <CurriculumContent lesson={lesson} locale="en" selected="explanation" onSelect={vi.fn()} />,
-    );
-    expect(container.querySelector('[data-section="reading"]')).toHaveTextContent("Lead?");
-    rerender(
-      <CurriculumContent
-        lesson={lesson}
-        locale="en"
-        selected="explanation"
-        onSelect={vi.fn()}
-        leadInHero
-      />,
-    );
-    expect(container.querySelector('[data-section="reading"]')).not.toHaveTextContent("Lead?");
-    expect(screen.getByRole("heading", { name: "1. Heading" })).toBeVisible();
-  });
+  it.each([["Only paragraph"], ["Lead?", "1. Heading", "Text"]].map((paragraphs) => ({ paragraphs })))(
+    "keeps every explanation paragraph in the reading tab: $paragraphs",
+    ({ paragraphs }) => {
+      const reading = section({ id: "reading", kind: "explanation", paragraphs });
+      const { container } = render(
+        <CurriculumContent
+          lesson={{ ...lesson, sections: [reading, choice] }}
+          locale="en"
+          selected="explanation"
+          onSelect={vi.fn()}
+        />,
+      );
+      const tab = within(container.querySelector<HTMLElement>('[data-group="explanation"]')!);
+      for (const paragraph of paragraphs) expect(tab.getByText(paragraph)).toBeVisible();
+    },
+  );
   it("renders choice fields as visible editable radios shared with the admin preview", () => {
     const change = vi.fn();
     render(
