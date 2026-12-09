@@ -60,6 +60,7 @@ describe("Facebook admin authorization", () => {
       secret,
       send,
     );
+    expect(send.mock.calls[0][1].redirect).toBe("manual");
     expect(response.status).toBe(303);
     expect(response.headers.get("location")).toMatch(/#facebook-choose$/);
     expect(new URL(send.mock.calls[1][0]).pathname).toMatch(/me\/accounts$/);

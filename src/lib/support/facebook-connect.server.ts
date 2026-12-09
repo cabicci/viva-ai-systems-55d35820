@@ -135,7 +135,7 @@ export async function facebookReturn(
   try {
     const response = await send(GRAPH_BASE + "/oauth/access_token", {
       method: "POST",
-      redirect: "error",
+      redirect: "manual",
       signal: AbortSignal.timeout(10000),
       body: new URLSearchParams({
         client_id: APP,
