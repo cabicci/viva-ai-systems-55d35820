@@ -51,7 +51,9 @@ if (!(rel === ".." || rel.startsWith("../") || rel.startsWith("..\\") || isAbsol
 mkdirSync(dirname(out), { recursive: true });
 mkdirSync(out); // Exclusive fresh directory: never overwrite an earlier fixture or session.
 const statePath = join(out, "local-auth-storage.json");
-const fixtureId = `b023-local-admin-${randomUUID()}`;
+const playback = gatePath === join(repo, ".github/scripts/b024_video_playback_validation/video-playback-gate.mjs");
+const fixtureId = `${playback ? "b024-local-learner" : "b023-local-admin"}-${randomUUID()}`;
+let learnerSeeded = false;
 const email = `${fixtureId}@example.test`;
 const password = `${randomBytes(30).toString("base64url")}aA9!`;
 const requireRepo = createRequire(join(repo, "package.json"));
@@ -93,7 +95,7 @@ async function localAdminRequest(path, method, payload) {
   return text ? JSON.parse(text) : null;
 }
 
-function grantLocalAdminRole() {
+function grantLocalFixtureAccess() {
   if (
     process.env.PGHOST !== "127.0.0.1" ||
     process.env.PGPORT !== "54322" ||
@@ -101,6 +103,22 @@ function grantLocalAdminRole() {
     process.env.PGDATABASE !== "postgres"
   ) {
     throw new Error("Exact disposable local PostgreSQL connection required");
+  }
+  if (playback) {
+    // A learner reaches My journey through ordinary login. An administrator
+    // must now complete MFA and is routed to the administration dashboard.
+    execFileSync("psql", ["-X", "-v", "ON_ERROR_STOP=1", "-qAt", "-c", `
+      BEGIN;
+      GRANT SELECT ON public.user_roles TO authenticated;
+      UPDATE billing.commerce_control SET access_enabled=true WHERE singleton;
+      WITH g AS (INSERT INTO billing.commerce_grants(user_id,package,reason,request_key)
+        SELECT '${userId}',p,'Disposable playback fixture','playback-'||gen_random_uuid()
+        FROM unnest(ARRAY['pro_plus','technical']) p RETURNING id,user_id,package)
+      INSERT INTO billing.commerce_entitlements(user_id,package,grant_id,starts_at,ends_at)
+        SELECT user_id,package,id,now()-interval '1 hour',now()+interval '1 day' FROM g;
+      COMMIT;`], { encoding: "utf8", env: process.env });
+    learnerSeeded = true;
+    return;
   }
   const result = execFileSync(
     "psql",
@@ -185,9 +203,7 @@ try {
   if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(userId || "")) {
     throw new Error("Local Auth did not return a fixture user UUID");
   }
-  // Runtime authority remains public.user_roles + has_role. The fixture grant uses
-  // the exact loopback database because PostgREST has no service-role table grant.
-  grantLocalAdminRole();
+  grantLocalFixtureAccess();
   // Match the enabled Technical release in this disposable database only.
   execFileSync("psql", ["-v", "ON_ERROR_STOP=1", "-qAt", "-c",
     "UPDATE public.technical_release_control SET enabled=true WHERE singleton;"],
@@ -246,7 +262,7 @@ try {
         url.searchParams.get("grant_type") === "password"
       );
     }),
-    page.waitForResponse((response) => {
+    playback ? null : page.waitForResponse((response) => {
       const url = new URL(response.url());
       return url.origin === localSupabase && url.pathname === "/rest/v1/rpc/has_role";
     }),
@@ -254,7 +270,22 @@ try {
   ]);
   if (!tokenResponse.ok() || (await tokenResponse.json()).user?.id !== userId)
     throw new Error("Normal UI login did not authenticate the exact local fixture");
-  if (!adminResponse.ok() || (await adminResponse.json()) !== true)
+  if (playback) {
+    const session = await tokenResponse.json();
+    const rpc = async (name, data) => {
+      const response = await fetch(new URL("/rest/v1/rpc/" + name, localSupabase), {
+        method: "POST", redirect: "error", signal: AbortSignal.timeout(15000),
+        headers: { apikey: requireValue("SUPABASE_PUBLISHABLE_KEY"),
+          Authorization: "Bearer " + session.access_token, "Content-Type": "application/json" },
+        body: JSON.stringify(data),
+      });
+      if (!response.ok) throw new Error("Local learner authority check failed: " + name);
+      return response.json();
+    };
+    if ((await rpc("has_role", { _user_id: userId, _role: "admin" })) !== false ||
+        (await rpc("get_my_billing_access_tier", {})) !== "pro_plus")
+      throw new Error("Expected a non-admin learner with Pro Plus access");
+  } else if (!adminResponse.ok() || (await adminResponse.json()) !== true)
     throw new Error("Real browser has_role did not confirm local admin authority");
   await page.waitForURL((url) => url.origin === base && url.pathname === "/my-learning");
   await page.getByRole("heading", { name: "My Masaarat journey", exact: true }).waitFor({ state: "visible" });
@@ -303,6 +334,10 @@ try {
   if (userId) {
     try {
       await localAdminRequest(`/auth/v1/admin/users/${userId}`, "DELETE");
+      if (learnerSeeded)
+        execFileSync("psql", ["-X", "-v", "ON_ERROR_STOP=1", "-qAt", "-c",
+          `DELETE FROM billing.commerce_grants WHERE user_id='${userId}';`],
+          { encoding: "utf8", env: process.env });
     } catch (error) {
       cleanupError = error;
     }
@@ -316,7 +351,8 @@ const receipt = {
   baseOrigin: base,
   fixtureId,
   authMethod: "normal login form → password token endpoint → stored has_role → My journey",
-  authority: "public.user_roles(role=admin) via exact disposable local PostgreSQL fixture insert",
+  authority: playback ? "Verified non-admin learner with disposable Pro Plus and technical grants" :
+    "public.user_roles(role=admin) via exact disposable local PostgreSQL fixture insert",
   fixtureDeleted: Boolean(userId) && !cleanupError,
   credentialFileRemoved: true,
   blockedExternalOrigins: [...blocked].sort(),
