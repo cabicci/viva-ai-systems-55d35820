@@ -133,7 +133,6 @@ export function graphSender(pageToken: string, fetchImpl: typeof fetch = fetch):
 }
 
 export type MetaDeps = {
-  allow?: (item: MetaWork) => Promise<boolean>;
   appSecret?: string;
   verifyToken?: string;
   pageToken?: string;
@@ -173,9 +172,7 @@ export async function handleMetaSupport(request: Request, deps: MetaDeps): Promi
   } catch {
     return new Response("Bad Request", { status: 400 });
   }
-  const events = extractMetaWork(payload);
-  const allowed = await Promise.all(events.map(item => deps.allow ? deps.allow(item) : true));
-  const work = events.filter((_, index) => allowed[index]);
+  const work = extractMetaWork(payload);
   if (!work.length) return new Response("EVENT_RECEIVED", { headers: noStore });
   const send = deps.send ?? graphSender(deps.pageToken);
   let store: SupportStore;

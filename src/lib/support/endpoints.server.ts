@@ -1,6 +1,5 @@
 // Server-only wiring shared by the file routes and the exact-path Worker dispatch.
 import { answerQuestion } from "./answer.server";
-import { pilotDelivery } from "./reconcile.server";
 import { commentReadback, handleMetaSupport } from "./meta.server";
 import { cloudSupportStore } from "./store.server";
 import { cloudContextStore } from "./context";
@@ -26,8 +25,6 @@ export async function handleMetaSupportRequest(request: Request): Promise<Respon
   }
   return handleMetaSupport(request, {
     appSecret,
-    // No automatic rollout: only an explicit live setting opens new signed webhook events.
-    allow: process.env.MASAARAT_META_AUDIENCE === "live" ? undefined : pilotDelivery,
     verifyToken: process.env.META_WEBHOOK_VERIFY_TOKEN,
     pageToken,
     store: cloudSupportStore,

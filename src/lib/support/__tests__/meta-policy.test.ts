@@ -135,19 +135,3 @@ it("keeps all track links and uses real line breaks in a greeting", async () => 
     expect(text).not.toContain("\\n");
   }
 });
-it("rejects unknown senders before delivery", async () => {
-  const { pilotDelivery } = await import("../reconcile.server");
-  for (const provider of channels) {
-    expect(
-      await pilotDelivery({
-        kind: "reply",
-        family: provider.includes("instagram") ? "instagram" : "messenger",
-        senderId: "unapproved",
-        provider,
-        text: "Hi",
-        target: "c",
-        key: "key",
-      }),
-    ).toBe(false);
-  }
-});

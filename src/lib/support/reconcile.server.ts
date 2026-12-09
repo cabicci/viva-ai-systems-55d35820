@@ -230,14 +230,3 @@ export async function cloudRunState(): Promise<RunState> {
     },
   };
 }
-
-// The signed webhook shares the same approved test identities and media as polling.
-export async function pilotDelivery(item: MetaWork) {
-  if (item.family !== "messenger" && item.family !== "instagram") return false;
-  const id = item.kind === "echo" ? item.customerId : item.senderId;
-  if (!PILOT.testers[item.family].includes(await senderHash(item.family, id))) return false;
-  if (item.kind === "echo" || !item.provider.endsWith("_comment")) return true;
-  return item.family === "messenger"
-    ? PILOT.fbPosts.includes(item.postId?.split("_").at(-1) ?? "")
-    : PILOT.igMedia.includes(item.postId ?? "");
-}
