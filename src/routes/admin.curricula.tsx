@@ -12,7 +12,6 @@ import { intakeCopy } from "@/lib/course-system/intake/copy";
 import { CurriculumContent } from "@/components/course-intake/CurriculumContent";
 import { PrivateCourseFiles } from "@/components/course-intake/PrivateCourseFiles";
 import { ActivityForm } from "@/components/course-intake/CurriculumFields";
-import { lessonLead } from "@/lib/course-system/intake/presentation";
 import type { IntakeSection } from "@/lib/course-system/intake/package";
 import type { SupportedLocale } from "@/lib/locale/types";
 import {
@@ -328,7 +327,6 @@ function CurriculumAdminSession() {
                   <LessonHero
                     eyebrow={getLineCopy(lang)[course.area]}
                     title={step.title[lang]!}
-                    intro={lessonLead(step.content[lang]!.sections)?.text}
                     level={2}
                   />
                   <CurriculumContent
@@ -353,7 +351,6 @@ function CurriculumAdminSession() {
                       if (!active.current) throw new Error("CURRICULUM_ACCOUNT_CHANGED");
                       return result.url;
                     }}
-                    leadInHero
                     activity={(s) => (
                       <PreviewActivity
                         key={s.id}

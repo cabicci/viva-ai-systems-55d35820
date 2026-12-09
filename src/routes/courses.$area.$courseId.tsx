@@ -61,7 +61,6 @@ import { MessageCircle } from "lucide-react";
 import { getUiString } from "@/lib/locale/ui-strings";
 import { Button } from "@/components/ui/button";
 import { Activity, type Delivery } from "@/components/course-intake/CurriculumActivity";
-import { lessonLead } from "@/lib/course-system/intake/presentation";
 import { getAcademicCopy } from "@/lib/academic-education/copy";
 import { CoursePasswordGate } from "@/components/course-intake/CoursePasswordGate";
 import type { IntakeSection } from "@/lib/course-system/intake/package";
@@ -436,11 +435,7 @@ function LearnerStep({
   };
   return (
     <div className="space-y-8">
-      <LessonHero
-        eyebrow={courseTitle}
-        title={delivery.lesson.title}
-        intro={lessonLead(delivery.lesson.sections)?.text}
-      />
+      <LessonHero eyebrow={courseTitle} title={delivery.lesson.title} />
       <Dialog>
         <DialogTrigger asChild>
           <Button
@@ -485,7 +480,6 @@ function LearnerStep({
       )}
       <CurriculumContent
         lesson={delivery.lesson}
-        leadInHero
         activity={(s, active) =>
           delivery.reviewOnly ? null : (
             <>

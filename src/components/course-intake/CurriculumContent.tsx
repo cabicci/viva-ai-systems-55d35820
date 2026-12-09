@@ -5,7 +5,6 @@ import { getAcademicCopy } from "@/lib/academic-education/copy";
 import {
   exampleLayout,
   groupSections,
-  lessonLead,
   parseBlocks,
   resolveGroup,
   type Block,
@@ -49,7 +48,6 @@ export function CurriculumContent({
   resolveAsset,
   progressLabel,
   progressValue,
-  leadInHero = false,
 }: {
   progressLabel?: string;
   progressValue?: number;
@@ -62,13 +60,10 @@ export function CurriculumContent({
   /** Activity controls for one section; mounted for every section so input survives tab changes. */
   activity?: (section: IntakeSection, active: boolean) => ReactNode;
   resolveAsset?: (id: string) => Promise<string>;
-  /** The first explanation paragraph is already shown in the lesson hero. */
-  leadInHero?: boolean;
 }) {
   const c = intakeCopy(locale);
   const groups = groupSections(lesson.sections);
   const current = resolveGroup(lesson.sections, selected);
-  const lead = leadInHero ? lessonLead(lesson.sections) : null;
   const academic = getAcademicCopy(locale);
   const hasResources = lesson.sections.some(
     (section) =>
@@ -130,10 +125,6 @@ export function CurriculumContent({
           <div key={group} hidden={group !== current} className="space-y-6" data-group={group}>
             {sections.map((section) => {
               const showTitle = sections.length > 1 || section.title !== label(group);
-              const paragraphs =
-                lead && section.id === lead.sectionId
-                  ? section.paragraphs.slice(1)
-                  : section.paragraphs;
               return (
                 <article
                   key={section.id}
@@ -160,7 +151,7 @@ export function CurriculumContent({
                         )}
                       </p>
                     )}
-                  <SectionBody section={section} paragraphs={paragraphs} locale={locale} />
+                  <SectionBody section={section} locale={locale} />
                   {group === current && (
                     <SectionAssets
                       section={section}
@@ -183,13 +174,12 @@ export function CurriculumContent({
 
 function SectionBody({
   section,
-  paragraphs,
   locale,
 }: {
   section: IntakeSection;
-  paragraphs: string[];
   locale: SupportedLocale;
 }) {
+  const { paragraphs } = section;
   if (
     /^archive-record-(family|keeper)-[0-9]+$/.test(section.id) &&
     section.kind === "video" &&

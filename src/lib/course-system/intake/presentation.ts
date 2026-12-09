@@ -153,12 +153,3 @@ export function exampleLayout(blocks: Block[]) {
   }
   return { opening, steps, closing: blocks.slice(lastFormula + 1) };
 }
-
-/** First explanation paragraph used as the lesson-hero introduction, only when
- * it is plain prose (not a heading, list or formula). */
-export function lessonLead(sections: IntakeSection[]) {
-  const explanation = sections.find((s) => s.kind === "explanation");
-  const first = explanation?.paragraphs[0];
-  if (!explanation || !first || first.length > 400) return null;
-  return parseBlock(first).type === "text" ? { sectionId: explanation.id, text: first } : null;
-}
