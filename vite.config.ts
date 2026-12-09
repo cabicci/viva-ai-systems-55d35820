@@ -17,6 +17,13 @@ const { indexerBuild: assistantIndexerBuild, deploymentFingerprint: assistantDep
 const serverEnv = loadEnv(process.env.NODE_ENV ?? "production", process.cwd(), "");
 Object.assign(process.env, serverEnv);
 
+// Hosted builds always use the authenticated handler. Disposable local Supabase
+// environments have no production secrets and can opt in with a test library.
+const localBackend = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/i.test(
+  process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL || "",
+);
+const signedPlayback = !localBackend || process.env.VITE_SIGNED_COURSE_PLAYBACK === "true";
+
 const SUPABASE_URL_FALLBACK = "https://abyqqeboyrkkwhjpwmtd.supabase.co";
 const SUPABASE_PUBLISHABLE_KEY_FALLBACK = "sb_publishable_3MyGQEicwQZylzNYIufi8g_fzNWmwgX";
 
@@ -34,6 +41,7 @@ export default defineConfig({
       ],
     },
     define: {
+      "import.meta.env.VITE_SIGNED_COURSE_PLAYBACK": JSON.stringify(String(signedPlayback)),
       __ASSISTANT_INDEXER_BUILD__: JSON.stringify(assistantIndexerBuild),
       __ASSISTANT_INDEXER_DEPLOYMENT__: JSON.stringify(assistantDeploymentFingerprint),
       "import.meta.env.VITE_SUPABASE_URL": JSON.stringify(process.env.VITE_SUPABASE_URL || SUPABASE_URL_FALLBACK),

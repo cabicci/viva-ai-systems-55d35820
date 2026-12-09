@@ -4,9 +4,10 @@ import { getPath } from "./curriculum-data";
 import { selectIntroPrerequisiteLessons } from "./intro-prerequisite";
 import { isLessonIncludedInTier } from "./plan-entitlements";
 import { freeAccessSnapshot } from "./commerce/free-access";
+import { curriculumVideoId } from "./course-playback";
 import { resolveVerifiedRequestUser, type VerifiedRequestUser } from "./ssr-request-auth.server";
 
-const input = z
+const nativeInput = z
   .object({
     area: z.enum(["ai", "academic", "technical"]),
     lesson: z.string().regex(/^[a-zA-Z0-9-]{1,160}$/),
@@ -17,6 +18,20 @@ const input = z
       .optional(),
   })
   .strict();
+const id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9-]{0,79}$/);
+const curriculumInput = z
+  .object({
+    area: z.literal("curriculum"),
+    line: z.enum(["ai", "academic", "technical", "kids"]),
+    course: id,
+    lesson: id,
+    asset: id,
+    locale: z.enum(["en", "ar-EG", "ar-MSA", "ar-Gulf"]),
+    profileId: z.string().uuid().optional(),
+    version: z.string().regex(/^[a-f0-9]{64}$/),
+  })
+  .strict();
+const input = z.union([nativeInput, curriculumInput]);
 const timestamp = z.string().datetime({ offset: true });
 const delivery = z.object({
   allowed: z.literal(true),
@@ -81,7 +96,59 @@ async function aiExpiry(user: VerifiedRequestUser, lesson: string) {
   return window.lesson_ids.includes(lesson) ? lease(window.server_time, window.valid_until, 30) : 0;
 }
 
+async function curriculumGrant(user: VerifiedRequestUser, q: z.infer<typeof curriculumInput>) {
+  if ((q.line === "kids") !== Boolean(q.profileId)) return null;
+  // Read the next offer boundary before rechecking the lesson. An expiring
+  // campaign must not turn into an unrestricted grant during the second call.
+  const snapshot = await user.supabase.rpc("get_my_free_access" as never);
+  if (snapshot.error) throw new Error("window unavailable");
+  const window = freeAccessSnapshot.parse(snapshot.data);
+  const result = await user.supabase.rpc(
+    "curriculum_command" as never,
+    {
+      p_action: "lesson",
+      p_data: {
+        area: q.line,
+        course: q.course,
+        lesson: q.lesson,
+        locale: q.locale,
+        ...(q.profileId ? { profileId: q.profileId } : {}),
+      },
+    } as never,
+  );
+  if (result.error) {
+    if (
+      result.error.code === "42501" ||
+      result.error.message.includes("CURRICULUM_ACCESS_REQUIRED")
+    )
+      return null;
+    throw new Error("delivery unavailable");
+  }
+  const response = z
+    .object({
+      version: z.literal(q.version),
+      lesson: z.object({
+        id: z.literal(q.lesson),
+        assets: z.array(z.object({ id: z.string(), type: z.string(), url: z.string().nullish() })),
+      }),
+    })
+    .safeParse(result.data);
+  if (!response.success) return null;
+  const match = response.data.lesson.assets.filter((x) => x.id === q.asset && x.type === "video");
+  if (match.length !== 1 || !match[0].url) return null;
+  const guid = curriculumVideoId(match[0].url);
+  if (!guid) return null;
+  const campaign =
+    window.targets.includes("curriculum:" + q.line + ":" + q.course) ||
+    (q.line === "ai" && window.targets.includes("ai"));
+  return {
+    guid,
+    expires: campaign ? lease(window.server_time, window.valid_until, 30) : seconds() + 300,
+  };
+}
+
 async function authorize(user: VerifiedRequestUser, query: Input) {
+  if (query.area === "curriculum") return curriculumGrant(user, query);
   const { area, lesson, locale, course } = query;
   if (area === "ai") {
     const guid = BUNNY_VIDEO_GUIDS[locale === "ar-EG" ? lesson : lesson + "__" + locale];
@@ -132,7 +199,8 @@ export async function handleCoursePlayback(request: Request): Promise<Response> 
   if (
     !parsed.success ||
     params.size !== new Set(params.keys()).size ||
-    (parsed.data.area === "academic") !== Boolean(parsed.data.course)
+    (parsed.data.area !== "curriculum" &&
+      (parsed.data.area === "academic") !== Boolean(parsed.data.course))
   )
     return deny(400);
   try {

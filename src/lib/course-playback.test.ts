@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createHash, webcrypto } from "node:crypto";
 import { handleCoursePlayback } from "./course-playback.server";
-import { coursePlaybackUrl } from "./course-playback";
+import { coursePlaybackUrl, curriculumPlaybackLesson } from "./course-playback";
 import { getBunnyEmbedUrl, getLocalizedBunnyEmbedUrl, BUNNY_VIDEO_GUIDS } from "./bunny-videos";
 import { resolveVerifiedRequestUser, type VerifiedRequestUser } from "./ssr-request-auth.server";
 vi.mock("./ssr-request-auth.server", () => ({ resolveVerifiedRequestUser: vi.fn() }));
@@ -140,8 +140,86 @@ it("fails closed without a secret or a valid decision", async () => {
   expect(response.status).toBe(503);
   expect(response.headers.has("location")).toBe(false);
 });
-it("leaves the current build unchanged until opted in", async () => {
+it("keeps the unsigned local compatibility build isolated", async () => {
   vi.stubEnv("VITE_SIGNED_COURSE_PLAYBACK", "false");
   expect(getBunnyEmbedUrl(lesson)).toContain(guid);
   expect((await call("/api/course-playback")).status).toBe(404);
+});
+
+const version = "a".repeat(64);
+const intake = (url = raw) => ({
+  id: "L2",
+  assets: [
+    { id: "v1", type: "video", url },
+    { id: "notes", type: "pdf" },
+  ],
+});
+function intakePath(url = raw, line = "ai", profileId?: string) {
+  return curriculumPlaybackLesson(
+    intake(url),
+    { area: line, course: "course-1", lesson: "L2", profileId },
+    "en",
+    version,
+  ).assets[0].url!;
+}
+it.each([raw, "https://vz-d1bea55a-846.b-cdn.net/" + guid + "/play_480p.mp4"])(
+  "re-authorizes imported media without trusting a client URL: %s",
+  async (url) => {
+    const path = intakePath(url);
+    expect(path).toMatch(/^\/api\/course-playback\?/);
+    expect(path).not.toContain(guid);
+    answers.curriculum_command = { version, lesson: intake(url) };
+    const r = await call(path);
+    expect(r.status).toBe(302);
+    expect(locationOf(r).pathname).toBe("/embed/670679/" + guid);
+    expect(locationOf(r).searchParams.get("expires")).toBe(String(now + 12));
+    expect((await call(path + "&url=other")).status).toBe(400);
+    expect((await call(path.replace("asset=v1", "asset=notes"))).status).toBe(403);
+    answers.curriculum_command = { version: "b".repeat(64), lesson: intake(url) };
+    expect((await call(path)).status).toBe(403);
+  },
+);
+it("rejects a denied lesson, incorrect library, expired lease and unknown asset", async () => {
+  const path = intakePath();
+  for (const response of [
+    null,
+    { allowed: false },
+    { version, lesson: intake(raw.replace("670679", "761387")) },
+    { version, lesson: intake(raw.replace("iframe.", "spoof.")) },
+  ]) {
+    answers.curriculum_command = response;
+    expect((await call(path)).status).toBe(403);
+  }
+  answers.curriculum_command = { version, lesson: intake() };
+  vi.mocked(Date.now).mockReturnValue((now + 12) * 1000);
+  expect((await call(path)).status).toBe(403);
+});
+it("uses the original child profile and rechecks a curriculum-specific campaign", async () => {
+  const profileId = "3a269ba1-4ae5-4273-87a7-708dc5e6375a";
+  answers.curriculum_command = { version, lesson: intake() };
+  answers.get_my_free_access = {
+    server_time: time(0),
+    valid_until: time(9),
+    targets: ["curriculum:kids:course-1"],
+    lesson_ids: [],
+  };
+  expect((await call(intakePath(raw, "kids"))).status).toBe(403);
+  const r = await call(intakePath(raw, "kids", profileId));
+  expect(locationOf(r).searchParams.get("expires")).toBe(String(now + 9));
+  expect(rpc).toHaveBeenCalledWith("curriculum_command", {
+    p_action: "lesson",
+    p_data: { area: "kids", course: "course-1", lesson: "L2", locale: "en", profileId },
+  });
+});
+it("allows an independently authorized imported lesson after an offer ends", async () => {
+  answers.get_my_free_access = {
+    server_time: time(0),
+    valid_until: time(30),
+    targets: [],
+    lesson_ids: [],
+  };
+  answers.curriculum_command = { version, lesson: intake() };
+  expect(locationOf(await call(intakePath(raw, "technical"))).searchParams.get("expires")).toBe(
+    String(now + 300),
+  );
 });

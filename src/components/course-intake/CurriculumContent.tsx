@@ -353,7 +353,7 @@ function SectionAssets({
       {assets.map((asset) =>
         section.kind === "video" && asset.type === "video" && asset.url ? (
           <div key={asset.id}>
-            {new URL(asset.url).hostname === "iframe.mediadelivery.net" ? (
+            {asset.url.startsWith("/api/course-playback?") || new URL(asset.url).hostname === "iframe.mediadelivery.net" ? (
               <iframe
                 title={asset.label}
                 src={asset.url}
@@ -361,7 +361,7 @@ function SectionAssets({
                 allow="fullscreen; picture-in-picture"
                 allowFullScreen
                 loading="lazy"
-                referrerPolicy="no-referrer"
+                referrerPolicy={asset.url.startsWith("/api/course-playback?") ? "strict-origin" : "no-referrer"}
               />
             ) : (
               <video
