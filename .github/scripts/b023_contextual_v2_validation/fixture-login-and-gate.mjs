@@ -51,8 +51,7 @@ if (!(rel === ".." || rel.startsWith("../") || rel.startsWith("..\\") || isAbsol
 mkdirSync(dirname(out), { recursive: true });
 mkdirSync(out); // Exclusive fresh directory: never overwrite an earlier fixture or session.
 const statePath = join(out, "local-auth-storage.json");
-const playback = gatePath === join(repo, ".github/scripts/b024_video_playback_validation/video-playback-gate.mjs");
-const fixtureId = `${playback ? "b024-local-learner" : "b023-local-admin"}-${randomUUID()}`;
+const fixtureId = `local-learner-${randomUUID()}`;
 let learnerSeeded = false;
 const email = `${fixtureId}@example.test`;
 const password = `${randomBytes(30).toString("base64url")}aA9!`;
@@ -104,34 +103,19 @@ function grantLocalFixtureAccess() {
   ) {
     throw new Error("Exact disposable local PostgreSQL connection required");
   }
-  if (playback) {
-    // A learner reaches My journey through ordinary login. An administrator
-    // must now complete MFA and is routed to the administration dashboard.
-    execFileSync("psql", ["-X", "-v", "ON_ERROR_STOP=1", "-qAt", "-c", `
-      BEGIN;
-      GRANT SELECT ON public.user_roles TO authenticated;
-      UPDATE billing.commerce_control SET access_enabled=true WHERE singleton;
-      WITH g AS (INSERT INTO billing.commerce_grants(user_id,package,reason,request_key)
-        SELECT '${userId}',p,'Disposable playback fixture','playback-'||gen_random_uuid()
-        FROM unnest(ARRAY['pro_plus','technical']) p RETURNING id,user_id,package)
-      INSERT INTO billing.commerce_entitlements(user_id,package,grant_id,starts_at,ends_at)
-        SELECT user_id,package,id,now()-interval '1 hour',now()+interval '1 day' FROM g;
-      COMMIT;`], { encoding: "utf8", env: process.env });
-    learnerSeeded = true;
-    return;
-  }
-  const result = execFileSync(
-    "psql",
-    [
-      "-v",
-      "ON_ERROR_STOP=1",
-      "-qAt",
-      "-c",
-      `INSERT INTO public.user_roles (user_id, role) VALUES ('${userId}'::uuid, 'admin') RETURNING user_id::text || E'\\t' || role::text;`,
-    ],
-    { encoding: "utf8", env: process.env },
-  ).trim();
-  if (result !== `${userId}\tadmin`) throw new Error("Local admin grant readback mismatch");
+  // A learner reaches My journey through ordinary login. An administrator
+  // must now complete MFA and is routed to the administration dashboard.
+  execFileSync("psql", ["-X", "-v", "ON_ERROR_STOP=1", "-qAt", "-c", `
+    BEGIN;
+    GRANT SELECT ON public.user_roles TO authenticated;
+    UPDATE billing.commerce_control SET access_enabled=true WHERE singleton;
+    WITH g AS (INSERT INTO billing.commerce_grants(user_id,package,reason,request_key)
+      SELECT '${userId}',p,'Disposable playback fixture','playback-'||gen_random_uuid()
+      FROM unnest(ARRAY['pro_plus','technical']) p RETURNING id,user_id,package)
+    INSERT INTO billing.commerce_entitlements(user_id,package,grant_id,starts_at,ends_at)
+      SELECT user_id,package,id,now()-interval '1 hour',now()+interval '1 day' FROM g;
+    COMMIT;`], { encoding: "utf8", env: process.env });
+  learnerSeeded = true;
 }
 
 function runFrozenGate(env) {
@@ -253,7 +237,7 @@ try {
   await page.getByRole("button", { name: "Decline", exact: true }).waitFor({ state: "visible" });
   await page.locator('input[type="email"]').fill(email);
   await page.locator('input[type="password"]').fill(password);
-  const [tokenResponse, adminResponse] = await Promise.all([
+  const [tokenResponse] = await Promise.all([
     page.waitForResponse((response) => {
       const url = new URL(response.url());
       return (
@@ -262,15 +246,11 @@ try {
         url.searchParams.get("grant_type") === "password"
       );
     }),
-    playback ? null : page.waitForResponse((response) => {
-      const url = new URL(response.url());
-      return url.origin === localSupabase && url.pathname === "/rest/v1/rpc/has_role";
-    }),
     page.locator('form button[type="submit"]').click(),
   ]);
   if (!tokenResponse.ok() || (await tokenResponse.json()).user?.id !== userId)
     throw new Error("Normal UI login did not authenticate the exact local fixture");
-  if (playback) {
+  {
     const session = await tokenResponse.json();
     const rpc = async (name, data) => {
       const response = await fetch(new URL("/rest/v1/rpc/" + name, localSupabase), {
@@ -285,8 +265,7 @@ try {
     if ((await rpc("has_role", { _user_id: userId, _role: "admin" })) !== false ||
         (await rpc("get_my_billing_access_tier", {})) !== "pro_plus")
       throw new Error("Expected a non-admin learner with Pro Plus access");
-  } else if (!adminResponse.ok() || (await adminResponse.json()) !== true)
-    throw new Error("Real browser has_role did not confirm local admin authority");
+  }
   await page.waitForURL((url) => url.origin === base && url.pathname === "/my-learning");
   await page.getByRole("heading", { name: "My Masaarat journey", exact: true }).waitFor({ state: "visible" });
   // Capture only the disposable synthetic account. Keep the frozen media gate unchanged.
@@ -303,7 +282,7 @@ try {
     }
   }
   // The lesson hard-navigation verifies the mirrored JWT cookie on the server.
-  // A has_role response can arrive before AuthProvider finishes writing it;
+  // The role check can complete before AuthProvider writes the cookie;
   // capture state only once the normal login has established both stores.
   await page.waitForFunction(() =>
     document.cookie.split("; ").some((part) => part.startsWith("masaarat_access_token=")),
@@ -351,8 +330,7 @@ const receipt = {
   baseOrigin: base,
   fixtureId,
   authMethod: "normal login form → password token endpoint → stored has_role → My journey",
-  authority: playback ? "Verified non-admin learner with disposable Pro Plus and technical grants" :
-    "public.user_roles(role=admin) via exact disposable local PostgreSQL fixture insert",
+  authority: "Verified non-admin learner with disposable Pro Plus and technical grants",
   fixtureDeleted: Boolean(userId) && !cleanupError,
   credentialFileRemoved: true,
   blockedExternalOrigins: [...blocked].sort(),
