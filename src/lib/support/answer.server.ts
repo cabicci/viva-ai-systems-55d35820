@@ -15,6 +15,7 @@ import {
 } from "./compose";
 import { contextKey, defaultContextStore, type ContextStore, type SupportVisibility } from "./context";
 import { decide, isBareGreeting } from "./resolve";
+import { metaReply } from "./meta-policy";
 import { liveLessons, staticCatalogue, type CatalogueLesson, type LiveCatalogueByLang } from "./sources";
 import { GENERAL_FACTS } from "./facts";
 import { KIDS_LEVELS } from "@/lib/kids/catalogue";
@@ -137,13 +138,14 @@ export type AnswerDeps = {
  */
 export async function answerQuestion(
   question: string,
-  opts: { publicComment: boolean; thread?: ThreadRef; factsOnly?: boolean },
+  opts: { publicComment: boolean; thread?: ThreadRef; factsOnly?: boolean; meta?: boolean },
   deps: AnswerDeps = {},
 ): Promise<SupportAnswer> {
   const lang = detectLang(question);
   const redacted = redactQuestion(question);
   const fetchImpl = deps.fetchImpl ?? fetch;
   const offerP = (deps.freeAccess ?? (() => readFreeAccessState(fetchImpl)))();
+  if (!redacted && opts.meta) return { text: null, source: "skip" };
   if (!redacted) return { text: fallbackReply(lang, await offerP), source: "fallback" };
   // WhatsApp only: a bare greeting gets a short greeting; a real question never gets a standalone
   // welcome. Meta DMs and public comments keep their existing resolver behaviour.
@@ -159,6 +161,11 @@ export async function answerQuestion(
     offerP,
   ]);
   const decision = decide(redacted, lang, prior, catalogue);
+  if (opts.meta) {
+    const text = metaReply(redacted, lang, prior, decision, offer, opts.publicComment);
+    if (key && text) await store.set(key, decision.topic).catch(() => undefined);
+    return { text, source: text ? "deterministic" : "skip" };
+  }
   if (key) await store.set(key, decision.topic).catch(() => undefined);
 
   if (decision.kind !== "facts") {

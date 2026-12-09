@@ -31,7 +31,7 @@ export async function handleMetaSupportRequest(request: Request): Promise<Respon
     // Durable follow-up topic across server instances for the four native Meta paths (same
     // hashed-key, allow-listed-codes store as WhatsApp; keys scoped by channel, thread and visibility).
     answer: async (q, publicComment, thread, factsOnly) =>
-      answerQuestion(q, { publicComment, thread, factsOnly }, { context: await cloudContextStore() }),
+      answerQuestion(q, { publicComment, thread, factsOnly, meta: true }, { context: await cloudContextStore() }),
     beforeSend,
   });
 }
@@ -57,7 +57,7 @@ export async function handleSupportReconcileRequest(request: Request): Promise<R
       appSecret,
       store: cloudSupportStore,
       send: graphSender(pageToken),
-      answer: (q, publicComment, thread, factsOnly) => answerQuestion(q, { publicComment, thread, factsOnly }),
+      answer: (q, publicComment, thread, factsOnly) => answerQuestion(q, { publicComment, thread, factsOnly, meta: true }),
     });
     return Response.json({ sources }, { headers: noStore });
   } catch {
