@@ -147,7 +147,27 @@ export async function facebookReturn(
     if (!response.ok) return finish("error");
     const { access_token: token } = (await response.json()) as { access_token?: string };
     if (typeof token !== "string" || !token) return finish("error");
-    const page = await eligiblePage(reader(token, secret, send));
+    const get = reader(token, secret, send);
+    let page = await eligiblePage(get);
+    if (!page) {
+      // A public Page name alone proves nothing. Require a Page credential
+      // derived from THIS login and check its identity before offering selection.
+      const result = await get(PAGE, { fields: "id,name,access_token" });
+      if (!result.ok) return finish("missing");
+      const { id, name, access_token: pageToken } = result.data;
+      if (
+        id !== PAGE ||
+        typeof name !== "string" ||
+        !name.trim() ||
+        typeof pageToken !== "string" ||
+        !pageToken.trim() ||
+        pageToken === token
+      )
+        return finish("missing");
+      const identity = await reader(pageToken, secret, send)("me", { fields: "id" });
+      if (!identity.ok || identity.data.id !== PAGE) return finish("missing");
+      page = { id: PAGE, name: name.slice(0, 120) };
+    }
     if (!page) return finish("missing");
     // Only the eligible Page and a short-lived signed selection reach the browser.
     return finish("choose", seal({ ...p, nonce: "", page, expiry: Date.now() + 300000 }, secret));
