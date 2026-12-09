@@ -1,4 +1,5 @@
 import { FACEBOOK_PAGE_ID, GRAPH_BASE, INSTAGRAM_ACCOUNT_ID, META_APP_ID, type SupportProvider } from "./config";
+import { isMetaInquiry } from "./meta-policy";
 import { detectLang, handoffReply, isRelevantPublicQuestion, wantsHuman } from "./compose";
 import { echoToken, timingSafeEqualText, verifyEchoToken, verifyMeta } from "./crypto";
 import type { SupportAnswer, ThreadRef } from "./answer.server";
@@ -132,6 +133,7 @@ export function graphSender(pageToken: string, fetchImpl: typeof fetch = fetch):
 }
 
 export type MetaDeps = {
+  allow?: (item: MetaWork) => Promise<boolean>;
   appSecret?: string;
   verifyToken?: string;
   pageToken?: string;
@@ -171,7 +173,9 @@ export async function handleMetaSupport(request: Request, deps: MetaDeps): Promi
   } catch {
     return new Response("Bad Request", { status: 400 });
   }
-  const work = extractMetaWork(payload);
+  const events = extractMetaWork(payload);
+  const allowed = await Promise.all(events.map(item => deps.allow ? deps.allow(item) : true));
+  const work = events.filter((_, index) => allowed[index]);
   if (!work.length) return new Response("EVENT_RECEIVED", { headers: noStore });
   const send = deps.send ?? graphSender(deps.pageToken);
   let store: SupportStore;
@@ -264,7 +268,7 @@ export async function processMetaWork(work: MetaWork[], ctx: MetaWorkContext): P
       if (publicComment) {
         // Public threads: only genuine questions, scoped context per post+commenter (never DM context).
         // Without a post/media ID the thread is this single comment, never a shared bucket.
-        if (isRelevantPublicQuestion(item.text)) {
+        if (isRelevantPublicQuestion(item.text) || isMetaInquiry(item.text)) {
           const thread = item.postId ? `${item.postId}:${hash}` : `comment:${key}:${hash}`;
           const a = await answer(item.text, true, { family: item.family, thread, visibility: "public" }, factsOnly);
           text = a.text;

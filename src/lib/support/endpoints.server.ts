@@ -1,5 +1,6 @@
 // Server-only wiring shared by the file routes and the exact-path Worker dispatch.
 import { answerQuestion } from "./answer.server";
+import { pilotDelivery } from "./reconcile.server";
 import { commentReadback, handleMetaSupport } from "./meta.server";
 import { cloudSupportStore } from "./store.server";
 import { cloudContextStore } from "./context";
@@ -25,13 +26,15 @@ export async function handleMetaSupportRequest(request: Request): Promise<Respon
   }
   return handleMetaSupport(request, {
     appSecret,
+    // No automatic rollout: only an explicit live setting opens new signed webhook events.
+    allow: process.env.MASAARAT_META_AUDIENCE === "live" ? undefined : pilotDelivery,
     verifyToken: process.env.META_WEBHOOK_VERIFY_TOKEN,
     pageToken,
     store: cloudSupportStore,
     // Durable follow-up topic across server instances for the four native Meta paths (same
     // hashed-key, allow-listed-codes store as WhatsApp; keys scoped by channel, thread and visibility).
     answer: async (q, publicComment, thread, factsOnly) =>
-      answerQuestion(q, { publicComment, thread, factsOnly }, { context: await cloudContextStore() }),
+      answerQuestion(q, { publicComment, thread, factsOnly, meta: true }, { context: await cloudContextStore() }),
     beforeSend,
   });
 }
@@ -57,7 +60,7 @@ export async function handleSupportReconcileRequest(request: Request): Promise<R
       appSecret,
       store: cloudSupportStore,
       send: graphSender(pageToken),
-      answer: (q, publicComment, thread, factsOnly) => answerQuestion(q, { publicComment, thread, factsOnly }),
+      answer: (q, publicComment, thread, factsOnly) => answerQuestion(q, { publicComment, thread, factsOnly, meta: true }),
     });
     return Response.json({ sources }, { headers: noStore });
   } catch {
