@@ -121,7 +121,11 @@ async function collect(pilot: PilotScope, source: ReconcileSource, graph: GraphG
           out.candidates.push({ at, item: { kind: "reply", provider: "meta_page_comment", key: id, family: "messenger", senderId: fromId, text, target: id, postId: `${FACEBOOK_PAGE_ID}_${target.owner}` } });
         } else if (source === "ig_comments") {
           if (fromId === INSTAGRAM_ACCOUNT_ID || hasOwnReply(node, "replies", INSTAGRAM_ACCOUNT_ID)) { counts.answered_already++; continue; }
-          if (!(await isTester(pilot, "instagram", fromId, str(from?.username)))) { counts.outside_scope++; continue; }
+          // The additional owner tester is limited to this Reel, never the inbox or other media.
+          const ownerOnTestReel = pilot === PILOT && target.owner === "18118806677170189" &&
+            (await senderHash("instagram", fromId) === "03ea984bdd66fcdebc9967db4f14472c0cc43722092d4d752b15b829559bae03" ||
+             await senderHash("instagram-username", (str(from?.username) ?? "").toLowerCase()) === "0e241c279461ed190e0b141ba5cfad048844afa00e54bb6fdb981142447ba9bc");
+          if (!ownerOnTestReel && !(await isTester(pilot, "instagram", fromId, str(from?.username)))) { counts.outside_scope++; continue; }
           out.candidates.push({ at, item: { kind: "reply", provider: "meta_instagram_comment", key: id, family: "instagram", senderId: fromId, text, target: id, postId: target.owner } });
         } else {
           // Latest message is ours (bot or staff) → already answered; outside 24h → messaging window closed.
