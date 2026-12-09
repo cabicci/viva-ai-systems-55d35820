@@ -94,6 +94,34 @@ describe("Facebook admin authorization", () => {
     expect(await eligiblePage(get)).toBeUndefined();
     expect(get.mock.calls[1][0]).toBe("me/accounts");
   });
+  it.each([
+    [id, "page-private", id, "choose"],
+    [id, "", id, "missing"],
+    [id, "user-private", id, "missing"],
+    ["other", "page-private", id, "missing"],
+    [id, "page-private", "other", "missing"],
+  ])(
+    "verifies a missing list entry via the current grant (%#)",
+    async (pageId, token, who, outcome) => {
+      const { request, state } = login();
+      const send = vi
+        .fn()
+        .mockResolvedValueOnce(json({ access_token: "user-private" }))
+        .mockResolvedValueOnce(json({ data: [] }))
+        .mockResolvedValueOnce(json({ id: pageId, name: "Masaarat", access_token: token }))
+        .mockResolvedValueOnce(json({ id: who }));
+      const res = await facebookReturn(request("state=" + state + "&code=code"), secret, send);
+      expect(res.headers.get("location")).toMatch(new RegExp("#facebook-" + outcome + "$"));
+      expect(new URL(send.mock.calls[2][0]).pathname).toMatch(new RegExp("/" + id + "$"));
+      expect(send.mock.calls[2][1].headers.Authorization).toBe("Bearer user-private");
+      const raw = res.headers.get("set-cookie")!.split(";")[0].split("=")[1];
+      if (outcome === "choose") {
+        expect(send.mock.calls[3][1].headers.Authorization).toBe("Bearer page-private");
+        expect(selectedPage(raw, owner, secret)).toEqual({ id, name: "Masaarat" });
+        expect(Buffer.from(raw.split(".")[0], "base64url").toString()).not.toContain("private");
+      } else expect(raw).toBe("");
+    },
+  );
   it("requires matching Page, app and all three subscriptions", async () => {
     const fetcher = (fields: string[], application = app) =>
       vi
