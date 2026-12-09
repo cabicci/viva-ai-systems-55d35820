@@ -27,6 +27,7 @@ import {
   ChevronRight,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { FacebookConnect } from "@/components/admin/FacebookConnect";
 import { PhaseRibbon } from "@/components/admin/PhaseRibbon";
 import { useLocale } from "@/lib/locale/locale-context";
 import { useUiString } from "@/lib/locale/use-ui-strings";
@@ -139,6 +140,7 @@ function AdminDashboard() {
       </header>
 
       <main className="container mx-auto px-4 py-8 max-w-6xl space-y-8">
+        <FacebookConnect english={locale === "en"} />
         {/* Overview */}
         <section>
           <h2 className="text-sm font-bold text-muted-foreground mb-3 uppercase tracking-wide">

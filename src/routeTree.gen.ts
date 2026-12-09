@@ -84,6 +84,7 @@ import { Route as ProgramsManagementCourseIdRouteImport } from './routes/program
 import { Route as TechnicalLearnLessonIdRouteImport } from './routes/technical.learn.$lessonId'
 import { Route as AcademicCoursesCourseIdIndexRouteImport } from './routes/academic.courses.$courseId.index'
 import { Route as AcademicCoursesCourseIdContentsRouteImport } from './routes/academic.courses.$courseId.contents'
+import { Route as ApiMetaConnectCallbackRouteImport } from './routes/api/meta/connect/callback'
 import { Route as LessonsGroupCourseIdLessonIdRouteImport } from './routes/lessons.$group.$courseId.$lessonId'
 import { Route as LovableEmailAuthPreviewRouteImport } from './routes/lovable/email/auth/preview'
 import { Route as LovableEmailAuthWebhookRouteImport } from './routes/lovable/email/auth/webhook'
@@ -472,6 +473,11 @@ const AcademicCoursesCourseIdContentsRoute =
     path: '/courses/$courseId/contents',
     getParentRoute: () => AcademicRoute,
   } as any)
+const ApiMetaConnectCallbackRoute = ApiMetaConnectCallbackRouteImport.update({
+  id: '/api/meta/connect/callback',
+  path: '/api/meta/connect/callback',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const LessonsGroupCourseIdLessonIdRoute =
   LessonsGroupCourseIdLessonIdRouteImport.update({
     id: '/lessons/$group/$courseId/$lessonId',
@@ -576,6 +582,7 @@ export interface FileRoutesByFullPath {
   '/technical/learn/$lessonId': typeof TechnicalLearnLessonIdRoute
   '/kids/$levelId/': typeof KidsLevelIdIndexRoute
   '/academic/courses/$courseId/contents': typeof AcademicCoursesCourseIdContentsRoute
+  '/api/meta/connect/callback': typeof ApiMetaConnectCallbackRoute
   '/lessons/$group/$courseId/$lessonId': typeof LessonsGroupCourseIdLessonIdRoute
   '/lovable/email/auth/preview': typeof LovableEmailAuthPreviewRoute
   '/lovable/email/auth/webhook': typeof LovableEmailAuthWebhookRoute
@@ -653,6 +660,7 @@ export interface FileRoutesByTo {
   '/technical/learn/$lessonId': typeof TechnicalLearnLessonIdRoute
   '/kids/$levelId': typeof KidsLevelIdIndexRoute
   '/academic/courses/$courseId/contents': typeof AcademicCoursesCourseIdContentsRoute
+  '/api/meta/connect/callback': typeof ApiMetaConnectCallbackRoute
   '/lessons/$group/$courseId/$lessonId': typeof LessonsGroupCourseIdLessonIdRoute
   '/lovable/email/auth/preview': typeof LovableEmailAuthPreviewRoute
   '/lovable/email/auth/webhook': typeof LovableEmailAuthWebhookRoute
@@ -736,6 +744,7 @@ export interface FileRoutesById {
   '/technical/learn/$lessonId': typeof TechnicalLearnLessonIdRoute
   '/kids/$levelId/': typeof KidsLevelIdIndexRoute
   '/academic/courses/$courseId/contents': typeof AcademicCoursesCourseIdContentsRoute
+  '/api/meta/connect/callback': typeof ApiMetaConnectCallbackRoute
   '/lessons/$group/$courseId/$lessonId': typeof LessonsGroupCourseIdLessonIdRoute
   '/lovable/email/auth/preview': typeof LovableEmailAuthPreviewRoute
   '/lovable/email/auth/webhook': typeof LovableEmailAuthWebhookRoute
@@ -820,6 +829,7 @@ export interface FileRouteTypes {
     | '/technical/learn/$lessonId'
     | '/kids/$levelId/'
     | '/academic/courses/$courseId/contents'
+    | '/api/meta/connect/callback'
     | '/lessons/$group/$courseId/$lessonId'
     | '/lovable/email/auth/preview'
     | '/lovable/email/auth/webhook'
@@ -897,6 +907,7 @@ export interface FileRouteTypes {
     | '/technical/learn/$lessonId'
     | '/kids/$levelId'
     | '/academic/courses/$courseId/contents'
+    | '/api/meta/connect/callback'
     | '/lessons/$group/$courseId/$lessonId'
     | '/lovable/email/auth/preview'
     | '/lovable/email/auth/webhook'
@@ -979,6 +990,7 @@ export interface FileRouteTypes {
     | '/technical/learn/$lessonId'
     | '/kids/$levelId/'
     | '/academic/courses/$courseId/contents'
+    | '/api/meta/connect/callback'
     | '/lessons/$group/$courseId/$lessonId'
     | '/lovable/email/auth/preview'
     | '/lovable/email/auth/webhook'
@@ -1042,6 +1054,7 @@ export interface RootRouteChildren {
   OutlinesGroupCourseIdRoute: typeof OutlinesGroupCourseIdRoute
   ProgramsAiCourseIdRoute: typeof ProgramsAiCourseIdRoute
   ProgramsManagementCourseIdRoute: typeof ProgramsManagementCourseIdRoute
+  ApiMetaConnectCallbackRoute: typeof ApiMetaConnectCallbackRoute
   LessonsGroupCourseIdLessonIdRoute: typeof LessonsGroupCourseIdLessonIdRoute
   LovableEmailAuthPreviewRoute: typeof LovableEmailAuthPreviewRoute
   LovableEmailAuthWebhookRoute: typeof LovableEmailAuthWebhookRoute
@@ -1574,6 +1587,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AcademicCoursesCourseIdContentsRouteImport
       parentRoute: typeof AcademicRoute
     }
+    '/api/meta/connect/callback': {
+      id: '/api/meta/connect/callback'
+      path: '/api/meta/connect/callback'
+      fullPath: '/api/meta/connect/callback'
+      preLoaderRoute: typeof ApiMetaConnectCallbackRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/lessons/$group/$courseId/$lessonId': {
       id: '/lessons/$group/$courseId/$lessonId'
       path: '/lessons/$group/$courseId/$lessonId'
@@ -1762,6 +1782,7 @@ const rootRouteChildren: RootRouteChildren = {
   OutlinesGroupCourseIdRoute: OutlinesGroupCourseIdRoute,
   ProgramsAiCourseIdRoute: ProgramsAiCourseIdRoute,
   ProgramsManagementCourseIdRoute: ProgramsManagementCourseIdRoute,
+  ApiMetaConnectCallbackRoute: ApiMetaConnectCallbackRoute,
   LessonsGroupCourseIdLessonIdRoute: LessonsGroupCourseIdLessonIdRoute,
   LovableEmailAuthPreviewRoute: LovableEmailAuthPreviewRoute,
   LovableEmailAuthWebhookRoute: LovableEmailAuthWebhookRoute,
