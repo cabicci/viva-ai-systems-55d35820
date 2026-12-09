@@ -5,6 +5,7 @@ import { useLocale } from "@/lib/locale/locale-context";
 import { learningCommand } from "@/lib/learning/client";
 import type { CourseRecord, LearningScope } from "@/lib/learning/contracts";
 import { learningCopy } from "@/lib/learning/copy";
+import { restoreReadingRatio } from "./restoreReadingRatio";
 import { Button } from "@/components/ui/button";
 import { useServerFn } from "@tanstack/react-start";
 import { curriculumPosition } from "@/lib/course-system/intake/functions";
@@ -255,6 +256,7 @@ function AdmittedReadingPosition({
 }
 
 function LegacyReadingPosition({ scope }: { scope: LearningScope }) {
+  const restoring = useRef<(() => void) | null>(null);
   const auth = useAuth();
   const { locale } = useLocale();
   const c = learningCopy(locale);
@@ -286,6 +288,7 @@ function LegacyReadingPosition({ scope }: { scope: LearningScope }) {
         locale,
       }),
   });
+  useLayoutEffect(() => () => restoring.current?.(), [key, generation, loading]);
   useEffect(() => {
     if (!recordId || loading) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -315,7 +318,7 @@ function LegacyReadingPosition({ scope }: { scope: LearningScope }) {
       }
     };
     const scroll = () => {
-      if (!owns()) return;
+      if (!owns() || restoring.current) return;
       pending = Math.max(
         0,
         Math.min(
@@ -362,6 +365,13 @@ function LegacyReadingPosition({ scope }: { scope: LearningScope }) {
       <Button
         variant="outline"
         onClick={() => {
+          if (scope.area === "ai" && scope.course === "ai") {
+            setHidden(key);
+            restoring.current = restoreReadingRatio(ratio, () => {
+              restoring.current = null;
+            });
+            return;
+          }
           window.scrollTo({
             top: ratio * Math.max(0, document.documentElement.scrollHeight - window.innerHeight),
             behavior: "smooth",
