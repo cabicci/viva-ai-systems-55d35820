@@ -114,6 +114,10 @@ export default {
         return await handleBillingMode(request);
       }
       const pathname = new URL(request.url).pathname;
+      if (pathname === "/api/meta/connect/callback") {
+        const { facebookReturn } = await import("./lib/support/facebook-connect.server");
+        return facebookReturn(request);
+      }
       if (pathname === "/api/public/curriculum-seo") {
         const { handleCurriculumSeo } = await import("./lib/seo/verification.server");
         return handleCurriculumSeo(request);
