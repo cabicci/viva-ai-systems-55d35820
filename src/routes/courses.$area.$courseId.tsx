@@ -34,6 +34,7 @@ import {
 import { useLocale } from "@/lib/locale/locale-context";
 import { COURSE_AREAS } from "@/lib/course-system/contract";
 import { curriculumCourseSummary, curriculumCommand } from "@/lib/course-system/intake/client";
+import { useLessonVisit } from "@/lib/course-system/intake/use-lesson-visit";
 import { askCurriculumAssistant, curriculumAsset } from "@/lib/course-system/intake/functions";
 import { PictureColourLab } from "@/components/course-intake/PictureColourLab";
 import { LessonLoadNotice } from "@/components/course-intake/LessonLoadNotice";
@@ -168,6 +169,7 @@ function CurriculumPage({
     auth.user && !auth.loading && delivery.isSuccess && delivery.isFetchedAfterMount
       ? delivery.data
       : undefined;
+  useLessonVisit(key, mode === "lesson" ? visible : undefined, { ...scope, locale });
   const sectionKey = auth.user && visible
     ? JSON.stringify(["curriculum-section", auth.user.id, profileId, area, courseId, scope.lesson, locale, visible.version])
     : null;

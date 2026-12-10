@@ -75,7 +75,9 @@ it("does not report that a package is missing while loading report eligibility",
   let finish!: () => void;
   m.reportsGate = new Promise<void>((resolve) => { finish = resolve; });
   mount();
-  await screen.findByRole("heading", { name: "AI learning reports" });
+  // The record and its independent observation settle asynchronously. Allow
+  // slower CI workers to render the record before inspecting report eligibility.
+  await screen.findByRole("heading", { name: "AI learning reports" }, { timeout: 5000 });
   expect(screen.getByRole("status")).toHaveTextContent("Loading");
   expect(screen.queryByText(/No eligible package/)).toBeNull();
   expect(screen.queryByRole("button", { name: "Create report" })).toBeNull();

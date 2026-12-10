@@ -2,6 +2,9 @@ import * as React from "react";
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth, type AuthGeneration } from "@/lib/auth-context";
+import { useServerFn } from "@tanstack/react-start";
+import { completeNativeLesson } from "@/lib/learning/native-completion.functions";
+import type { SupportedLocale } from "@/lib/locale/types";
 
 export type LessonStatus = "not-started" | "in-progress" | "completed";
 
@@ -43,6 +46,7 @@ async function fetchProgress(userId: string | null): Promise<Store> {
 }
 
 export function useLessonProgress() {
+  const completeLesson = useServerFn(completeNativeLesson);
   const { user, loading, authGeneration, isAuthGenerationCurrent } = useAuth();
   const userId = user?.id ?? null;
   const qc = useQueryClient();
@@ -63,15 +67,20 @@ export function useLessonProgress() {
   });
 
   const mutation = useMutation({
-    mutationFn: async ({ userId, id, status, authGeneration }: {
+    mutationFn: async ({ userId, id, status, authGeneration, locale = "ar-EG" }: {
       userId: string | null;
       id: string;
       status: LessonStatus;
       operationId: number;
       authGeneration: AuthGeneration;
+      locale?: SupportedLocale;
     }) => {
       if (!userId) throw new Error("Not authenticated");
       if (!isAuthGenerationCurrent(authGeneration)) throw new Error("Progress write context retired");
+      if (status === "completed") {
+        await completeLesson({ data: { expectedAccountId: userId, lessonId: id, locale } });
+        return;
+      }
       const { error } = await supabase
         .from("lesson_progress")
         .upsert({ user_id: userId, lesson_id: id, status }, { onConflict: "user_id,lesson_id" });
@@ -123,7 +132,7 @@ export function useLessonProgress() {
   );
 
   const setStatusWithOutcome = React.useCallback(
-    async (id: string, status: LessonStatus): Promise<LessonProgressWriteOutcome> => {
+    async (id: string, status: LessonStatus, locale: SupportedLocale = "ar-EG"): Promise<LessonProgressWriteOutcome> => {
       if (!userId) return {
         kind: "not-started", userId, lessonId: id, status, operationId: null,
         isCurrent: () => false,
@@ -134,7 +143,7 @@ export function useLessonProgress() {
       const isCurrent = () => isAuthGenerationCurrent(authGeneration) &&
         writes.latest.get(writeKey) === operationId;
       try {
-        await mutation.mutateAsync({ userId, id, status, operationId, authGeneration });
+        await mutation.mutateAsync({ userId, id, status, operationId, authGeneration, locale });
         return { kind: "acknowledged", userId, lessonId: id, status, operationId, isCurrent };
       } catch {
         // A rejected response cannot prove that a remote write never arrived.

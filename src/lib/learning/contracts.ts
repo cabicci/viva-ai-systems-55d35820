@@ -108,6 +108,7 @@ const recordDetailResponseSchema = z.object({
 });
 export const learningCommandResponseSchemas: Record<string, z.ZodType> = {
   records: z.array(courseRecordResponseSchema),
+  observe_enrollments: z.object({}).strict(),
   detail: recordDetailResponseSchema,
   export: recordDetailResponseSchema.extend({ noteVersions: z.array(noteResponseSchema.extend({
     record_id: z.string(), lesson: z.string(), recorded_at: z.string(),

@@ -24,7 +24,7 @@ type Props = {
   onContinue?: (context: AiCompletionContext) => void;
   onConfirmed?: (context: AiCompletionContext) => void;
 };
-type Scope = { userId: string | null; loading: boolean; lessonId: string; key: string; disabled: boolean };
+type Scope = { userId: string | null; loading: boolean; lessonId: string; key: string; disabled: boolean; locale: SupportedLocale };
 type Ticket = {
   scope: Scope; life: object; active: boolean; pending: boolean;
   wantsContinue: boolean; effectsIssued: boolean; navigated: boolean;
@@ -44,8 +44,8 @@ export function AiLessonCompletionAction(props: Props) {
   const { locale } = useLocale();
   const scope = React.useMemo<Scope>(() => ({
     userId: user?.id ?? null, loading, lessonId: props.lessonId,
-    key: props.actionContextKey, disabled: !!props.disabled,
-  }), [user?.id, loading, props.lessonId, props.actionContextKey, props.disabled]);
+    key: props.actionContextKey, disabled: !!props.disabled, locale,
+  }), [user?.id, loading, props.lessonId, props.actionContextKey, props.disabled, locale]);
   const currentScope = React.useRef(scope);
   currentScope.current = scope;
   const life = React.useRef<object | null>(null);
@@ -115,7 +115,7 @@ export function AiLessonCompletionAction(props: Props) {
     publish(ticket, "pending");
     let outcome: LessonProgressWriteOutcome;
     try {
-      outcome = await props.progress.setStatusWithOutcome(scope.lessonId, "completed");
+      outcome = await props.progress.setStatusWithOutcome(scope.lessonId, "completed", scope.locale);
     } catch {
       if (current(ticket)) {
         ticket.pending = false;
