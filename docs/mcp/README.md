@@ -4,6 +4,8 @@ This implements the owner's authorized platform connection, separately from the 
 
 Branch: `feat/masaarat-mcp-20261210`. Base: `89a02320507761d7f74b69071b9ed0552520da2b`.
 
+Before handoff, canonical main advanced to `3fd37774785001688e1817e6ddcd45fe6161bbd3` with identical 0083/0084 migration files and snapshots. This main update was incorporated **into this review branch only**. The journal retains canonical entries 0–84 and one additional MCP entry 85. No MCP work was merged into main.
+
 **Review only: not merged, not published, no hosted migrations or settings applied.** The endpoint defaults to disabled. Enabling it is a separate release decision after review.
 
 ## Coverage

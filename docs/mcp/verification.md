@@ -1,6 +1,6 @@
 # MCP branch verification — 10–11 December 2026
 
-Review base: `89a02320507761d7f74b69071b9ed0552520da2b`, unchanged at the final fetch. Reused prerequisite commits: `6565e73d`, `5187b0c0`. This report describes local branch evidence, not a live deployment.
+Initial review base: `89a02320507761d7f74b69071b9ed0552520da2b`. Reused prerequisite commits: `6565e73d`, `5187b0c0`. During handoff, main advanced to `3fd37774785001688e1817e6ddcd45fe6161bbd3` with the identical 0083/0084 SQL and snapshots. That change was incorporated into this review branch; its journal conflict was resolved by proving entries 0–84 identical and retaining entry 85 exactly once. The executable application and tested migration contents did not change. No MCP change went into main. This report describes local branch evidence, not a live deployment.
 
 | Check | Observed result |
 |---|---|
