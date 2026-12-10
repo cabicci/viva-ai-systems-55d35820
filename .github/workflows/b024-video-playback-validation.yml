@@ -7,6 +7,9 @@ on:
       - 'src/lib/bunny-videos.ts'
       - 'src/lib/course-playback*.ts'
       - 'src/lib/content-security-monitor.server.ts'
+      - 'src/lib/page-nonce.server.ts'
+      - 'src/client.tsx'
+      - 'src/router.tsx'
       - 'src/lib/__tests__/locale-pilot-video-*'
       - 'src/components/intro/IntroLessonRenderer.tsx'
       - 'src/components/locale/LocalePackageLessonRenderer.tsx'
@@ -44,7 +47,7 @@ jobs:
       B023_EXPECTED_GIT_HEAD: ${{ github.event.inputs.expected_product_sha || github.event.pull_request.head.sha }}
       B023_REPO_ROOT: ${{ github.workspace }}
       B023_FROZEN_GATE_PATH: ${{ github.workspace }}/.github/scripts/b024_video_playback_validation/video-playback-gate.mjs
-      B023_GATE_SHA256: 7e0b140011122b217ec7c5d00bfd890526056bc87fe395c6ac47a286f19409e2
+      B023_GATE_SHA256: 5848f4a40d6a837c1a124afdf04356ff1bf615393a9e5d0159ae3d14714bcd5f
       B023_EXPECTED_GATE_CASES: "1"
       B023_GATE_RECEIPT_NAME: b024-video-playback-gate.json
       DOCKER_BIN: docker
@@ -139,11 +142,13 @@ jobs:
           test "$SUPABASE_URL" = "http://127.0.0.1:54321"
           export SUPABASE_SERVICE_ROLE_KEY="${B023_LOCAL_SERVICE_ROLE_KEY:?Missing disposable database binding}"
           jq '.secrets.required = ["BUNNY_COURSE_TOKEN_KEY", "SUPABASE_SERVICE_ROLE_KEY"]' .output/server/wrangler.json > .output/server/wrangler.b024.json
-          setsid node node_modules/wrangler/bin/wrangler.js dev --config .output/server/wrangler.b024.json --ip 127.0.0.1 --port 4173 \
+          setsid node node_modules/wrangler/bin/wrangler.js dev --config .output/server/wrangler.b024.json --ip 127.0.0.1 --port 4174 \
             --var "SUPABASE_URL:$SUPABASE_URL" \
             --var "SUPABASE_PUBLISHABLE_KEY:$SUPABASE_PUBLISHABLE_KEY" \
             > "$B023_PRIVATE_ROOT/preview.log" 2>&1 < /dev/null &
           printf '%s\n' "$!" > "$B023_PRIVATE_ROOT/preview.pid"
+          node .github/scripts/b024_video_playback_validation/enforcing-preview.mjs > "$B023_PRIVATE_ROOT/csp-preview.log" 2>&1 &
+          printf '%s\n' "$!" > "$B023_PRIVATE_ROOT/csp-preview.pid"
           node --input-type=module <<'NODE'
           const deadline = Date.now() + 45_000;
           while (Date.now() < deadline) {
@@ -159,6 +164,7 @@ jobs:
       - name: Sign in normally and prove one video plays
         timeout-minutes: 6
         env:
+          B024_BROWSER_CSP: "1"
           B023_FROZEN_GATE_PATH: ${{ github.workspace }}/.github/scripts/b024_video_playback_validation/video-playback-gate.mjs
         run: node .github/scripts/b023_contextual_v2_validation/fixture-login-and-gate.mjs
 
@@ -178,6 +184,10 @@ jobs:
         shell: bash
         run: |
           set -uo pipefail
+          if [ -f "${B023_PRIVATE_ROOT:-}/csp-preview.pid" ]; then
+            csp_preview_pid=$(cat "$B023_PRIVATE_ROOT/csp-preview.pid")
+            [[ "$csp_preview_pid" =~ ^[0-9]+$ ]] && kill -TERM "$csp_preview_pid" 2>/dev/null || true
+          fi
           if [ -f "${B023_PRIVATE_ROOT:-}/preview.pid" ]; then
             preview_pid=$(cat "$B023_PRIVATE_ROOT/preview.pid")
             [[ "$preview_pid" =~ ^[0-9]+$ ]] && kill -TERM -- "-$preview_pid" 2>/dev/null || true

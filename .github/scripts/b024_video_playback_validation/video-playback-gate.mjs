@@ -6,6 +6,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import { observeLocalEnforcement } from "./browser-csp.mjs";
 
 import { testLibrary as LIBRARY_ID, testVideo as GUID, lessonId as LESSON_ID, canonicalVideo } from "./test-library.mjs";
 const LOCALE = "ar-EG";
@@ -107,15 +108,21 @@ try {
     }
   });
 
+  const verifyCsp = await observeLocalEnforcement(context, baseOrigin);
   const page = await context.newPage();
   page.setDefaultTimeout(35_000);
-  const login = await context.request.get(`${baseOrigin}/login?locale=en`);
+  const login = await context.request.get("http://127.0.0.1:4174/login?locale=en");
   const checkMonitoring = (response) => {
     const headers = response.headers();
     if (!response.ok() || !headers["content-security-policy-report-only"]?.includes("report-uri /api/csp-report") ||
         headers["content-security-policy"]) fail("Expected monitoring-only HTML");
   };
   checkMonitoring(login);
+  const loginNonce = login.headers()["content-security-policy-report-only"].match(/'nonce-([A-Za-z0-9+/]{24})'/)?.[1];
+  const scripts = [...(await login.text()).matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)]
+    .filter(([, attrs, body]) => body.trim() && !/type="application\/(?:ld\+)?json"/i.test(attrs));
+  if (!loginNonce || !scripts.length || scripts.some(([, attrs]) => !attrs.includes('nonce="' + loginNonce + '"')))
+    fail("Inline scripts must match the raw report-only document nonce");
   const routePath = `/learn/intro/${LESSON_ID}?locale=${LOCALE}`;
   const navigation = await page.goto(`${baseOrigin}${routePath}`, {
     waitUntil: "domcontentloaded",
@@ -123,7 +130,7 @@ try {
   });
   if (!navigation?.ok())
     fail("Authenticated lesson navigation failed", { status: navigation?.status() });
-  checkMonitoring(navigation);
+  if (!navigation.headers()["content-security-policy"]) fail("Missing isolated browser enforcement");
 
   const iframe = page.locator('iframe[src^="/api/course-playback?"]');
   await iframe.waitFor({ state: "visible" });
@@ -197,12 +204,16 @@ try {
 
   // Use the same normal learner session against the disposable database.
   const quiz = await page.goto(`${baseOrigin}/learn/intro/intro-m1-l1-what-is-ai?locale=en`);
-  checkMonitoring(quiz);
+  if (!quiz?.headers()["content-security-policy"]) fail("Missing quiz browser enforcement");
   await page.getByRole("button", { name: "I've thought — show options" }).click();
   await page.getByRole("button", { name: "Open ChatGPT or Gemini and ask it something simple from your day." }).click();
   await page.getByText("Your answer is saved in your record.", { exact: true }).waitFor();
+  verifyCsp(new URL(routePath, baseOrigin).pathname);
+  verifyCsp("/learn/intro/intro-m1-l1-what-is-ai");
   const receipt = {
     contentSecurityPolicy: "report-only",
+    isolatedBrowserEnforcement: true,
+    inlineAndEvalViolations: 0,
     quizAnswerSaved: true,
     gate: "B024_AUTHENTICATED_VIDEO_PLAYBACK",
     result: "PASS",

@@ -1,11 +1,11 @@
 // This candidate policy is observed only. Keep the collector on the document origin.
 export const reportPath = "/api/csp-report";
 const backend = "abyqqeboyrkkwhjpwmtd.supabase.co";
-const policy = [
+const policy = (nonce?: string) => [
   "default-src 'self'",
   "base-uri 'self'",
   "object-src 'none'",
-  "script-src 'self' https://www.googletagmanager.com https://connect.facebook.net",
+  `script-src 'self'${nonce ? ` 'nonce-${nonce}'` : ""} https://www.googletagmanager.com https://connect.facebook.net`,
   "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
   "font-src 'self' data: https://fonts.gstatic.com",
   `img-src 'self' data: blob: https://${backend} https://*.b-cdn.net`,
@@ -15,10 +15,11 @@ const policy = [
   `report-uri ${reportPath}`,
 ].join("; ");
 
-export function monitorHtml(response: Response): Response {
+export function monitorHtml(response: Response, nonce?: string): Response {
   if (!/^text\/html\b/i.test(response.headers.get("content-type") ?? "")) return response;
   const result = new Response(response.body, response);
-  result.headers.append("Content-Security-Policy-Report-Only", policy);
+  result.headers.append("Content-Security-Policy-Report-Only", policy(nonce));
+  if (nonce) result.headers.set("Cache-Control", "private, no-store");
   return result;
 }
 

@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { afterEach, expect, it, vi } from "vitest";
 import server from "../../server";
+import { currentPageNonce } from "../page-nonce.server";
 
 const { serve } = vi.hoisted(() => ({ serve: vi.fn() }));
 vi.mock("@tanstack/react-start/server-entry", () => ({ default: { fetch: serve } }));
@@ -26,6 +27,23 @@ it("leaves a quiz JSON response alone", async () => {
   const answer = Response.json({ saved: true });
   serve.mockResolvedValue(answer);
   expect(await fetchPage("/quiz")).toBe(answer);
+});
+
+it("keeps each concurrent render and its streamed HTML policy bound to the same fresh nonce", async () => {
+  serve.mockImplementation(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    return new Response(currentPageNonce(), { headers: { "Content-Type": "text/html" } });
+  });
+  const responses = await Promise.all([fetchPage("/login"), fetchPage("/login")]);
+  const nonces = await Promise.all(responses.map(async (r) => {
+    const nonce = await r.text();
+    expect(nonce).toMatch(/^[A-Za-z0-9+/]{24}$/);
+    expect(r.headers.get("Content-Security-Policy-Report-Only")).toContain(`'nonce-${nonce}'`);
+    expect(r.headers.get("Cache-Control")).toContain("no-store");
+    expect(r.headers.get("Content-Security-Policy")).toBeNull();
+    return nonce;
+  }));
+  expect(nonces[0]).not.toBe(nonces[1]);
 });
 
 const post = (body: string, type = "application/csp-report") =>

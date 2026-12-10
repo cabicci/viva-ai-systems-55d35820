@@ -4,6 +4,7 @@ import "./lib/error-capture";
 
 import { renderErrorPage } from "./lib/error-page";
 import { collectReport, monitorHtml, reportPath } from "./lib/content-security-monitor.server";
+import { withPageNonce } from "./lib/page-nonce.server";
 
 type ServerEntry = {
   fetch: (request: Request, env: unknown, ctx: unknown) => Promise<Response> | Response;
@@ -170,16 +171,18 @@ export default {
         return await handlePublicAutomaticIndexing(request);
       }
       const handler = await getServerEntry();
-      const response = await handler.fetch(request, env, ctx);
-      if (
-        isRestrictedSearchPath(pathname) &&
-        response.headers.get("content-type")?.includes("text/html")
-      ) {
-        const result = new Response(response.body, response);
-        result.headers.set("X-Robots-Tag", "noindex, nofollow");
-        return monitorHtml(result);
-      }
-      return monitorHtml(await normalizeCatastrophicSsrResponse(response));
+      return await withPageNonce(async (nonce) => {
+        const response = await handler.fetch(request, env, ctx);
+        if (
+          isRestrictedSearchPath(pathname) &&
+          response.headers.get("content-type")?.includes("text/html")
+        ) {
+          const result = monitorHtml(response, nonce);
+          result.headers.set("X-Robots-Tag", "noindex, nofollow");
+          return result;
+        }
+        return monitorHtml(await normalizeCatastrophicSsrResponse(response), nonce);
+      });
     } catch {
       console.error("SERVER_REQUEST_FAILED");
       return monitorHtml(brandedErrorResponse());
