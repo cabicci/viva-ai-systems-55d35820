@@ -7,6 +7,9 @@ on:
       - 'src/lib/bunny-videos.ts'
       - 'src/lib/course-playback*.ts'
       - 'src/lib/content-security-monitor.server.ts'
+      - 'src/lib/page-nonce.server.ts'
+      - 'src/lib/validation-runtime.ts'
+      - 'src/router.tsx'
       - 'src/lib/__tests__/locale-pilot-video-*'
       - 'src/components/intro/IntroLessonRenderer.tsx'
       - 'src/components/locale/LocalePackageLessonRenderer.tsx'
@@ -44,7 +47,7 @@ jobs:
       B023_EXPECTED_GIT_HEAD: ${{ github.event.inputs.expected_product_sha || github.event.pull_request.head.sha }}
       B023_REPO_ROOT: ${{ github.workspace }}
       B023_FROZEN_GATE_PATH: ${{ github.workspace }}/.github/scripts/b024_video_playback_validation/video-playback-gate.mjs
-      B023_GATE_SHA256: 7e0b140011122b217ec7c5d00bfd890526056bc87fe395c6ac47a286f19409e2
+      B023_GATE_SHA256: 54857f786e3a2d0691bcd31675d696b8421ec824f21dd69c9f64c950f8a599ec
       B023_EXPECTED_GATE_CASES: "1"
       B023_GATE_RECEIPT_NAME: b024-video-playback-gate.json
       DOCKER_BIN: docker
@@ -159,6 +162,7 @@ jobs:
       - name: Sign in normally and prove one video plays
         timeout-minutes: 6
         env:
+          B024_BROWSER_CSP: "1"
           B023_FROZEN_GATE_PATH: ${{ github.workspace }}/.github/scripts/b024_video_playback_validation/video-playback-gate.mjs
         run: node .github/scripts/b023_contextual_v2_validation/fixture-login-and-gate.mjs
 

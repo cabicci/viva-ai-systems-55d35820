@@ -6,6 +6,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import { enforceForLocalBrowser } from "./browser-csp.mjs";
 
 import { testLibrary as LIBRARY_ID, testVideo as GUID, lessonId as LESSON_ID, canonicalVideo } from "./test-library.mjs";
 const LOCALE = "ar-EG";
@@ -107,6 +108,7 @@ try {
     }
   });
 
+  const verifyCsp = await enforceForLocalBrowser(context, baseOrigin, supabaseOrigin);
   const page = await context.newPage();
   page.setDefaultTimeout(35_000);
   const login = await context.request.get(`${baseOrigin}/login?locale=en`);
@@ -123,7 +125,7 @@ try {
   });
   if (!navigation?.ok())
     fail("Authenticated lesson navigation failed", { status: navigation?.status() });
-  checkMonitoring(navigation);
+  if (!navigation.headers()["content-security-policy"]) fail("Missing isolated browser enforcement");
 
   const iframe = page.locator('iframe[src^="/api/course-playback?"]');
   await iframe.waitFor({ state: "visible" });
@@ -197,12 +199,16 @@ try {
 
   // Use the same normal learner session against the disposable database.
   const quiz = await page.goto(`${baseOrigin}/learn/intro/intro-m1-l1-what-is-ai?locale=en`);
-  checkMonitoring(quiz);
+  if (!quiz?.headers()["content-security-policy"]) fail("Missing quiz browser enforcement");
   await page.getByRole("button", { name: "I've thought — show options" }).click();
   await page.getByRole("button", { name: "Open ChatGPT or Gemini and ask it something simple from your day." }).click();
   await page.getByText("Your answer is saved in your record.", { exact: true }).waitFor();
+  verifyCsp(new URL(routePath, baseOrigin).pathname);
+  verifyCsp("/learn/intro/intro-m1-l1-what-is-ai");
   const receipt = {
     contentSecurityPolicy: "report-only",
+    isolatedBrowserEnforcement: true,
+    inlineAndEvalViolations: 0,
     quizAnswerSaved: true,
     gate: "B024_AUTHENTICATED_VIDEO_PLAYBACK",
     result: "PASS",

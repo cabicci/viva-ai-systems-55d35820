@@ -210,6 +210,9 @@ try {
       await route.abort("blockedbyclient");
     } else await route.continue();
   });
+  const verifyCsp = process.env.B024_BROWSER_CSP === "1"
+    ? await (await import("../b024_video_playback_validation/browser-csp.mjs")).enforceForLocalBrowser(context, base, localSupabase)
+    : undefined;
   const page = await context.newPage();
   journeyPage = page;
   page.on("response", async (response) => {
@@ -289,6 +292,7 @@ try {
   );
   // Capture only state produced by normal UI login; never inject a token or edit storage.
   await context.storageState({ path: statePath });
+  verifyCsp?.("/login");
   await browser.close();
   browser = undefined;
   candidate();
