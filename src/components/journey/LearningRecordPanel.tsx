@@ -1,6 +1,7 @@
+import { retryLearningActivity } from "@/lib/learning/retry-activity";
 import { getUiString } from "@/lib/locale/ui-strings";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { useAuth } from "@/lib/auth-context";
 import { useLocale } from "@/lib/locale/locale-context";
@@ -14,6 +15,24 @@ import type { CourseRecord, RecordDetail, ReportList } from "@/lib/learning/cont
 import { Button } from "@/components/ui/button";
 export function LearningRecordPanel() {
   const auth = useAuth();
+  const queryClient = useQueryClient();
+  const accountId = auth.user?.id;
+  const { loading, authGeneration, isAuthGenerationCurrent } = auth;
+  useEffect(() => {
+    if (!accountId || loading) return;
+    let active = true;
+    const current = () => active && isAuthGenerationCurrent(authGeneration);
+    const stop = retryLearningActivity(current, async () => {
+      await learningCommand("observe_enrollments", { expectedAccountId: accountId });
+      if (current()) {
+        void queryClient.invalidateQueries({ queryKey: ["learning-detail", accountId] });
+      }
+    });
+    return () => {
+      active = false;
+      stop();
+    };
+  }, [accountId, loading, authGeneration, isAuthGenerationCurrent, queryClient]);
   const { locale } = useLocale();
   const c = learningCopy(locale);
   const parent = useKidsParentStateSource();

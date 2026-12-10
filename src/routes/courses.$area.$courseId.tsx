@@ -34,6 +34,7 @@ import {
 import { useLocale } from "@/lib/locale/locale-context";
 import { COURSE_AREAS } from "@/lib/course-system/contract";
 import { curriculumCourseSummary, curriculumCommand } from "@/lib/course-system/intake/client";
+import { useLessonVisit } from "@/lib/course-system/intake/use-lesson-visit";
 import { askCurriculumAssistant, curriculumAsset } from "@/lib/course-system/intake/functions";
 import { PictureColourLab } from "@/components/course-intake/PictureColourLab";
 import { LessonLoadNotice } from "@/components/course-intake/LessonLoadNotice";
@@ -335,6 +336,7 @@ function CurriculumPage({
           {!course && catalogue.isSuccess && <p>{c.courseUnavailable}</p>}
           {visible && step && (
             <LearnerStep
+              visitKey={key}
               key={`${key}:${visible.version}`}
               delivery={visible}
               scope={scope}
@@ -368,6 +370,7 @@ function CurriculumPage({
   );
 }
 function LearnerStep({
+  visitKey,
   delivery,
   scope,
   sectionId,
@@ -375,6 +378,7 @@ function LearnerStep({
   progress,
   courseTitle,
 }: {
+  visitKey: string;
   courseTitle?: string;
   progress?: { required: number; completed: number };
   delivery: Delivery;
@@ -390,6 +394,7 @@ function LearnerStep({
   const { locale } = useLocale();
   const c = intakeCopy(locale);
   const auth = useAuth();
+  useLessonVisit(visitKey, delivery, { ...scope, locale });
   const ask = useServerFn(askCurriculumAssistant);
   const assetLink = useServerFn(curriculumAsset);
   const resolveAsset = useCallback(

@@ -41,7 +41,7 @@ const scope = { area: "technical", course: "fixture-course", lesson: "step-one",
 const command = (action: string, data: object = {}) =>
   value("SELECT public.curriculum_command($1,$2) v", [
     action,
-    JSON.stringify({ ...scope, ...data }),
+    JSON.stringify({ ...scope, ...(action === "lesson" ? { readOnly: true } : {}), ...data }),
   ]);
 beforeAll(async () => {
   db = new PGlite({ extensions: { vector } });
@@ -77,7 +77,7 @@ beforeAll(async () => {
   const learning = readFileSync(
     "drizzle/migrations/0031_student_learning_records.sql",
     "utf8",
-  ).replace("CREATE SCHEMA learning_private;", "");
+  ).replaceAll("\r\n", "\n").replace("CREATE SCHEMA learning_private;", "");
   await db.exec(learning);
   await db.exec(
     readFileSync("drizzle/migrations/0033_commercial_family_lock_order.sql", "utf8").replaceAll(
@@ -139,6 +139,14 @@ beforeAll(async () => {
     }),
   );
   await migrate(drizzle(db), { migrationsFolder: migrationDir });
+  // Install the actual journey/position changes that precede 0082. The separate
+  // free-campaign catalogue changes are covered by commercial-offers-db tests.
+  const journey = readFileSync("drizzle/migrations/0040_curriculum_journey_read_model.sql", "utf8").replaceAll("\r\n", "\n");
+  const accessPatch = journey.indexOf(" original:=pg_get_functiondef('curriculum_private.access(");
+  expect(accessPatch).toBeGreaterThan(0);
+  await db.exec(journey.slice(0, accessPatch) + "END; $patch$;");
+  await db.exec(readFileSync("drizzle/migrations/0082_native_ai_reading_position.sql", "utf8"));
+  await db.exec(readFileSync("drizzle/migrations/0083_learner_read_activity_separation.sql", "utf8"));
   const indexSteps = readFileSync(
     "drizzle/migrations/0069_index_intake_steps.sql",
     "utf8",
@@ -394,7 +402,54 @@ describe.sequential(
       await actor(other);
       await expect(command("lesson")).rejects.toThrow(/ACCESS_REQUIRED/);
       await actor(user);
+      // Replay the wire calls from an old tab opening its first lesson.
+      await db.exec("BEGIN");
+      try {
+        const oldTab = await value("SELECT public.curriculum_command('lesson',$1) v", [JSON.stringify(scope)]);
+        expect(oldTab.recordId).toBeTruthy();
+        await value("SELECT public.learning_command('records','{}') v");
+        await service();
+        expect(await value("SELECT count(*)::int v FROM learning_private.enrollments WHERE record_id=$1", [oldTab.recordId])).toBe(1);
+        expect(await value("SELECT count(*)::int v FROM learning_private.events WHERE record_id=$1 AND kind='visited'", [oldTab.recordId])).toBe(1);
+      } finally {
+        await db.exec("ROLLBACK");
+      }
       const lesson = await command("lesson");
+      expect(lesson.recordId).toBeNull();
+      await command("lesson");
+      await service();
+      expect(await value("SELECT count(*)::int v FROM learning_private.courses WHERE account_id=$1 AND course=$2", [user, scope.course])).toBe(0);
+      await actor(user);
+      await expect(command("visit", { version, expectedAccountId: other })).rejects.toThrow(/ACCOUNT_CHANGED/);
+      await expect(command("visit", { version: "0".repeat(64), expectedAccountId: user })).rejects.toThrow(/CONTENT_CHANGED/);
+      const visited = await command("visit", { version, expectedAccountId: user });
+      expect(await command("visit", { version, expectedAccountId: user })).toEqual(visited);
+      await service();
+      const before = await value("SELECT to_jsonb(c) v FROM learning_private.courses c WHERE id=$1", [visited.recordId]);
+      expect(await value("SELECT count(*)::int v FROM learning_private.events WHERE record_id=$1 AND kind='visited'", [visited.recordId])).toBe(1);
+      await actor(user);
+      await command("lesson");
+      await value("SELECT public.learning_command('records','{\"readOnly\":true}') v");
+      await service();
+      expect(await value("SELECT to_jsonb(c) v FROM learning_private.courses c WHERE id=$1", [visited.recordId])).toEqual(before);
+      expect(await value("SELECT count(*)::int v FROM learning_private.enrollments WHERE record_id=$1", [visited.recordId])).toBe(0);
+      await actor(user);
+      await expect(value("SELECT public.learning_command('observe_enrollments',$1) v", [JSON.stringify({ expectedAccountId: other })])).rejects.toThrow(/ACCOUNT_CHANGED/);
+      await value("SELECT public.learning_command('observe_enrollments',$1) v", [JSON.stringify({ expectedAccountId: user })]);
+      await service();
+      const enrollment = await value("SELECT jsonb_agg(to_jsonb(e)) v FROM learning_private.enrollments e WHERE record_id=$1", [visited.recordId]);
+      expect(enrollment).toHaveLength(1);
+      await actor(user);
+      await value("SELECT public.learning_command('records','{\"readOnly\":true}') v");
+      await service();
+      expect(await value("SELECT jsonb_agg(to_jsonb(e)) v FROM learning_private.enrollments e WHERE record_id=$1", [visited.recordId])).toEqual(enrollment);
+      await actor(user);
+      const position = { recordId: visited.recordId, lesson: scope.lesson, locale: scope.locale, contentVersion: version };
+      await value("SELECT public.learning_command('save_position',$1) v", [JSON.stringify({ ...position, ratio: 0.4 })]);
+      const reopened = await command("lesson");
+      expect(reopened.recordId).toBe(visited.recordId);
+      expect(await value("SELECT public.learning_command('position',$1) v", [JSON.stringify(position)]))
+        .toEqual({ ratio: 0.4, contentVersion: version });
       expect(JSON.stringify(lesson)).not.toMatch(/correctIndex|assessmentKeys/);
       const opened = await command("start", {
         version,
@@ -636,12 +691,16 @@ describe.sequential(
           ]),
         ).toBe(false);
         await actor(user);
-        const opened = await command("lesson", {
+        const readScope = {
           area,
           course: pkg.id,
           lesson: `step-${area}`,
           ...(kid ? { profileId: kid } : {}),
-        });
+        };
+        const read = await command("lesson", readScope);
+        expect(read.recordId).toBeNull();
+        await command("visit", { ...readScope, version: read.version, expectedAccountId: user });
+        const opened = await command("lesson", readScope);
         expect(opened.recordId).toBeTruthy();
         if (area === "kids") {
           expect(
@@ -708,6 +767,8 @@ describe.sequential(
         lesson: "step-human-review",
         locale: "en",
       };
+      const read = await command("lesson", params);
+      await command("visit", { ...params, version: read.version, expectedAccountId: user });
       const opened = await command("lesson", params);
       expect(JSON.stringify(opened)).not.toContain("SYNTHETIC_PRIVATE_REVIEW_CRITERION");
       const started = await command("start", {

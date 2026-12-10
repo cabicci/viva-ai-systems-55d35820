@@ -51,6 +51,7 @@ async function curriculumGrant(user: VerifiedRequestUser, q: z.infer<typeof curr
     {
       p_action: "lesson",
       p_data: {
+        readOnly: true,
         area: q.line,
         course: q.course,
         lesson: q.lesson,
