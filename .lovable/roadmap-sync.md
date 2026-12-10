@@ -2,12 +2,12 @@
 
 [roadmap:e8cb93a1-fa82-4ea7-9852-c3b0733ab898]
 date: 2026-12-10
-base-head: 716a8616ec570e61cfe89bd0094838f285a18ce9
-state-sha256: dee201740c6e5441a3eb49ebc1571de07bbc17361db3f685d0ea4453801347d7
+base-head: b8155bf43287d3b24a99fb938194066dca129572
+state-sha256: 0b1f3131237bc8ed125be9d001a130c4ad630b65bc5848e967a357e92b0797d6
 database-write: not-verified-marker-only
 scope: lessons
 source: ai
-summary: Protect native lesson bodies, scope learner context, and authorize curriculum diagnostics. Local bundle contains no matching samples.
+summary: Adapt the offline localized rendering fixture to the authenticated native lesson delivery boundary.
 
 This record binds local scoped changes. The guard does not independently verify the remote roadmap row.
 Marker-only mode is an explicit operator assertion, not proof of a database write.
