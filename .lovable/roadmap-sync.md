@@ -1,13 +1,13 @@
 # Roadmap sync marker
 
-[roadmap:f010cc66-d1be-4c80-815b-ece66621b0ef]
-date: 2026-12-08
-base-head: 6ecb990f97ac439b5a35119680df4dd3e3219211
-state-sha256: 38b3a40aebffbe93adce954c5898d523228c90e6d63cb841bd9c2332a0ca421e
+[roadmap:5344e4fc-629c-4629-b60f-ebce113cea44]
+date: 2026-12-10
+base-head: 4e6949bce8c2269109f79464169ce51b226e14ea
+state-sha256: 69d74f6a74edae87afcca087e04a12e7ae9ac6d5688df46539bd04a2b8d817e0
 database-write: not-verified-marker-only
-scope: ui
-source: ai
-summary: Add public exchange and refund policy pages under Egyptian consumer law; link the policies from pricing, terms and the footer.
+scope: infra
+source: user
+summary: Monitor CSP reports and verify sign-in, Bunny playback and quiz saving on the candidate.
 
 This record binds local scoped changes. The guard does not independently verify the remote roadmap row.
 Marker-only mode is an explicit operator assertion, not proof of a database write.
