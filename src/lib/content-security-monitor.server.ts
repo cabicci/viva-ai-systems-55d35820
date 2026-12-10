@@ -19,6 +19,7 @@ const policy = (nonce?: string) => [
 // domains receive the same protection as the published platform.
 function isEditorPreview(url: URL): boolean {
   return url.protocol === "https:" && (
+    url.hostname === "preview--viva-ai-systems.lovable.app" ||
     url.hostname.endsWith(".lovableproject.com") ||
     url.hostname.endsWith(".lovableproject-dev.com") ||
     (url.hostname.startsWith("id-preview--") && url.hostname.endsWith(".lovable.app"))

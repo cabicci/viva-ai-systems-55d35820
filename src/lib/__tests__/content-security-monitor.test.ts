@@ -25,6 +25,7 @@ it.each(["/", "/login", "/forgot-password", "/learn/intro/intro-m1-l1-what-is-ai
 
 it.each([
   ["https://www.masaarat.ai", true],
+  ["https://preview--viva-ai-systems.lovable.app", false],
   ["https://viva-ai-systems.lovable.app", true],
   ["https://id-preview--658adce0-747d-4c8e-90e3-d22225070b94.lovable.app", false],
   ["https://658adce0-747d-4c8e-90e3-d22225070b94.lovableproject.com", false],
