@@ -3,7 +3,7 @@ import {
   loadIntroLessonContent,
 } from "@/components/intro/lessons/lesson-registry";
 import { adaptPackageQuizzesFromSections } from "@/lib/locale-lessons/adapt-package-to-live-quiz";
-import { loadLocalePackageLesson } from "@/lib/locale-lessons/load-locale-package-lesson";
+import { loadLocalePackageLesson } from "@/lib/locale-lessons/load-locale-package-lesson.server";
 import type { LessonPackageLocale, LocalizedLessonPackage } from "@/lib/locale-lessons/types";
 import type { SupportedLocale } from "@/lib/locale/types";
 

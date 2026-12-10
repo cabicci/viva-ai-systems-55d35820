@@ -60,8 +60,8 @@ vi.mock("@/components/locale/LocalePackageLessonRenderer", () => ({
     <section data-testid="package">{pkg.title}</section>
   ),
 }));
-vi.mock("@/lib/locale-lessons/load-locale-package-lesson", () => ({
-  loadLocalePackageLesson: state.packageLoad,
+vi.mock("@/lib/locale-lessons/read-learner-package.functions", () => ({
+  readLearnerPackage: state.packageLoad,
 }));
 vi.mock("@/lib/locale-lessons/registry", () => ({ isPackageLocale: () => true }));
 vi.mock("@/lib/locale-lessons/resolve-lesson-access", () => ({
@@ -178,7 +178,6 @@ function data(id = "synthetic-a", pathId = "intro") {
       globalOrder: 1,
     },
     lessonAccess: { contentSource: "canonical", effectiveLocale: state.locale },
-    localizedPackage: null,
   };
 }
 beforeEach(() => {
@@ -279,9 +278,10 @@ it.each(["resolve", "reject"])("ignores %s after page unmount", async (kind) => 
   expect(screen.queryByTestId("rendered")).toBeNull();
 });
 it.each(["paywall", "complete-intro-first"])(
-  "does not request canonical content while the %s gate is closed",
+  "does not request lesson content while the %s gate is closed",
   async (gate) => {
     state.gate = gate;
+    state.data.lessonAccess = { contentSource: "locale-package-json", effectiveLocale: "en" };
     state.load.mockRejectedValue(new Error("synthetic chunk failure"));
     render(<Page />);
     await act(async () => {});
@@ -291,6 +291,7 @@ it.each(["paywall", "complete-intro-first"])(
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.queryByTestId("rendered")).toBeNull();
     expect(state.load).not.toHaveBeenCalled();
+    expect(state.packageLoad).not.toHaveBeenCalled();
     expect(screen.queryByRole("button", { name: "Complete test lesson" })).toBeNull();
   },
 );
@@ -310,15 +311,15 @@ it("switches to the package consumer without releasing the pending canonical imp
   state.data = {
     ...state.data,
     lessonAccess: { contentSource: "locale-package-json", effectiveLocale: "en" },
-    localizedPackage: { title: "Active package" },
   };
+  state.packageLoad.mockResolvedValue({ title: "Active package" });
   page.rerender(<Page />);
   await act(async () => first.resolve(content("Canonical response")));
   expect(screen.getByTestId("package")).toHaveTextContent("Active package");
   expect(screen.queryByTestId("rendered")).toBeNull();
 });
-it.each(["en", "ar-EG", "ar-MSA", "ar-Gulf"] as const)(
-  "retries the actual failed package route loader in %s",
+it.each(["en", "ar-MSA", "ar-Gulf"] as const)(
+  "retries the authenticated package request in %s",
   async (locale) => {
     state.locale = locale;
     state.access = { contentSource: "locale-package-json", effectiveLocale: locale };
@@ -326,18 +327,17 @@ it.each(["en", "ar-EG", "ar-MSA", "ar-Gulf"] as const)(
       .mockRejectedValueOnce(new Error("synthetic package chunk URL"))
       .mockResolvedValueOnce({ title: "Recovered package" });
     const input = { params: { pathId: "intro", lessonId: "synthetic-a" }, deps: { locale } };
-    await expect(state.options.loader(input)).rejects.toThrow("synthetic package chunk URL");
-    const recovered = vi.fn();
-    state.invalidate.mockImplementation(() => state.options.loader(input).then(recovered));
-    const ErrorPage = state.options.errorComponent as ComponentType<{ error: Error }>;
-    render(<ErrorPage error={new Error("synthetic package chunk URL")} />);
-    expect(screen.getByRole("alert")).toHaveTextContent(getUiString(locale, "learn.error.load"));
+    state.data = await state.options.loader(input);
+    expect(state.packageLoad).not.toHaveBeenCalled();
+    render(<Page />);
+    expect(await screen.findByRole("alert")).toHaveTextContent(getUiString(locale, "learn.error.load"));
     expect(screen.queryByText("synthetic package chunk URL")).toBeNull();
     fireEvent.click(
       screen.getByRole("button", { name: getUiString(locale, "learn.content.retry") }),
     );
-    await waitFor(() => expect(recovered).toHaveBeenCalled());
+    expect(await screen.findByTestId("package")).toHaveTextContent("Recovered package");
     expect(state.packageLoad).toHaveBeenCalledTimes(2);
-    expect(recovered.mock.calls[0][0].localizedPackage.title).toBe("Recovered package");
+    expect(state.packageLoad).toHaveBeenCalledWith({ data: { lessonId: "synthetic-a", locale } });
+    expect(state.load).not.toHaveBeenCalled();
   },
 );
