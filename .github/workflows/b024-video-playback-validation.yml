@@ -8,7 +8,7 @@ on:
       - 'src/lib/course-playback*.ts'
       - 'src/lib/content-security-monitor.server.ts'
       - 'src/lib/page-nonce.server.ts'
-      - 'src/lib/validation-runtime.ts'
+      - 'src/client.tsx'
       - 'src/router.tsx'
       - 'src/lib/__tests__/locale-pilot-video-*'
       - 'src/components/intro/IntroLessonRenderer.tsx'

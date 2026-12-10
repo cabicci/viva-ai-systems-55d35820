@@ -1,4 +1,3 @@
-import "./lib/validation-runtime";
 import { QueryClient } from "@tanstack/react-query";
 import { createIsomorphicFn } from "@tanstack/react-start";
 import { createRouter } from "@tanstack/react-router";

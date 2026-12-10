@@ -7,13 +7,15 @@ export async function observeLocalEnforcement(context, base) {
   const seen = new Set();
   const documents = [];
   const violations = [];
-  await context.exposeBinding("recordTestCspViolation", ({ frame }, directive, kind) => {
-    if (new URL(frame.url()).origin === base) violations.push([directive, kind]);
+  await context.exposeBinding("recordTestCspViolation", ({ frame }, directive, kind, file, line, column) => {
+    if (new URL(frame.url()).origin === base) violations.push([directive, kind, file, line, column]);
   });
   await context.addInitScript(() => {
     document.addEventListener("securitypolicyviolation", (event) => {
-      if (event.effectiveDirective.startsWith("script-src") && ["inline", "eval"].includes(event.blockedURI))
-        void window.recordTestCspViolation(event.effectiveDirective, event.blockedURI);
+      if (event.effectiveDirective.startsWith("script-src") && ["inline", "eval"].includes(event.blockedURI)) {
+        const file = event.sourceFile?.match(/\/assets\/([\w.-]+\.js)\b/)?.[1] ?? "document";
+        void window.recordTestCspViolation(event.effectiveDirective, event.blockedURI, file, event.lineNumber, event.columnNumber);
+      }
     });
   });
   context.on("response", (response) => {
