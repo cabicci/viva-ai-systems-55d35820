@@ -229,7 +229,7 @@ export type AdminUsersPage = {
   hasMore: boolean;
 };
 
-const listUsersInput = z.object({
+export const listUsersInput = z.object({
   page: z.number().int().min(1).max(10_000).default(1),
   pageSize: z.number().int().min(5).max(100).default(25),
 });

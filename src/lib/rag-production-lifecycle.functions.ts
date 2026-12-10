@@ -58,14 +58,14 @@ async function adminClient() {
 
 const emptyInput = z.object({});
 
-const activationInput = z
+export const activationInput = z
   .object({
     versionKey: z.string(),
     confirmation: z.string(),
   })
   .strict();
 
-const rollbackInput = z
+export const rollbackInput = z
   .object({
     versionKey: z.string(),
     confirmation: z.string(),

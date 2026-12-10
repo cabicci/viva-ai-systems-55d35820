@@ -1,0 +1,157 @@
+// @vitest-environment node
+import { describe, it, expect, vi } from "vitest";
+import { Authorization } from "./oauth.server";
+import { MemoryStore } from "./test-store";
+import { hash, encrypt, decrypt, randomToken } from "./crypto.server";
+import { readConfig, type Config, type NativeIdentity } from "./contracts";
+
+export const config: Config = {
+  origin: "https://masaarat.ai",
+  resource: "https://masaarat.ai/api/mcp",
+  encryptionKey: "a".repeat(64),
+  clients: { codex: { name: "Khalil's Codex", redirectUris: ["http://127.0.0.1:1455/callback"] } },
+};
+export const user: NativeIdentity = {
+  userId: "00000000-0000-4000-8000-000000000001",
+  sessionId: "00000000-0000-4000-8000-000000000002",
+  token: "native-private-token",
+  admin: true,
+  expires: Math.floor(Date.now() / 1000) + 3600,
+};
+export async function fixture() {
+  const store = new MemoryStore(),
+    verify = vi.fn(async () => user),
+    auth = new Authorization(config, store, verify),
+    verifier = randomToken();
+  const query = {
+    response_type: "code",
+    client_id: "codex",
+    redirect_uri: config.clients.codex.redirectUris[0],
+    resource: config.resource,
+    code_challenge: await hash(verifier),
+    code_challenge_method: "S256",
+    state: randomToken(),
+    scope: "platform:read learning:read learning:write admin:read admin:write",
+  };
+  const url = await auth.begin(query),
+    request = new URL(url).searchParams.get("request")!;
+  const redirect = await auth.approve(request, user, true),
+    code = new URL(redirect).searchParams.get("code")!;
+  const exchange = {
+    grant_type: "authorization_code",
+    client_id: "codex",
+    redirect_uri: query.redirect_uri,
+    resource: config.resource,
+    code_verifier: verifier,
+    code,
+  };
+  return { store, verify, auth, query, request, code, exchange };
+}
+describe("MCP authorization boundaries", () => {
+  it("exchanges PKCE once, encrypts the native session and returns no downstream credentials", async () => {
+    const f = await fixture(),
+      value = await f.auth.exchange(f.exchange);
+    expect(JSON.stringify(value)).not.toContain(user.token);
+    expect(JSON.stringify([...f.store.entries])).not.toContain(user.token);
+    const p = await f.auth.authenticate(
+      new Request(config.resource, { headers: { Authorization: `Bearer ${value.access_token}` } }),
+    );
+    expect(p.userId).toBe(user.userId);
+    expect(p.token).toBe(user.token);
+    await expect(f.auth.exchange(f.exchange)).rejects.toThrow("invalid_grant");
+    await f.store.revoke("grant", p.grantId, user.userId);
+    await expect(
+      f.auth.authenticate(
+        new Request(config.resource, {
+          headers: { Authorization: `Bearer ${value.access_token}` },
+        }),
+      ),
+    ).rejects.toThrow("invalid_token");
+  });
+  it.each(["resource", "redirect_uri", "client_id", "code_verifier"])(
+    "rejects changed %s without consuming the valid code",
+    async (key) => {
+      const f = await fixture();
+      await expect(
+        f.auth.exchange({
+          ...f.exchange,
+          [key]: key === "code_verifier" ? randomToken() : "https://evil.test",
+        }),
+      ).rejects.toThrow();
+      expect((await f.auth.exchange(f.exchange)).token_type).toBe("Bearer");
+    },
+  );
+  it("allows one winner under simultaneous code exchange", async () => {
+    const f = await fixture(),
+      r = await Promise.allSettled([f.auth.exchange(f.exchange), f.auth.exchange(f.exchange)]);
+    expect(r.filter((x) => x.status === "fulfilled")).toHaveLength(1);
+  });
+  it("rejects session tokens presented as MCP access tokens and checks session revocation", async () => {
+    const f = await fixture();
+    await expect(
+      f.auth.authenticate(
+        new Request(config.resource, { headers: { Authorization: `Bearer ${user.token}` } }),
+      ),
+    ).rejects.toThrow();
+    const t = await f.auth.exchange(f.exchange);
+    f.verify.mockRejectedValueOnce(new Error("session revoked"));
+    await expect(
+      f.auth.authenticate(
+        new Request(config.resource, { headers: { Authorization: `Bearer ${t.access_token}` } }),
+      ),
+    ).rejects.toThrow();
+  });
+  it("requires verified admin MFA to approve admin scopes; denial does not mint a code", async () => {
+    const f = await fixture(),
+      url = await f.auth.begin(f.query),
+      r = new URL(url).searchParams.get("request")!;
+    await expect(f.auth.approve(r, { ...user, admin: false }, true)).rejects.toThrow(
+      "MCP_ADMIN_MFA_REQUIRED",
+    );
+    const denied = new URL(await f.auth.approve(r, user, false));
+    expect(denied.searchParams.get("error")).toBe("access_denied");
+    expect(denied.searchParams.has("code")).toBe(false);
+  });
+  it("rejects unknown clients, scopes and redirect suffix attacks", async () => {
+    const f = await fixture();
+    for (const delta of [
+      { client_id: "__proto__" },
+      { redirect_uri: f.query.redirect_uri + "/evil" },
+      { scope: "service:all" },
+      { code_challenge_method: "plain" },
+    ])
+      await expect(f.auth.begin({ ...f.query, ...delta })).rejects.toThrow();
+  });
+  it("binds encrypted sessions to a grant and fails on tampering", async () => {
+    const value = await encrypt(user.token, config.encryptionKey, "grant-A");
+    expect(await decrypt(value, config.encryptionKey, "grant-A")).toBe(user.token);
+    await expect(decrypt(value, config.encryptionKey, "grant-B")).rejects.toThrow();
+  });
+  it("expires requests, codes and grants without accepting the original native session as a substitute", async () => {
+    const f = await fixture();
+    const codeEntry = f.store.entries.get(`code:${await hash(f.code)}`)!;
+    codeEntry.expiresAt = new Date(Date.now() - 1).toISOString();
+    await expect(f.auth.exchange(f.exchange)).rejects.toThrow("invalid_grant");
+    const g = await fixture(),
+      token = await g.auth.exchange(g.exchange),
+      key = await hash(token.access_token);
+    g.store.entries.get(`grant:${key}`)!.payload.expires = Date.now() - 1;
+    await expect(
+      g.auth.authenticate(
+        new Request(config.resource, {
+          headers: { Authorization: `Bearer ${token.access_token}` },
+        }),
+      ),
+    ).rejects.toThrow("invalid_token");
+    const url = await g.auth.begin(g.query),
+      request = new URL(url).searchParams.get("request")!;
+    g.store.entries.get(`request:${await hash(request)}`)!.expiresAt = new Date(
+      Date.now() - 1,
+    ).toISOString();
+    await expect(g.auth.approve(request, user, true)).rejects.toThrow("invalid_request");
+  });
+  it("is disabled without an explicit switch and rejects unsafe configuration", () => {
+    expect(readConfig({})).toBeNull();
+    expect(() => readConfig({ MCP_ENABLED: "true", MCP_ORIGIN: "http://evil.test" })).toThrow();
+  });
+});

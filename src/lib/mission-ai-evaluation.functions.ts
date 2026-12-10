@@ -29,7 +29,7 @@ async function loadSupabaseAdmin() {
  * UI so it can render feedback without an extra round-trip.
  */
 
-const InputSchema = z.object({
+export const InputSchema = z.object({
   submissionId: z.string().uuid(),
   missionId: z.string().min(1).max(200),
   locale: z.enum(MISSION_AI_LOCALES),
@@ -222,7 +222,7 @@ function clamp(n: number, min: number, max: number): number {
 // Reveal model answer (escape hatch after 2 failed attempts)
 // =============================================================
 
-const RevealInputSchema = z.object({
+export const RevealInputSchema = z.object({
   submissionId: z.string().uuid(),
   missionId: z.string().min(1).max(200),
   locale: z.enum(MISSION_AI_LOCALES),

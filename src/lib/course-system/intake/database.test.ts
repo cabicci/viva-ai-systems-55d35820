@@ -145,8 +145,10 @@ beforeAll(async () => {
   const accessPatch = journey.indexOf(" original:=pg_get_functiondef('curriculum_private.access(");
   expect(accessPatch).toBeGreaterThan(0);
   await db.exec(journey.slice(0, accessPatch) + "END; $patch$;");
-  await db.exec(readFileSync("drizzle/migrations/0082_native_ai_reading_position.sql", "utf8"));
-  await db.exec(readFileSync("drizzle/migrations/0083_learner_read_activity_separation.sql", "utf8"));
+  // Match the canonical LF SQL used by the preceding migration fixtures.
+  // Windows checkout CRLF must not change dollar-quoted patch anchors.
+  await db.exec(readFileSync("drizzle/migrations/0082_native_ai_reading_position.sql", "utf8").replaceAll("\r\n", "\n"));
+  await db.exec(readFileSync("drizzle/migrations/0083_learner_read_activity_separation.sql", "utf8").replaceAll("\r\n", "\n"));
   const indexSteps = readFileSync(
     "drizzle/migrations/0069_index_intake_steps.sql",
     "utf8",

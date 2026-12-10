@@ -2,7 +2,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 
-const question = z.object({
+export const question = z.object({
   expectedAccountId: z.string().min(1).max(128),
   courseId: z.string().regex(/^AC-[A-Z0-9]+$/),
   lessonId: z.string().regex(/^AC-[A-Z0-9]+-M[0-9]{2}-L[0-9]{2}$/),

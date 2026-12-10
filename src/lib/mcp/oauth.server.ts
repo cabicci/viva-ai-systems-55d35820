@@ -1,0 +1,207 @@
+import { z } from "zod";
+import {
+  McpFailure,
+  scopes,
+  type Config,
+  type Store,
+  type NativeIdentity,
+  type Grant,
+  type Principal,
+  type JsonObject,
+} from "./contracts";
+import { hash, randomToken, encrypt, decrypt } from "./crypto.server";
+
+const authorization = z
+  .object({
+    response_type: z.literal("code"),
+    client_id: z.string().min(1).max(200),
+    redirect_uri: z.string().url(),
+    resource: z.string().url(),
+    code_challenge: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
+    code_challenge_method: z.literal("S256"),
+    state: z.string().min(16).max(1024),
+    scope: z.string().max(1000),
+  })
+  .strict();
+const grantSchema = z.object({
+  userId: z.string().uuid(),
+  clientId: z.string(),
+  resource: z.string(),
+  scopes: z.array(z.enum(scopes)),
+  encryptedSession: z.string(),
+  expires: z.number(),
+});
+
+export class Authorization {
+  constructor(
+    readonly config: Config,
+    readonly store: Store,
+    readonly verifyNative: (token: string) => Promise<NativeIdentity>,
+    readonly now = () => Date.now(),
+  ) {}
+
+  metadata() {
+    return {
+      issuer: this.config.origin,
+      authorization_endpoint: `${this.config.origin}/api/mcp/oauth/authorize`,
+      token_endpoint: `${this.config.origin}/api/mcp/oauth/token`,
+      revocation_endpoint: `${this.config.origin}/api/mcp/oauth/revoke`,
+      response_types_supported: ["code"],
+      grant_types_supported: ["authorization_code"],
+      token_endpoint_auth_methods_supported: ["none"],
+      code_challenge_methods_supported: ["S256"],
+      scopes_supported: scopes,
+    };
+  }
+  protectedMetadata() {
+    return {
+      resource: this.config.resource,
+      authorization_servers: [this.config.origin],
+      scopes_supported: scopes,
+      bearer_methods_supported: ["header"],
+    };
+  }
+
+  async begin(params: unknown): Promise<string> {
+    const data = authorization.parse(params);
+    const client = Object.hasOwn(this.config.clients, data.client_id)
+      ? this.config.clients[data.client_id]
+      : null;
+    if (!client?.redirectUris.includes(data.redirect_uri) || data.resource !== this.config.resource)
+      throw new McpFailure("invalid_request");
+    const selected = [...new Set(data.scope.split(" ").filter(Boolean))];
+    if (!selected.length || selected.some((s) => !scopes.includes(s as (typeof scopes)[number])))
+      throw new McpFailure("invalid_scope");
+    const token = randomToken();
+    await this.store.create(
+      "request",
+      await hash(token),
+      null,
+      { ...data, scopes: selected },
+      this.now() + 300_000,
+    );
+    return `${this.config.origin}/mcp/connect?request=${token}`;
+  }
+
+  async request(raw: string): Promise<JsonObject> {
+    const entry = await this.store.read("request", await hash(raw));
+    if (!entry || entry.consumed) throw new McpFailure("invalid_request");
+    return {
+      ...entry.payload,
+      clientName: this.config.clients[String(entry.payload.client_id)]?.name,
+    };
+  }
+
+  async approve(raw: string, identity: NativeIdentity, allowed: boolean): Promise<string> {
+    const request = await this.request(raw);
+    const selected = z.array(z.enum(scopes)).parse(request.scopes);
+    if (allowed && selected.some((s) => s.startsWith("admin:")) && !identity.admin)
+      throw new McpFailure("MCP_ADMIN_MFA_REQUIRED", 403);
+    // Take once only after validation. Never place a session token in a URL/client response.
+    if (!(await this.store.consume("request", await hash(raw), null)))
+      throw new McpFailure("invalid_request");
+    const redirect = new URL(String(request.redirect_uri));
+    redirect.searchParams.set("state", String(request.state));
+    if (!allowed) {
+      redirect.searchParams.set("error", "access_denied");
+      return redirect.href;
+    }
+    const code = randomToken();
+    const codeHash = await hash(code);
+    const expires = Math.min(identity.expires * 1000, this.now() + 3_600_000);
+    if (expires < this.now() + 60_000) throw new McpFailure("MCP_SIGN_IN_AGAIN", 401);
+    await this.store.create(
+      "code",
+      codeHash,
+      identity.userId,
+      {
+        userId: identity.userId,
+        clientId: request.client_id,
+        resource: this.config.resource,
+        scopes: selected,
+        redirectUri: request.redirect_uri,
+        challenge: request.code_challenge,
+        encryptedSession: await encrypt(identity.token, this.config.encryptionKey, codeHash),
+        expires,
+      },
+      this.now() + 60_000,
+    );
+    redirect.searchParams.set("code", code);
+    return redirect.href;
+  }
+
+  async exchange(input: unknown) {
+    const data = z
+      .object({
+        grant_type: z.literal("authorization_code"),
+        code: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
+        client_id: z.string(),
+        redirect_uri: z.string(),
+        resource: z.string(),
+        code_verifier: z.string().regex(/^[A-Za-z0-9._~-]{43,128}$/),
+      })
+      .strict()
+      .parse(input);
+    const codeHash = await hash(data.code);
+    const entry = await this.store.read("code", codeHash);
+    if (
+      !entry ||
+      entry.consumed ||
+      entry.payload.clientId !== data.client_id ||
+      entry.payload.redirectUri !== data.redirect_uri ||
+      entry.payload.resource !== data.resource ||
+      data.resource !== this.config.resource ||
+      entry.payload.challenge !== (await hash(data.code_verifier))
+    )
+      throw new McpFailure("invalid_grant");
+    const taken = await this.store.consume("code", codeHash, entry.owner);
+    if (!taken) throw new McpFailure("invalid_grant");
+    const session = await decrypt(
+      String(taken.encryptedSession),
+      this.config.encryptionKey,
+      codeHash,
+    );
+    const identity = await this.verifyNative(session);
+    if (identity.userId !== taken.userId) throw new McpFailure("invalid_grant");
+    const token = randomToken(),
+      key = await hash(token);
+    const grant: Grant = {
+      ...grantSchema.parse(taken),
+      encryptedSession: await encrypt(session, this.config.encryptionKey, key),
+    };
+    await this.store.create("grant", key, identity.userId, grant, grant.expires);
+    return {
+      access_token: token,
+      token_type: "Bearer",
+      expires_in: Math.max(0, Math.floor((grant.expires - this.now()) / 1000)),
+      scope: grant.scopes.join(" "),
+    };
+  }
+
+  async authenticate(request: Request): Promise<Principal> {
+    const match = /^Bearer ([A-Za-z0-9_-]{43})$/.exec(request.headers.get("authorization") ?? "");
+    if (!match) throw new McpFailure("invalid_token", 401);
+    const grantId = await hash(match[1]),
+      entry = await this.store.read("grant", grantId);
+    if (!entry || entry.consumed) throw new McpFailure("invalid_token", 401);
+    const g = grantSchema.parse(entry.payload);
+    if (
+      g.resource !== this.config.resource ||
+      g.expires <= this.now() ||
+      !Object.hasOwn(this.config.clients, g.clientId)
+    )
+      throw new McpFailure("invalid_token", 401);
+    let native: NativeIdentity;
+    try {
+      native = await this.verifyNative(
+        await decrypt(g.encryptedSession, this.config.encryptionKey, grantId),
+      );
+    } catch (error) {
+      if (error instanceof McpFailure && error.status === 503) throw error;
+      throw new McpFailure("invalid_token", 401);
+    }
+    if (native.userId !== g.userId || native.userId !== entry.owner)
+      throw new McpFailure("invalid_token", 401);
+    return { ...native, grantId, clientId: g.clientId, scopes: g.scopes };
+  }
+}

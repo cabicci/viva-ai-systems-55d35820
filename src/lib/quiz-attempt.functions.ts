@@ -4,7 +4,7 @@ import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 
 const QUIZ_ATTEMPT_LOCALES = ["ar-EG", "ar-MSA", "ar-Gulf", "en"] as const;
 
-const InputSchema = z
+export const InputSchema = z
   .object({
     locale: z.enum(QUIZ_ATTEMPT_LOCALES),
     lessonId: z.string().trim().min(1).max(200),

@@ -109,6 +109,33 @@ export default {
   async fetch(request: Request, env: unknown, ctx: unknown) {
     const url = new URL(request.url);
     try {
+      // MCP is isolated behind an explicit deployment switch. Its native calls
+      // re-enter the normal dispatcher with the owner's verified session.
+      if (
+        url.pathname === "/api/mcp" ||
+        url.pathname.startsWith("/api/mcp/") ||
+        url.pathname === "/.well-known/oauth-protected-resource/api/mcp" ||
+        url.pathname === "/.well-known/oauth-authorization-server"
+      ) {
+        const { handleMcp } = await import("./lib/mcp/endpoint.server");
+        return await handleMcp(request, async (nativeRequest) => {
+          // Payment exact-path handlers remain authoritative, as on normal traffic.
+          const nativePath = new URL(nativeRequest.url).pathname;
+          if (nativePath === "/api/billing/mode")
+            return (await import("./lib/billing/mode-endpoint.server")).handleBillingMode(
+              nativeRequest,
+            );
+          if (nativePath === "/api/stripe-live/checkout")
+            return (await import("./lib/billing/live/endpoints.server")).handleLiveCheckout(
+              nativeRequest,
+            );
+          if (nativePath === "/api/stripe-live/portal")
+            return (await import("./lib/billing/live/endpoints.server")).handleLivePortal(
+              nativeRequest,
+            );
+          return (await getServerEntry()).fetch(nativeRequest, env, ctx);
+        });
+      }
       // The published Worker reaches this entry even when its bundled file-route
       // dispatcher misses a server route. Each exact path shares its original
       // guarded handler with the file route; no blanket API bypass is allowed.
