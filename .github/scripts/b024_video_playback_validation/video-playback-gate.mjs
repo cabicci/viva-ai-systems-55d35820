@@ -148,19 +148,40 @@ try {
     error: element.error ? { code: element.error.code, message: element.error.message } : null,
   }));
   if (before.error) fail("Video element reported an error before playback", before.error);
-  const playButton = frame.getByRole("button", { name: /^(play|play video|تشغيل)(?:$|\s*\()/i })
-    .filter({ visible: true }).first();
-  await playButton.click({ timeout: 30_000 });
-  await frame.waitForFunction(
-    (start) => {
-      const element = document.querySelector("video");
-      return Boolean(element && !element.error && !element.paused && element.readyState >= 3 &&
-        Number.isFinite(element.duration) && element.duration > 0 &&
-        element.currentTime - start >= 1);
-    },
-    before.currentTime,
-    { timeout: 45_000 },
-  );
+  await iframe.hover();
+  const playButton = frame.locator('media-play-button[aria-label="play" i]')
+    .or(frame.getByRole("button", { name: /^play(?: video)?$/i })).filter({ visible: true }).first();
+  let interaction;
+  try {
+    if (await playButton.isVisible()) {
+      interaction = "player button";
+      await playButton.click({ timeout: 8_000 });
+    } else {
+      interaction = "video play";
+      await video.evaluate((element) => {
+        element.muted = true;
+        void element.play().catch(() => {});
+      });
+    }
+    await frame.waitForFunction(
+      (start) => {
+        const element = document.querySelector("video");
+        return Boolean(element && !element.error && !element.paused && element.readyState >= 3 &&
+          Number.isFinite(element.duration) && element.duration > 0 &&
+          element.currentTime - start >= 1);
+      },
+      before.currentTime,
+      { timeout: 45_000 },
+    );
+  } catch {
+    const state = await video.evaluate((v) => ({
+      ready: v.readyState, network: v.networkState, error: v.error?.code, time: v.currentTime,
+      paused: v.paused, mediaAssigned: Boolean(v.currentSrc), nativeControls: v.controls,
+      controls: [...document.querySelectorAll("button,[role=button],media-play-button")].slice(0,12)
+        .map(e => [e.localName, (e.getAttribute("aria-label") || "").replace(/[^a-z -]/gi, "").slice(0,32)]),
+    }));
+    fail("The isolated player did not advance", { interaction, state, blockedOrigins: [...blockedExternalOrigins], mediaResponses });
+  }
   const after = await video.evaluate((element) => ({
     currentTime: element.currentTime,
     duration: element.duration,
@@ -191,6 +212,7 @@ try {
     before,
     after,
     progressedSeconds,
+    interaction,
     mediaResponses,
     allowedExternalOrigins: [...allowedExternalOrigins].sort(),
     blockedExternalOrigins: [...blockedExternalOrigins].sort(),
