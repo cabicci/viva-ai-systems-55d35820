@@ -119,7 +119,13 @@ async function main() {
       receipt.graph = graph;
       writeFileSync(out, `${JSON.stringify(receipt, null, 2)}\n`);
     } });
-    const builder = await createBuilder({ root: repo, configFile: join(repo, "vite.config.ts"), plugins: [plugin] });
+    const plugins = [plugin];
+    if (process.env.B024_TEST_LIBRARY === "1") {
+      const { testLibraryPlugin, testLibrary } = await import("../b024_video_playback_validation/test-library.mjs");
+      plugins.push(testLibraryPlugin(repo, localSupabaseOrigin));
+      receipt.disposableStreamLibrary = testLibrary;
+    }
+    const builder = await createBuilder({ root: repo, configFile: join(repo, "vite.config.ts"), plugins });
     await builder.buildApp();
     if (receipt.graph?.result !== "PASS") throw new Error("Client graph observer did not produce a passing receipt");
     candidate();

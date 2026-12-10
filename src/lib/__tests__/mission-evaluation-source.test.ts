@@ -7,7 +7,7 @@ import {
   adaptPackageMissionsFromSections,
   packageMissionId,
 } from "@/lib/locale-lessons/adapt-package-to-live-mission";
-import { loadLocalePackageLesson } from "@/lib/locale-lessons/load-locale-package-lesson";
+import { loadLocalePackageLesson } from "@/lib/locale-lessons/load-locale-package-lesson.server";
 import {
   resolveCanonicalMissionEvaluationSource,
   type MissionEvaluationLocale,

@@ -49,7 +49,7 @@ import { ReadingProgressBar } from "@/components/learn/ReadingProgressBar";
 import { CourseLessonAssistant } from "@/components/assistant/CourseLessonAssistant";
 import { buildLocalizedAssistantContextOverride } from "@/lib/assistant/resolve-assistant-learner-context";
 import { LocalePackageLessonRenderer } from "@/components/locale/LocalePackageLessonRenderer";
-import { loadLocalePackageLesson } from "@/lib/locale-lessons/load-locale-package-lesson";
+import { readLearnerPackage } from "@/lib/locale-lessons/read-learner-package.functions";
 import { readLocaleRuntimeInputs } from "@/lib/locale/read-locale-runtime-inputs";
 import { useLocale } from "@/lib/locale/locale-context";
 import {
@@ -60,7 +60,6 @@ import { useLocaleLinkSearch } from "@/lib/locale/use-locale-link-search";
 import { resolveLearnDisplayTitle } from "@/lib/locale/learn-display-title";
 import { useUiString } from "@/lib/locale/use-ui-strings";
 import type { UiStringKey } from "@/lib/locale/ui-strings";
-import { resolveLessonAccess } from "@/lib/locale-lessons/resolve-lesson-access";
 import {
   buildLessonLocaleSearch,
   parseLessonPreviewSearch,
@@ -135,7 +134,6 @@ type LessonLoaderData = {
   pathId: PathId;
   lesson: RuntimeLesson;
   lessonAccess: ResolvedLessonAccess;
-  localizedPackage: LocalizedLessonPackage | null;
   cookieLocale?: string;
 };
 
@@ -150,7 +148,7 @@ export const Route = createFileRoute("/learn/$pathId/$lessonId")({
   ...learnerLessonAccess,
   pendingComponent: AuthLoadingShell,
   validateSearch: (raw: Record<string, unknown>) => parseLessonPreviewSearch(raw),
-  head: async ({ params, match, loaderData }) => {
+  head: async ({ params, match }) => {
     const locale = await resolveRouteHeadLocale({
       searchLocale: match.search.locale,
     });
@@ -159,11 +157,9 @@ export const Route = createFileRoute("/learn/$pathId/$lessonId")({
       return buildLocalizedLearnerMeta(locale, "learn", { unknownPath: true });
     }
     const lesson = getPathLessons(pathId).find((l) => l.slug === params.lessonId);
-    const data = loaderData as LessonLoaderData | undefined;
     return buildLocalizedLearnerMeta(locale, "learn", {
       pathId,
       lessonId: lesson?.id,
-      packageTitle: data?.localizedPackage?.title,
     });
   },
   loaderDeps: ({ search }) => ({
@@ -179,29 +175,17 @@ export const Route = createFileRoute("/learn/$pathId/$lessonId")({
 
     const previewSearch = parseLessonPreviewSearch(deps as Record<string, unknown>);
     const { cookieLocale, countryCode } = await readLocaleRuntimeInputs();
-    let lessonAccess = resolveRouteLessonAccess(
+    const lessonAccess = resolveRouteLessonAccess(
       lesson.id,
       previewSearch,
       cookieLocale,
       countryCode,
     );
 
-    let localizedPackage: LocalizedLessonPackage | null = null;
-    if (
-      lessonAccess.contentSource === "locale-package-json" &&
-      isPackageLocale(lessonAccess.effectiveLocale)
-    ) {
-      localizedPackage = await loadLocalePackageLesson(lessonAccess.effectiveLocale, lesson.id);
-      if (!localizedPackage) {
-        lessonAccess = resolveLessonAccess(lesson.id);
-      }
-    }
-
     return {
       pathId,
       lesson,
       lessonAccess,
-      localizedPackage,
       cookieLocale,
     } satisfies LessonLoaderData;
   },
@@ -257,7 +241,7 @@ function LearnLessonNotFound() {
 }
 
 function UnifiedLessonPage() {
-  const { pathId, lesson, lessonAccess, localizedPackage, cookieLocale } =
+  const { pathId, lesson, lessonAccess, cookieLocale } =
     Route.useLoaderData() as LessonLoaderData;
   const previewSearch = Route.useSearch();
   const localeNavSearch = preserveLocaleSearch(previewSearch, cookieLocale);
@@ -267,8 +251,8 @@ function UnifiedLessonPage() {
   const moduleTitle = getCurriculumModuleLabel(locale, lesson.moduleId, "title");
 
   const effectiveAccess = lessonAccess;
-  const isLocalizedPackagePage =
-    effectiveAccess.contentSource === "locale-package-json" && localizedPackage !== null;
+  const packageLocale = effectiveAccess.contentSource === "locale-package-json" &&
+    isPackageLocale(effectiveAccess.effectiveLocale) ? effectiveAccess.effectiveLocale : null;
   const auth = useAuth();
   const progress = useLessonProgress();
   const { getStatus, isLoaded: isProgressLoaded } = progress;
@@ -280,41 +264,51 @@ function UnifiedLessonPage() {
   const { gate, entitlement, isLoaded: isGateLoaded } = useLessonGate(lesson.id, introDone);
   const { isAdmin } = entitlement;
   const isGateReady = isProgressLoaded && isGateLoaded;
-  const canReadCanonical = isGateReady && gate.kind === "open" && !isLocalizedPackagePage;
+  const canRead = Boolean(auth.user?.id) && isGateReady && gate.kind === "open";
   const [contentAttempt, setContentAttempt] = useState(0);
   const contentScope = useMemo(() => ({}), [
     auth.user?.id, auth.authGeneration, pathId, lesson.id, lesson.slug, locale,
-    canReadCanonical, contentAttempt,
+    canRead, packageLocale, contentAttempt,
   ]);
   const currentContentScope = useRef(contentScope);
   currentContentScope.current = contentScope;
-  const [egyptianContent, setEgyptianContent] = useState<{
+  const [lessonContent, setLessonContent] = useState<{
     scope: object;
     failed: boolean;
+    pkg?: LocalizedLessonPackage;
     content: Awaited<ReturnType<typeof loadIntroLessonContent>>;
   } | null | undefined>(undefined);
 
   useEffect(() => {
-    if (!canReadCanonical) return;
+    if (!canRead) return;
     let cancelled = false;
     const current = () =>
       !cancelled &&
       currentContentScope.current === contentScope &&
       auth.isAuthGenerationCurrent(auth.authGeneration);
-    void loadIntroLessonContent(lesson.slug).then(
-      (loaded) => {
-        if (current()) setEgyptianContent({ scope: contentScope, failed: false, content: loaded });
-      },
-      () => {
-        if (current()) setEgyptianContent({ scope: contentScope, failed: true, content: null });
-      },
-    );
+    async function load() {
+      if (packageLocale) {
+        const pkg = await readLearnerPackage({ data: { lessonId: lesson.id, locale: packageLocale } });
+        if (!current()) return;
+        if (pkg) {
+          setLessonContent({ scope: contentScope, failed: false, pkg, content: null });
+          return;
+        }
+      }
+      const content = await loadIntroLessonContent(lesson.slug);
+      if (current()) setLessonContent({ scope: contentScope, failed: false, content });
+    }
+    void load().catch(() => {
+      if (current()) setLessonContent({ scope: contentScope, failed: true, content: null });
+    });
     return () => {
       cancelled = true;
     };
   }, [contentScope]);
 
-  const currentContent = egyptianContent?.scope === contentScope ? egyptianContent : undefined;
+  const currentContent = lessonContent?.scope === contentScope ? lessonContent : undefined;
+  const localizedPackage = currentContent?.pkg ?? null;
+  const isLocalizedPackagePage = localizedPackage !== null;
   const content = currentContent?.content;
   const navigate = useNavigate();
   const { recordActivity } = useStreak();

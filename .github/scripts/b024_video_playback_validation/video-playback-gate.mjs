@@ -7,9 +7,7 @@ import { join, resolve } from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
-const GUID = "49f45275-18f2-42f8-b9eb-53bcab98098a";
-const LIBRARY_ID = "670679";
-const LESSON_ID = "intro-m1-l5-ai-vs-software";
+import { testLibrary as LIBRARY_ID, testVideo as GUID, lessonId as LESSON_ID, canonicalVideo } from "./test-library.mjs";
 const LOCALE = "ar-EG";
 
 function fail(message, details) {
@@ -54,7 +52,7 @@ const actualHead = execFileSync("git", ["-C", repo, "rev-parse", "HEAD"], {
 if (actualHead !== expectedHead) fail("Candidate HEAD changed", { actualHead, expectedHead });
 
 const registry = readFileSync(join(repo, "src/lib/bunny-videos.ts"), "utf8");
-const expectedEntry = `"${LESSON_ID}": "${GUID}"`;
+const expectedEntry = `"${LESSON_ID}": "${canonicalVideo}"`;
 if (
   (registry.match(new RegExp(expectedEntry.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "g")) || [])
     .length !== 1
@@ -69,6 +67,7 @@ const allowedExternalOrigins = new Set();
 const blockedExternalOrigins = new Set();
 const mediaResponses = [];
 const browser = await chromium.launch({
+  channel: "chrome",
   headless: true,
   args: ["--autoplay-policy=no-user-gesture-required"],
 });
@@ -118,14 +117,16 @@ try {
   if (!navigation?.ok())
     fail("Authenticated lesson navigation failed", { status: navigation?.status() });
 
-  const iframe = page.locator(`iframe[src*="/${GUID}"]`);
+  const iframe = page.locator('iframe[src^="/api/course-playback?"]');
   await iframe.waitFor({ state: "visible" });
-  if ((await iframe.count()) !== 1) fail("Expected exactly one canonical lesson video iframe");
+  if ((await iframe.count()) !== 1) fail("Expected one authenticated lesson video iframe");
+  const src = new URL(await iframe.getAttribute("src"), baseOrigin);
+  if (src.origin !== baseOrigin || src.searchParams.get("area") !== "ai" ||
+      src.searchParams.get("lesson") !== LESSON_ID || src.searchParams.get("locale") !== LOCALE) {
+    fail("Lesson selected an unexpected playback request");
+  }
   await iframe.scrollIntoViewIfNeeded();
-  const src = await iframe.getAttribute("src");
   const expectedEmbed = `https://iframe.mediadelivery.net/embed/${LIBRARY_ID}/${GUID}`;
-  if (!src?.startsWith(expectedEmbed)) fail("Lesson selected the wrong Bunny embed", { src });
-
   let frame;
   const frameDeadline = Date.now() + 45_000;
   while (!frame && Date.now() < frameDeadline) {
@@ -133,21 +134,14 @@ try {
     if (!frame) await page.waitForTimeout(250);
   }
   if (!frame) fail("Bunny player frame did not attach");
+  const destination = new URL(frame.url());
+  if (destination.origin + destination.pathname !== expectedEmbed ||
+      !destination.searchParams.get("token") ||
+      !(Number(destination.searchParams.get("expires")) > Date.now() / 1000)) {
+    fail("Expected a current signed embed for the isolated library");
+  }
   const video = frame.locator("video").first();
   await video.waitFor({ state: "attached", timeout: 45_000 });
-  await frame.waitForFunction(
-    () => {
-      const element = document.querySelector("video");
-      return Boolean(
-        element &&
-        element.readyState >= 3 &&
-        Number.isFinite(element.duration) &&
-        element.duration > 0,
-      );
-    },
-    undefined,
-    { timeout: 60_000 },
-  );
   const before = await video.evaluate((element) => ({
     currentTime: element.currentTime,
     duration: element.duration,
@@ -155,18 +149,29 @@ try {
     error: element.error ? { code: element.error.code, message: element.error.message } : null,
   }));
   if (before.error) fail("Video element reported an error before playback", before.error);
-  await video.evaluate(async (element) => {
-    element.muted = true;
-    await element.play();
-  });
-  await frame.waitForFunction(
-    () => {
-      const element = document.querySelector("video");
-      return Boolean(element && element.currentTime >= 1 && !element.paused && !element.error);
-    },
-    undefined,
-    { timeout: 30_000 },
-  );
+  await iframe.hover();
+  const playButton = frame.getByRole("button", { name: /^play\b/i }).filter({ visible: true }).first();
+  try {
+    await playButton.click({ timeout: 30_000 });
+    await frame.waitForFunction(
+      (start) => {
+        const element = document.querySelector("video");
+        return Boolean(element && !element.error && !element.paused && element.readyState >= 3 &&
+          Number.isFinite(element.duration) && element.duration > 0 &&
+          element.currentTime - start >= 1);
+      },
+      before.currentTime,
+      { timeout: 45_000 },
+    );
+  } catch {
+    const state = await video.evaluate((v) => ({
+      ready: v.readyState, network: v.networkState, error: v.error?.code, time: v.currentTime,
+      paused: v.paused, mediaAssigned: Boolean(v.currentSrc), nativeControls: v.controls,
+      controls: [...document.querySelectorAll("button,[role=button],media-play-button")].slice(0,12)
+        .map(e => [e.localName, (e.getAttribute("aria-label") || "").replace(/[^a-z -]/gi, "").slice(0,32)]),
+    }));
+    fail("The isolated player did not advance", { state, blockedOrigins: [...blockedExternalOrigins], mediaResponses });
+  }
   const after = await video.evaluate((element) => ({
     currentTime: element.currentTime,
     duration: element.duration,
@@ -193,10 +198,11 @@ try {
     bunnyLibraryId: LIBRARY_ID,
     bunnyGuid: GUID,
     routePath,
-    embedOrigin: new URL(src).origin,
+    embedOrigin: destination.origin,
     before,
     after,
     progressedSeconds,
+    interaction: "player button",
     mediaResponses,
     allowedExternalOrigins: [...allowedExternalOrigins].sort(),
     blockedExternalOrigins: [...blockedExternalOrigins].sort(),

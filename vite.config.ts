@@ -31,6 +31,18 @@ const SUPABASE_PUBLISHABLE_KEY_FALLBACK = "sb_publishable_3MyGQEicwQZylzNYIufi8g
 // @cloudflare/vite-plugin builds from this — wrangler.jsonc main alone is insufficient.
 export default defineConfig({
   vite: {
+    plugins: [{
+      name: "keep-lesson-packages-server-only",
+      apply: "build",
+      generateBundle(_options, bundle) {
+        if (this.environment.config.consumer !== "client") return;
+        for (const entry of Object.values(bundle)) {
+          if (entry.type === "chunk" && entry.moduleIds.some((id) =>
+            /\/locale-lessons\/(en|ar-MSA|ar-Gulf)\/lessons\/[^/]+\.json(?:\?|$)/.test(id.replaceAll("\\", "/"))
+          )) this.error("Learner lesson packages must only be bundled on the server.");
+        }
+      },
+    }],
     resolve: {
       alias: [
         { find: "entities/lib/decode.js", replacement: path.resolve(__dirname, "node_modules/entities/lib/decode.js") },
