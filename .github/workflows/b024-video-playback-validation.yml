@@ -6,6 +6,7 @@ on:
     paths:
       - 'src/lib/bunny-videos.ts'
       - 'src/lib/course-playback*.ts'
+      - 'src/lib/content-security-monitor.server.ts'
       - 'src/lib/__tests__/locale-pilot-video-*'
       - 'src/components/intro/IntroLessonRenderer.tsx'
       - 'src/components/locale/LocalePackageLessonRenderer.tsx'
@@ -43,7 +44,7 @@ jobs:
       B023_EXPECTED_GIT_HEAD: ${{ github.event.inputs.expected_product_sha || github.event.pull_request.head.sha }}
       B023_REPO_ROOT: ${{ github.workspace }}
       B023_FROZEN_GATE_PATH: ${{ github.workspace }}/.github/scripts/b024_video_playback_validation/video-playback-gate.mjs
-      B023_GATE_SHA256: 3938ce0330f2637000369e63725aad72b5c55b418ad77f9a5746a8550c824b24
+      B023_GATE_SHA256: 7e0b140011122b217ec7c5d00bfd890526056bc87fe395c6ac47a286f19409e2
       B023_EXPECTED_GATE_CASES: "1"
       B023_GATE_RECEIPT_NAME: b024-video-playback-gate.json
       DOCKER_BIN: docker
@@ -135,7 +136,9 @@ jobs:
         run: |
           set -euo pipefail
           : "${BUNNY_COURSE_TOKEN_KEY:?Missing isolated library signing key}"
-          jq '.secrets.required = ["BUNNY_COURSE_TOKEN_KEY"]' .output/server/wrangler.json > .output/server/wrangler.b024.json
+          test "$SUPABASE_URL" = "http://127.0.0.1:54321"
+          export SUPABASE_SERVICE_ROLE_KEY="${B023_LOCAL_SERVICE_ROLE_KEY:?Missing disposable database binding}"
+          jq '.secrets.required = ["BUNNY_COURSE_TOKEN_KEY", "SUPABASE_SERVICE_ROLE_KEY"]' .output/server/wrangler.json > .output/server/wrangler.b024.json
           setsid node node_modules/wrangler/bin/wrangler.js dev --config .output/server/wrangler.b024.json --ip 127.0.0.1 --port 4173 \
             --var "SUPABASE_URL:$SUPABASE_URL" \
             --var "SUPABASE_PUBLISHABLE_KEY:$SUPABASE_PUBLISHABLE_KEY" \

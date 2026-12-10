@@ -109,6 +109,13 @@ try {
 
   const page = await context.newPage();
   page.setDefaultTimeout(35_000);
+  const login = await context.request.get(`${baseOrigin}/login?locale=en`);
+  const checkMonitoring = (response) => {
+    const headers = response.headers();
+    if (!response.ok() || !headers["content-security-policy-report-only"]?.includes("report-uri /api/csp-report") ||
+        headers["content-security-policy"]) fail("Expected monitoring-only HTML");
+  };
+  checkMonitoring(login);
   const routePath = `/learn/intro/${LESSON_ID}?locale=${LOCALE}`;
   const navigation = await page.goto(`${baseOrigin}${routePath}`, {
     waitUntil: "domcontentloaded",
@@ -116,6 +123,7 @@ try {
   });
   if (!navigation?.ok())
     fail("Authenticated lesson navigation failed", { status: navigation?.status() });
+  checkMonitoring(navigation);
 
   const iframe = page.locator('iframe[src^="/api/course-playback?"]');
   await iframe.waitFor({ state: "visible" });
@@ -187,7 +195,15 @@ try {
     fail("No successful Bunny media response was observed", { mediaResponses });
   }
 
+  // Use the same normal learner session against the disposable database.
+  const quiz = await page.goto(`${baseOrigin}/learn/intro/intro-m1-l1-what-is-ai?locale=en`);
+  checkMonitoring(quiz);
+  await page.getByRole("button", { name: "I've thought — show options" }).click();
+  await page.getByRole("button", { name: "Open ChatGPT or Gemini and ask it something simple from your day." }).click();
+  await page.getByText("Your answer is saved in your record.", { exact: true }).waitFor();
   const receipt = {
+    contentSecurityPolicy: "report-only",
+    quizAnswerSaved: true,
     gate: "B024_AUTHENTICATED_VIDEO_PLAYBACK",
     result: "PASS",
     candidateGitHead: actualHead,

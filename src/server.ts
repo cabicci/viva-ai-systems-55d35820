@@ -3,6 +3,7 @@ import { isRestrictedSearchPath } from "./lib/seo/route-catalog";
 import "./lib/error-capture";
 
 import { renderErrorPage } from "./lib/error-page";
+import { collectReport, monitorHtml, reportPath } from "./lib/content-security-monitor.server";
 
 type ServerEntry = {
   fetch: (request: Request, env: unknown, ctx: unknown) => Promise<Response> | Response;
@@ -114,6 +115,7 @@ export default {
         return await handleBillingMode(request);
       }
       const pathname = new URL(request.url).pathname;
+      if (pathname === reportPath) return await collectReport(request);
       if (pathname === "/api/course-playback") {
         const { handleCoursePlayback } = await import("./lib/course-playback.server");
         return await handleCoursePlayback(request);
@@ -175,12 +177,12 @@ export default {
       ) {
         const result = new Response(response.body, response);
         result.headers.set("X-Robots-Tag", "noindex, nofollow");
-        return result;
+        return monitorHtml(result);
       }
-      return await normalizeCatastrophicSsrResponse(response);
+      return monitorHtml(await normalizeCatastrophicSsrResponse(response));
     } catch {
       console.error("SERVER_REQUEST_FAILED");
-      return brandedErrorResponse();
+      return monitorHtml(brandedErrorResponse());
     }
   },
 };
