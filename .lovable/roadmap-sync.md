@@ -2,12 +2,12 @@
 
 [roadmap:5344e4fc-629c-4629-b60f-ebce113cea44]
 date: 2026-12-10
-base-head: f9b847f2c77df4b558c60556b02e8f5c3f1ec7f4
-state-sha256: e99d987a8508780debb8c75fc25747e79eb013cc575f1f9ad0c83fd80d2ef3c9
+base-head: e77e906e512835f3214522a2074537c4cf4558e4
+state-sha256: 0426b0e0e858b225f20ca7633f9ad3e4c4c1baf284917b82c81012dd566fac9d
 database-write: not-verified-marker-only
 scope: infra
 source: user
-summary: Bind framework scripts to per-response nonces and verify the learner flows under isolated browser enforcement.
+summary: Validate browser enforcement using a real loopback HTTP response and the disposable learner database.
 
 This record binds local scoped changes. The guard does not independently verify the remote roadmap row.
 Marker-only mode is an explicit operator assertion, not proof of a database write.

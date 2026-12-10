@@ -211,7 +211,7 @@ try {
     } else await route.continue();
   });
   const verifyCsp = process.env.B024_BROWSER_CSP === "1"
-    ? await (await import("../b024_video_playback_validation/browser-csp.mjs")).enforceForLocalBrowser(context, base, localSupabase)
+    ? await (await import("../b024_video_playback_validation/browser-csp.mjs")).observeLocalEnforcement(context, base)
     : undefined;
   const page = await context.newPage();
   journeyPage = page;
