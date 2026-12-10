@@ -141,19 +141,6 @@ try {
   }
   const video = frame.locator("video").first();
   await video.waitFor({ state: "attached", timeout: 45_000 });
-  await frame.waitForFunction(
-    () => {
-      const element = document.querySelector("video");
-      return Boolean(
-        element &&
-        element.readyState >= 3 &&
-        Number.isFinite(element.duration) &&
-        element.duration > 0,
-      );
-    },
-    undefined,
-    { timeout: 60_000 },
-  );
   const before = await video.evaluate((element) => ({
     currentTime: element.currentTime,
     duration: element.duration,
@@ -161,17 +148,18 @@ try {
     error: element.error ? { code: element.error.code, message: element.error.message } : null,
   }));
   if (before.error) fail("Video element reported an error before playback", before.error);
-  await video.evaluate(async (element) => {
-    element.muted = true;
-    await element.play();
-  });
+  const playButton = frame.getByRole("button", { name: /^(play|play video|تشغيل)(?:$|\s*\()/i })
+    .filter({ visible: true }).first();
+  await playButton.click({ timeout: 30_000 });
   await frame.waitForFunction(
-    () => {
+    (start) => {
       const element = document.querySelector("video");
-      return Boolean(element && element.currentTime >= 1 && !element.paused && !element.error);
+      return Boolean(element && !element.error && !element.paused && element.readyState >= 3 &&
+        Number.isFinite(element.duration) && element.duration > 0 &&
+        element.currentTime - start >= 1);
     },
-    undefined,
-    { timeout: 30_000 },
+    before.currentTime,
+    { timeout: 45_000 },
   );
   const after = await video.evaluate((element) => ({
     currentTime: element.currentTime,
