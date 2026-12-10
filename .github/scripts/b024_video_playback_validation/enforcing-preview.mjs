@@ -12,13 +12,13 @@ http.createServer((request, result) => {
     const headers = { ...response.headers };
     if (headers["content-type"]?.includes("text/html")) {
       const policy = headers["content-security-policy-report-only"];
-      if (!policy || headers["content-security-policy"]) {
+      if (!policy || headers["content-security-policy"] !== "frame-ancestors 'self'") {
         response.resume();
-        result.writeHead(502).end("Expected a report-only document from the candidate");
+        result.writeHead(502).end("Expected frame protection and a separate monitoring policy");
         return;
       }
       // Same directives, with the production database origin mapped to its local counterpart.
-      headers["content-security-policy"] = policy
+      headers["content-security-policy"] = headers["content-security-policy"] + "; " + policy
         .replaceAll("https://abyqqeboyrkkwhjpwmtd.supabase.co", "http://127.0.0.1:54321")
         .replace("wss://abyqqeboyrkkwhjpwmtd.supabase.co", "ws://127.0.0.1:54321");
     }
