@@ -67,6 +67,7 @@ const allowedExternalOrigins = new Set();
 const blockedExternalOrigins = new Set();
 const mediaResponses = [];
 const browser = await chromium.launch({
+  channel: "chrome",
   headless: true,
   args: ["--autoplay-policy=no-user-gesture-required"],
 });
@@ -149,20 +150,9 @@ try {
   }));
   if (before.error) fail("Video element reported an error before playback", before.error);
   await iframe.hover();
-  const playButton = frame.locator('media-play-button[aria-label="play" i]')
-    .or(frame.getByRole("button", { name: /^play(?: video)?$/i })).filter({ visible: true }).first();
-  let interaction;
+  const playButton = frame.getByRole("button", { name: /^play\b/i }).filter({ visible: true }).first();
   try {
-    if (await playButton.isVisible()) {
-      interaction = "player button";
-      await playButton.click({ timeout: 8_000 });
-    } else {
-      interaction = "video play";
-      await video.evaluate((element) => {
-        element.muted = true;
-        void element.play().catch(() => {});
-      });
-    }
+    await playButton.click({ timeout: 30_000 });
     await frame.waitForFunction(
       (start) => {
         const element = document.querySelector("video");
@@ -180,7 +170,7 @@ try {
       controls: [...document.querySelectorAll("button,[role=button],media-play-button")].slice(0,12)
         .map(e => [e.localName, (e.getAttribute("aria-label") || "").replace(/[^a-z -]/gi, "").slice(0,32)]),
     }));
-    fail("The isolated player did not advance", { interaction, state, blockedOrigins: [...blockedExternalOrigins], mediaResponses });
+    fail("The isolated player did not advance", { state, blockedOrigins: [...blockedExternalOrigins], mediaResponses });
   }
   const after = await video.evaluate((element) => ({
     currentTime: element.currentTime,
@@ -212,7 +202,7 @@ try {
     before,
     after,
     progressedSeconds,
-    interaction,
+    interaction: "player button",
     mediaResponses,
     allowedExternalOrigins: [...allowedExternalOrigins].sort(),
     blockedExternalOrigins: [...blockedExternalOrigins].sort(),

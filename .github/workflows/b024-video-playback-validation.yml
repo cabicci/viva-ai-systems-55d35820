@@ -43,7 +43,7 @@ jobs:
       B023_EXPECTED_GIT_HEAD: ${{ github.event.inputs.expected_product_sha || github.event.pull_request.head.sha }}
       B023_REPO_ROOT: ${{ github.workspace }}
       B023_FROZEN_GATE_PATH: ${{ github.workspace }}/.github/scripts/b024_video_playback_validation/video-playback-gate.mjs
-      B023_GATE_SHA256: ba571328e559d20a77d21016f63a983ea309a122d89fa3481b0105439846fa7d
+      B023_GATE_SHA256: 3938ce0330f2637000369e63725aad72b5c55b418ad77f9a5746a8550c824b24
       B023_EXPECTED_GATE_CASES: "1"
       B023_GATE_RECEIPT_NAME: b024-video-playback-gate.json
       DOCKER_BIN: docker
@@ -89,7 +89,9 @@ jobs:
             --maxWorkers=2 --reporter=json --outputFile="$B023_RECEIPTS_ROOT/video-tests.json"
 
       - name: Install repository Playwright Chromium
-        run: node node_modules/playwright/cli.js install --with-deps chromium
+        run: |
+          node node_modules/playwright/cli.js install --with-deps chromium
+          google-chrome --version || node node_modules/playwright/cli.js install --with-deps chrome
 
       - name: Setup Supabase CLI
         uses: supabase/setup-cli@ab058987d8d6c725971f6cf9d0b5c98467e30bd1
