@@ -1,6 +1,6 @@
 // Only the disposable browser build imports this fixture. Production keeps its registry.
 export const testLibrary = "837393";
-export const testVideo = "873ca551-f0bd-4397-a978-99ba3ddae6a0";
+export const testVideo = "57d1baa8-cb7b-417b-926b-737f7c8af28b";
 export const lessonId = "intro-m1-l5-ai-vs-software";
 export const canonicalVideo = "49f45275-18f2-42f8-b9eb-53bcab98098a";
 
