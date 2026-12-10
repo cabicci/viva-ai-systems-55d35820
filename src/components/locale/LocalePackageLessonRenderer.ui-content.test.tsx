@@ -36,6 +36,8 @@ vi.mock("@/components/intro/lessons", () => ({
   hasIntroLessonContent(lessonId: string) {
     return sourceBoundary.available.has(lessonId);
   },
+}));
+vi.mock("@/lib/locale-lessons/read-native-lesson", () => ({
   loadIntroLessonContent(lessonId: string) {
     sourceBoundary.canonicalCalls.push(lessonId);
     const pending = sourceBoundary.pending.get(lessonId);

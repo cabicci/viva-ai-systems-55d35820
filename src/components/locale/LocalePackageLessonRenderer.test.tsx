@@ -11,8 +11,8 @@ const state = vi.hoisted(() => ({
   user: "learner-a",
   generation: { value: 1 },
 }));
-vi.mock("@/components/intro/lessons", () => ({
-  hasIntroLessonContent: state.has,
+vi.mock("@/components/intro/lessons", () => ({ hasIntroLessonContent: state.has }));
+vi.mock("@/lib/locale-lessons/read-native-lesson", () => ({
   loadIntroLessonContent: state.load,
 }));
 vi.mock("@/lib/auth-context", () => ({

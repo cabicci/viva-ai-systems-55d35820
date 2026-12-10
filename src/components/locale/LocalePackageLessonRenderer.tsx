@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { IntroLessonRenderer } from "@/components/intro/IntroLessonRenderer";
 import type { IntroLessonContent } from "@/components/intro/intro-lesson-types";
-import { hasIntroLessonContent, loadIntroLessonContent } from "@/components/intro/lessons";
+import { hasIntroLessonContent } from "@/components/intro/lessons";
+import { loadIntroLessonContent } from "@/lib/locale-lessons/read-native-lesson";
 import { adaptLocalizedPackageToIntroContent } from "@/lib/locale-lessons/adapt-localized-package-to-intro-content";
 import type { LocalizedLessonPackage } from "@/lib/locale-lessons/types";
 import { LocaleProvider, useLocale } from "@/lib/locale/locale-context";

@@ -4,6 +4,8 @@
  */
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
+import type { IntroLessonContent } from "../src/components/intro/intro-lesson-types";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const lessonsDir = path.join(ROOT, "src/components/intro/lessons");
@@ -35,6 +37,18 @@ const loaderLines = entries
 
 const ids = entries.map((e) => `"${e.id}"`).join(",\n  ");
 
+const gatedIds: string[] = [];
+for (const { id, exportName } of entries) {
+  const file = pathToFileURL(path.join(lessonsDir, id + ".ts"));
+  const lesson = (await import(file.href))[exportName] as IntroLessonContent;
+  const firstMission = lesson.find(({ block }) => block.kind === "mission")?.block;
+  if (firstMission?.kind === "mission" && firstMission.rubric?.length) gatedIds.push(id);
+}
+
+const rubricIdSource = gatedIds.length === entries.length
+  ? "INTRO_LESSON_CONTENT_KEYS"
+  : JSON.stringify(gatedIds, null, 2);
+
 const output = `import type { IntroLessonContent } from "../intro-lesson-types";
 
 /**
@@ -48,6 +62,9 @@ export const INTRO_LESSON_CONTENT_KEYS = [
 ] as const;
 
 export type IntroLessonContentKey = (typeof INTRO_LESSON_CONTENT_KEYS)[number];
+
+// Public curriculum progress only needs to know which lessons have a graded mission.
+export const RUBRIC_LESSON_IDS: ReadonlySet<string> = new Set(${rubricIdSource});
 
 type LessonLoader = () => Promise<IntroLessonContent>;
 

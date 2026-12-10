@@ -37,9 +37,13 @@ export default defineConfig({
       generateBundle(_options, bundle) {
         if (this.environment.config.consumer !== "client") return;
         for (const entry of Object.values(bundle)) {
-          if (entry.type === "chunk" && entry.moduleIds.some((id) =>
-            /\/locale-lessons\/(en|ar-MSA|ar-Gulf)\/lessons\/[^/]+\.json(?:\?|$)/.test(id.replaceAll("\\", "/"))
-          )) this.error("Learner lesson packages must only be bundled on the server.");
+          if (entry.type !== "chunk") continue;
+          for (const moduleId of entry.moduleIds) {
+            const id = moduleId.replaceAll("\\", "/").split("?")[0];
+            const isLocalizedBody = /\/locale-lessons\/[^/]+\/lessons\/[^/]+\.json$/.test(id);
+            const isNativeBody = /\/components\/intro\/lessons\/(?!index\.ts$|lesson-registry\.ts$)[^/]+\.ts$/.test(id);
+            if (isLocalizedBody || isNativeBody) this.error("Learner lesson packages must only be bundled on the server.");
+          }
         }
       },
     }],

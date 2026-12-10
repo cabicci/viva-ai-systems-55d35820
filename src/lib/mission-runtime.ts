@@ -1,8 +1,8 @@
 import * as React from "react";
 import { useMemo } from "react";
-import type { LessonContent, MissionBlock } from "@/lib/lesson-catalog";
-import { useUnifiedLessonsContent } from "@/lib/unified-lessons-content";
-import { PATHS } from "@/lib/curriculum-data";
+import { useQuery } from "@tanstack/react-query";
+import { useAuth } from "@/lib/auth-context";
+import { readAdminLessonMissions } from "./lesson-diagnostics.functions";
 import { useLearnerContext } from "@/lib/learner-context";
 import { addBuildLog } from "@/lib/build-logs";
 import { syncMissionState } from "@/lib/cloud-sync";
@@ -34,74 +34,9 @@ import { localLearningOwner, missionStorageKey } from "@/lib/local-learning-owne
 /*  Layer 1 — introspection (read-only)                            */
 /* ============================================================== */
 
-export type MissionStatus = "not-started" | "in-progress" | "completed";
-
-export interface MissionRecord {
-  /** stable derived id — `${lessonId}::mission` */
-  missionId: string;
-  lessonId: string;
-  lessonTitle: string;
-  moduleTitle: string;
-  missionTitle: string;
-  missionDescription: string;
-  /** parsed bullet/numbered steps if the mission text contains them */
-  missionSteps: string[];
-  /** runtime default — mission completion is not persisted yet */
-  status: MissionStatus;
-}
-
-const MODULE_INDEX: Record<string, string> = (() => {
-  const out: Record<string, string> = {};
-  for (const p of PATHS) {
-    for (const m of p.modules) {
-      for (const l of m.lessons) {
-        if (!out[l.id]) out[l.id] = m.title;
-      }
-    }
-  }
-  return out;
-})();
-
-function extractSteps(mission: MissionBlock): string[] {
-  const candidates = [mission.intro, mission.prompt, mission.outro].filter(Boolean) as string[];
-
-  for (const text of candidates) {
-    const lines = text
-      .split(/\r?\n/)
-      .map((l) => l.trim())
-      .filter(Boolean);
-    const bulletLines = lines.filter((l) => /^(?:[-*•·◦]|▪\uFE0F?|\d+[.)-])\s+/.test(l));
-    if (bulletLines.length >= 2) {
-      return bulletLines.map((l) => l.replace(/^(?:[-*•·◦]|▪\uFE0F?|\d+[.)-])\s+/, "").trim());
-    }
-  }
-  return [];
-}
-
-function buildMission(l: LessonContent): MissionRecord | null {
-  if (!l.mission) return null;
-  const m = l.mission;
-  const description = [m.intro, m.prompt, m.outro].filter(Boolean).join("\n\n").trim();
-  return {
-    missionId: `${l.id}::mission`,
-    lessonId: l.id,
-    lessonTitle: l.title,
-    moduleTitle: MODULE_INDEX[l.id] ?? l.stage,
-    missionTitle: m.title?.trim() || `مهمة درس: ${l.title}`,
-    missionDescription: description,
-    missionSteps: extractSteps(m),
-    status: "not-started",
-  };
-}
-
-export function getMissionsFromLessons(lessons: readonly LessonContent[]): MissionRecord[] {
-  const out: MissionRecord[] = [];
-  for (const l of lessons) {
-    const r = buildMission(l);
-    if (r) out.push(r);
-  }
-  return out;
-}
+export { getMissionsFromLessons } from "./mission-projection";
+export type { MissionRecord, MissionStatus } from "./mission-projection";
+import type { MissionRecord } from "./mission-projection";
 
 export interface MissionRuntime {
   missions: MissionRecord[];
@@ -115,10 +50,17 @@ export interface MissionRuntime {
 
 export function useMissionRuntime(): MissionRuntime {
   const ctx = useLearnerContext();
-  const content = useUnifiedLessonsContent();
+  const { user, loading, authGeneration } = useAuth();
+  const content = useQuery({
+    queryKey: ["admin-lesson-missions", user?.id, authGeneration?.value],
+    enabled: !!user && !loading,
+    gcTime: 0,
+    retry: false,
+    queryFn: () => readAdminLessonMissions(),
+  });
 
   return useMemo<MissionRuntime>(() => {
-    const missions = content.lessons ? getMissionsFromLessons(content.lessons) : [];
+    const missions = content.data ?? [];
     const liveMissions = missions;
     const currentLessonId = ctx.currentLesson?.id ?? null;
     const currentMission = currentLessonId
@@ -134,7 +76,7 @@ export function useMissionRuntime(): MissionRuntime {
       isReady: !content.isLoading && content.error === null,
       error: content.error,
     };
-  }, [ctx.currentLesson?.id, content.lessons, content.isLoading, content.error]);
+  }, [ctx.currentLesson?.id, content.data, content.isLoading, content.error]);
 }
 
 /* ============================================================== */

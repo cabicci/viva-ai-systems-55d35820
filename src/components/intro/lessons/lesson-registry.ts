@@ -115,6 +115,9 @@ export const INTRO_LESSON_CONTENT_KEYS = [
 
 export type IntroLessonContentKey = (typeof INTRO_LESSON_CONTENT_KEYS)[number];
 
+// Public curriculum progress only needs to know which lessons have a graded mission.
+export const RUBRIC_LESSON_IDS: ReadonlySet<string> = new Set(INTRO_LESSON_CONTENT_KEYS);
+
 type LessonLoader = () => Promise<IntroLessonContent>;
 
 const LESSON_LOADERS: Record<IntroLessonContentKey, LessonLoader> = {

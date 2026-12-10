@@ -10,7 +10,7 @@ vi.mock("@/components/intro/lessons", () => ({
 
 import { INTRO_LESSON_CONTENT_KEYS } from "@/components/intro/lessons/lesson-registry";
 import { LESSONS } from "@/lib/lesson-catalog";
-import { loadUnifiedLessonsContent } from "@/lib/unified-lessons-content";
+import { loadUnifiedLessonsContent } from "@/lib/unified-lessons-content.server";
 
 describe("lazy unified lesson content boundary", () => {
   beforeEach(() => {
