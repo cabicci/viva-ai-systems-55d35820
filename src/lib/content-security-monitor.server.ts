@@ -15,9 +15,20 @@ const policy = (nonce?: string) => [
   `report-uri ${reportPath}`,
 ].join("; ");
 
-export function monitorHtml(response: Response, nonce?: string): Response {
+// Lovable embeds its private preview in the editor. Its public app alias and custom
+// domains receive the same protection as the published platform.
+function isEditorPreview(url: URL): boolean {
+  return url.protocol === "https:" && (
+    url.hostname.endsWith(".lovableproject.com") ||
+    url.hostname.endsWith(".lovableproject-dev.com") ||
+    (url.hostname.startsWith("id-preview--") && url.hostname.endsWith(".lovable.app"))
+  );
+}
+
+export function monitorHtml(response: Response, url: URL, nonce?: string): Response {
   if (!/^text\/html\b/i.test(response.headers.get("content-type") ?? "")) return response;
   const result = new Response(response.body, response);
+  if (!isEditorPreview(url)) result.headers.append("Content-Security-Policy", "frame-ancestors 'self'");
   result.headers.append("Content-Security-Policy-Report-Only", policy(nonce));
   if (nonce) result.headers.set("Cache-Control", "private, no-store");
   return result;

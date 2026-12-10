@@ -107,15 +107,16 @@ async function normalizeCatastrophicSsrResponse(response: Response): Promise<Res
 
 export default {
   async fetch(request: Request, env: unknown, ctx: unknown) {
+    const url = new URL(request.url);
     try {
       // The published Worker reaches this entry even when its bundled file-route
       // dispatcher misses a server route. Each exact path shares its original
       // guarded handler with the file route; no blanket API bypass is allowed.
-      if (new URL(request.url).pathname === "/api/billing/mode") {
+      if (url.pathname === "/api/billing/mode") {
         const { handleBillingMode } = await import("./lib/billing/mode-endpoint.server");
         return await handleBillingMode(request);
       }
-      const pathname = new URL(request.url).pathname;
+      const pathname = url.pathname;
       if (pathname === reportPath) return await collectReport(request);
       if (pathname === "/api/course-playback") {
         const { handleCoursePlayback } = await import("./lib/course-playback.server");
@@ -166,7 +167,7 @@ export default {
         const { handleSupportReconcileRequest } = await import("./lib/support/endpoints.server");
         return await handleSupportReconcileRequest(request);
       }
-      if (new URL(request.url).pathname === "/api/public/assistant-indexing") {
+      if (url.pathname === "/api/public/assistant-indexing") {
         const { handlePublicAutomaticIndexing } = await import("./lib/assistant-automation/public-endpoint.server");
         return await handlePublicAutomaticIndexing(request);
       }
@@ -177,15 +178,15 @@ export default {
           isRestrictedSearchPath(pathname) &&
           response.headers.get("content-type")?.includes("text/html")
         ) {
-          const result = monitorHtml(response, nonce);
+          const result = monitorHtml(response, url, nonce);
           result.headers.set("X-Robots-Tag", "noindex, nofollow");
           return result;
         }
-        return monitorHtml(await normalizeCatastrophicSsrResponse(response), nonce);
+        return monitorHtml(await normalizeCatastrophicSsrResponse(response), url, nonce);
       });
     } catch {
       console.error("SERVER_REQUEST_FAILED");
-      return monitorHtml(brandedErrorResponse());
+      return monitorHtml(brandedErrorResponse(), url);
     }
   },
 };

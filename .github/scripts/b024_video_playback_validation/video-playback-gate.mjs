@@ -115,7 +115,7 @@ try {
   const checkMonitoring = (response) => {
     const headers = response.headers();
     if (!response.ok() || !headers["content-security-policy-report-only"]?.includes("report-uri /api/csp-report") ||
-        headers["content-security-policy"]) fail("Expected monitoring-only HTML");
+        headers["content-security-policy"] !== "frame-ancestors 'self'") fail("Expected frame protection with separate monitoring");
   };
   checkMonitoring(login);
   const loginNonce = login.headers()["content-security-policy-report-only"].match(/'nonce-([A-Za-z0-9+/]{24})'/)?.[1];
