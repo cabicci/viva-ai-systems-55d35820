@@ -257,6 +257,8 @@ function AdmittedReadingPosition({
 
 function LegacyReadingPosition({ scope }: { scope: LearningScope }) {
   const restoring = useRef<(() => void) | null>(null);
+  const selectRestore = useRef<((ratio: number) => void) | null>(null);
+  const nativeAI = scope.area === "ai" && scope.course === "ai";
   const auth = useAuth();
   const { locale } = useLocale();
   const c = learningCopy(locale);
@@ -294,7 +296,10 @@ function LegacyReadingPosition({ scope }: { scope: LearningScope }) {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let pending: number | null = null;
     let inFlight = false;
+    let active = true;
+    let userScrolling = !nativeAI;
     const owns = () =>
+      active &&
       current.current.key === key &&
       current.current.generation === generation &&
       isCurrentGeneration(generation);
@@ -303,6 +308,7 @@ function LegacyReadingPosition({ scope }: { scope: LearningScope }) {
       const ratio = pending;
       pending = null;
       inFlight = true;
+      let retryNewer = false;
       try {
         await learningCommand("save_position", {
           recordId,
@@ -310,32 +316,74 @@ function LegacyReadingPosition({ scope }: { scope: LearningScope }) {
           locale,
           ratio,
         });
-        if (owns() && pending === null) localStorage.removeItem(localKey);
+        retryNewer = true;
+        if (owns() && pending === null) {
+          try {
+            localStorage.removeItem(localKey);
+          } catch {
+            /* optional cache */
+          }
+        }
       } catch {
+        retryNewer = pending !== null;
         if (owns() && pending === null) pending = ratio;
       } finally {
         inFlight = false;
+        if (retryNewer && owns() && pending !== null) void flush();
       }
     };
-    const scroll = () => {
-      if (!owns() || restoring.current) return;
-      pending = Math.max(
-        0,
-        Math.min(
-          1,
-          window.scrollY / Math.max(1, document.documentElement.scrollHeight - window.innerHeight),
-        ),
-      );
+    const remember = (ratio: number) => {
+      pending = ratio;
       try {
-        localStorage.setItem(localKey, String(pending));
+        localStorage.setItem(localKey, String(ratio));
       } catch {
         /* Cloud confirmation remains authoritative. */
       }
       clearTimeout(timer);
+    };
+    const scroll = () => {
+      if (!owns() || !userScrolling || restoring.current) return;
+      remember(
+        Math.max(
+          0,
+          Math.min(
+            1,
+            window.scrollY /
+              Math.max(1, document.documentElement.scrollHeight - window.innerHeight),
+          ),
+        ),
+      );
       timer = setTimeout(() => {
         void flush();
       }, 1200);
     };
+    const beginScroll = (event: Event) => {
+      if (
+        event instanceof KeyboardEvent &&
+        !["ArrowDown", "ArrowUp", "PageDown", "PageUp", "Home", "End", " "].includes(event.key)
+      )
+        return;
+      if (
+        event.type === "pointerdown" &&
+        event instanceof MouseEvent &&
+        event.clientX < document.documentElement.clientWidth &&
+        event.clientX > 0 &&
+        event.button !== 1
+      )
+        return;
+      userScrolling = true;
+    };
+    const intentEvents = ["wheel", "touchmove", "pointerdown", "keydown"] as const;
+    if (nativeAI) {
+      for (const event of intentEvents)
+        window.addEventListener(event, beginScroll, { capture: true, passive: true });
+      selectRestore.current = (ratio) => {
+        if (!owns()) return;
+        userScrolling = false;
+        remember(ratio);
+        void flush();
+      };
+    }
     const online = () => {
       void flush();
     };
@@ -352,11 +400,24 @@ function LegacyReadingPosition({ scope }: { scope: LearningScope }) {
     window.addEventListener("scroll", scroll, { passive: true });
     window.addEventListener("online", online);
     return () => {
+      active = false;
+      selectRestore.current = null;
+      for (const event of intentEvents) window.removeEventListener(event, beginScroll, true);
       clearTimeout(timer);
       window.removeEventListener("scroll", scroll);
       window.removeEventListener("online", online);
     };
-  }, [recordId, key, generation, loading, isCurrentGeneration, locale, scope.lesson, localKey]);
+  }, [
+    recordId,
+    key,
+    generation,
+    loading,
+    isCurrentGeneration,
+    locale,
+    scope.lesson,
+    localKey,
+    nativeAI,
+  ]);
   const ratio = position.data?.ratio;
   if (!auth.user || auth.loading || hidden === key || typeof ratio !== "number" || ratio <= 0.02)
     return null;
@@ -365,7 +426,8 @@ function LegacyReadingPosition({ scope }: { scope: LearningScope }) {
       <Button
         variant="outline"
         onClick={() => {
-          if (scope.area === "ai" && scope.course === "ai") {
+          if (nativeAI) {
+            selectRestore.current?.(ratio);
             setHidden(key);
             restoring.current = restoreReadingRatio(ratio, () => {
               restoring.current = null;
