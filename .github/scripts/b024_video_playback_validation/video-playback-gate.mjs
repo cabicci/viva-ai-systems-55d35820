@@ -222,6 +222,7 @@ try {
   await fullscreenButton.click();
   await frame.waitForFunction(() => Boolean(document.fullscreenElement));
   await page.waitForFunction(() => document.fullscreenElement?.tagName === "IFRAME");
+  if (!await video.evaluate(v => !v.muted && v.volume > 0 && !v.paused)) fail("Player is not playing with sound enabled");
   const output = spawnSync("timeout", ["8s", "parec", "--device=masaarat_b024.monitor", "--raw",
     "--format=s16le", "--channels=1", "--rate=16000"], { timeout: 12_000, maxBuffer: 1024 * 1024 });
   if (output.error || output.status !== 124) fail("Could not sample the virtual speaker output");
@@ -229,7 +230,7 @@ try {
   for (let offset = 0; offset + 1 < output.stdout.length; offset += 2) {
     peak = Math.max(peak, Math.abs(output.stdout.readInt16LE(offset)));
   }
-  if (peak < 32 || !await video.evaluate(v => !v.muted && v.volume > 0 && !v.paused)) {
+  if (peak < 32) {
     fail("No audible playback from the Bunny player", { peak });
   }
   await video.hover({ force: true });
