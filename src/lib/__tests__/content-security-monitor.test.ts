@@ -18,6 +18,7 @@ it.each(["/", "/login", "/forgot-password", "/learn/intro/intro-m1-l1-what-is-ai
     const result = await fetchPage(path);
     expect(result.headers.get("Content-Security-Policy")).toBe("frame-ancestors 'self'");
     expect(result.headers.get("Content-Security-Policy-Report-Only")).toContain("report-uri /api/csp-report");
+    expect(result.headers.get("Permissions-Policy")).toBe("camera=(), microphone=(), geolocation=()");
     expect(result.headers.get("Set-Cookie")).toBe("fixture=1");
     expect(await result.text()).toBe("lesson");
   },
