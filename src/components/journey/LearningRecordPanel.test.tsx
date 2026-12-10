@@ -1,3 +1,4 @@
+import { LearningActivityUnavailable } from "@/lib/learning/retry-activity";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -11,6 +12,7 @@ const m = vi.hoisted(() => ({
   reportsGate: null as Promise<void> | null,
   current: vi.fn(),
   generate: vi.fn(),
+  observe: vi.fn(),
 }));
 vi.mock("@/lib/auth-context", () => ({
   useAuth: () => ({
@@ -26,6 +28,7 @@ vi.mock("@tanstack/react-start", () => ({ useServerFn: () => m.generate }));
 vi.mock("@/lib/learning/reports.functions", () => ({ createLearningReport: () => {} }));
 vi.mock("@/lib/learning/client", () => ({
   learningCommand: async (action: string) => {
+    if (action === "observe_enrollments") return m.observe();
     if (action === "records") {
       if (m.recordsGate) await m.recordsGate;
       if (m.recordsError) throw new Error("synthetic read failure");
@@ -69,6 +72,7 @@ beforeEach(() => {
   m.reportsGate = null;
   m.current.mockImplementation((g) => g === m.generation);
   m.generate.mockReset();
+  m.observe.mockReset().mockResolvedValue({});
 });
 afterEach(cleanup);
 it("does not report that a package is missing while loading report eligibility", async () => {
@@ -184,4 +188,14 @@ it("does not reclaim focus after the user leaves the retry and later blurs", asy
   } finally {
     elsewhere.remove();
   }
+});
+
+it("retries enrollment observation on reconnect without interrupting the record view", async () => {
+  m.observe.mockRejectedValueOnce(new LearningActivityUnavailable("offline"));
+  mount();
+  expect(await screen.findByRole("button", { name: "Create report" })).toBeEnabled();
+  await act(async () => { window.dispatchEvent(new Event("online")); });
+  expect(m.observe).toHaveBeenCalledTimes(2);
+  window.dispatchEvent(new Event("online"));
+  expect(m.observe).toHaveBeenCalledTimes(2);
 });

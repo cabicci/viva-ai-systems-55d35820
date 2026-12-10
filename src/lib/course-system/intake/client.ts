@@ -1,3 +1,4 @@
+import { LearningActivityUnavailable, transientActivityFailure } from "@/lib/learning/retry-activity";
 import { supabase } from "@/integrations/supabase/client";
 import type { CourseArea } from "../contract";
 import type { SupportedLocale } from "@/lib/locale/types";
@@ -115,18 +116,12 @@ export async function curriculumCourseSummary(
 export async function curriculumCommand<T>(action: string, data: object): Promise<T> {
   const r = await supabase.rpc(
     "curriculum_command" as never,
-    { p_action: action, p_data: data } as never,
+    { p_action: action, p_data: action === "lesson" ? { ...data, readOnly: true } : data } as never,
   );
   if (r.error) {
-    if (
-      action === "lesson" &&
-      (r.status === 0 ||
-        r.status === 408 ||
-        r.status === 429 ||
-        r.status >= 500 ||
-        r.error.code === "57014")
-    ) {
-      throw new LessonReadUnavailable(r.error.message);
+    if (transientActivityFailure(r.status, r.error.code)) {
+      if (action === "visit") throw new LearningActivityUnavailable(r.error.message);
+      if (action === "lesson") throw new LessonReadUnavailable(r.error.message);
     }
     throw new Error(r.error.message);
   }

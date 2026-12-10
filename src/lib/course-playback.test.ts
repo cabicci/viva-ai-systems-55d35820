@@ -208,7 +208,7 @@ it("uses the original child profile and rechecks a curriculum-specific campaign"
   expect(locationOf(r).searchParams.get("expires")).toBe(String(now + 9));
   expect(rpc).toHaveBeenCalledWith("curriculum_command", {
     p_action: "lesson",
-    p_data: { area: "kids", course: "course-1", lesson: "L2", locale: "en", profileId },
+    p_data: { readOnly: true, area: "kids", course: "course-1", lesson: "L2", locale: "en", profileId },
   });
 });
 it("allows an independently authorized imported lesson after an offer ends", async () => {

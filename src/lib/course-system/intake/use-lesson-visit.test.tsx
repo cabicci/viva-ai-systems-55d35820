@@ -1,3 +1,4 @@
+import { LearningActivityUnavailable } from "@/lib/learning/retry-activity";
 import { createElement, type PropsWithChildren } from "react";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -81,3 +82,24 @@ it.each(["unmounted", "retired", "wrong-version"])(
     });
   },
 );
+
+it("recovers the first record and its reading position identity on reconnect without reopening", async () => {
+  mock.command.mockRejectedValueOnce(new LearningActivityUnavailable("offline"))
+    .mockResolvedValueOnce({ version: "v1", recordId: "restored" });
+  const { client } = setup(delivery);
+  await act(async () => {});
+  expect(client.getQueryData(["curriculum-lesson", "key", "lesson"])).toMatchObject({ recordId: null });
+  await act(async () => { window.dispatchEvent(new Event("online")); });
+  expect(client.getQueryData(["curriculum-lesson", "key", "lesson"])).toMatchObject({ recordId: "restored" });
+  window.dispatchEvent(new Event("online"));
+  expect(mock.command).toHaveBeenCalledTimes(2);
+});
+
+it("does not replay a pending visit under a different login", async () => {
+  mock.command.mockRejectedValueOnce(new LearningActivityUnavailable("offline"));
+  setup(delivery);
+  await act(async () => {});
+  mock.current.mockReturnValue(false);
+  await act(async () => { window.dispatchEvent(new Event("online")); });
+  expect(mock.command).toHaveBeenCalledOnce();
+});

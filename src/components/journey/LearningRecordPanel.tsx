@@ -1,3 +1,4 @@
+import { retryLearningActivity } from "@/lib/learning/retry-activity";
 import { getUiString } from "@/lib/locale/ui-strings";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -15,17 +16,23 @@ import { Button } from "@/components/ui/button";
 export function LearningRecordPanel() {
   const auth = useAuth();
   const queryClient = useQueryClient();
-  const observedAccount = useRef<object | null>(null);
+  const accountId = auth.user?.id;
+  const { loading, authGeneration, isAuthGenerationCurrent } = auth;
   useEffect(() => {
-    if (!auth.user || auth.loading || observedAccount.current === auth.authGeneration) return;
-    observedAccount.current = auth.authGeneration;
-    const accountId = auth.user.id;
-    const generation = auth.authGeneration;
-    void learningCommand("observe_enrollments", { expectedAccountId: accountId }).then(() => {
-      if (auth.isAuthGenerationCurrent(generation))
+    if (!accountId || loading) return;
+    let active = true;
+    const current = () => active && isAuthGenerationCurrent(authGeneration);
+    const stop = retryLearningActivity(current, async () => {
+      await learningCommand("observe_enrollments", { expectedAccountId: accountId });
+      if (current()) {
         void queryClient.invalidateQueries({ queryKey: ["learning-detail", accountId] });
-    }).catch(() => { /* The read view remains available without inventing fresh evidence. */ });
-  }, [auth.user?.id, auth.loading, auth.authGeneration, auth.isAuthGenerationCurrent, queryClient]);
+      }
+    });
+    return () => {
+      active = false;
+      stop();
+    };
+  }, [accountId, loading, authGeneration, isAuthGenerationCurrent, queryClient]);
   const { locale } = useLocale();
   const c = learningCopy(locale);
   const parent = useKidsParentStateSource();

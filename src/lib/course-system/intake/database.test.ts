@@ -41,7 +41,7 @@ const scope = { area: "technical", course: "fixture-course", lesson: "step-one",
 const command = (action: string, data: object = {}) =>
   value("SELECT public.curriculum_command($1,$2) v", [
     action,
-    JSON.stringify({ ...scope, ...data }),
+    JSON.stringify({ ...scope, ...(action === "lesson" ? { readOnly: true } : {}), ...data }),
   ]);
 beforeAll(async () => {
   db = new PGlite({ extensions: { vector } });
@@ -402,6 +402,18 @@ describe.sequential(
       await actor(other);
       await expect(command("lesson")).rejects.toThrow(/ACCESS_REQUIRED/);
       await actor(user);
+      // Replay the wire calls from an old tab opening its first lesson.
+      await db.exec("BEGIN");
+      try {
+        const oldTab = await value("SELECT public.curriculum_command('lesson',$1) v", [JSON.stringify(scope)]);
+        expect(oldTab.recordId).toBeTruthy();
+        await value("SELECT public.learning_command('records','{}') v");
+        await service();
+        expect(await value("SELECT count(*)::int v FROM learning_private.enrollments WHERE record_id=$1", [oldTab.recordId])).toBe(1);
+        expect(await value("SELECT count(*)::int v FROM learning_private.events WHERE record_id=$1 AND kind='visited'", [oldTab.recordId])).toBe(1);
+      } finally {
+        await db.exec("ROLLBACK");
+      }
       const lesson = await command("lesson");
       expect(lesson.recordId).toBeNull();
       await command("lesson");
@@ -417,7 +429,7 @@ describe.sequential(
       expect(await value("SELECT count(*)::int v FROM learning_private.events WHERE record_id=$1 AND kind='visited'", [visited.recordId])).toBe(1);
       await actor(user);
       await command("lesson");
-      await value("SELECT public.learning_command('records','{}') v");
+      await value("SELECT public.learning_command('records','{\"readOnly\":true}') v");
       await service();
       expect(await value("SELECT to_jsonb(c) v FROM learning_private.courses c WHERE id=$1", [visited.recordId])).toEqual(before);
       expect(await value("SELECT count(*)::int v FROM learning_private.enrollments WHERE record_id=$1", [visited.recordId])).toBe(0);
@@ -428,10 +440,16 @@ describe.sequential(
       const enrollment = await value("SELECT jsonb_agg(to_jsonb(e)) v FROM learning_private.enrollments e WHERE record_id=$1", [visited.recordId]);
       expect(enrollment).toHaveLength(1);
       await actor(user);
-      await value("SELECT public.learning_command('records','{}') v");
+      await value("SELECT public.learning_command('records','{\"readOnly\":true}') v");
       await service();
       expect(await value("SELECT jsonb_agg(to_jsonb(e)) v FROM learning_private.enrollments e WHERE record_id=$1", [visited.recordId])).toEqual(enrollment);
       await actor(user);
+      const position = { recordId: visited.recordId, lesson: scope.lesson, locale: scope.locale, contentVersion: version };
+      await value("SELECT public.learning_command('save_position',$1) v", [JSON.stringify({ ...position, ratio: 0.4 })]);
+      const reopened = await command("lesson");
+      expect(reopened.recordId).toBe(visited.recordId);
+      expect(await value("SELECT public.learning_command('position',$1) v", [JSON.stringify(position)]))
+        .toEqual({ ratio: 0.4, contentVersion: version });
       expect(JSON.stringify(lesson)).not.toMatch(/correctIndex|assessmentKeys/);
       const opened = await command("start", {
         version,

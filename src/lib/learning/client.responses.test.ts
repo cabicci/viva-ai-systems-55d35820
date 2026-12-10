@@ -36,7 +36,7 @@ describe("learning response contracts", () => {
     expect(await learningCommand(action, input)).toBe(data);
     expect(state.rpc).toHaveBeenCalledExactlyOnceWith("learning_command", {
       p_action: action,
-      p_data: input,
+      p_data: action === "records" ? { ...input, readOnly: true } : input,
     });
   });
   it.each(["records", "detail", "export", "position", "save_position"])(
