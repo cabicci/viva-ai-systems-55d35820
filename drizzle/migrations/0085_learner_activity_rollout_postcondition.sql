@@ -1,0 +1,6 @@
+DO $verify$ BEGIN
+ IF to_regprocedure('public.complete_native_lesson(uuid,text,text)') IS NULL OR to_regprocedure('learning_private.guard_native_completion()') IS NULL THEN RAISE EXCEPTION 'Learner release functions missing'; END IF;
+ IF (SELECT tgenabled FROM pg_trigger WHERE tgrelid='public.lesson_progress'::regclass AND tgname='native_completion_guard' AND tgfoid='learning_private.guard_native_completion()'::regprocedure) IS DISTINCT FROM 'D'::"char" THEN RAISE EXCEPTION 'Legacy lesson completion is not available'; END IF;
+ IF has_function_privilege('anon','public.complete_native_lesson(uuid,text,text)','EXECUTE') OR has_function_privilege('authenticated','public.complete_native_lesson(uuid,text,text)','EXECUTE') OR NOT has_function_privilege('service_role','public.complete_native_lesson(uuid,text,text)','EXECUTE') THEN RAISE EXCEPTION 'Unexpected completion grants'; END IF;
+ IF strpos(pg_get_functiondef('public.curriculum_command(text,jsonb)'::regprocedure),'CURRICULUM_CONTENT_CHANGED')=0 OR strpos(pg_get_functiondef('curriculum_private.previous_learning_command(text,jsonb)'::regprocedure),'observe_enrollments')=0 THEN RAISE EXCEPTION 'Learner activity operations missing'; END IF;
+END $verify$;
