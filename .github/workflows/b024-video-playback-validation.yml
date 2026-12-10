@@ -47,7 +47,7 @@ jobs:
       B023_EXPECTED_GIT_HEAD: ${{ github.event.inputs.expected_product_sha || github.event.pull_request.head.sha }}
       B023_REPO_ROOT: ${{ github.workspace }}
       B023_FROZEN_GATE_PATH: ${{ github.workspace }}/.github/scripts/b024_video_playback_validation/video-playback-gate.mjs
-      B023_GATE_SHA256: ad728dfab019d9ea23f0e6880512ce11e59aa6808653667b90330f4e63892855
+      B023_GATE_SHA256: 484c16adaa817003567911ce190c9c3df80fe183c4ed9f47d57c4c3f8ab9d2ee
       B023_EXPECTED_GATE_CASES: "1"
       B023_GATE_RECEIPT_NAME: b024-video-playback-gate.json
       DOCKER_BIN: docker

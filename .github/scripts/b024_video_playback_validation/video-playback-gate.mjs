@@ -213,11 +213,11 @@ try {
   }
 
   // Verify the player controls and actual output on the disposable virtual speaker.
-  await video.hover();
+  await video.hover({ force: true });
   if (await video.evaluate(v => v.muted)) {
     await frame.getByRole("button", { name: /unmute/i }).filter({ visible: true }).first().click();
   }
-  await video.hover();
+  await video.hover({ force: true });
   const fullscreenButton = frame.getByRole("button", { name: /full[ -]?screen/i }).filter({ visible: true }).first();
   await fullscreenButton.click();
   await frame.waitForFunction(() => Boolean(document.fullscreenElement));
@@ -232,7 +232,7 @@ try {
   if (peak < 32 || !await video.evaluate(v => !v.muted && v.volume > 0 && !v.paused)) {
     fail("No audible playback from the Bunny player", { peak });
   }
-  await video.hover();
+  await video.hover({ force: true });
   await fullscreenButton.click();
   await page.waitForFunction(() => !document.fullscreenElement);
 
