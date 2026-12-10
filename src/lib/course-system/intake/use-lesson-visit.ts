@@ -1,3 +1,4 @@
+import { retryLearningActivity } from "@/lib/learning/retry-activity";
 import { useEffect, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/lib/auth-context";
@@ -30,34 +31,20 @@ export function useLessonVisit(
   useEffect(() => {
     if (!version || reviewOnly || !accountId || loading) return;
     let active = true;
-    void curriculumCommand<{ recordId: string; version: string }>("visit", {
-      area,
-      course,
-      lesson,
-      locale,
-      profileId,
-      version,
-      expectedAccountId: accountId,
-    })
-      .then((result) => {
-        if (
-          !active ||
-          current.current !== key ||
-          !isAuthGenerationCurrent(authGeneration) ||
-          result.version !== version
-        )
-          return;
-        client.setQueryData<Delivery>(["curriculum-lesson", key, "lesson"], (previous) =>
-          previous?.version === version ? { ...previous, recordId: result.recordId } : previous,
-        );
-        void client.invalidateQueries({ queryKey: ["learning-records", accountId] });
-      })
-      .catch(() => {
-        // A failed activity write must not turn an authorized content read into a
-        // failure or claim the visit was saved. A later page entry may retry it.
+    const currentView = () => active && current.current === key && isAuthGenerationCurrent(authGeneration);
+    const stop = retryLearningActivity(currentView, async () => {
+      const result = await curriculumCommand<{ recordId: string; version: string }>("visit", {
+        area, course, lesson, locale, profileId, version, expectedAccountId: accountId,
       });
+      if (!currentView() || result.version !== version) return;
+      client.setQueryData<Delivery>(["curriculum-lesson", key, "lesson"], (previous) =>
+        previous?.version === version ? { ...previous, recordId: result.recordId } : previous,
+      );
+      void client.invalidateQueries({ queryKey: ["learning-records", accountId] });
+    });
     return () => {
       active = false;
+      stop();
     };
   }, [
     key,

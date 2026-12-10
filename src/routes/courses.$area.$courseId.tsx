@@ -169,7 +169,6 @@ function CurriculumPage({
     auth.user && !auth.loading && delivery.isSuccess && delivery.isFetchedAfterMount
       ? delivery.data
       : undefined;
-  useLessonVisit(key, mode === "lesson" ? visible : undefined, { ...scope, locale });
   const sectionKey = auth.user && visible
     ? JSON.stringify(["curriculum-section", auth.user.id, profileId, area, courseId, scope.lesson, locale, visible.version])
     : null;
@@ -337,6 +336,7 @@ function CurriculumPage({
           {!course && catalogue.isSuccess && <p>{c.courseUnavailable}</p>}
           {visible && step && (
             <LearnerStep
+              visitKey={key}
               key={`${key}:${visible.version}`}
               delivery={visible}
               scope={scope}
@@ -370,6 +370,7 @@ function CurriculumPage({
   );
 }
 function LearnerStep({
+  visitKey,
   delivery,
   scope,
   sectionId,
@@ -377,6 +378,7 @@ function LearnerStep({
   progress,
   courseTitle,
 }: {
+  visitKey: string;
   courseTitle?: string;
   progress?: { required: number; completed: number };
   delivery: Delivery;
@@ -392,6 +394,7 @@ function LearnerStep({
   const { locale } = useLocale();
   const c = intakeCopy(locale);
   const auth = useAuth();
+  useLessonVisit(visitKey, delivery, { ...scope, locale });
   const ask = useServerFn(askCurriculumAssistant);
   const assetLink = useServerFn(curriculumAsset);
   const resolveAsset = useCallback(

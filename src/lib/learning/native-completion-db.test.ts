@@ -23,12 +23,17 @@ beforeAll(async () => {
     GRANT SELECT,INSERT,UPDATE ON lesson_progress TO authenticated;
     ALTER TABLE lesson_progress ENABLE ROW LEVEL SECURITY;
     CREATE POLICY owner ON lesson_progress TO authenticated USING(user_id=auth.uid()) WITH CHECK(user_id=auth.uid());`);
+  // An already-open pre-upgrade tab has an in-progress row before installing the RPC.
+  await db.query("SELECT set_config('request.jwt.claim.sub',$1,false)", [a]);
+  await db.exec("SET ROLE authenticated");
+  await db.query("INSERT INTO lesson_progress VALUES($1,'legacy-open','in-progress')", [a]);
+  await db.exec("RESET ROLE");
   await db.exec(readFileSync("drizzle/migrations/0084_native_lesson_completion_guard.sql", "utf8"));
 }, 30000);
 afterAll(() => db?.close());
 beforeEach(async () => {
   await db.exec(
-    "RESET ROLE; DELETE FROM lesson_progress WHERE lesson_id<>'L1'; TRUNCATE mission_submissions; SELECT set_config('test.service','yes',false),set_config('test.blocked','no',false)",
+    "RESET ROLE; DELETE FROM lesson_progress WHERE lesson_id NOT IN ('L1','legacy-open'); TRUNCATE mission_submissions; SELECT set_config('test.service','yes',false),set_config('test.blocked','no',false)",
   );
   await db.query("SELECT set_config('request.jwt.claim.sub',$1,false)", [a]);
 });
@@ -68,7 +73,22 @@ it.each([
     ).toEqual([{ status: "completed" }]);
   },
 );
-it("blocks direct client completion without blocking ordinary progress or owner isolation", async () => {
+it("keeps a pre-upgrade tab and the new RPC working side by side", async () => {
+  const guard = await db.query("SELECT tgenabled FROM pg_trigger WHERE tgname='native_completion_guard'");
+  expect(guard.rows).toEqual([{ tgenabled: "D" }]);
+  await db.exec("SET ROLE authenticated");
+  await db.query("INSERT INTO lesson_progress VALUES($1,'legacy-open','completed') ON CONFLICT(user_id,lesson_id) DO UPDATE SET status=excluded.status", [a]);
+  await db.exec("RESET ROLE");
+  await complete("ungated", null);
+  const saved = await db.query("SELECT lesson_id,status FROM lesson_progress WHERE user_id=$1 AND lesson_id IN ('legacy-open','ungated') ORDER BY lesson_id", [a]);
+  expect(saved.rows).toEqual([
+    { lesson_id: "legacy-open", status: "completed" },
+    { lesson_id: "ungated", status: "completed" },
+  ]);
+});
+
+it("blocks direct client completion without blocking ordinary progress or owner isolation after explicit cutover", async () => {
+  await db.exec("ALTER TABLE lesson_progress ENABLE TRIGGER native_completion_guard");
   await db.exec("SET ROLE authenticated");
   await db.query("INSERT INTO lesson_progress VALUES($1,'gated','in-progress')", [a]);
   await expect(
@@ -83,6 +103,7 @@ it("blocks direct client completion without blocking ordinary progress or owner 
   await expect(complete()).rejects.toThrow(/permission denied/);
   await db.exec("RESET ROLE; SET ROLE anon");
   await expect(complete()).rejects.toThrow(/permission denied/);
+  await db.exec("RESET ROLE; ALTER TABLE lesson_progress DISABLE TRIGGER native_completion_guard");
 });
 it("rejects non-service invocations, unavailable content, and accounts under deletion", async () => {
   await db.exec("SELECT set_config('test.service','no',false)");

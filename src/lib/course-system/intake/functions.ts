@@ -98,6 +98,7 @@ export const curriculumAsset = createServerFn({ method: "POST" })
         {
           p_action: "lesson",
           p_data: {
+            readOnly: true,
             area: data.area,
             course: data.course,
             lesson: initialLesson,
@@ -116,7 +117,7 @@ export const curriculumAsset = createServerFn({ method: "POST" })
         throw new Error("CURRICULUM_INITIAL_SUBMISSION_REQUIRED");
       const history = await context.supabase.rpc("curriculum_command" as never, {
         p_action: "lesson",
-        p_data: { area: data.area, course: data.course, lesson: data.lesson,
+        p_data: { readOnly: true, area: data.area, course: data.course, lesson: data.lesson,
           locale: data.locale, profileId: data.profileId },
       } as never);
       const { canReleaseInvestmentUpdate } = await import("./investment-update.server");

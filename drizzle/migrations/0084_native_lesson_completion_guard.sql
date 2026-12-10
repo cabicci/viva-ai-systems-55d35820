@@ -11,8 +11,13 @@ END $$;
 --> statement-breakpoint
 REVOKE ALL ON FUNCTION learning_private.guard_native_completion() FROM PUBLIC,anon,authenticated;
 --> statement-breakpoint
-CREATE TRIGGER native_completion_guard BEFORE INSERT OR UPDATE ON public.lesson_progress
-FOR EACH ROW EXECUTE FUNCTION learning_private.guard_native_completion();
+-- Install without enforcing. Older tabs still complete lessons through an upsert.
+-- Enabling this trigger is a separate release step after retiring those clients.
+DO $install$ BEGIN
+ CREATE TRIGGER native_completion_guard BEFORE INSERT OR UPDATE ON public.lesson_progress
+ FOR EACH ROW EXECUTE FUNCTION learning_private.guard_native_completion();
+ ALTER TABLE public.lesson_progress DISABLE TRIGGER native_completion_guard;
+END $install$;
 --> statement-breakpoint
 -- Only the trusted server selects p_mission after loading the shipped lesson in
 -- the requested locale and verifying account/content access. It passes NULL for
