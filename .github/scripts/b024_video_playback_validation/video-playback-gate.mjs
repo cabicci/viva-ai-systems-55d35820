@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { createHash } from "node:crypto";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { createRequire } from "node:module";
@@ -70,6 +70,7 @@ const mediaResponses = [];
 const browser = await chromium.launch({
   channel: "chrome",
   headless: true,
+  ignoreDefaultArgs: ["--mute-audio"],
   args: ["--autoplay-policy=no-user-gesture-required"],
 });
 
@@ -118,6 +119,9 @@ try {
         headers["content-security-policy"] !== "frame-ancestors 'self'") fail("Expected frame protection with separate monitoring");
   };
   checkMonitoring(login);
+  if (login.headers()["permissions-policy"] !== "camera=(), microphone=(), geolocation=()") {
+    fail("Login document did not deny the three device permissions");
+  }
   const loginNonce = login.headers()["content-security-policy-report-only"].match(/'nonce-([A-Za-z0-9+/]{24})'/)?.[1];
   const scripts = [...(await login.text()).matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)]
     .filter(([, attrs, body]) => body.trim() && !/type="application\/(?:ld\+)?json"/i.test(attrs));
@@ -131,6 +135,12 @@ try {
   if (!navigation?.ok())
     fail("Authenticated lesson navigation failed", { status: navigation?.status() });
   if (!navigation.headers()["content-security-policy"]) fail("Missing isolated browser enforcement");
+
+  const permissions = await page.evaluate(() =>
+    Object.fromEntries(["camera", "microphone", "geolocation"].map(name =>
+      [name, document.featurePolicy.allowsFeature(name)])),
+  );
+  if (Object.values(permissions).some(Boolean)) fail("A device permission is still allowed", permissions);
 
   const iframe = page.locator('iframe[src^="/api/course-playback?"]');
   await iframe.waitFor({ state: "visible" });
@@ -202,6 +212,31 @@ try {
     fail("No successful Bunny media response was observed", { mediaResponses });
   }
 
+  // Verify the player controls and actual output on the disposable virtual speaker.
+  await video.hover({ force: true });
+  if (await video.evaluate(v => v.muted)) {
+    await frame.getByRole("button", { name: /unmute/i }).filter({ visible: true }).first().click();
+  }
+  await video.hover({ force: true });
+  const fullscreenButton = frame.getByRole("button", { name: /full[ -]?screen/i }).filter({ visible: true }).first();
+  await fullscreenButton.click();
+  await frame.waitForFunction(() => Boolean(document.fullscreenElement));
+  await page.waitForFunction(() => document.fullscreenElement?.tagName === "IFRAME");
+  if (!await video.evaluate(v => !v.muted && v.volume > 0 && !v.paused)) fail("Player is not playing with sound enabled");
+  const output = spawnSync("timeout", ["8s", "parec", "--device=masaarat_b024.monitor", "--raw",
+    "--format=s16le", "--channels=1", "--rate=16000"], { timeout: 12_000, maxBuffer: 1024 * 1024 });
+  if (output.error || output.status !== 124) fail("Could not sample the virtual speaker output");
+  let peak = 0;
+  for (let offset = 0; offset + 1 < output.stdout.length; offset += 2) {
+    peak = Math.max(peak, Math.abs(output.stdout.readInt16LE(offset)));
+  }
+  if (peak < 32) {
+    fail("No audible playback from the Bunny player", { peak });
+  }
+  await video.hover({ force: true });
+  await fullscreenButton.click();
+  await page.waitForFunction(() => !document.fullscreenElement);
+
   // Use the same normal learner session against the disposable database.
   const quiz = await page.goto(`${baseOrigin}/learn/intro/intro-m1-l1-what-is-ai?locale=en`);
   if (!quiz?.headers()["content-security-policy"]) fail("Missing quiz browser enforcement");
@@ -215,6 +250,9 @@ try {
     isolatedBrowserEnforcement: true,
     inlineAndEvalViolations: 0,
     quizAnswerSaved: true,
+    permissions,
+    audioOutputPeak: peak,
+    fullscreenEnteredAndExited: true,
     gate: "B024_AUTHENTICATED_VIDEO_PLAYBACK",
     result: "PASS",
     candidateGitHead: actualHead,

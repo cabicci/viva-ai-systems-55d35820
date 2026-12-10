@@ -47,7 +47,7 @@ jobs:
       B023_EXPECTED_GIT_HEAD: ${{ github.event.inputs.expected_product_sha || github.event.pull_request.head.sha }}
       B023_REPO_ROOT: ${{ github.workspace }}
       B023_FROZEN_GATE_PATH: ${{ github.workspace }}/.github/scripts/b024_video_playback_validation/video-playback-gate.mjs
-      B023_GATE_SHA256: 7380b8299565a127e067cd88ba6547e8585b9f202102543bcfc6c6664066db09
+      B023_GATE_SHA256: 8ea2a6964b7a665b227d1afddacf3122207cc45e1bf3b21019ea41fa484107a2
       B023_EXPECTED_GATE_CASES: "1"
       B023_GATE_RECEIPT_NAME: b024-video-playback-gate.json
       DOCKER_BIN: docker
@@ -161,10 +161,20 @@ jobs:
           throw new Error("Preview login route was not ready");
           NODE
 
+      - name: Prepare an isolated virtual speaker for the Bunny playback check
+        run: |
+          if ! command -v pulseaudio >/dev/null || ! command -v parec >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y pulseaudio pulseaudio-utils
+          fi
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=masaarat_b024
+
       - name: Sign in normally and prove one video plays
         timeout-minutes: 6
         env:
           B024_BROWSER_CSP: "1"
+          PULSE_SINK: masaarat_b024
           B023_FROZEN_GATE_PATH: ${{ github.workspace }}/.github/scripts/b024_video_playback_validation/video-playback-gate.mjs
         run: node .github/scripts/b023_contextual_v2_validation/fixture-login-and-gate.mjs
 
