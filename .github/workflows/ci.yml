@@ -135,6 +135,9 @@ jobs:
           src/lib/__tests__/admin-locale-return.test.ts
           src/lib/__tests__/ssr-admin-auth.test.ts
           src/lib/__tests__/admin-mfa-policy.test.ts
+          src/lib/lesson-diagnostics.server.test.ts
+          src/lib/locale-lessons/read-learner-package.server.test.ts
+          src/lib/locale-lessons/read-native-lesson.server.test.ts
           src/components/admin/AdminMfa.test.tsx
           src/lib/__tests__/learner-route-guard.test.ts
           src/lib/__tests__/learner-route-ssr.test.ts

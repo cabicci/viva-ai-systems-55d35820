@@ -47,7 +47,7 @@ vi.mock("@/lib/learner-route-guard", () => ({ learnerLessonAccess: {} }));
 vi.mock("@/lib/locale/locale-context", () => ({
   useLocale: () => ({ locale: state.locale, dir: state.locale === "en" ? "ltr" : "rtl" }),
 }));
-vi.mock("@/components/intro/lessons", () => ({ loadIntroLessonContent: state.load }));
+vi.mock("@/lib/locale-lessons/read-native-lesson", () => ({ loadIntroLessonContent: state.load }));
 vi.mock("@/components/intro/IntroLessonRenderer", () => ({
   IntroLessonRenderer: ({ content, lessonId }: any) => (
     <section data-testid="rendered" data-lesson={lessonId}>

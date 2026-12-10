@@ -4,7 +4,8 @@ import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth-context";
 import { useEntitlement } from "@/lib/entitlements";
 import type { IntroLessonContent } from "@/components/intro/intro-lesson-types";
-import { loadIntroLessonContent, hasIntroLessonContent } from "@/components/intro/lessons";
+import { hasIntroLessonContent } from "@/components/intro/lessons";
+import { loadIntroLessonContent } from "@/lib/locale-lessons/read-native-lesson";
 import { adaptPackageMissionsFromSections, packageMissionId } from "@/lib/locale-lessons/adapt-package-to-live-mission";
 import type { LocalizedLessonPackage } from "@/lib/locale-lessons/types";
 
@@ -114,12 +115,15 @@ export function getLessonMission(
 export function useLessonMissionShape(
   lessonId: string,
 ): LessonMissionShape | null | undefined {
-  const { data, isLoading } = useQuery({
-    queryKey: ["lesson-mission-shape", lessonId],
+  const { user, loading, authGeneration } = useAuth();
+  const { data, isLoading, isError } = useQuery({
+    queryKey: ["lesson-mission-shape", user?.id, authGeneration?.value, lessonId],
+    enabled: !!user && !loading,
+    gcTime: 0,
     queryFn: () => loadLessonMission(lessonId),
-    staleTime: Infinity,
+    retry: false,
   });
-  if (isLoading) return undefined;
+  if (isLoading || isError || loading || !user) return undefined;
   return data ?? null;
 }
 

@@ -30,7 +30,7 @@ import { LessonContentError } from "@/components/learn/LessonContentError";
 import { AiLessonCompletionAction, type AiCompletionContext } from "@/components/learn/AiLessonCompletionAction";
 import { useAuth } from "@/lib/auth-context";
 import { IntroLessonRenderer } from "@/components/intro/IntroLessonRenderer";
-import { loadIntroLessonContent } from "@/components/intro/lessons";
+import { loadIntroLessonContent } from "@/lib/locale-lessons/read-native-lesson";
 import { getContinuityForLocale } from "@/lib/locale-curriculum/resolve-continuity";
 import { buildLocalizedLearnerMeta } from "@/lib/locale/build-learner-route-meta";
 import { resolveRouteHeadLocale } from "@/lib/locale/resolve-route-head-locale";

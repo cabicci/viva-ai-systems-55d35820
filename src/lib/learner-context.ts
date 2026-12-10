@@ -3,7 +3,9 @@ import { useLocation } from "@tanstack/react-router";
 import { useAuth } from "@/lib/auth-context";
 import { useLessonProgress, type LessonStatus } from "@/lib/lesson-progress";
 import { LESSONS, type LessonContent, type MissionBlock } from "@/lib/lesson-catalog";
-import { useUnifiedLessonsContent } from "@/lib/unified-lessons-content";
+import { useQuery } from "@tanstack/react-query";
+import { loadIntroLessonContent } from "@/lib/locale-lessons/read-native-lesson";
+import { deriveMission, deriveDescription } from "./lesson-descriptions";
 import { PATHS, type CurriculumPath, type CurriculumModule } from "@/lib/curriculum-data";
 
 /**
@@ -88,16 +90,26 @@ function pathFromRoute(pathname: string): CurriculumPath | null {
 }
 
 export function useLearnerContext(): LearnerContext {
-  const { user, loading: authLoading } = useAuth();
+  const { user, loading: authLoading, authGeneration } = useAuth();
   const location = useLocation();
   const { store, getStatus, isLoaded } = useLessonProgress();
-  const content = useUnifiedLessonsContent();
+  const lessonIdFromRoute = parseLessonIdFromPath(location.pathname);
+  const catalogLesson = findLessonById(LESSONS, lessonIdFromRoute);
+  const content = useQuery({
+    queryKey: ["assistant-current-lesson", user?.id, authGeneration?.value, catalogLesson?.id],
+    enabled: !!user && !authLoading && !!catalogLesson,
+    gcTime: 0,
+    retry: false,
+    queryFn: () => loadIntroLessonContent(catalogLesson!.id),
+  });
 
   return useMemo<LearnerContext>(() => {
-    const lessons = content.lessons ?? LESSONS;
+    const lessons = LESSONS;
     const pathname = location.pathname;
-    const lessonIdFromRoute = parseLessonIdFromPath(pathname);
-    const currentLesson = findLessonById(lessons, lessonIdFromRoute);
+    const blocks = content.data ?? undefined;
+    const currentLesson = catalogLesson && blocks
+      ? { ...catalogLesson, blocks, description: deriveDescription(blocks), mission: deriveMission(blocks) }
+      : catalogLesson;
 
     const { path: pathFromLesson, module: moduleFromLesson } =
       findCurriculumLocation(lessonIdFromRoute);
@@ -105,7 +117,7 @@ export function useLearnerContext(): LearnerContext {
     const currentModule = moduleFromLesson;
 
     const currentLessonStatus = lessonIdFromRoute ? getStatus(lessonIdFromRoute) : null;
-    const currentMission = content.lessons ? (currentLesson?.mission ?? null) : null;
+    const currentMission = currentLesson?.mission ?? null;
 
     /* progress: count across the path the learner is currently in.
        Fallback to intro (the universal onboarding path) if we can't
@@ -189,7 +201,9 @@ export function useLearnerContext(): LearnerContext {
     store,
     getStatus,
     isLoaded,
-    content.lessons,
+    catalogLesson,
+    lessonIdFromRoute,
+    content.data,
     content.isLoading,
     content.error,
   ]);
