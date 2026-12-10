@@ -29,6 +29,7 @@ function isEditorPreview(url: URL): boolean {
 export function monitorHtml(response: Response, url: URL, nonce?: string): Response {
   if (!/^text\/html\b/i.test(response.headers.get("content-type") ?? "")) return response;
   const result = new Response(response.body, response);
+  result.headers.append("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
   if (!isEditorPreview(url)) result.headers.append("Content-Security-Policy", "frame-ancestors 'self'");
   result.headers.append("Content-Security-Policy-Report-Only", policy(nonce));
   if (nonce) result.headers.set("Cache-Control", "private, no-store");
