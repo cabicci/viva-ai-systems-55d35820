@@ -256,7 +256,10 @@ beforeAll(async () => {
       .split("")
       .map((c) => c.charCodeAt(0).toString(16).padStart(2, "0"))
       .join(""),
-    clients: { isolated: { name: "Isolated test", redirectUris: [origin + "/callback"] } },
+    clients: {
+      isolated: { name: "Isolated test", redirectUris: [origin + "/callback"] },
+      "masaarat-codex": { name: "Codex", redirectUris: [origin + "/callback"] },
+    },
   };
   // Inject local configuration; production readConfig still requires HTTPS.
   handler = createEndpoint({ config, store, verifyNative: verify, dispatch });
@@ -308,6 +311,103 @@ afterAll(async () => {
 });
 
 describe("real local HTTP against the MCP review branch", () => {
+  it("delivers mobile consent only to the initiating desktop and still requires a separate write approval", async () => {
+    const clientId = "masaarat-codex";
+    const verifier = randomToken(),
+      state = randomToken();
+    const query = new URLSearchParams({
+      client_id: clientId,
+      state,
+      resource: config.resource,
+      scope: "learning:read learning:write admin:read",
+      response_type: "code",
+      redirect_uri: origin + "/callback",
+      code_challenge_method: "S256",
+      code_challenge: await hash(verifier),
+    });
+    const begin = await originalFetch(origin + "/api/mcp/oauth/authorize?" + query, {
+      redirect: "manual",
+    });
+    const desktop = new URL(begin.headers.get("location")!);
+    expect(desktop.searchParams.get("pair")).toBe("qr");
+    const requestId = desktop.searchParams.get("request")!;
+    const device = (action: string, id = requestId) =>
+      originalFetch(origin + "/api/mcp/device", {
+        method: "POST",
+        headers: { Origin: origin, "Content-Type": "application/json" },
+        body: JSON.stringify({ action, requestId: id }),
+      });
+    const pairing = await (await device("start")).json();
+    const ticket = new URL(pairing.url).searchParams.get("mobile")!;
+    expect(pairing.url).not.toContain(requestId);
+    expect(pairing.url).not.toContain(pairing.match);
+    const phone = (match: string, token: string, post = false) =>
+      originalFetch(origin + "/api/mcp/consent" + (post ? "" : "?mobile=" + ticket), {
+        method: post ? "POST" : "GET",
+        headers: {
+          Origin: origin,
+          Authorization: "Bearer " + token,
+          "X-Mcp-Match": match,
+          "Content-Type": "application/json",
+        },
+        ...(post
+          ? { body: JSON.stringify({ kind: "authorization", id: ticket, approve: true }) }
+          : {}),
+      });
+    expect(await (await device("poll")).json()).toEqual({ pending: true });
+    expect((await device("poll", ticket)).ok).toBe(false);
+    expect((await device("poll", randomToken())).ok).toBe(false);
+    const wrong = pairing.match === "00000000" ? "00000001" : "00000000";
+    expect((await phone(wrong, owner.token)).status).toBe(400);
+    expect((await phone(pairing.match, other.token, true)).status).toBe(403);
+    expect((await phone(pairing.match, owner.token)).status).toBe(200);
+    expect(await (await phone(pairing.match, owner.token, true)).json()).toEqual({
+      mobileComplete: true,
+    });
+    expect((await phone(pairing.match, owner.token, true)).status).toBe(410);
+    const { redirect } = await (await device("poll")).json();
+    const callback = new URL(redirect);
+    expect(callback.origin + callback.pathname).toBe(origin + "/callback");
+    expect(callback.searchParams.get("state")).toBe(state);
+    const exchange = (proof: string) =>
+      originalFetch(origin + "/api/mcp/oauth/token", {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          grant_type: "authorization_code",
+          client_id: clientId,
+          resource: config.resource,
+          code: callback.searchParams.get("code")!,
+          code_verifier: proof,
+          redirect_uri: origin + "/callback",
+        }),
+      });
+    expect((await exchange(randomToken())).ok).toBe(false);
+    const { access_token } = await (await exchange(verifier)).json();
+    expect(access_token).toBeTruthy();
+    expect((await exchange(verifier)).ok).toBe(false);
+    expect((await device("poll")).status).toBe(410);
+    const client = new Client({ name: "desktop", version: "1" });
+    clients.push(client);
+    await client.connect(
+      new StreamableHTTPClientTransport(new URL(config.resource), {
+        requestInit: { headers: { Authorization: "Bearer " + access_token } },
+      }),
+    );
+    const before = await call(client, "lrn_note_read", { recordId, lesson: "L1" });
+    const pending = await call(client, "lrn_note_save", {
+      recordId,
+      lesson: "L1",
+      locale: "en",
+      content: "Proposed change",
+      revision: (before.value as JsonObject).revision,
+      requestId: crypto.randomUUID(),
+    });
+    expect(pending.status).toBe("confirmation_required");
+    expect((await call(client, "lrn_note_read", { recordId, lesson: "L1" })).value).toEqual(
+      before.value,
+    );
+  });
   it("lists all 228 public operations and excludes all 42 internal primitives", async () => {
     const { client } = await connection();
     const listed = await client.listTools();

@@ -165,3 +165,38 @@ describe("MCP authorization boundaries", () => {
     expect(() => readConfig({ MCP_ENABLED: "true", MCP_ORIGIN: "http://evil.test" })).toThrow();
   });
 });
+
+it("expires pending pairings and relays a refusal without issuing a redeemable code", async () => {
+  let now = Date.now();
+  const clientId = "masaarat-codex";
+  const cfg = { ...config, clients: { [clientId]: config.clients.codex } };
+  const auth = new Authorization(
+    cfg,
+    new MemoryStore(() => now),
+    async () => user,
+    () => now,
+  );
+  const verifier = randomToken();
+  const query = {
+    client_id: clientId,
+    resource: cfg.resource,
+    redirect_uri: cfg.clients[clientId].redirectUris[0],
+    response_type: "code",
+    code_challenge: await hash(verifier),
+    code_challenge_method: "S256",
+    state: randomToken(),
+    scope: "platform:read",
+  };
+  const raw = new URL(await auth.begin(query)).searchParams.get("request")!;
+  const expired = new URL(await auth.begin(query)).searchParams.get("request")!;
+  const pair = await auth.startPairing(raw);
+  const phone = await auth.openPairing(new URL(pair.url).searchParams.get("mobile")!, pair.match);
+  await auth.approve(phone, user, false, undefined, true);
+  const denied = new URL((await auth.pollPairing(raw)).redirect!);
+  expect(denied.searchParams.get("error")).toBe("access_denied");
+  expect(denied.searchParams.get("state")).toBe(query.state);
+  expect(denied.searchParams.has("code")).toBe(false);
+  now += 300_001;
+  await expect(auth.startPairing(expired)).rejects.toThrow("MCP_AUTHORIZATION_UNAVAILABLE");
+  await expect(auth.pollPairing(expired)).rejects.toThrow("MCP_AUTHORIZATION_UNAVAILABLE");
+});

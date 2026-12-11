@@ -16,6 +16,7 @@ export const mcpPaths = new Set([
   "/api/mcp/oauth/token",
   "/api/mcp/oauth/revoke",
   "/api/mcp/consent",
+  "/api/mcp/device",
   "/.well-known/oauth-protected-resource/api/mcp",
   "/.well-known/oauth-authorization-server",
 ]);
@@ -226,6 +227,22 @@ export function createEndpoint(d: Dependencies) {
         `oauth:${request.headers.get("cf-connecting-ip") ?? "unidentified"}`,
       );
       if (!(await d.store.rate(rateKey, null))) throw new McpFailure("MCP_RATE_LIMIT", 429);
+      if (path === "/api/mcp/device") {
+        if (request.headers.get("origin") !== d.config.origin)
+          throw new McpFailure("MCP_ORIGIN_REJECTED", 403);
+        const { action, requestId } = z
+          .object({
+            action: z.enum(["start", "poll"]),
+            requestId: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
+          })
+          .strict()
+          .parse(JSON.parse(await body(request, 1024)));
+        return json(
+          action === "start"
+            ? await auth.startPairing(requestId)
+            : await auth.pollPairing(requestId),
+        );
+      }
       if (path.endsWith("/authorize"))
         return new Response(null, {
           status: 302,
@@ -253,8 +270,12 @@ export function createEndpoint(d: Dependencies) {
       if (request.method === "GET") {
         const rid = url.searchParams.get("request"),
           aid = url.searchParams.get("approval");
-        if (rid) {
-          const r = await auth.request(rid);
+        const mobile = url.searchParams.get("mobile");
+        if (rid || mobile) {
+          const raw = mobile
+            ? await auth.openPairing(mobile, request.headers.get("x-mcp-match"))
+            : rid!;
+          const r = await auth.request(raw);
           return json({
             kind: "authorization",
             clientName: r.clientName,
@@ -288,12 +309,21 @@ export function createEndpoint(d: Dependencies) {
       const data = z
         .object({
           kind: z.enum(["authorization", "operation", "revoke"]),
-          id: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
+          id: z.union([
+            z.string().regex(/^[A-Za-z0-9_-]{43}$/),
+            z.string().regex(/^[\w-]{16}\.[\w-]{79}$/),
+          ]),
           approve: z.boolean(),
           dedicatedRefresh: z.string().min(1).max(4096).optional(),
         })
         .strict()
         .parse(JSON.parse(await body(request, 16000)));
+      if (data.id.includes(".")) {
+        if (data.kind !== "authorization") throw new McpFailure("invalid_request");
+        const raw = await auth.openPairing(data.id, request.headers.get("x-mcp-match"));
+        await auth.approve(raw, identity, data.approve, data.dedicatedRefresh, true);
+        return json({ mobileComplete: true });
+      }
       if (data.kind === "authorization")
         return json({
           redirect: await auth.approve(data.id, identity, data.approve, data.dedicatedRefresh),

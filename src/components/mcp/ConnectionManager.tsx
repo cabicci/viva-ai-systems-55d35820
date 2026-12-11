@@ -33,6 +33,7 @@ const labels: Record<string, string> = {
 type Props = {
   params?: { request?: string; approval?: string };
   administration?: boolean;
+  match?: string;
 };
 
 const expiredMessage = "انتهت صلاحية طلب الربط أو سبق استخدامه. افتح طلب ربط جديد من Codex.";
@@ -46,6 +47,7 @@ class ConsentRequestError extends Error {
 }
 const consentErrors: Record<string, string> = {
   MCP_AUTHORIZATION_UNAVAILABLE: expiredMessage,
+  MCP_PAIR_MISMATCH: "رقم المطابقة غير صحيح أو رمز QR غير صالح. راجع الرقم الظاهر بجوار الرمز.",
   MCP_ADMIN_MFA_REQUIRED: "أكمل التحقق بخطوتين لحساب الإدارة في مسارات ثم ارجع إلى طلب الربط.",
   MCP_AUTH_UNAVAILABLE: "خدمة التحقق غير متاحة مؤقتًا. أعد محاولة الربط بعد قليل.",
   MCP_ROLE_UNAVAILABLE: "تعذّر التحقق من صلاحيات الإدارة الآن. أعد محاولة الربط بعد قليل.",
@@ -70,6 +72,7 @@ export function ConnectionManager(props: Props) {
 function ConnectionScreen({
   params = {},
   administration = false,
+  match,
   auth,
 }: Props & { auth: ReturnType<typeof useAuth> }) {
   const latestAuth = useRef(auth);
@@ -92,7 +95,7 @@ function ConnectionScreen({
     if (!current() || !session || session.user.id !== auth.user?.id)
       throw new Error("تغيّر الحساب. سجّل الدخول مجددًا.");
     const query = params.request
-      ? `?request=${params.request}`
+      ? `?${match ? "mobile" : "request"}=${params.request}`
       : params.approval
         ? `?approval=${params.approval}`
         : "";
@@ -101,6 +104,7 @@ function ConnectionScreen({
       cache: "no-store",
       headers: {
         Authorization: `Bearer ${session.access_token}`,
+        ...(match ? { "X-Mcp-Match": match } : {}),
         "Content-Type": "application/json",
       },
       ...(data ? { body: JSON.stringify(data) } : {}),
@@ -144,6 +148,7 @@ function ConnectionScreen({
     // The SDK can repeat SIGNED_IN on tab focus. Keep this same-account,
     // same-request form mounted while its server authorization is revalidated.
     if (!params.request) setView(null);
+    if (match && done) return;
     setDone(false);
     setError("");
     if (auth.loading || !auth.user) return;
@@ -202,6 +207,11 @@ function ConnectionScreen({
         approve,
         ...(dedicatedRefresh ? { dedicatedRefresh } : {}),
       });
+      if (match && v.mobileComplete) {
+        setDone(true);
+        setView(null);
+        return;
+      }
       if (v.redirect) {
         window.location.assign(v.redirect);
         return;
@@ -244,7 +254,11 @@ function ConnectionScreen({
           <p>الحساب: {auth.user.email}</p>
           {error && <p role="alert">{error}</p>}
           {done ? (
-            <p role="status">تم حفظ اختيارك. ارجع للمساعد لإكمال الطلب.</p>
+            <p role="status">
+              {match
+                ? "تم إرسال اختيارك إلى الكمبيوتر. ارجع إلى Codex لمعرفة نتيجة الربط."
+                : "تم حفظ اختيارك. ارجع للمساعد لإكمال الطلب."}
+            </p>
           ) : view?.kind === "authorization" ? (
             <>
               <h2 className="text-xl">السماح لاتصال {view.clientName}</h2>
