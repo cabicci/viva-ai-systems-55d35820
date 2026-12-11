@@ -35,9 +35,36 @@ beforeAll(async () => {
       "utf8",
     ),
   );
+  await db.exec(
+    await readFile(
+      new URL(
+        "../../../drizzle/migrations/0098_mcp_authorization_postcondition.sql",
+        import.meta.url,
+      ),
+      "utf8",
+    ),
+  );
 }, 30000);
 afterAll(async () => db?.close());
 describe("actual MCP store migration", () => {
+  it("rejects a postcondition check if anonymous schema access is introduced", async () => {
+    await db.exec("begin; grant usage on schema mcp_private to anon;");
+    try {
+      await expect(
+        db.exec(
+          await readFile(
+            new URL(
+              "../../../drizzle/migrations/0098_mcp_authorization_postcondition.sql",
+              import.meta.url,
+            ),
+            "utf8",
+          ),
+        ),
+      ).rejects.toThrow(/Client access to MCP storage/);
+    } finally {
+      await db.exec("rollback");
+    }
+  });
   it("is private and authenticated users cannot invoke its privileged operations", async () => {
     await db.exec("set role authenticated");
     try {

@@ -70,7 +70,7 @@ jobs:
         run: bunx tsc --noEmit
 
       - name: Owner MCP authorization and native adapters (isolated; no hosted writes)
-        run: bun run test:run -- src/lib/mcp --maxWorkers=1
+        run: bun run test:run -- src/lib/mcp src/components/mcp --maxWorkers=1
 
       - name: Student learning records, report limits and recovery
         run: >-
