@@ -4746,6 +4746,22 @@ export type Database = {
           title: string
         }[]
       }
+      mcp_prune_expired: { Args: Record<PropertyKey, never>; Returns: number }
+      mcp_session_active: {
+        Args: { p_session: string; p_user: string }
+        Returns: boolean
+      }
+      mcp_store: {
+        Args: {
+          p_action: string
+          p_expires?: string
+          p_key: string
+          p_namespace: string
+          p_payload?: Json
+          p_user?: string
+        }
+        Returns: Json
+      }
       prepare_commercial_purchase: {
         Args: {
           p_area: string

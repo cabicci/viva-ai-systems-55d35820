@@ -1,12 +1,12 @@
-# Masaarat owner MCP — review branch
+# Masaarat owner MCP
 
 This implements the owner's authorized platform connection, separately from the student learning assistant. The canonical repository and database remain authoritative. No separate platform, content copy, replacement billing engine or student impersonation is introduced.
 
-Branch: `feat/masaarat-mcp-20261210`. Base: `89a02320507761d7f74b69071b9ed0552520da2b`.
+The implementation was merged through PR #462 into canonical main at `82e9a1b0fd0acb29cf27acfd1e2216023b6d0659`. Publication has not been performed as part of MCP setup.
 
-For the current compatibility review, canonical main at `11d2df37fa7ef3a5d8043e72f242701004b5d0b8` was incorporated **into this review branch only**. Main now owns migrations through 0096. The unshipped MCP migration is **0097**, with unchanged SQL, and its snapshot follows main's 0096. Canonical journal entries 0–96 and all existing migration files remain intact. No MCP work was merged into main.
+On 2026-12-11, the existing hosted database received migration **0097** once, followed by **0098**, a read-only assertion of its storage and function permissions required by the managed migration workflow. Journal entries 0–96 and all prior migration files remain intact. Four MCP settings were provisioned in the same project. The endpoint defaults to disabled; enabling and publishing are distinct release steps.
 
-**Review only: not merged, not published, no hosted migrations or settings applied.** The endpoint defaults to disabled. Enabling it is a separate release decision after review.
+The existing scheduler runs `mcp-prune-expired` every 15 minutes. Its only mutation is the bounded deletion of expired private MCP entries. Its SQL sets the service role and the `request.jwt.claims` role locally within a transaction before calling `public.mcp_prune_expired()`. A direct verification run removed zero entries; anonymous and authenticated callers cannot execute the function.
 
 ## Coverage
 
@@ -69,15 +69,31 @@ The existing review checkout is now `F:\Masaarat\Worktrees\masaarat-mcp-20261210
 
 Additional regression coverage includes the reused completion/learning SQL, intake database and public-support content boundary. Read [verification.md](verification.md) for observed results and limits; a local build is not a hosted authentication/payment acceptance test.
 
-## Release checklist — not executed
+## Connecting multiple assistants
+
+The four-language guide at `/mcp/connect` explains the public endpoint, registration, normal sign-in, permissions and individual revocation. It is also visible before sign-in or when the endpoint is disabled. It does not make a tool call or grant access.
+
+Each compatible assistant needs a separate entry in `MCP_CLIENTS_JSON`, with its own actual client ID and exact callback URL. Preserve existing entries when adding a client. The server supports preregistered OAuth clients, not dynamic client registration or client-ID metadata documents. A client that cannot use this method needs a compatible adapter; supplying the endpoint URL alone is not sufficient.
+
+For Codex, first obtain the assigned client ID and add the server once:
+
+```sh
+codex mcp add masaarat --url https://masaarat.ai/api/mcp --oauth-client-id YOUR_CLIENT_ID
+```
+
+Use the callback URL actually printed by the installed client. Do not replace its generated callback path with a generic `/callback`. For a fixed loopback port, configure `mcp_servers.masaarat.oauth.callback_port` and register the resulting URL including that port. Once the hosted release is available, enable the server entry and run `codex mcp login masaarat`. Existing entries should be inspected rather than overwritten. See the [Codex MCP configuration documentation](https://learn.chatgpt.com/docs/extend/mcp?surface=cli).
+
+The installed Codex client was tested locally using an isolated configuration, synthetic identities and the production MCP handler. PKCE login, fixed callback port, protocol initialization, cross-client rejection and independent revocation of two assistants passed. This does not substitute for the owner's real hosted login after publication. The owner's global Codex entry is prepared but disabled until that release.
+
+## Release checklist
 
 1. Review the branch against current protected `main`, including the reused prerequisite commits. Merge only with the owner's authorization. Do not publish from a competing Lovable project.
-2. Inspect the hosted migration ledger and native function definitions first. Apply only missing, matching forward migrations under separate release approval. Never replay already installed work. Migration **0097_masaarat_mcp_authorization.sql** adds only the private MCP store and narrow service-only helpers. Preserve main's enforced native completion and access rules. Recheck for newly occupied migration numbers before integration.
-3. Provision a fresh 32-byte encryption secret as 64 lowercase hex characters in `MCP_SESSION_KEY`. Set `MCP_ORIGIN=https://masaarat.ai`. Configure `MCP_CLIENTS_JSON` with the **actual client ID and callback URI requested by the chosen MCP client**. Example structure below is illustrative, not an account setup. Keep `MCP_ENABLED` unset/false until checks pass. Reuse existing server Supabase credentials; never put them in client configuration or browser bundles.
-4. Schedule service-only `mcp_prune_expired()` through the existing operational scheduler and check retention. Confirm anonymous/authenticated roles cannot read the private schema or invoke store helpers. Verify account/session revocation and deletion.
+2. Recheck the hosted migration ledger, rather than replaying work. **0097_masaarat_mcp_authorization.sql** and **0098_mcp_authorization_postcondition.sql** are already applied with matching file hashes. The latter only verifies private storage, RLS and service-only execution. Preserve main's enforced native completion and access rules.
+3. `MCP_SESSION_KEY` was securely generated and saved; do not rotate it as a routine setup step. `MCP_ORIGIN=https://masaarat.ai` and `MCP_CLIENTS_JSON` contain the actual installed Codex client ID and callback. The example below is illustrative, not an account setup. Prepare `MCP_ENABLED=true` only after checks pass and before the approved publication. Reuse existing server Supabase credentials; never put them in client configuration or browser bundles.
+4. Inspect the existing `mcp-prune-expired` job and retention; do not create a duplicate job. Confirm anonymous/authenticated roles cannot read the private schema or invoke store helpers. Verify account/session revocation and deletion.
 5. Confirm main/Lovable commit equality, actual build/sync warnings and the distinction between preview and live before recommending publication. A hosted MCP URL must match its configured resource origin; localhost/preview tests must not change production configuration.
 6. After explicit publication approval, connect the owner's real client through normal login/MFA. Check one harmless read, scoped tool listing, a deliberately denied operation, approval cancellation, connection revocation and session expiry. Any real write/financial/provider test needs a separately authorized exact operation. No real funds, model call, mail or indexing work was performed for this branch.
-7. Enable only after those release checks. Rollback is `MCP_ENABLED=false` and revocation of connections; retain additive schema and native student records. Rotating the encryption key invalidates outstanding encrypted grants; require reconnection. Do not restore an old database or platform snapshot.
+7. If hosted acceptance fails, disable MCP and revoke connections; retain additive schema and native student records. The managed project's secret changes require publication to affect the live app, so verify the live disabled response rather than assuming a saved preview setting is an immediate rollback. Rotating the encryption key invalidates outstanding encrypted grants; require reconnection. Do not restore an old database or platform snapshot.
 
 Example secret configuration shape (replace with verified values; do not use literal placeholders):
 

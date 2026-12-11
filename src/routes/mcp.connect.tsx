@@ -3,8 +3,10 @@ import { useEffect, useState } from "react";
 import { z } from "zod";
 import { useAuth } from "@/lib/auth-context";
 import { supabase } from "@/integrations/supabase/client";
+import { ConnectionGuide } from "@/components/mcp/ConnectionGuide";
 
 const search = z.object({
+  locale: z.enum(["ar-EG", "ar-MSA", "ar-Gulf", "en"]).optional().catch(undefined),
   request: z
     .string()
     .regex(/^[A-Za-z0-9_-]{43}$/)
@@ -201,6 +203,7 @@ function Connections() {
           )}
         </>
       )}
+      <ConnectionGuide />
     </main>
   );
 }
