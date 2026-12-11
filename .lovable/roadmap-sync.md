@@ -1,13 +1,13 @@
 # Roadmap sync marker
 
-[roadmap:5665c23f-56aa-4f56-ba12-c9415ae086a0]
+[roadmap:e9737aa4-1466-43c5-ae01-ce95b369fa0c]
 date: 2026-12-11
-base-head: fc4bf8d8c59243248b34e09e90b428d60f8c8e95
-state-sha256: d819769c0e98feb3647352397f478b8f14c38a12159db56da2b0cb0384a2d675
+base-head: 3324a239d23b809d28381db1a89b7d46528f7b4d
+state-sha256: 455695cc00df55a926ad904b5887589b8e20da2991411b358ddb8340fd54c5ad
 database-write: not-verified-marker-only
-scope: platform
+scope: db
 source: ai
-summary: Remove the unused slider library and lock entries used solely by that library
+summary: Minimize learner contact details in reports and preserve service-only writes and admin reads
 
 This record binds local scoped changes. The guard does not independently verify the remote roadmap row.
 Marker-only mode is an explicit operator assertion, not proof of a database write.

@@ -10,6 +10,17 @@ const MAX_ITEMS = 20;
 const URL_ENTITIES: Record<string, string> = { amp: "&", colon: ":", sol: "/", quest: "?", num: "#", equals: "=", commat: "@" };
 const HOST_SUFFIX = /\.[a-z]{2,}\.?(?::\d+)?$/i;
 
+// Diagnostic text may include contact details in English or Arabic, including
+// spaces in a phone number. Run this before truncation so no prefix survives.
+function redactContacts(text: string): string {
+  return text
+    .replace(/[^\s,;:<>()"@/\\[\]]{1,128}@[\p{L}\p{N}._-]+\.[\p{L}]{2,63}/gu, REDACTED)
+    .replace(/\+?\p{Nd}(?:[\p{Nd}().\-\u00a0\u202f \t]*\p{Nd})?/gu, (value) => {
+      if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
+      return (value.match(/\p{Nd}/gu)?.length ?? 0) >= 8 ? REDACTED : value;
+    });
+}
+
 function decodeForInspection(value: string): string | null {
   if (value.length > MAX_INPUT) return null;
   let text = value;
@@ -46,6 +57,8 @@ export function sanitizeLogUrl(value: string): string {
     const url = new URL(relative ? text : protocolRelative ? `https:${text}` : bare ? `https://${text}` : text, "https://diagnostic.invalid");
     if (!/^https?:$/.test(url.protocol)) return BAD_URL;
     const path = url.pathname;
+    const outputPath = decodeForInspection(path);
+    if (outputPath == null || redactContacts(outputPath) !== outputPath) return BAD_URL;
     if (relative) return path;
     return `${protocolRelative ? "//" : bare ? "" : url.protocol + "//"}${url.host}${path}`;
   } catch { return BAD_URL; }
@@ -95,10 +108,11 @@ export function sanitizeLogText(value: string, limit = 2000): string {
       return token.slice(0, start) + sanitizeLogUrl(url);
     })
     .replace(/\b(Bearer|Basic)\s+[^\s"',;<>]+/gi, "$1 [redacted]");
-  return splitSecret ? REDACTED : text.slice(0, limit);
+  return splitSecret ? REDACTED : redactContacts(text).slice(0, limit);
 }
 
 function sensitiveKey(key: string): boolean {
+  if (/e[-_ ]?mail|phone|mobile|whatsapp|telephone|بريد|هاتف|جوال|تليفون|موبايل/i.test(key)) return true;
   return /password|passwd|secret|token|authorization|cookie|apikey|accesskey|privatekey|servicerolekey|signingkey|credential|authentication|session|bearer|jwt|verificationcode|authcode|^otp$|^pwd$/.test(key.replace(/[^a-z\d]/gi, "").toLowerCase());
 }
 function urlKey(key: string): boolean {
@@ -112,7 +126,14 @@ export function sanitizeLogExtra(value: unknown): unknown {
     if (++nodes > MAX_NODES || depth > MAX_DEPTH) return "[truncated]";
     if (sensitiveKey(key)) return REDACTED;
     if (input === null || typeof input === "boolean") return input;
-    if (typeof input === "number") return Number.isFinite(input) ? input : null;
+    if (typeof input === "number") {
+      if (!Number.isFinite(input)) return null;
+      // An unlabeled integer can be a contact number. Keep short counters and
+      // standard diagnostic timestamp fields useful for comparing events.
+      const timestamp = /^(?:timestamp|timestampMs|epochMs)$/i.test(key);
+      if (!timestamp && Number.isSafeInteger(input) && /^\d{8,15}$/.test(String(input))) return REDACTED;
+      return input;
+    }
     if (typeof input === "string") return urlKey(key) ? sanitizeLogUrl(input) : sanitizeLogText(input, 1000);
     if (typeof input !== "object") return REDACTED;
     try {
