@@ -1,4 +1,5 @@
 import { createClient } from "@supabase/supabase-js";
+import type { RenewSession, GrantChange } from "./renewal.server";
 import { z } from "zod";
 import {
   McpFailure,
@@ -20,7 +21,7 @@ export function userClient(token: string) {
   });
 }
 async function privateRpc(
-  name: "mcp_store" | "mcp_session_active",
+  name: "mcp_store" | "mcp_session_active" | "mcp_change_connection",
   args: JsonObject,
 ): Promise<unknown> {
   const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
@@ -34,6 +35,12 @@ export async function verifyNative(token: string): Promise<NativeIdentity> {
     client.auth.getClaims(token),
     client.auth.getUser(token),
   ]);
+  if (
+    [claims.error, user.error].some(
+      (error) => error && (!error.status || error.status >= 500 || error.status === 429),
+    )
+  )
+    throw new McpFailure("MCP_AUTH_UNAVAILABLE", 503);
   if (claims.error || user.error || !user.data.user) throw new McpFailure("invalid_token", 401);
   const parsed = z
     .object({
@@ -63,6 +70,7 @@ export async function verifyNative(token: string): Promise<NativeIdentity> {
     parsed.data.aal === "aal2"
       ? await client.rpc("has_role", { _user_id: parsed.data.sub, _role: "admin" })
       : null;
+  if (role?.error) throw new McpFailure("MCP_ROLE_UNAVAILABLE", 503);
   return {
     userId: parsed.data.sub,
     sessionId: parsed.data.session_id,
@@ -71,6 +79,28 @@ export async function verifyNative(token: string): Promise<NativeIdentity> {
     admin: role?.error == null && role?.data === true,
   };
 }
+export const renewNative: RenewSession = async (refresh) => {
+  const url = process.env.SUPABASE_URL,
+    key = process.env.SUPABASE_PUBLISHABLE_KEY;
+  if (!url || !key) throw new McpFailure("MCP_CONFIGURATION", 503);
+  const provider = createClient(url, key, {
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+  });
+  const { data, error } = await provider.auth.refreshSession({ refresh_token: refresh });
+  if (error && (!error.status || error.status >= 500 || error.status === 429))
+    throw new McpFailure("MCP_AUTH_UNAVAILABLE", 503);
+  if (error || !data.session) throw new McpFailure("invalid_grant");
+  return { access: data.session.access_token, refresh: data.session.refresh_token };
+};
+export const changeGrant: GrantChange = async (action, id, owner, generation, payload) =>
+  (await privateRpc("mcp_change_connection", {
+    p_action: action,
+    p_key: id,
+    p_user: owner,
+    p_generation: generation,
+    p_payload: payload,
+  })) === true;
+
 export const databaseStore: Store = {
   async create(namespace, key, owner, payload, expires) {
     await privateRpc("mcp_store", {

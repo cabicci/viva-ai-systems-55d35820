@@ -1,6 +1,12 @@
 // @vitest-environment node
 import { beforeAll, afterAll, describe, it, expect } from "vitest";
+import { Operations } from "./operations.server";
+import { z } from "zod";
 import { PGlite } from "@electric-sql/pglite";
+import { RenewableGrants, renewableClient, type GrantChange } from "./renewal.server";
+import { Authorization } from "./oauth.server";
+import { randomToken, hash } from "./crypto.server";
+import type { Config, Entry, NativeIdentity, Store } from "./contracts";
 import { readFile } from "node:fs/promises";
 let db: PGlite;
 const owner = "00000000-0000-4000-8000-000000000001",
@@ -41,6 +47,12 @@ beforeAll(async () => {
         "../../../drizzle/migrations/0098_mcp_authorization_postcondition.sql",
         import.meta.url,
       ),
+      "utf8",
+    ),
+  );
+  await db.exec(
+    await readFile(
+      new URL("../../../drizzle/migrations/0099_mcp_renewable_connections.sql", import.meta.url),
       "utf8",
     ),
   );
@@ -136,4 +148,157 @@ describe("actual MCP store migration", () => {
       ).rows[0].n,
     ).toBe(0);
   });
+});
+it("rotates an owner grant beyond the browser expiry and closes only its own family", async () => {
+  await db.query("insert into auth.users(id) values($1) on conflict do nothing", [owner]);
+  let clock = Date.now();
+  const redirect = "http://127.0.0.1/callback";
+  const cfg: Config = {
+    origin: "https://masaarat.ai",
+    resource: "https://masaarat.ai/api/mcp",
+    encryptionKey: "e".repeat(64),
+    clients: { [renewableClient]: { name: "Codex", redirectUris: [redirect] } },
+  };
+  const read = async (ns: string, id: string) => (await command("read", ns, id)) as Entry | null;
+  const store: Store = {
+    approve: async (key, uid) => !!(await command("approve", "approval", key, uid)),
+    revoke: async (ns, key, uid) => !!(await command("revoke", ns, key, uid)),
+    grants: async (uid) => command("list", "grant", "l".repeat(43), uid),
+    rate: async (key, uid) => !!(await command("rate", "rate", key, uid)),
+    read,
+    create: async (ns, key, uid, value) => {
+      await command("create", ns, key, uid, value);
+    },
+    consume: async (ns, key, uid) =>
+      (await command("consume", ns, key, uid)) as Record<string, unknown> | null,
+  };
+  const change: GrantChange = async (action, id, uid, gen, value) =>
+    (
+      await db.query<{ ok: boolean }>(
+        "select public.mcp_change_connection($1,$2,$3,$4,$5::jsonb) ok",
+        [action, id, uid, gen, JSON.stringify(value)],
+      )
+    ).rows[0].ok;
+  let admin = true;
+  const identity = async (token: string): Promise<NativeIdentity> => ({
+    token,
+    userId: owner,
+    sessionId: token === "browser" ? session : "00000000-0000-4000-8000-000000000003",
+    expires: Math.floor(clock / 1000) + 3600,
+    admin,
+  });
+  const r = new RenewableGrants(
+    cfg,
+    store,
+    identity,
+    async (refresh) => ({
+      access: refresh === "shared" ? "browser" : "isolated",
+      refresh: "rotated-native",
+    }),
+    change,
+    () => clock,
+  );
+  const auth = new Authorization(cfg, store, identity, () => clock, r);
+  const selected = "platform:read admin:write";
+  const verifier = randomToken();
+  const start = async () =>
+    new URL(
+      await auth.begin({
+        client_id: renewableClient,
+        resource: cfg.resource,
+        scope: selected,
+        state: randomToken(),
+        redirect_uri: redirect,
+        response_type: "code",
+        code_challenge: await hash(verifier),
+        code_challenge_method: "S256",
+      }),
+    ).searchParams.get("request")!;
+  const browser = await identity("browser");
+  const id = await start();
+  await expect(auth.approve(id, browser, true, "shared")).rejects.toThrow("invalid_grant");
+  const login = async (id: string) => {
+    const code = new URL(
+      await auth.approve(id, await identity("browser"), true, "dedicated"),
+    ).searchParams.get("code");
+    const result = await auth.exchange({
+      grant_type: "authorization_code",
+      client_id: renewableClient,
+      code,
+      code_verifier: verifier,
+      resource: cfg.resource,
+      redirect_uri: redirect,
+    });
+    if (!("refresh_token" in result)) throw Error("Missing refresh token");
+    return result;
+  };
+  const one = await login(id),
+    two = await login(await start());
+  const access = (token: string) =>
+    auth.authenticate(new Request(cfg.resource, { headers: { Authorization: "Bearer " + token } }));
+  const rotate = (refresh: string, fields = {}) =>
+    r.rotate({
+      grant_type: "refresh_token",
+      client_id: renewableClient,
+      refresh_token: refresh,
+      ...fields,
+    });
+  const before = await access(one.access_token);
+  clock += 3600001;
+  await expect(access(one.access_token)).rejects.toThrow("invalid_token");
+  await expect(rotate(one.refresh_token, { client_id: "another" })).rejects.toThrow(
+    "invalid_grant",
+  );
+  await expect(rotate(one.refresh_token, { scope: "admin:read" })).rejects.toThrow("invalid_scope");
+  const rotated = await rotate(one.refresh_token);
+  const after = await access(rotated.access_token);
+  expect(after.grantId).toBe(before.grantId);
+  expect(after.scopes).toEqual(selected.split(" "));
+  let executions = 0;
+  const operations = new Operations(
+    [
+      {
+        id: "edit",
+        title: "Edit fixture",
+        description: "",
+        scope: "admin:write",
+        write: true,
+        input: z.object({}),
+        run: async () => ++executions,
+      },
+    ],
+    store,
+    cfg.origin,
+    () => clock,
+  );
+  const proposed = await operations.call("edit", {}, after);
+  expect(proposed.status).toBe("confirmation_required");
+  const approval = proposed.approvalId!;
+  await expect(operations.call("edit", {}, after, approval)).rejects.toThrow(
+    "MCP_APPROVAL_REQUIRED",
+  );
+  expect(executions).toBe(0);
+  expect(await store.approve(await hash(approval), owner)).toBe(true);
+  await operations.call("edit", {}, after, approval);
+  await expect(operations.call("edit", {}, after, approval)).rejects.toThrow(
+    "MCP_ALREADY_ATTEMPTED",
+  );
+  expect((await operations.call("edit", {}, after)).status).toBe("confirmation_required");
+  expect(executions).toBe(1);
+  await expect(rotate(one.refresh_token)).rejects.toThrow("invalid_grant");
+  await expect(access(rotated.access_token)).rejects.toThrow("invalid_token");
+  const sibling = await rotate(two.refresh_token);
+  const other = await access(sibling.access_token);
+  expect(other.grantId).not.toBe(before.grantId);
+  expect(await change("close", other.grantId, "00000000-0000-4000-8000-000000000098", 0, {})).toBe(
+    false,
+  );
+  admin = false;
+  expect((await access(sibling.access_token)).admin).toBe(false);
+  await expect(rotate(sibling.refresh_token)).rejects.toThrow("invalid_grant");
+  admin = true;
+  const third = await login(await start());
+  await r.revokeToken(third.refresh_token, renewableClient);
+  await expect(access(third.access_token)).rejects.toThrow("invalid_token");
+  await expect(rotate(third.refresh_token)).rejects.toThrow("invalid_grant");
 });
