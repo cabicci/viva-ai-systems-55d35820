@@ -28,13 +28,17 @@ it("keeps grading and review scheduling available when the native migration rest
       "drizzle/migrations/0081_review_schedule_privileges.sql",
     ]) await db.exec(readFileSync(file, "utf8"));
     await db.exec("GRANT ALL ON public.lesson_quiz_attempts TO anon, authenticated, service_role");
-    const tag = "0088_trusted_quiz_writer";
+    await db.exec(`CREATE POLICY lc09_active_account ON public.lesson_quiz_attempts AS RESTRICTIVE
+      FOR ALL TO authenticated USING (true) WITH CHECK (true)`);
+    const tags = ["0088_trusted_quiz_writer", "0089_trusted_quiz_writer_postcondition"];
     const journal = JSON.parse(readFileSync("drizzle/migrations/meta/_journal.json", "utf8"));
-    const entries = journal.entries.filter((entry: { tag: string }) => entry.tag === tag);
-    expect(entries).toHaveLength(1);
+    const entries = journal.entries.filter((entry: { tag: string }) => tags.includes(entry.tag));
+    expect(entries.map((entry: { tag: string }) => entry.tag)).toEqual(tags);
     mkdirSync(join(folder, "meta"));
     writeFileSync(join(folder, "meta/_journal.json"), JSON.stringify({ ...journal, entries }));
-    copyFileSync(`drizzle/migrations/${tag}.sql`, join(folder, `${tag}.sql`));
+    for (const tag of tags) {
+      copyFileSync(`drizzle/migrations/${tag}.sql`, join(folder, `${tag}.sql`));
+    }
     await migrate(drizzle(db), { migrationsFolder: folder });
     for (const role of ["anon", "authenticated"]) {
       const rights = await db.query(`SELECT
