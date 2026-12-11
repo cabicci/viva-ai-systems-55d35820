@@ -43,7 +43,12 @@ export async function callNative(
           const target = new URL(url, origin);
           if (target.origin !== origin || target.pathname !== new URL(rpc.url, origin).pathname)
             throw new McpFailure("MCP_NATIVE_CONTRACT", 503);
-          return dispatch(new Request(target, { ...init, redirect: "error" }));
+          // workerd supports manual redirects, but not the browser's error mode.
+          // Reject redirects ourselves so the native bearer never follows one.
+          const response = await dispatch(new Request(target, { ...init, redirect: "manual" }));
+          if (response.status >= 300 && response.status < 400)
+            throw new McpFailure("MCP_NATIVE_CONTRACT", 503);
+          return response;
         },
       }),
   );

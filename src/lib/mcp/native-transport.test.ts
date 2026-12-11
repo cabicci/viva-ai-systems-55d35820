@@ -12,6 +12,7 @@ describe("native TanStack transport reuse", () => {
         const dispatch = vi.fn(async (request: Request) => {
           expect(new URL(request.url).pathname).toBe("/_server/fixed-operation-id");
           expect(request.headers.get("origin")).toBe("https://masaarat.ai");
+          expect(request.redirect).toBe("manual");
           const encoded =
             method === "GET"
               ? JSON.parse(new URL(request.url).searchParams.get("payload")!)
@@ -56,6 +57,33 @@ describe("native TanStack transport reuse", () => {
       vi.unstubAllEnvs();
     }
   });
+  it.each([301, 302, 303, 307, 308])(
+    "rejects a native %s redirect without forwarding the bearer",
+    async (status) => {
+      vi.stubEnv("TSS_SERVER_FN_BASE", "/_server/");
+      try {
+        const dispatch = vi.fn(
+          async () =>
+            new Response(null, {
+              status,
+              headers: { location: "https://evil.test/collect" },
+            }),
+        );
+        await expect(
+          callNative(
+            { serverFnMeta: { id: "allowed" }, method: "POST" },
+            {},
+            "native-token",
+            "https://masaarat.ai",
+            dispatch,
+          ),
+        ).rejects.toThrow("MCP_NATIVE_CONTRACT");
+        expect(dispatch).toHaveBeenCalledTimes(1);
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    },
+  );
   it("preserves multipart file uploads through the native serializer", async () => {
     vi.stubEnv("TSS_SERVER_FN_BASE", "/_server/");
     try {
