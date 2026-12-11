@@ -89,9 +89,10 @@ export class Authorization {
 
   async request(raw: string): Promise<JsonObject> {
     const entry = await this.store.read("request", await hash(raw));
-    if (!entry || entry.consumed) throw new McpFailure("invalid_request");
+    if (!entry || entry.consumed) throw new McpFailure("MCP_AUTHORIZATION_UNAVAILABLE", 410);
     return {
       ...entry.payload,
+      expiresAt: entry.expiresAt,
       clientName: this.config.clients[String(entry.payload.client_id)]?.name,
     };
   }
@@ -106,6 +107,8 @@ export class Authorization {
     const selected = z.array(z.enum(scopes)).parse(request.scopes);
     if (allowed && selected.some((s) => s.startsWith("admin:")) && !identity.admin)
       throw new McpFailure("MCP_ADMIN_MFA_REQUIRED", 403);
+    const expires = Math.min(identity.expires * 1000, this.now() + 3_600_000);
+    if (allowed && expires < this.now() + 60_000) throw new McpFailure("MCP_SIGN_IN_AGAIN", 401);
     let session = identity;
     let refresh: string | undefined;
     if (dedicatedRefresh) {
@@ -119,7 +122,7 @@ export class Authorization {
     }
     // Take once only after validation. Never place a session token in a URL/client response.
     if (!(await this.store.consume("request", await hash(raw), null)))
-      throw new McpFailure("invalid_request");
+      throw new McpFailure("MCP_AUTHORIZATION_UNAVAILABLE", 410);
     const redirect = new URL(String(request.redirect_uri));
     redirect.searchParams.set("state", String(request.state));
     if (!allowed) {
@@ -128,8 +131,6 @@ export class Authorization {
     }
     const code = randomToken();
     const codeHash = await hash(code);
-    const expires = Math.min(identity.expires * 1000, this.now() + 3_600_000);
-    if (expires < this.now() + 60_000) throw new McpFailure("MCP_SIGN_IN_AGAIN", 401);
     await this.store.create(
       "code",
       codeHash,

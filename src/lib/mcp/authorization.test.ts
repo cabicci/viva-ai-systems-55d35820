@@ -148,7 +148,17 @@ describe("MCP authorization boundaries", () => {
     g.store.entries.get(`request:${await hash(request)}`)!.expiresAt = new Date(
       Date.now() - 1,
     ).toISOString();
-    await expect(g.auth.approve(request, user, true)).rejects.toThrow("invalid_request");
+    await expect(g.auth.approve(request, user, true)).rejects.toThrow(
+      "MCP_AUTHORIZATION_UNAVAILABLE",
+    );
+  });
+  it("keeps the request usable when the dashboard session must refresh before approval", async () => {
+    const f = await fixture();
+    const request = new URL(await f.auth.begin(f.query)).searchParams.get("request")!;
+    await expect(
+      f.auth.approve(request, { ...user, expires: Math.floor(Date.now() / 1000) + 10 }, true),
+    ).rejects.toThrow("MCP_SIGN_IN_AGAIN");
+    expect(new URL(await f.auth.approve(request, user, true)).searchParams.has("code")).toBe(true);
   });
   it("is disabled without an explicit switch and rejects unsafe configuration", () => {
     expect(readConfig({})).toBeNull();

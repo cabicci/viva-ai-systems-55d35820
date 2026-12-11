@@ -260,6 +260,11 @@ export function createEndpoint(d: Dependencies) {
             clientName: r.clientName,
             renewable: !!d.renewal && r.client_id === renewableClient,
             scopes: r.scopes,
+            expiresAt: r.expiresAt,
+            needsAdminVerification:
+              !identity.admin &&
+              Array.isArray(r.scopes) &&
+              r.scopes.some((scope) => typeof scope === "string" && scope.startsWith("admin:")),
             resource: r.resource,
           });
         }
