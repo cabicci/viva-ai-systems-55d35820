@@ -192,6 +192,34 @@ describe("actual AuthProvider observation/incarnation fences", () => {
     expect(mocks.warn).toHaveBeenCalledExactlyOnceWith("auth:active_device_mismatch", { reason: "another device claimed the session — signing out" });
     await settle(signouts[0], { error: null });
   });
+  it("detects a displaced visible device even when no realtime notification arrives", async () => {
+    mount(); await login(); await settle(claims[0], { error: null });
+    await settle(queries[0].result, { data: { device_id: "synthetic-current-device" }, error: null });
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(queries).toHaveLength(2);
+    act(() => { window.dispatchEvent(new Event("focus")); });
+    expect(queries).toHaveLength(2);
+    await settle(queries[1].result, { data: { device_id: "different-device" }, error: null });
+    await jobs();
+    expect(mocks.signOut).toHaveBeenCalledExactlyOnceWith({ scope: "local" });
+  });
+  it("waits for a hidden tab to return and retains its session on a failed device read", async () => {
+    const visibility = vi.spyOn(document, "visibilityState", "get");
+    try {
+      visibility.mockReturnValue("hidden");
+      mount(); await login(); await settle(claims[0], { error: null });
+      await settle(queries[0].result, { data: { device_id: "synthetic-current-device" }, error: null });
+      await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+      expect(queries).toHaveLength(1);
+      visibility.mockReturnValue("visible");
+      act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+      expect(queries).toHaveLength(2);
+      await fail(queries[1].result); await jobs();
+      expect(mocks.signOut).not.toHaveBeenCalled();
+    } finally {
+      visibility.mockRestore();
+    }
+  });
   it("old same-UUID device row/subscription and welcome errors cannot act on a new incarnation", async () => {
     mount(); await login(); await settle(claims[0], { error: null }); const oldQuery = queries[0], oldChannel = channels[0], oldWelcome = welcomes[0];
     emit("SIGNED_OUT", null); await login(session(UID_A, "fresh")); const calls = mocks.cookie.mock.calls.length;
