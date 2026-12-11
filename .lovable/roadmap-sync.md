@@ -1,13 +1,13 @@
 # Roadmap sync marker
 
-[roadmap:bc79b505-14bc-47c7-ad85-dd7abfce3adb]
+[roadmap:c6f489a3-4118-486a-8a7c-151699107e52]
 date: 2026-12-11
-base-head: 291ec345a5a997f0a8ca497c2facc3e7d1a0f236
-state-sha256: ad2b8eb5a2b45c9cec31375a380c03b5c6b5fa20720c141dd95c8b4b2b131471
+base-head: 3ebc7681968a0eb7b86a1afdc311d8038a033556
+state-sha256: e6fd0d8ac9a3a825f1f2ef96ccc34ec0e98f27c395989c5588a69ea0de036a35
 database-write: not-verified-marker-only
 scope: db
 source: ai
-summary: Record the verified native quiz writer postcondition and run it with the native grant tests.
+summary: Restrict client writes to unused time totals, retain learner-owned statistics and personal mission sync.
 
 This record binds local scoped changes. The guard does not independently verify the remote roadmap row.
 Marker-only mode is an explicit operator assertion, not proof of a database write.
