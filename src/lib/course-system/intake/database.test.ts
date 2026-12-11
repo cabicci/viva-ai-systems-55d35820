@@ -145,11 +145,8 @@ beforeAll(async () => {
   const accessPatch = journey.indexOf(" original:=pg_get_functiondef('curriculum_private.access(");
   expect(accessPatch).toBeGreaterThan(0);
   await db.exec(journey.slice(0, accessPatch) + "END; $patch$;");
-  // Match the canonical LF SQL used by the preceding migration fixtures.
-  // Windows checkout CRLF must not change dollar-quoted patch anchors.
   await db.exec(readFileSync("drizzle/migrations/0082_native_ai_reading_position.sql", "utf8").replaceAll("\r\n", "\n"));
   await db.exec(readFileSync("drizzle/migrations/0083_learner_read_activity_separation.sql", "utf8").replaceAll("\r\n", "\n"));
-
   const indexSteps = readFileSync(
     "drizzle/migrations/0069_index_intake_steps.sql",
     "utf8",
@@ -400,6 +397,32 @@ describe.sequential(
         [user],
       );
       expect(sources.rows).toEqual([{ units: 100 }]);
+    });
+    it("requires a current course grant on every workbook authorization", async () => {
+      await service();
+      await db.exec("BEGIN");
+      try {
+        const asset = {
+          id: "workbook-check",
+          storage: { bucket: "technical-downloads", path: "technical/fixture-course/workbook.pdf" },
+        };
+        await db.query(
+          "UPDATE curriculum_private.lessons SET payload=jsonb_set(payload,'{assets}',$1) WHERE area=$2 AND course=$3 AND lesson=$4 AND locale=$5 AND version=$6",
+          [JSON.stringify([asset]), scope.area, scope.course, scope.lesson, scope.locale, version],
+        );
+        const requestWorkbook = () => value(
+          "SELECT public.curriculum_asset_source($1,$2,$3,$4,$5,NULL,$6,NULL) v",
+          [user, scope.area, scope.course, scope.lesson, scope.locale, asset.id],
+        );
+        expect(await requestWorkbook()).toEqual(asset);
+        await db.query(
+          "UPDATE billing.email_access_grants SET revoked_at=now() WHERE user_id=$1 AND $2=ANY(catalogues)",
+          [user, "technical:fixture-course"],
+        );
+        await expect(requestWorkbook()).rejects.toThrow(/CURRICULUM_ACCESS_REQUIRED/);
+      } finally {
+        await db.exec("ROLLBACK");
+      }
     });
     it("opens only the entitled account, records notes/progress, and grades on the server", async () => {
       await actor(other);

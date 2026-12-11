@@ -196,7 +196,7 @@ beforeAll(async () => {
   await db.exec(readFileSync("drizzle/migrations/0031_student_learning_records.sql", "utf8"));
   await db.exec(`CREATE TABLE auth.sessions(id uuid PRIMARY KEY,user_id uuid,not_after timestamptz);
     CREATE FUNCTION billing.is_service_role_caller() RETURNS boolean LANGUAGE sql AS $$SELECT current_setting('request.jwt.claim.role',true)='service_role'$$;`);
-  await db.exec(readFileSync("drizzle/migrations/0089_masaarat_mcp_authorization.sql", "utf8"));
+  await db.exec(readFileSync("drizzle/migrations/0097_masaarat_mcp_authorization.sql", "utf8"));
   owner = {
     userId: a,
     sessionId: crypto.randomUUID(),

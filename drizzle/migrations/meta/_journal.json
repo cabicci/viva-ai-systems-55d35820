@@ -628,8 +628,64 @@
     {
       "idx": 89,
       "version": "7",
-      "when": 1796973919267,
-      "tag": "0089_masaarat_mcp_authorization",
+      "when": 1796974976267,
+      "tag": "0089_trusted_quiz_writer_postcondition",
+      "breakpoints": true
+    },
+    {
+      "idx": 90,
+      "version": "7",
+      "when": 1796976775854,
+      "tag": "0090_learner_activity_client_grants",
+      "breakpoints": true
+    },
+    {
+      "idx": 91,
+      "version": "7",
+      "when": 1796982201089,
+      "tag": "0091_learner_activity_grants_postcondition",
+      "breakpoints": true
+    },
+    {
+      "idx": 92,
+      "version": "7",
+      "when": 1796986542413,
+      "tag": "0092_enforce_native_lesson_completion",
+      "breakpoints": true
+    },
+    {
+      "idx": 93,
+      "version": "7",
+      "when": 1796987403334,
+      "tag": "0093_restrict_audio_assets_listing",
+      "breakpoints": true
+    },
+    {
+      "idx": 94,
+      "version": "7",
+      "when": 1796987644048,
+      "tag": "0094_verified_learning_day",
+      "breakpoints": true
+    },
+    {
+      "idx": 95,
+      "version": "7",
+      "when": 1796988432542,
+      "tag": "0095_technical_session_download",
+      "breakpoints": true
+    },
+    {
+      "idx": 96,
+      "version": "7",
+      "when": 1796988582499,
+      "tag": "0096_restore_technical_entitled_download",
+      "breakpoints": true
+    },
+    {
+      "idx": 97,
+      "version": "7",
+      "when": 1796990756521,
+      "tag": "0097_masaarat_mcp_authorization",
       "breakpoints": true
     }
   ]

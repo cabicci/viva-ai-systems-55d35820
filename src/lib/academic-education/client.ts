@@ -1,3 +1,4 @@
+import { downloadLessonFile } from "@/lib/download-lesson-file";
 import { supabase } from "@/integrations/supabase/client";
 import type { SupportedLocale } from "@/lib/locale/types";
 import type { AcademicCourse } from "./types";
@@ -59,10 +60,6 @@ export async function academicCommand<T>(
   if (response.error) throw new Error("ACADEMIC_UNAVAILABLE");
   return response.data as T;
 }
-export async function academicDownload(path: string, name: string) {
-  const response = await supabase.storage
-    .from("academic-downloads")
-    .createSignedUrl(path, 300, { download: name });
-  if (response.error || !response.data?.signedUrl) throw new Error("ACADEMIC_DOWNLOAD_UNAVAILABLE");
-  window.location.assign(response.data.signedUrl);
+export function academicDownload(path: string, name: string, current: () => boolean) {
+  return downloadLessonFile("academic-downloads", path, name, current);
 }

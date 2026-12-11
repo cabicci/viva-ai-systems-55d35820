@@ -113,3 +113,47 @@ it("rejects non-service invocations, unavailable content, and accounts under del
   await db.exec("SELECT set_config('test.blocked','yes',false)");
   await expect(complete("ungated", null)).rejects.toThrow("LEARNING_ACCOUNT_REQUIRED");
 });
+
+it("counts only the first confirmed completion per UTC day and keeps the legacy activity read-only", async () => {
+  await db.exec("BEGIN");
+  try {
+    await db.exec(`
+      CREATE TABLE public.user_streaks (
+        user_id uuid PRIMARY KEY, current_streak int NOT NULL, longest_streak int NOT NULL,
+        last_activity_date date, updated_at timestamptz DEFAULT now()
+      );
+      ALTER TABLE public.user_streaks ENABLE ROW LEVEL SECURITY;
+      CREATE POLICY own_streak ON public.user_streaks FOR SELECT TO authenticated USING(user_id=auth.uid());
+      GRANT SELECT ON public.user_streaks TO authenticated;
+      INSERT INTO billing.commerce_lesson_catalog VALUES ('next'),('following');
+    `);
+    await db.exec(readFileSync("drizzle/migrations/0092_enforce_native_lesson_completion.sql", "utf8"));
+    await db.exec(readFileSync("drizzle/migrations/0094_verified_learning_day.sql", "utf8"));
+    const read = async (user: string) => {
+      await db.query("SELECT set_config('request.jwt.claim.sub',$1,true)", [user]);
+      await db.exec("SET LOCAL ROLE authenticated");
+      const result = await db.query<{ value: { current_streak: number; longest_streak: number } }>(
+        "SELECT public.record_user_activity() AS value",
+      );
+      await db.exec("RESET ROLE");
+      return result.rows[0].value;
+    };
+    await complete("L1", null);
+    expect(await read(a)).toMatchObject({ current_streak: 0, longest_streak: 0 });
+    expect((await db.query("SELECT * FROM user_streaks")).rows).toHaveLength(0);
+    await complete("ungated", null);
+    await complete("ungated", null);
+    await submission("passed", { skipped: true });
+    await complete();
+    expect(await read(a)).toMatchObject({ current_streak: 1, longest_streak: 1 });
+    expect(await read(b)).toMatchObject({ current_streak: 0, longest_streak: 0 });
+    await db.query("UPDATE user_streaks SET last_activity_date=(now() AT TIME ZONE 'UTC')::date-1, current_streak=4, longest_streak=7 WHERE user_id=$1", [a]);
+    await complete("next", null);
+    expect(await read(a)).toMatchObject({ current_streak: 5, longest_streak: 7 });
+    await db.query("UPDATE user_streaks SET last_activity_date=(now() AT TIME ZONE 'UTC')::date-4 WHERE user_id=$1", [a]);
+    await complete("following", null);
+    expect(await read(a)).toMatchObject({ current_streak: 1, longest_streak: 7 });
+  } finally {
+    await db.exec("ROLLBACK");
+  }
+});

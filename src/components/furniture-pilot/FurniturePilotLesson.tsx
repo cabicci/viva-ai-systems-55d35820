@@ -190,7 +190,7 @@ function ScopedFurniturePilotLesson({locale,copy,video,files,actor,actorCurrent}
   }, [stored, locale, taskEdited]);
   const download = (kind: string, name: string) => {
     const file = files.find((f) => f.kind === kind);
-    if (file) void technicalDownload(file.path, name).catch(() => { if(current()) setError(true); });
+    if (file) void technicalDownload(file.path, name, current).catch(() => { if(current()) setError(true); });
   };
   const panelClass = "rounded-3xl border border-border bg-card p-5 md:p-8";
   const inputClass =

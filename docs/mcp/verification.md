@@ -1,6 +1,24 @@
 # MCP branch verification — 10–11 December 2026
 
-## F-drive isolated acceptance update
+## Current main compatibility review
+
+Tested canonical main: **`11d2df37fa7ef3a5d8043e72f242701004b5d0b8`**, verified still current on the remote after tests. It was incorporated into the MCP review branch only. Nothing was merged into main, published, or applied to the hosted database.
+
+The merge had conflicts in the migration journal, snapshot 0089 and an intake-test newline fix already present in main. Main's journal/snapshot and complete intake test were retained. The unshipped MCP migration and snapshot were renumbered to **0097**. Its SQL content is unchanged. All 97 existing main migration SQL files and existing snapshots remain unchanged, journal entries 0–96 match main exactly, and the new snapshot follows 0096. No unresolved merge conflicts remain.
+
+Observed results:
+
+- **175 tests passed in 24 files** in one expanded run. Coverage includes MCP HTTP/SQL acceptance, all tool scope/input boundaries, native completion and verified learning days, current learner activity/quiz grants, session/device checks, protected lesson reads, workbook access/revocation, billing-mode and exact Live endpoint dispatch, error privacy, intake, support isolation and SEO.
+- TypeScript, focused ESLint and production build passed. Existing build warnings remain; a passed build is not a promise of no production risk.
+- The actual newly built Worker ran locally with MCP disabled and placeholder loopback backend configuration. MCP returned its disabled response; native anonymous session, validation and unsigned POST rejection passed. The local Worker was stopped after the check.
+- Compared the eight existing files exporting schemas: their native business logic is identical to main. The server entry's non-MCP dispatch is identical to main. Current main's enforced completion, restrictive grants, verified activity-day rules and final technical workbook policy are preserved.
+- Read-only HTTP checks of `https://masaarat.ai/` and `/pricing` returned 200 HTML. This establishes public reachability only, not authenticated live acceptance. No live write or provider operation was tested.
+
+Evidence in this checkout: `mcp-latest-main-tests.log`, `mcp-latest-main-build.log`, `mcp-latest-main-tsc.log`, `mcp-latest-main-lint.log`, `mcp-latest-main-schema-audit.log`, `mcp-latest-main-worker-smoke.log`, and `mcp-latest-main-live-readonly.log`. The test command is retained in the test log. Counts supersede and overlap the earlier runs below.
+
+Result: no remaining conflict or regression was found in the tested scope. MCP still defaults to disabled. Real owner sign-in/MFA, actual client registration, hosted migration/configuration and provider business acceptance remain separate pre-release work, requiring the owner's release decision. No claim of 180 real business operations being executed. Recheck the main SHA and migration number before a later authorized integration if main advances again.
+
+## Previous F-drive isolated acceptance update (historical)
 
 The same checkout was moved to `F:\Masaarat\Worktrees\masaarat-mcp-20261210` and attached to the coordination chat. No second platform project was created. Main at `d2ac7ce37` was integrated **into the review branch only**. Its 89 existing migration SQL files and journal entries 0–88 were checked unchanged. The MCP SQL is byte-equivalent after newline normalization to the former 0085 file and is now numbered **0089**, with the proper snapshot parent. A subsequent observed main commit `81800a9a5` changes private workbook download behavior; it is outside this tested base. Reconcile current main before an authorized integration, rather than claiming a moving main is already tested.
 

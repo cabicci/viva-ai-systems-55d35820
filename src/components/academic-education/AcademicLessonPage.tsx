@@ -476,11 +476,11 @@ function AuthorizedLesson({
               {delivery.files.map((file) => (
                 <Button
                   key={file.path}
-                  onClick={() =>
-                    void academicDownload(file.path, `${lesson.id}-${locale}.pdf`).catch(() =>
-                      setError("download"),
-                    )
-                  }
+                  onClick={() => {
+                    const current = () => mounted.current && currentScope.current === scope;
+                    void academicDownload(file.path, `${lesson.id}-${locale}.pdf`, current)
+                      .catch(() => { if (current()) setError("download"); });
+                  }}
                 >
                   {en ? "Download workbook (PDF)" : "تنزيل كراسة الدرس (PDF)"}
                 </Button>
