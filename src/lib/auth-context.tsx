@@ -325,22 +325,36 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (isAuthGenerationCurrent(captured)) captureWarn("auth:device_signout", { reason: "local signout deferred" });
       });
     };
+    let checking = false;
+    let lastStarted = -Infinity;
+    const checkDevice = async () => {
+      if (!current() || !claimSettled || checking) return;
+      checking = true;
+      lastStarted = performance.now();
+      try {
+        const { data, error } = await supabase.from("user_active_device")
+          .select("device_id").eq("user_id", userId).maybeSingle();
+        if (!error && current()) enforce(data?.device_id);
+      } catch {
+        // A disconnected device has no authoritative mismatch to act on.
+      } finally {
+        checking = false;
+      }
+    };
+    const checkVisibleDevice = () => {
+      if (document.visibilityState === "visible" && performance.now() - lastStarted >= 5_000)
+        void checkDevice();
+    };
     void pending.then(() => {
       if (!current()) return;
       claimSettled = true;
-      try {
-        if (!current()) return;
-        const query = supabase.from("user_active_device");
-        if (!current()) return;
-        const selected = query.select("device_id");
-        if (!current()) return;
-        const scoped = selected.eq("user_id", userId);
-        if (!current()) return;
-        void Promise.resolve(scoped.maybeSingle()).then(({ data }) => {
-          if (current()) enforce(data?.device_id);
-        }, () => {});
-      } catch { /* Existing best-effort watcher; no invented permission from query failure. */ }
+      void checkDevice();
     });
+    // The realtime channel may connect even when the table isn't in its publication.
+    const recheck = window.setInterval(checkVisibleDevice, 60_000);
+    document.addEventListener("visibilitychange", checkVisibleDevice);
+    window.addEventListener("focus", checkVisibleDevice);
+    window.addEventListener("online", checkVisibleDevice);
     let channel: ReturnType<typeof supabase.channel> | undefined;
     const cancelChannel = control.current?.defer(captured, () => {
       try {
@@ -357,6 +371,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     });
     return () => {
       cancelled = true;
+      window.clearInterval(recheck);
+      document.removeEventListener("visibilitychange", checkVisibleDevice);
+      window.removeEventListener("focus", checkVisibleDevice);
+      window.removeEventListener("online", checkVisibleDevice);
       cancelChannel?.();
       // This is cleanup of this effect's exact owned resource, never the new watcher's channel.
       if (channel) {
