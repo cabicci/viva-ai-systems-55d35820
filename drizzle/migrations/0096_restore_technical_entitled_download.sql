@@ -1,0 +1,1 @@
+ALTER POLICY technical_authorized_download ON storage.objects TO authenticated USING (bucket_id = 'technical-downloads' AND public.technical_storage_allowed(name));
