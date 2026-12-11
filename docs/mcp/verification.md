@@ -1,5 +1,21 @@
 # MCP branch verification — 10–11 December 2026
 
+## F-drive isolated acceptance update
+
+The same checkout was moved to `F:\Masaarat\Worktrees\masaarat-mcp-20261210` and attached to the coordination chat. No second platform project was created. Main at `d2ac7ce37` was integrated **into the review branch only**. Its 89 existing migration SQL files and journal entries 0–88 were checked unchanged. The MCP SQL is byte-equivalent after newline normalization to the former 0085 file and is now numbered **0089**, with the proper snapshot parent. A subsequent observed main commit `81800a9a5` changes private workbook download behavior; it is outside this tested base. Reconcile current main before an authorized integration, rather than claiming a moving main is already tested.
+
+- **115 passed in 15 files**: the original focused regression command now also includes `isolated-http.test.ts` (15 new acceptance scenarios; main adds one other case). Counts overlap earlier runs.
+- The new acceptance uses an actual loopback HTTP listener, the official MCP client, the production MCP handler, the real MCP SQL store and the real student-note SQL. Native identities/session inputs and surrounding learning dependencies are synthetic fixtures. This does **not** verify hosted Supabase sign-in/MFA or provider credentials.
+- All **228 operations** appear with full scopes; all nine scope-specific listings are checked. Every exposed operation rejects a missing scope and invalid input, and admin operations reject a non-admin principal. All **48 browser helpers** execute and explicitly report `performed:false`. The 42 internal primitives remain excluded from callable tools.
+- An actual note is saved through the normal SQL command after owner approval; before approval the note stays unchanged. Wrong owner, changed input, concurrent reuse and cancellation are rejected. A second account cannot read the note. The PostgreSQL image is written to F and reloaded in a new database instance; both the note and connection persist. Revocation and native session expiry block subsequent calls. The existing furniture calculator executes as well.
+- No unexpected outbound `fetch` was attempted. The fixture rejects non-local requests and only bridges the fixed local learning RPC to SQL. HTTP listeners stop after the tests. It does not launch an internet/mobile endpoint.
+- Frozen dependency installation, TypeScript, focused ESLint and production build passed on F. ESLint initially reported CRLF formatting in the renamed-migration test; formatting was corrected and lint passed. Build warnings remain as described below.
+- Direct filesystem-backed PostgreSQL initialization failed on this exFAT drive. The portable test instead runs PostgreSQL in memory, saves its real data image under `.unified-test-cache/mcp-acceptance`, and tests reopening that image. It does not use a hosted database or change the drive format.
+
+Repeat using `scripts/mcp/test-isolated.ps1`. Logs in this checkout: `mcp-isolated-http.log`, `mcp-f-drive-regression.log`, `mcp-f-drive-build.log`, `mcp-f-drive-tsc.log`, `mcp-f-drive-lint.log`. This remains representative business-operation acceptance plus complete scope/input coverage, **not 180 successful end-to-end business operations**. Payment, mail, AI-provider, full native app dispatch and real account sign-in acceptance remain unperformed. No main merge, publication, hosted migration, production setting or data change occurred.
+
+## Earlier evidence (historical migration number 0085)
+
 Initial review base: `89a02320507761d7f74b69071b9ed0552520da2b`. Reused prerequisite commits: `6565e73d`, `5187b0c0`. During handoff, main advanced to `3fd37774785001688e1817e6ddcd45fe6161bbd3` with the identical 0083/0084 SQL and snapshots. That change was incorporated into this review branch; its journal conflict was resolved by proving entries 0–84 identical and retaining entry 85 exactly once. The executable application and tested migration contents did not change. No MCP change went into main. This report describes local branch evidence, not a live deployment.
 
 | Check | Observed result |

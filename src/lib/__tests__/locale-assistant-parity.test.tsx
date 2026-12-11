@@ -266,7 +266,7 @@ describe("AssistantPanel source hygiene", () => {
 vi.mock("@/components/intro/lessons/lesson-registry", () => ({
   INTRO_LESSON_CONTENT_KEYS: [], hasIntroLessonContent: () => true,
 }));
-vi.mock("@/components/intro/lessons", () => ({ loadIntroLessonContent: vi.fn(), hasIntroLessonContent: () => true }));
+vi.mock("@/lib/locale-lessons/read-native-lesson", () => ({ loadIntroLessonContent: vi.fn(), hasIntroLessonContent: () => true }));
 vi.mock("@/lib/entitlements", () => ({ useEntitlement: vi.fn() }));
 
 vi.mock("@/integrations/supabase/client", () => ({ supabase: { auth: { onAuthStateChange: vi.fn() } } }));

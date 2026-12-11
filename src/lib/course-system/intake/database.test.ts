@@ -149,6 +149,7 @@ beforeAll(async () => {
   // Windows checkout CRLF must not change dollar-quoted patch anchors.
   await db.exec(readFileSync("drizzle/migrations/0082_native_ai_reading_position.sql", "utf8").replaceAll("\r\n", "\n"));
   await db.exec(readFileSync("drizzle/migrations/0083_learner_read_activity_separation.sql", "utf8").replaceAll("\r\n", "\n"));
+
   const indexSteps = readFileSync(
     "drizzle/migrations/0069_index_intake_steps.sql",
     "utf8",

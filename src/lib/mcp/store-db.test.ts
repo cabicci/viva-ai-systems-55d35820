@@ -31,7 +31,7 @@ beforeAll(async () => {
  select set_config('request.jwt.claim.role','service_role',false);`);
   await db.exec(
     await readFile(
-      new URL("../../../drizzle/migrations/0085_masaarat_mcp_authorization.sql", import.meta.url),
+      new URL("../../../drizzle/migrations/0089_masaarat_mcp_authorization.sql", import.meta.url),
       "utf8",
     ),
   );

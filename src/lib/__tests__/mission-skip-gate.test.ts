@@ -6,7 +6,8 @@ const state=vi.hoisted(()=>({rows:[] as Array<Record<string,any>>,error:null as 
 vi.mock("@/integrations/supabase/client",()=>({supabase:{from:state.from}}));
 vi.mock("@/lib/auth-context",()=>({useAuth:()=>({user:{id:"actor"}})}));
 vi.mock("@/lib/entitlements",()=>({useEntitlement:()=>({isAdmin:false})}));
-vi.mock("@/components/intro/lessons",()=>({hasIntroLessonContent:()=>true,loadIntroLessonContent:async()=>[{block:{kind:"mission",missionId:"mission",rubric:[{}]}}]}));
+vi.mock("@/components/intro/lessons",()=>({hasIntroLessonContent:()=>true}));
+vi.mock("@/lib/locale-lessons/read-native-lesson",()=>({loadIntroLessonContent:async()=>[{block:{kind:"mission",missionId:"mission",rubric:[{}]}}]}));
 import {useMissionGate,isLessonNavigationMissionLocked,emitMissionPassed} from "@/lib/mission-gate";
 beforeEach(()=>{state.rows=[];state.error=null;state.from.mockImplementation(()=>{
  const filters:Array<(r:Record<string,any>)=>boolean>=[];const q:any={select:()=>q,order:()=>q,limit:()=>q};

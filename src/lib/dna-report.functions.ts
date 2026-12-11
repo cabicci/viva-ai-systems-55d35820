@@ -231,7 +231,7 @@ export const generateDnaReport = createServerFn({ method: "POST" })
       ["build_logs", "سجلّ ما ينتجه المستخدم في الـ missions/lessons."],
       ["learner_events", "تتبّع الأحداث: lesson_opened/completed/abandoned/reaction, path_selected, sim_started/ended, assistant_asked/evaluated, mission_submitted, quiz_attempted."],
       ["knowledge_chunks", "RAG vector store (pgvector). يُستعلم عبر `match_knowledge_chunks()`."],
-      ["client_error_logs", "أخطاء الـ client (insert مفتوح، select للأدمن)."],
+      ["client_error_logs", "أخطاء المتصفح التي يسجلها الخادم بعد تنقيحها. يراجعها المسؤولون."],
       ["roadmap_items", "البنود في خريطة الشغل (phase A/B/C/D/inbox × status todo/in_progress/done/deferred)."],
     ];
     for (const [t, d] of TABLES) push(`- **\`${t}\`** — ${d}`);

@@ -1,4 +1,4 @@
-import { act, render, fireEvent, cleanup } from "@testing-library/react";
+import { act, render, fireEvent, cleanup, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { LearningReadingPosition } from "./LearningReadingPosition";
@@ -49,16 +49,18 @@ beforeEach(() => {
     [{ id: "row", area: "ai", course: "ai", subject_id: "owner" }],
   );
   client.setQueryData(["learning-position", JSON.stringify(["owner", "row", "lesson", "en"])], {
-    ratio: 0.63,
+    ratio: 0.37,
   });
   command.mockResolvedValue({});
-  const result = render(
+  render(
     <QueryClientProvider client={client}>
       <LearningReadingPosition scope={{ area: "ai", course: "ai", lesson: "lesson" }} />
     </QueryClientProvider>,
   );
-  fireEvent.click(result.getByText("Return to saved reading position"));
 });
+function restore() {
+  fireEvent.click(screen.getByText("Return to saved reading position"));
+}
 afterEach(() => {
   cleanup();
   client.clear();
@@ -69,17 +71,27 @@ afterEach(() => {
 });
 
 it("re-aligns when the lesson expands without overwriting the original cloud position", async () => {
+  restore();
   await act(() => vi.advanceTimersByTimeAsync(30));
-  expect(window.scrollTo).toHaveBeenLastCalledWith({ top: 2520, behavior: "instant" });
+  expect(window.scrollTo).toHaveBeenLastCalledWith({ top: 1480, behavior: "instant" });
   height += 400;
   resize();
-  expect(window.scrollTo).toHaveBeenLastCalledWith({ top: 2772, behavior: "instant" });
+  expect(window.scrollTo).toHaveBeenLastCalledWith({ top: 1628, behavior: "instant" });
   fireEvent.scroll(window);
   await act(() => vi.advanceTimersByTimeAsync(2600));
-  expect(disconnect).toHaveBeenCalledOnce();
-  expect(command).not.toHaveBeenCalled();
+  expect(disconnect).not.toHaveBeenCalled();
+  height += 800;
+  resize();
+  expect(window.scrollTo).toHaveBeenLastCalledWith({ top: 1924, behavior: "instant" });
+  expect(command.mock.calls).toEqual([["save_position", expect.objectContaining({ ratio: 0.37 })]]);
   fireEvent.scroll(window);
   await act(() => vi.advanceTimersByTimeAsync(1300));
+  expect(command).toHaveBeenCalledTimes(1);
+  fireEvent.wheel(window);
+  expect(disconnect).toHaveBeenCalledOnce();
+  fireEvent.scroll(window);
+  await act(() => vi.advanceTimersByTimeAsync(1300));
+  expect(command).toHaveBeenCalledTimes(2);
   expect(command).toHaveBeenCalledWith(
     "save_position",
     expect.objectContaining({ recordId: "row" }),
@@ -89,6 +101,7 @@ it("re-aligns when the lesson expands without overwriting the original cloud pos
 it.each(["wheel", "touchstart", "keydown", "pointerdown"])(
   "stops following layout on %s",
   async (name) => {
+    restore();
     window.dispatchEvent(new Event(name));
     resize();
     await act(() => vi.advanceTimersByTimeAsync(50));
@@ -98,9 +111,39 @@ it.each(["wheel", "touchstart", "keydown", "pointerdown"])(
 );
 
 it("does not scroll a different lesson after unmount", async () => {
+  restore();
   cleanup();
   resize();
   await act(() => vi.advanceTimersByTimeAsync(50));
   expect(window.scrollTo).not.toHaveBeenCalled();
   expect(disconnect).toHaveBeenCalledOnce();
 });
+
+it("discards a debounced scroll when the learner selects the saved place", async () => {
+  fireEvent.wheel(window);
+  fireEvent.scroll(window);
+  restore();
+  await act(() => vi.advanceTimersByTimeAsync(3000));
+  expect(command.mock.calls).toEqual([["save_position", expect.objectContaining({ ratio: 0.37 })]]);
+});
+
+it.each([true, false])(
+  "serializes the selected place after an older request settles (success %s)",
+  async (success) => {
+    let settle!: () => void;
+    command.mockImplementationOnce(
+      () =>
+        new Promise((resolve, reject) => {
+          settle = () => (success ? resolve({}) : reject(new Error("offline")));
+        }),
+    );
+    fireEvent.wheel(window);
+    fireEvent.scroll(window);
+    await act(() => vi.advanceTimersByTimeAsync(1500));
+    restore();
+    expect(command).toHaveBeenCalledTimes(1);
+    await act(async () => settle());
+    expect(command.mock.calls.map(([, data]) => data.ratio)).toEqual([0, 0.37]);
+    expect(localStorage.length).toBe(0);
+  },
+);

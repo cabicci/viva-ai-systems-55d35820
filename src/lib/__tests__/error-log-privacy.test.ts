@@ -52,6 +52,14 @@ const raw = () => ({
 });
 
 describe("actual server handler", () => {
+  it("stores contact-free diagnostics from an ordinary error report", async () => {
+    const input = { scope: "lesson", message: "Reply to learner@example.test",
+      extra: { reason: "Call +1 (202) 555-0126", httpStatus: 503 } };
+    expect(await server.logClientError({ data: input })).toEqual({ ok: true });
+    expect(state.insert).toHaveBeenCalledWith(expect.objectContaining({
+      message: "Reply to [redacted]", extra: { reason: "Call [redacted]", httpStatus: 503 },
+    }));
+  });
   it("sanitizes a forged direct caller before insertion and ignores caller identity", async () => {
     expect(await server.logClientError({ data: raw() })).toEqual({ ok: true });
     const saved = state.insert.mock.calls[0][0];

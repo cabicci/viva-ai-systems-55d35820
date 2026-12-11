@@ -4,6 +4,9 @@ import { LocalePackageLessonRenderer } from "@/components/locale/LocalePackageLe
 import { LocaleProvider } from "@/lib/locale/locale-context";
 import type { LocalizedLessonPackage } from "@/lib/locale-lessons/types";
 
+import * as learnerDelivery from "@/lib/locale-lessons/read-native-lesson";
+import { loadIntroLessonContent as loadFixtureContent } from "@/components/intro/lessons/lesson-registry";
+
 vi.mock("@tanstack/react-router", () => ({
   Link: ({
     children,
@@ -25,6 +28,9 @@ vi.mock("@tanstack/react-router", () => ({
 export async function renderLocalizedLesson(
   pkg: LocalizedLessonPackage,
 ): Promise<RenderResult> {
+  // Supply the actual shipped lesson as an authorized offline read. HTTP entitlement
+  // tests run separately, and the renderer still exercises every real block and icon.
+  vi.spyOn(learnerDelivery, "loadIntroLessonContent").mockImplementation(loadFixtureContent);
   const view = render(
     <LocaleProvider effectiveLocale={pkg.locale}>
       <LocalePackageLessonRenderer pkg={pkg} />

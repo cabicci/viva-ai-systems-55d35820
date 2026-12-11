@@ -4,7 +4,7 @@ This implements the owner's authorized platform connection, separately from the 
 
 Branch: `feat/masaarat-mcp-20261210`. Base: `89a02320507761d7f74b69071b9ed0552520da2b`.
 
-Before handoff, canonical main advanced to `3fd37774785001688e1817e6ddcd45fe6161bbd3` with identical 0083/0084 migration files and snapshots. This main update was incorporated **into this review branch only**. The journal retains canonical entries 0–84 and one additional MCP entry 85. No MCP work was merged into main.
+For the F-drive acceptance run, canonical main at `d2ac7ce37` was incorporated **into this review branch only**. Main now owns migrations 0085–0088. The unshipped MCP migration was renumbered to **0089**, with unchanged SQL, and its snapshot follows main's 0088. Canonical journal entries 0–88 remain intact. No MCP work was merged into main.
 
 **Review only: not merged, not published, no hosted migrations or settings applied.** The endpoint defaults to disabled. Enabling it is a separate release decision after review.
 
@@ -59,12 +59,20 @@ bun x tsc --noEmit
 bun run build
 ```
 
+To repeat the actual local HTTP/SQL acceptance and the MCP regression suite on Windows:
+
+```powershell
+./scripts/mcp/test-isolated.ps1
+```
+
+The existing review checkout is now `F:\Masaarat\Worktrees\masaarat-mcp-20261210`; it was moved from C, not cloned into another project. Tests listen only on loopback while running and stop afterwards. The isolated acceptance test uses the production MCP handler and official client over actual HTTP, synthetic native identities/session fixtures, and the real MCP-store and student-note SQL. It blocks non-fixture fetch requests. PostgreSQL runs in memory and saves/reloads its data image beneath `.unified-test-cache/mcp-acceptance` on the same drive, which supports exFAT without mounting a database filesystem there. This is a repeatable automated acceptance environment, not an internet/mobile endpoint or a hosted preview deployment. No real credentials are required.
+
 Additional regression coverage includes the reused completion/learning SQL, intake database and public-support content boundary. Read [verification.md](verification.md) for observed results and limits; a local build is not a hosted authentication/payment acceptance test.
 
 ## Release checklist — not executed
 
 1. Review the branch against current protected `main`, including the reused prerequisite commits. Merge only with the owner's authorization. Do not publish from a competing Lovable project.
-2. Inspect the hosted migration ledger and native function definitions first. Apply only missing, matching forward migrations 0083/0084/0085 under separate release approval. Never replay already installed work. Migration 0085 adds only the private MCP store and narrow service-only helpers. Verify native legacy completion compatibility as described in its own runbook.
+2. Inspect the hosted migration ledger and native function definitions first. Apply only missing, matching forward migrations under separate release approval. Never replay already installed work. Migration **0089_masaarat_mcp_authorization.sql** adds only the private MCP store and narrow service-only helpers. Verify native legacy completion compatibility as described in its own runbook. Recheck for newly occupied migration numbers before integration.
 3. Provision a fresh 32-byte encryption secret as 64 lowercase hex characters in `MCP_SESSION_KEY`. Set `MCP_ORIGIN=https://masaarat.ai`. Configure `MCP_CLIENTS_JSON` with the **actual client ID and callback URI requested by the chosen MCP client**. Example structure below is illustrative, not an account setup. Keep `MCP_ENABLED` unset/false until checks pass. Reuse existing server Supabase credentials; never put them in client configuration or browser bundles.
 4. Schedule service-only `mcp_prune_expired()` through the existing operational scheduler and check retention. Confirm anonymous/authenticated roles cannot read the private schema or invoke store helpers. Verify account/session revocation and deletion.
 5. Confirm main/Lovable commit equality, actual build/sync warnings and the distinction between preview and live before recommending publication. A hosted MCP URL must match its configured resource origin; localhost/preview tests must not change production configuration.

@@ -2,6 +2,29 @@ import { describe, expect, it } from "vitest";
 import { sanitizeErrorLog, sanitizeLogExtra, sanitizeLogText, sanitizeLogUrl } from "@/lib/error-log-sanitize";
 const MARK = "SYNTHETIC_PRIVATE_MARKER";
 
+describe("contact information in diagnostics", () => {
+  it.each(["learner+qa@example.test", "+1 (202) 555-0126", "+١ ٢٠٢ ٥٥٥ ٠١٢٦", "+۱ ۲۰۲ ۵۵۵ ۰۱۲۶"])(
+    "removes contact details before entering the message, stack or structured report", value => {
+      const clean = sanitizeErrorLog({ scope: "test", message: "Failure for " + value,
+        stack: "Error: " + value, extra: { reason: "Call " + value } });
+      expect(JSON.stringify(clean)).not.toContain(value);
+      expect(clean.message).toBe("Failure for [redacted]");
+      expect(clean.stack).toBe("Error: [redacted]");
+      expect(clean.extra).toEqual({ reason: "Call [redacted]" });
+    },
+  );
+  it("removes contact information in paths and named fields, including numeric values", () => {
+    expect(sanitizeLogUrl("/users/learner%40example.test")).toBe("[redacted URL]");
+    expect(sanitizeLogUrl("/accounts/12025550126")).toBe("[redacted URL]");
+    expect(sanitizeLogUrl("/accounts/" + encodeURIComponent("٠١٢٣٤٥٦٧٨٩٠"))).toBe("[redacted URL]");
+    expect(sanitizeLogExtra({ tag: 12025550126, timestampMs: 1796947200000, status: 503 }))
+      .toEqual({ tag: "[redacted]", timestampMs: 1796947200000, status: 503 });
+    expect(sanitizeLogExtra({ contact_phone: 12025550126, email_address: "unparseable", status: 503 }))
+      .toEqual({ contact_phone: "[redacted]", email_address: "[redacted]", status: 503 });
+    expect(sanitizeLogText("Missing step on 2026-12-11, HTTP 403")).toBe("Missing step on 2026-12-11, HTTP 403");
+  });
+});
+
 describe("URL minimization", () => {
   it.each([
     [`https://user:${MARK}@example.test/lesson?code=${MARK}#${MARK}`, "https://example.test/lesson"],
