@@ -3,7 +3,12 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { useAuth } from "@/lib/auth-context";
-import { currentSubscriptionData, subscriptionCopy, type SubscriptionSummary, type DisplayLocale } from "@/lib/billing/subscription-display";
+import {
+  currentSubscriptionData,
+  subscriptionCopy,
+  type SubscriptionSummary,
+  type DisplayLocale,
+} from "@/lib/billing/subscription-display";
 import { useEntitlement } from "@/lib/entitlements";
 
 import {
@@ -28,6 +33,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { FacebookConnect } from "@/components/admin/FacebookConnect";
+import { ConnectionManager } from "@/components/mcp/ConnectionManager";
 import { PhaseRibbon } from "@/components/admin/PhaseRibbon";
 import { useLocale } from "@/lib/locale/locale-context";
 import { useUiString } from "@/lib/locale/use-ui-strings";
@@ -36,11 +42,14 @@ import { intakeCopy } from "@/lib/course-system/intake/copy";
 export const Route = createFileRoute("/admin/")({
   head: () => ({ meta: [{ title: "لوحة الإدارة — مسارات" }] }),
   beforeLoad: requireAdminBeforeLoad,
+  validateSearch: (s: Record<string, unknown>): { tab?: "connections" } =>
+    s.tab === "connections" ? { tab: "connections" } : {},
   component: AdminPage,
 });
 
 function AdminPage() {
   const { isAdmin, isLoaded } = useEntitlement();
+  const { tab } = Route.useSearch();
 
   // Auth + admin role are already enforced server-side by requireAdminBeforeLoad.
   // We only show a defensive loading/blocked state for the brief window before
@@ -68,7 +77,31 @@ function AdminPage() {
     );
   }
 
-  return <AdminDashboard />;
+  return (
+    <>
+      <nav aria-label="لوحة الإدارة" dir="rtl" className="flex gap-4 border-b px-4 py-2">
+        <Link
+          to="/admin"
+          search={{}}
+          aria-current={!tab ? "page" : undefined}
+          className={!tab ? "font-bold text-primary underline" : "text-muted-foreground"}
+        >
+          نظرة عامة
+        </Link>
+        <Link
+          to="/admin"
+          search={{ tab: "connections" }}
+          aria-current={tab === "connections" ? "page" : undefined}
+          className={
+            tab === "connections" ? "font-bold text-primary underline" : "text-muted-foreground"
+          }
+        >
+          الاتصالات
+        </Link>
+      </nav>
+      {tab === "connections" ? <ConnectionManager administration /> : <AdminDashboard />}
+    </>
+  );
 }
 
 function AdminDashboard() {
@@ -115,7 +148,12 @@ function AdminDashboard() {
   return (
     <div className="min-h-dvh bg-background">
       <PhaseRibbon />
-      <a href="/admin/curricula" className="inline-flex min-h-11 items-center font-bold text-primary">{intakeCopy(locale).gateway}</a>
+      <a
+        href="/admin/curricula"
+        className="inline-flex min-h-11 items-center font-bold text-primary"
+      >
+        {intakeCopy(locale).gateway}
+      </a>
       <header className="border-b border-border/60 bg-card/50 backdrop-blur sticky top-0 z-30">
         <div className="container mx-auto px-4 h-14 flex items-center justify-between">
           <div className="flex items-center gap-2 font-bold">
@@ -190,7 +228,12 @@ function AdminDashboard() {
             ) : !overview.isLoading ? (
               <div role="alert" className="mt-4 flex flex-wrap items-center gap-3 text-sm">
                 <p>{subscriptionCopy[locale].unavailable}</p>
-                <Button variant="outline" size="sm" disabled={overview.isFetching} onClick={() => void overview.refetch()}>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={overview.isFetching}
+                  onClick={() => void overview.refetch()}
+                >
                   {subscriptionCopy[locale].retry}
                 </Button>
               </div>
@@ -326,7 +369,9 @@ function AdminDashboard() {
         {/* Users (paginated) */}
         <Panel
           title={`كل المستخدمين${
-            !users.isError && users.data?.total != null ? ` (${users.data.total.toLocaleString("ar-EG")})` : ""
+            !users.isError && users.data?.total != null
+              ? ` (${users.data.total.toLocaleString("ar-EG")})`
+              : ""
           }`}
         >
           <ReportSection query={users}>
@@ -393,7 +438,10 @@ function AdminDashboard() {
 
 /* -------------------------------------------------- */
 
-function ReportSection({ query, children }: {
+function ReportSection({
+  query,
+  children,
+}: {
   query: {
     isError: boolean;
     isRefetchError: boolean;
@@ -407,7 +455,12 @@ function ReportSection({ query, children }: {
     return (
       <div role="alert" className="rounded-lg border border-destructive/30 p-4 text-sm space-y-3">
         <p>{t(query.isRefetchError ? "admin.reporting.refreshError" : "admin.reporting.error")}</p>
-        <Button variant="outline" size="sm" disabled={query.isFetching} onClick={() => void query.refetch()}>
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={query.isFetching}
+          onClick={() => void query.refetch()}
+        >
           {t("admin.reporting.retry")}
         </Button>
       </div>

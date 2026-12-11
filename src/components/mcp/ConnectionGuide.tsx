@@ -44,7 +44,7 @@ const copy: Record<SupportedLocale, GuideCopy> = {
     access: [
       "المساعد بيستخدم صلاحيات حسابك في حدود اللي وافقت عليه؛ الربط مش بيديه صلاحيات إضافية. إجراءات الإدارة بتحتاج التحقق بخطوتين.",
       "أي عملية تغيّر بيانات أو تستهلك رصيد بتطلب موافقة منفصلة داخل مسارات. راجع تفاصيلها قبل الموافقة.",
-      "من الاتصالات الحالية في الصفحة دي، تقدر تلغي أي اتصال لوحده من غير ما تلغي باقي المساعدين. الاتصال بينتهي بانتهاء جلسة الدخول أو بعد ساعة بحد أقصى؛ بعدها سجّل الدخول للمساعد تاني.",
+      "من الاتصالات الحالية في الصفحة دي، تقدر تلغي أي اتصال لوحده من غير ما تلغي باقي المساعدين. اتصال Codex المتجدد يفضل ساري لحد ما تلغيه. الاتصال المؤقت مدته ساعة بحد أقصى.",
     ],
   },
   "ar-MSA": {
@@ -71,7 +71,7 @@ const copy: Record<SupportedLocale, GuideCopy> = {
     access: [
       "يستخدم المساعد صلاحيات حسابك ضمن النطاق الذي وافقت عليه؛ لا يمنحه الربط صلاحيات إضافية. تتطلب إجراءات الإدارة التحقق بخطوتين.",
       "تتطلب العمليات التي تغيّر البيانات أو تستهلك الرصيد موافقة منفصلة داخل مسارات. راجع تفاصيل العملية قبل الموافقة.",
-      "يمكن إلغاء كل اتصال على حدة من الاتصالات الحالية في هذه الصفحة دون إلغاء المساعدين الآخرين. ينتهي الاتصال بانتهاء جلسة الدخول أو بعد ساعة كحد أقصى؛ يلزم بعدها تسجيل الدخول إلى المساعد مجددًا.",
+      "يمكن إلغاء كل اتصال على حدة من الاتصالات الحالية في هذه الصفحة دون إلغاء المساعدين الآخرين. يتجدد اتصال Codex حتى تلغيه. تنتهي الاتصالات المؤقتة خلال ساعة على الأكثر.",
     ],
   },
   "ar-Gulf": {
@@ -98,7 +98,7 @@ const copy: Record<SupportedLocale, GuideCopy> = {
     access: [
       "المساعد يستخدم صلاحيات حسابك ضمن اللي وافقت عليه؛ الربط ما يعطيه صلاحيات إضافية. إجراءات الإدارة تحتاج التحقق بخطوتين.",
       "أي عملية تغيّر بيانات أو تستهلك رصيد تحتاج موافقة منفصلة داخل مسارات. راجع تفاصيلها قبل توافق.",
-      "من الاتصالات الحالية في هالصفحة، تقدر تلغي أي اتصال لحاله بدون إلغاء باقي المساعدين. الاتصال ينتهي بانتهاء جلسة الدخول أو بعد ساعة كحد أقصى؛ بعدها سجّل الدخول للمساعد مرة ثانية.",
+      "من الاتصالات الحالية في هالصفحة، تقدر تلغي أي اتصال لحاله بدون إلغاء باقي المساعدين. اتصال Codex المتجدد يستمر لين تلغيه. الاتصال المؤقت مدته ساعة كحد أقصى.",
     ],
   },
   en: {
@@ -125,7 +125,7 @@ const copy: Record<SupportedLocale, GuideCopy> = {
     access: [
       "The assistant uses your account’s permissions within the scopes you approve. Connecting does not grant additional account privileges. Administrative actions require two-factor verification.",
       "Actions that change data or consume credits require a separate approval inside Masaarat. Review the action details before approving.",
-      "Revoke any connection individually under Current connections on this page without disconnecting other assistants. A connection expires with your login session or after one hour at most; sign in again in your assistant to reconnect.",
+      "Revoke any connection individually under Current connections on this page without disconnecting other assistants. A renewable Codex connection remains active until revoked. A temporary connection lasts at most one hour.",
     ],
   },
 };

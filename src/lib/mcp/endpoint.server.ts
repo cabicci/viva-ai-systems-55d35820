@@ -1,8 +1,9 @@
 import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
+import { RenewableGrants, renewableClient } from "./renewal.server";
 import { Authorization } from "./oauth.server";
 import { McpFailure, readConfig, type Config, type NativeIdentity, type Store } from "./contracts";
-import { databaseStore, verifyNative } from "./runtime.server";
+import { databaseStore, verifyNative, renewNative, changeGrant } from "./runtime.server";
 import { hash } from "./crypto.server";
 import { Operations, authorizeOperation } from "./operations.server";
 import { buildOperations, capabilityCatalog } from "./adapters.server";
@@ -64,10 +65,11 @@ type Dependencies = {
   store: Store;
   verifyNative: (token: string) => Promise<NativeIdentity>;
   dispatch: AppFetch;
+  renewal?: RenewableGrants;
 };
 
 export function createEndpoint(d: Dependencies) {
-  const auth = new Authorization(d.config, d.store, d.verifyNative);
+  const auth = new Authorization(d.config, d.store, d.verifyNative, Date.now, d.renewal);
   const ops = new Operations(
     buildOperations(d.config.origin, d.dispatch),
     d.store,
@@ -236,6 +238,10 @@ export function createEndpoint(d: Dependencies) {
       }
       if (path.endsWith("/revoke")) {
         const data = fields(new URLSearchParams(await body(request, 16000)));
+        if (d.renewal && /^(mca|mcr)\./.test(data.token ?? "")) {
+          await d.renewal.revokeToken(data.token, data.client_id);
+          return json({});
+        }
         const entry = await d.store.read("grant", await hash(data.token ?? ""));
         if (entry?.owner && entry.payload.clientId === data.client_id)
           await d.store.revoke("grant", await hash(data.token), entry.owner);
@@ -252,6 +258,7 @@ export function createEndpoint(d: Dependencies) {
           return json({
             kind: "authorization",
             clientName: r.clientName,
+            renewable: !!d.renewal && r.client_id === renewableClient,
             scopes: r.scopes,
             resource: r.resource,
           });
@@ -278,13 +285,23 @@ export function createEndpoint(d: Dependencies) {
           kind: z.enum(["authorization", "operation", "revoke"]),
           id: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
           approve: z.boolean(),
+          dedicatedRefresh: z.string().min(1).max(4096).optional(),
         })
         .strict()
         .parse(JSON.parse(await body(request, 16000)));
       if (data.kind === "authorization")
-        return json({ redirect: await auth.approve(data.id, identity, data.approve) });
-      if (data.kind === "revoke")
-        return json({ revoked: await d.store.revoke("grant", data.id, identity.userId) });
+        return json({
+          redirect: await auth.approve(data.id, identity, data.approve, data.dedicatedRefresh),
+        });
+      if (data.kind === "revoke") {
+        const owned = await d.store.read("grant", data.id);
+        if (owned?.owner !== identity.userId) return json({ revoked: false });
+        const revoked =
+          d.renewal && typeof owned.payload.generation === "number"
+            ? await d.renewal.change("close", data.id, identity.userId, 0, {})
+            : await d.store.revoke("grant", data.id, identity.userId);
+        return json({ revoked });
+      }
       const approvalKey = await hash(data.id),
         entry = await d.store.read("approval", approvalKey);
       if (!entry || entry.owner !== identity.userId || entry.consumed)
@@ -318,7 +335,13 @@ export async function handleMcp(request: Request, dispatch: AppFetch) {
   try {
     const config = readConfig(process.env);
     if (!config) return json({ error: "MCP_NOT_ENABLED" }, 404);
-    return await createEndpoint({ config, store: databaseStore, verifyNative, dispatch })(request);
+    return await createEndpoint({
+      config,
+      store: databaseStore,
+      verifyNative,
+      dispatch,
+      renewal: new RenewableGrants(config, databaseStore, verifyNative, renewNative, changeGrant),
+    })(request);
   } catch {
     return json({ error: "MCP_UNAVAILABLE" }, 503);
   }

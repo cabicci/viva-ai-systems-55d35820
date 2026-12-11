@@ -1,3 +1,4 @@
+import { RenewableGrants, renewableClient } from "./renewal.server";
 import { z } from "zod";
 import {
   McpFailure,
@@ -38,6 +39,7 @@ export class Authorization {
     readonly store: Store,
     readonly verifyNative: (token: string) => Promise<NativeIdentity>,
     readonly now = () => Date.now(),
+    readonly renewal?: RenewableGrants,
   ) {}
 
   metadata() {
@@ -47,7 +49,9 @@ export class Authorization {
       token_endpoint: `${this.config.origin}/api/mcp/oauth/token`,
       revocation_endpoint: `${this.config.origin}/api/mcp/oauth/revoke`,
       response_types_supported: ["code"],
-      grant_types_supported: ["authorization_code"],
+      grant_types_supported: this.renewal
+        ? ["authorization_code", "refresh_token"]
+        : ["authorization_code"],
       token_endpoint_auth_methods_supported: ["none"],
       code_challenge_methods_supported: ["S256"],
       scopes_supported: scopes,
@@ -92,11 +96,27 @@ export class Authorization {
     };
   }
 
-  async approve(raw: string, identity: NativeIdentity, allowed: boolean): Promise<string> {
+  async approve(
+    raw: string,
+    identity: NativeIdentity,
+    allowed: boolean,
+    dedicatedRefresh?: string,
+  ): Promise<string> {
     const request = await this.request(raw);
     const selected = z.array(z.enum(scopes)).parse(request.scopes);
     if (allowed && selected.some((s) => s.startsWith("admin:")) && !identity.admin)
       throw new McpFailure("MCP_ADMIN_MFA_REQUIRED", 403);
+    let session = identity;
+    let refresh: string | undefined;
+    if (dedicatedRefresh) {
+      if (!allowed || request.client_id !== renewableClient || !this.renewal)
+        throw new McpFailure("invalid_request");
+      const verified = await this.renewal.verifyDedicated(dedicatedRefresh, identity);
+      session = verified.native;
+      refresh = verified.refresh;
+      if (selected.some((s) => s.startsWith("admin:")) && !session.admin)
+        throw new McpFailure("MCP_ADMIN_MFA_REQUIRED", 403);
+    }
     // Take once only after validation. Never place a session token in a URL/client response.
     if (!(await this.store.consume("request", await hash(raw), null)))
       throw new McpFailure("invalid_request");
@@ -121,7 +141,16 @@ export class Authorization {
         scopes: selected,
         redirectUri: request.redirect_uri,
         challenge: request.code_challenge,
-        encryptedSession: await encrypt(identity.token, this.config.encryptionKey, codeHash),
+        encryptedSession: await encrypt(session.token, this.config.encryptionKey, codeHash),
+        ...(refresh
+          ? {
+              renewable: await encrypt(
+                refresh,
+                this.config.encryptionKey,
+                "code-refresh:" + codeHash,
+              ),
+            }
+          : {}),
         expires,
       },
       this.now() + 60_000,
@@ -131,6 +160,15 @@ export class Authorization {
   }
 
   async exchange(input: unknown) {
+    if (
+      typeof input === "object" &&
+      input &&
+      "grant_type" in input &&
+      input.grant_type === "refresh_token"
+    ) {
+      if (!this.renewal) throw new McpFailure("unsupported_grant_type");
+      return this.renewal.rotate(input);
+    }
     const data = z
       .object({
         grant_type: z.literal("authorization_code"),
@@ -163,6 +201,15 @@ export class Authorization {
     );
     const identity = await this.verifyNative(session);
     if (identity.userId !== taken.userId) throw new McpFailure("invalid_grant");
+    if (typeof taken.renewable === "string") {
+      if (!this.renewal) throw new McpFailure("invalid_grant");
+      return this.renewal.open(
+        data.client_id,
+        z.array(z.enum(scopes)).parse(taken.scopes),
+        identity,
+        await decrypt(taken.renewable, this.config.encryptionKey, "code-refresh:" + codeHash),
+      );
+    }
     const token = randomToken(),
       key = await hash(token);
     const grant: Grant = {
@@ -179,6 +226,9 @@ export class Authorization {
   }
 
   async authenticate(request: Request): Promise<Principal> {
+    const header = request.headers.get("authorization") ?? "";
+    if (this.renewal && header.startsWith("Bearer mca."))
+      return this.renewal.authenticate(header.slice(7));
     const match = /^Bearer ([A-Za-z0-9_-]{43})$/.exec(request.headers.get("authorization") ?? "");
     if (!match) throw new McpFailure("invalid_token", 401);
     const grantId = await hash(match[1]),
