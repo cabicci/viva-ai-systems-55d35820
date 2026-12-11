@@ -1,3 +1,4 @@
+import { downloadLessonFile } from "@/lib/download-lesson-file";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth-context";
@@ -136,10 +137,6 @@ export function technicalCompleted(entry?: TechnicalProgress) {
     Number(entry?.practiceReviewed === true)
   );
 }
-export async function technicalDownload(path: string, name: string) {
-  const result = await supabase.storage
-    .from("technical-downloads")
-    .createSignedUrl(path, 300, { download: name });
-  if (result.error || !result.data?.signedUrl) throw new Error("TECHNICAL_DOWNLOAD_UNAVAILABLE");
-  window.location.assign(result.data.signedUrl);
+export function technicalDownload(path: string, name: string, current: () => boolean) {
+  return downloadLessonFile("technical-downloads", path, name, current);
 }

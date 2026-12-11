@@ -85,6 +85,7 @@ it.each(SUPPORTED_LOCALES)(
     expect(download).toHaveBeenCalledWith(
       `M01-L01/${locale}/workbook.pdf`,
       expect.stringContaining(".pdf"),
+      expect.any(Function),
     );
   },
 );
@@ -107,5 +108,6 @@ it.each(SUPPORTED_LOCALES)("preserves furniture geometry and private downloads i
   expect(download).toHaveBeenCalledWith(
     `M04-L02/${locale}/workbook.pdf`,
     expect.stringContaining(".pdf"),
+    expect.any(Function),
   );
 });

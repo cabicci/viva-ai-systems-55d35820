@@ -1,13 +1,13 @@
 # Roadmap sync marker
 
-[roadmap:bc79b505-14bc-47c7-ad85-dd7abfce3adb]
+[roadmap:7b248f69-9dd5-4bee-9558-40bab7c22e28]
 date: 2026-12-11
-base-head: ca52f061667d9923445eec26906a57831c510ccf
-state-sha256: 7d2a66ddd3b6400ac5de91730f79880c4351ce6812fac547b60c4a3529ffc707
+base-head: d2ac7ce373f2646e9cf2d1fa12a8aa6934d98ac5
+state-sha256: 47db88e9eed6d02b733e0d070b826ad57ddef470e4f9454d6b1203f6984bc6d5
 database-write: not-verified-marker-only
-scope: db
+scope: frontend
 source: ai
-summary: Restore reviewed trusted quiz grading grants in native migrations and verify individual review schedules.
+summary: Fetch academic and technical workbook bytes through the current learner session and preserve downloads in the lesson.
 
 This record binds local scoped changes. The guard does not independently verify the remote roadmap row.
 Marker-only mode is an explicit operator assertion, not proof of a database write.
