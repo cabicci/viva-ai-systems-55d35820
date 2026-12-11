@@ -172,6 +172,7 @@ function ScopedTechnicalLessonView({ lesson, video, files, actor, actorCurrent }
       void technicalDownload(
         file.path,
         technicalDownloadName(copy[type as "workbook" | "worksheet"], lesson.title),
+        current,
       ).catch(() => { if (current()) setError(true); });
   };
   return (
