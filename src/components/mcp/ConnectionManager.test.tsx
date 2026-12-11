@@ -6,6 +6,7 @@ vi.mock("@/lib/auth-context", () => ({
   useAuth: () => ({
     user: { id: "owner", email: "fixture@example.invalid" },
     authGeneration: 1,
+    authContinuity: { continuity: 1 },
     isAuthGenerationCurrent: () => true,
   }),
 }));
