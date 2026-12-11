@@ -12,7 +12,7 @@ import { enforceRateLimit } from "./rate-limit.server";
  * Without this, `emitMissionPassed` alone only invalidated the client cache;
  * the next refetch would re-lock the mission since no DB row exists.
  */
-const Input = z.object({
+export const Input = z.object({
   missionId: z.string().min(1).max(200),
   lessonId: z.string().min(1).max(200),
 });

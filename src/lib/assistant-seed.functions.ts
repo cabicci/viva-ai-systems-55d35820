@@ -362,7 +362,7 @@ export const previewAssistantSeed = createServerFn({ method: "POST" })
 /* Public server fn 2 — Real seed (guarded)                       */
 /* -------------------------------------------------------------- */
 
-const runSeedInput = z.object({
+export const runSeedInput = z.object({
   dryRun: z.boolean().default(true),
   confirmationText: z.string().default(""),
 });

@@ -106,7 +106,7 @@ export const getRoadmapPhaseStats = createServerFn({ method: "GET" })
     return { stats: acc, currentPhase: current };
   });
 
-const createSchema = z.object({
+export const createSchema = z.object({
   title: z.string().min(1).max(300),
   description: z.string().max(2000).optional().nullable(),
   notes: z.string().max(10000).optional().nullable(),
@@ -138,7 +138,7 @@ export const createRoadmapItem = createServerFn({ method: "POST" })
     return row as RoadmapItem;
   });
 
-const updateSchema = z.object({
+export const updateSchema = z.object({
   id: z.string().uuid(),
   title: z.string().min(1).max(300).optional(),
   description: z.string().max(2000).nullable().optional(),
@@ -196,7 +196,7 @@ export const deleteRoadmapItem = createServerFn({ method: "POST" })
  * Auto-log a piece of completed work as a done roadmap item.
  * Use this when finishing meaningful work that wasn't already tracked.
  */
-const logCompletedSchema = z.object({
+export const logCompletedSchema = z.object({
   title: z.string().min(1).max(300),
   description: z.string().max(2000).optional().nullable(),
   notes: z.string().max(10000).optional().nullable(),

@@ -58,6 +58,7 @@ import { Route as KidsCurriculumRouteImport } from './routes/kids.curriculum'
 import { Route as KidsFamilyRouteImport } from './routes/kids.family'
 import { Route as KidsPricingRouteImport } from './routes/kids.pricing'
 import { Route as KidsPrivacyRouteImport } from './routes/kids.privacy'
+import { Route as McpConnectRouteImport } from './routes/mcp.connect'
 import { Route as RoadmapIndexRouteImport } from './routes/roadmap.index'
 import { Route as RoadmapIdRouteImport } from './routes/roadmap.$id'
 import { Route as TechnicalIndexRouteImport } from './routes/technical.index'
@@ -336,6 +337,11 @@ const KidsPrivacyRoute = KidsPrivacyRouteImport.update({
   path: '/privacy',
   getParentRoute: () => KidsRoute,
 } as any)
+const McpConnectRoute = McpConnectRouteImport.update({
+  id: '/mcp/connect',
+  path: '/mcp/connect',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const RoadmapIndexRoute = RoadmapIndexRouteImport.update({
   id: '/roadmap/',
   path: '/roadmap/',
@@ -552,6 +558,7 @@ export interface FileRoutesByFullPath {
   '/kids/family': typeof KidsFamilyRoute
   '/kids/pricing': typeof KidsPricingRoute
   '/kids/privacy': typeof KidsPrivacyRoute
+  '/mcp/connect': typeof McpConnectRoute
   '/roadmap/$id': typeof RoadmapIdRoute
   '/technical/curriculum': typeof TechnicalCurriculumRoute
   '/technical/pricing': typeof TechnicalPricingRoute
@@ -630,6 +637,7 @@ export interface FileRoutesByTo {
   '/kids/family': typeof KidsFamilyRoute
   '/kids/pricing': typeof KidsPricingRoute
   '/kids/privacy': typeof KidsPrivacyRoute
+  '/mcp/connect': typeof McpConnectRoute
   '/roadmap/$id': typeof RoadmapIdRoute
   '/technical/curriculum': typeof TechnicalCurriculumRoute
   '/technical/pricing': typeof TechnicalPricingRoute
@@ -714,6 +722,7 @@ export interface FileRoutesById {
   '/kids/family': typeof KidsFamilyRoute
   '/kids/pricing': typeof KidsPricingRoute
   '/kids/privacy': typeof KidsPrivacyRoute
+  '/mcp/connect': typeof McpConnectRoute
   '/roadmap/$id': typeof RoadmapIdRoute
   '/technical/curriculum': typeof TechnicalCurriculumRoute
   '/technical/pricing': typeof TechnicalPricingRoute
@@ -799,6 +808,7 @@ export interface FileRouteTypes {
     | '/kids/family'
     | '/kids/pricing'
     | '/kids/privacy'
+    | '/mcp/connect'
     | '/roadmap/$id'
     | '/technical/curriculum'
     | '/technical/pricing'
@@ -877,6 +887,7 @@ export interface FileRouteTypes {
     | '/kids/family'
     | '/kids/pricing'
     | '/kids/privacy'
+    | '/mcp/connect'
     | '/roadmap/$id'
     | '/technical/curriculum'
     | '/technical/pricing'
@@ -960,6 +971,7 @@ export interface FileRouteTypes {
     | '/kids/family'
     | '/kids/pricing'
     | '/kids/privacy'
+    | '/mcp/connect'
     | '/roadmap/$id'
     | '/technical/curriculum'
     | '/technical/pricing'
@@ -1036,6 +1048,7 @@ export interface RootRouteChildren {
   AdminKidsParentsRoute: typeof AdminKidsParentsRoute
   DirectoryAreaRoute: typeof DirectoryAreaRoute
   InvitationsInvitationIdRoute: typeof InvitationsInvitationIdRoute
+  McpConnectRoute: typeof McpConnectRoute
   RoadmapIdRoute: typeof RoadmapIdRoute
   AdminIndexRoute: typeof AdminIndexRoute
   AiIndexRoute: typeof AiIndexRoute
@@ -1405,6 +1418,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof KidsPrivacyRouteImport
       parentRoute: typeof KidsRoute
     }
+    '/mcp/connect': {
+      id: '/mcp/connect'
+      path: '/mcp/connect'
+      fullPath: '/mcp/connect'
+      preLoaderRoute: typeof McpConnectRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/roadmap/': {
       id: '/roadmap/'
       path: '/roadmap'
@@ -1764,6 +1784,7 @@ const rootRouteChildren: RootRouteChildren = {
   AdminKidsParentsRoute: AdminKidsParentsRoute,
   DirectoryAreaRoute: DirectoryAreaRoute,
   InvitationsInvitationIdRoute: InvitationsInvitationIdRoute,
+  McpConnectRoute: McpConnectRoute,
   RoadmapIdRoute: RoadmapIdRoute,
   AdminIndexRoute: AdminIndexRoute,
   AiIndexRoute: AiIndexRoute,

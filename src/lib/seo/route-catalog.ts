@@ -9,6 +9,7 @@ export type RouteCatalogEntry = {
 };
 
 export const ROUTE_CATALOG = [
+  { source: "mcp.connect.tsx", pattern: "/mcp/connect", visibility: "private", sitemap: false, robotsPath: "/mcp/" },
   { source: "directory.$area.tsx", pattern: "/directory/*", visibility: "public", sitemap: false },
   {
     source: "outlines.$group.$courseId.tsx",
