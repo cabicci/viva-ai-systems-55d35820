@@ -1,10 +1,15 @@
 // @vitest-environment node
-import { readFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
+import { drizzle } from "drizzle-orm/pglite";
+import { migrate } from "drizzle-orm/pglite/migrator";
 import { expect, it } from "vitest";
 
 it("keeps diagnostic inserts service-only and preserves admin reads and stored reports", async () => {
   const db = new PGlite();
+  const folder = mkdtempSync(join(tmpdir(), "masaarat-error-log-test-"));
   try {
     await db.exec(`
       CREATE ROLE anon;
@@ -27,7 +32,24 @@ it("keeps diagnostic inserts service-only and preserves admin reads and stored r
       has_table_privilege('authenticated','public.client_error_logs','INSERT') AS learner,
       has_table_privilege('service_role','public.client_error_logs','INSERT') AS service`;
     expect((await db.query(grants)).rows).toEqual([{ visitor: true, learner: true, service: true }]);
-    await db.exec(readFileSync("drizzle/migrations/0086_error_report_writer_privacy.sql", "utf8"));
+    // Start at the verified 0085 watermark so the installed migrator executes
+    // the pending file with production statement boundaries and records it.
+    await db.exec(`
+      CREATE SCHEMA drizzle;
+      CREATE TABLE drizzle.__drizzle_migrations (id serial PRIMARY KEY, hash text NOT NULL, created_at bigint);
+      INSERT INTO drizzle.__drizzle_migrations(hash, created_at)
+      VALUES ('b00db180767524be8647b91640e129ff748245f520201f93d052208006246a74', 1796940342868);
+    `);
+    const tag = "0086_error_report_writer_privacy";
+    const journal = JSON.parse(readFileSync("drizzle/migrations/meta/_journal.json", "utf8"));
+    const entries = journal.entries.filter((entry: { tag: string }) => entry.tag === tag);
+    expect(entries).toHaveLength(1);
+    mkdirSync(join(folder, "meta"));
+    writeFileSync(join(folder, "meta/_journal.json"), JSON.stringify({ ...journal, entries }));
+    copyFileSync(`drizzle/migrations/${tag}.sql`, join(folder, `${tag}.sql`));
+    await migrate(drizzle(db), { migrationsFolder: folder });
+    expect((await db.query("SELECT created_at::text FROM drizzle.__drizzle_migrations ORDER BY id")).rows)
+      .toEqual([{ created_at: "1796940342868" }, { created_at: "1796949522886" }]);
     expect((await db.query(grants)).rows).toEqual([{ visitor: false, learner: false, service: true }]);
     await db.exec("SET ROLE service_role; INSERT INTO public.client_error_logs(message) VALUES ('new fixture'); RESET ROLE;");
     await db.exec("SET ROLE authenticated");
@@ -37,5 +59,6 @@ it("keeps diagnostic inserts service-only and preserves admin reads and stored r
       .toEqual([{ message: "existing fixture" }, { message: "new fixture" }]);
   } finally {
     await db.close();
+    rmSync(folder, { recursive: true, force: true });
   }
 }, 20000);
