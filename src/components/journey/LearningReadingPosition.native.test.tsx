@@ -79,12 +79,16 @@ it("re-aligns when the lesson expands without overwriting the original cloud pos
   expect(window.scrollTo).toHaveBeenLastCalledWith({ top: 1628, behavior: "instant" });
   fireEvent.scroll(window);
   await act(() => vi.advanceTimersByTimeAsync(2600));
-  expect(disconnect).toHaveBeenCalledOnce();
+  expect(disconnect).not.toHaveBeenCalled();
+  height += 800;
+  resize();
+  expect(window.scrollTo).toHaveBeenLastCalledWith({ top: 1924, behavior: "instant" });
   expect(command.mock.calls).toEqual([["save_position", expect.objectContaining({ ratio: 0.37 })]]);
   fireEvent.scroll(window);
   await act(() => vi.advanceTimersByTimeAsync(1300));
   expect(command).toHaveBeenCalledTimes(1);
   fireEvent.wheel(window);
+  expect(disconnect).toHaveBeenCalledOnce();
   fireEvent.scroll(window);
   await act(() => vi.advanceTimersByTimeAsync(1300));
   expect(command).toHaveBeenCalledTimes(2);
