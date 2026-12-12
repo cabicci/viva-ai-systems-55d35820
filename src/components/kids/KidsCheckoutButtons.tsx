@@ -51,13 +51,13 @@ export function KidsCheckoutButtons({ market }: { market: "EG" | "INTL" }) {
     try {
       const { data: session } = await supabase.auth.getSession();
       if (!session.session) {
-        window.location.assign(`/login?intent=kids&locale=${locale}`);
+        window.location.assign(`/login?intent=kids&locale=${encodeURIComponent(locale)}`);
         return;
       }
       const access = await supabase.rpc("kids_parent_can_manage_profiles" as never);
       if (access.error) throw access.error;
       if (access.data !== true) {
-        window.location.assign(`/kids/family?locale=${locale}`);
+        window.location.assign(`/kids/family?locale=${encodeURIComponent(locale)}`);
         return;
       }
       // The 10% family variant is decided on the server from the parent's account.
