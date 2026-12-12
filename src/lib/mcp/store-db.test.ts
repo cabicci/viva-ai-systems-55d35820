@@ -217,10 +217,19 @@ it("rotates an owner grant beyond the browser expiry and closes only its own fam
   const browser = await identity("browser");
   const id = await start();
   await expect(auth.approve(id, browser, true, "shared")).rejects.toThrow("invalid_grant");
-  const login = async (id: string) => {
-    const code = new URL(
-      await auth.approve(id, await identity("browser"), true, "dedicated"),
-    ).searchParams.get("code");
+  const login = async (id: string, mobile = false) => {
+    const currentBrowser = await identity("browser");
+    let callback: string;
+    if (mobile) {
+      const pair = await auth.startPairing(id);
+      const ticket = new URL(pair.url).searchParams.get("mobile")!;
+      const raw = await auth.openPairing(ticket, pair.match);
+      await auth.approve(raw, currentBrowser, true, "dedicated", true);
+      callback = (await auth.pollPairing(id)).redirect!;
+    } else {
+      callback = await auth.approve(id, currentBrowser, true, "dedicated");
+    }
+    const code = new URL(callback).searchParams.get("code");
     const result = await auth.exchange({
       grant_type: "authorization_code",
       client_id: renewableClient,
@@ -232,7 +241,7 @@ it("rotates an owner grant beyond the browser expiry and closes only its own fam
     if (!("refresh_token" in result)) throw Error("Missing refresh token");
     return result;
   };
-  const one = await login(id),
+  const one = await login(id, true),
     two = await login(await start());
   const access = (token: string) =>
     auth.authenticate(new Request(cfg.resource, { headers: { Authorization: "Bearer " + token } }));

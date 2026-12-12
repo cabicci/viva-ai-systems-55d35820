@@ -1,6 +1,9 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MobilePairing } from "./DevicePairing";
 import { ConnectionManager } from "./ConnectionManager";
+
+vi.mock("@/components/mcp/ConnectionGuide", () => ({ ConnectionGuide: () => null }));
 
 const fixture = vi.hoisted(() => ({
   generation: 1,
@@ -159,4 +162,34 @@ it("explains required dashboard verification before collecting a dedicated passw
   );
   expect(screen.queryByLabelText(password)).toBeNull();
   expect(fixture.login).not.toHaveBeenCalled();
+});
+
+it("collects the desktop match on the phone and completes renewable consent without a loopback navigation", async () => {
+  const ticket = "sealed-phone-ticket";
+  const fetch = vi.fn(async (_url: string, init: RequestInit) =>
+    Response.json(init.method === "GET" ? view : { mobileComplete: true }),
+  );
+  vi.stubGlobal("fetch", fetch);
+  fixture.login.mockResolvedValue({
+    data: { user: { id: fixture.owner }, session: { refresh_token: "phone-initial" } },
+  });
+  fixture.verify.mockResolvedValue({ data: { refresh_token: "phone-verified" } });
+  const page = render(<MobilePairing ticket={ticket} />);
+  expect(fetch).not.toHaveBeenCalled();
+  await submit("رقم المطابقة الظاهر على الكمبيوتر", "٠١٢٣٤٥٦٧");
+  await submit(password, "fixture");
+  await submit(code, "000001");
+  expect(await screen.findByText(/تم إرسال اختيارك إلى الكمبيوتر/)).toBeVisible();
+  expect(fetch.mock.calls[0][0]).toBe("/api/mcp/consent?mobile=" + ticket);
+  const post = fetch.mock.calls.find(([, init]) => init.method === "POST")![1];
+  expect(post.headers).toMatchObject({ "X-Mcp-Match": "01234567" });
+  expect(JSON.parse(String(post.body))).toMatchObject({
+    kind: "authorization",
+    id: ticket,
+    dedicatedRefresh: "phone-verified",
+  });
+  fixture.generation++;
+  page.rerender(<MobilePairing ticket={ticket} />);
+  expect(screen.getByText(/تم إرسال اختيارك إلى الكمبيوتر/)).toBeVisible();
+  expect(window.location.hash).toBe("");
 });

@@ -84,7 +84,59 @@ export class Authorization {
       { ...data, scopes: selected },
       this.now() + 300_000,
     );
-    return `${this.config.origin}/mcp/connect?request=${token}`;
+    const mobile = this.supportsMobile(data) ? "&pair=qr" : "";
+    return `${this.config.origin}/mcp/connect?request=${token}${mobile}`;
+  }
+
+  private supportsMobile(request: JsonObject) {
+    const uri = new URL(String(request.redirect_uri));
+    return (
+      request.client_id === renewableClient &&
+      uri.protocol === "http:" &&
+      ["127.0.0.1", "[::1]", "localhost"].includes(uri.hostname)
+    );
+  }
+
+  async startPairing(raw: string) {
+    const request = await this.request(raw);
+    if (!this.supportsMobile(request)) throw new McpFailure("invalid_request");
+    const digits = crypto.getRandomValues(new Uint32Array(1))[0] % 100_000_000;
+    const match = String(digits).padStart(8, "0");
+    // The phone gets a sealed ticket. The matching number stays off the QR.
+    const ticket = await encrypt(raw, this.config.encryptionKey, "mcp-mobile-v1:" + match);
+    return {
+      url: this.config.origin + "/mcp/connect?mobile=" + ticket,
+      match,
+      expiresAt: request.expiresAt,
+    };
+  }
+
+  async openPairing(ticket: string, match: string | null) {
+    if (!/^[0-9]{8}$/.test(match ?? "") || !/^[\w-]{16}\.[\w-]{79}$/.test(ticket))
+      throw new McpFailure("MCP_PAIR_MISMATCH", 400);
+    try {
+      return await decrypt(ticket, this.config.encryptionKey, "mcp-mobile-v1:" + match);
+    } catch {
+      throw new McpFailure("MCP_PAIR_MISMATCH", 400);
+    }
+  }
+
+  async pollPairing(raw: string) {
+    // The same short-lived code row is the delivery receipt and the single-use
+    // PKCE exchange. Polling never consumes it, so a lost response is retryable.
+    const code = await hash("mcp-mobile-code-v1:" + raw);
+    const entry = await this.store.read("code", await hash(code));
+    if (entry && !entry.consumed && typeof entry.payload.mobileState === "string") {
+      const redirect = new URL(String(entry.payload.redirectUri));
+      redirect.searchParams.set("state", entry.payload.mobileState);
+      if (entry.payload.denied) redirect.searchParams.set("error", "access_denied");
+      else redirect.searchParams.set("code", code);
+      return { redirect: redirect.href };
+    }
+    const pending = await this.store.read("request", await hash(raw));
+    if (!pending || entry?.consumed || !this.supportsMobile(pending.payload))
+      throw new McpFailure("MCP_AUTHORIZATION_UNAVAILABLE", 410);
+    return { pending: true };
   }
 
   async request(raw: string): Promise<JsonObject> {
@@ -102,8 +154,10 @@ export class Authorization {
     identity: NativeIdentity,
     allowed: boolean,
     dedicatedRefresh?: string,
+    mobile = false,
   ): Promise<string> {
     const request = await this.request(raw);
+    if (mobile && !this.supportsMobile(request)) throw new McpFailure("invalid_request");
     const selected = z.array(z.enum(scopes)).parse(request.scopes);
     if (allowed && selected.some((s) => s.startsWith("admin:")) && !identity.admin)
       throw new McpFailure("MCP_ADMIN_MFA_REQUIRED", 403);
@@ -125,12 +179,24 @@ export class Authorization {
       throw new McpFailure("MCP_AUTHORIZATION_UNAVAILABLE", 410);
     const redirect = new URL(String(request.redirect_uri));
     redirect.searchParams.set("state", String(request.state));
+    const code = mobile ? await hash("mcp-mobile-code-v1:" + raw) : randomToken();
+    const codeHash = await hash(code);
     if (!allowed) {
+      if (mobile)
+        await this.store.create(
+          "code",
+          codeHash,
+          null,
+          {
+            denied: true,
+            mobileState: request.state,
+            redirectUri: request.redirect_uri,
+          },
+          this.now() + 60_000,
+        );
       redirect.searchParams.set("error", "access_denied");
       return redirect.href;
     }
-    const code = randomToken();
-    const codeHash = await hash(code);
     await this.store.create(
       "code",
       codeHash,
@@ -141,6 +207,7 @@ export class Authorization {
         resource: this.config.resource,
         scopes: selected,
         redirectUri: request.redirect_uri,
+        ...(mobile ? { mobileState: request.state } : {}),
         challenge: request.code_challenge,
         encryptedSession: await encrypt(session.token, this.config.encryptionKey, codeHash),
         ...(refresh
@@ -186,6 +253,7 @@ export class Authorization {
     if (
       !entry ||
       entry.consumed ||
+      entry.payload.denied === true ||
       entry.payload.clientId !== data.client_id ||
       entry.payload.redirectUri !== data.redirect_uri ||
       entry.payload.resource !== data.resource ||
