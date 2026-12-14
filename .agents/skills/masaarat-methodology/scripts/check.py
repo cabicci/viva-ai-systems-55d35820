@@ -51,15 +51,21 @@ def fingerprint(value, where):
     expect(isinstance(value, str) and re.fullmatch("[a-f0-9]{64}", value), where)
 
 
+def validate_identity(identity, where):
+    fields(identity, IDENTITY + ["number"], where)
+    strings(identity, IDENTITY, where)
+    number = identity["number"]
+    # JSON true and 1.0 compare equal to 1 in Python. Check the type before matching.
+    expect(type(number) is int and number > 0, where + ".number")
+
+
 def validate(data):
     fields(data, ["revision", "identity", "student", "versions"], "handoff")
     expect(data["revision"] == RULES["revision"], "revision")
     expect(json.dumps(data["student"], sort_keys=True) ==
            json.dumps(RULES["student"], sort_keys=True), "student policy")
     identity = data["identity"]
-    fields(identity, IDENTITY + ["number"], "identity")
-    strings(identity, IDENTITY, "identity")
-    expect(type(identity["number"]) is int and identity["number"] > 0, "number")
+    validate_identity(identity, "identity")
     fields(data["versions"], RULES["locales"], "locales")
     for locale, version in data["versions"].items():
         fields(version, ["author", "audience", "sourceSha256", "elements",
@@ -81,11 +87,12 @@ def validate(data):
             items = version[lane]
             expect(isinstance(items, list) and items, lane)
             found = set()
-            for item in items:
+            for index, item in enumerate(items):
                 fields(item, ["kind", "id", "locale", "identity", "sha256"] +
                        (["taskId"] if lane == "taskSources" else []), lane)
                 text(item["id"], lane)
                 fingerprint(item["sha256"], lane)
+                validate_identity(item["identity"], f"{locale}.{lane}[{index}].identity")
                 expect(item["locale"] == locale and item["identity"] == identity, lane + ".scope")
                 expect(item["kind"] in kinds and item["id"].strip() not in used, lane + ".kind/id")
                 if lane == "taskSources":
