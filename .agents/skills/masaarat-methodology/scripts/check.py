@@ -4,6 +4,7 @@ import hashlib
 import json
 import re
 import sys
+import unicodedata
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -39,7 +40,7 @@ def fields(value, names, where):
 
 
 def text(value, where):
-    expect(isinstance(value, str) and value.strip(), where)
+    expect(isinstance(value, str) and any(unicodedata.category(ch)[0] in "LNPS" for ch in value), where)
 
 
 def strings(obj, keys, where):
@@ -102,6 +103,17 @@ def validate(data):
             expect(found == kinds, lane + ".missing source")
 
 
+def reference_fingerprint():
+    parts = ["SKILL.md", "agents/openai.yaml", "references/rules.json",
+             "references/method.ar.md", "references/handoff.ar.md",
+             "references/course-map.ar.md", "scripts/check.py", "scripts/eligibility.py"]
+    key = hashlib.sha256()
+    for part in parts:
+        key.update(part.encode() + b"\0")
+        key.update((ROOT / part).read_bytes().replace(b"\r\n", b"\n") + b"\0")
+    return key.hexdigest()
+
+
 def main():
     args = argparse.ArgumentParser()
     args.add_argument("--role", required=True, choices=["author", "reviewer", "platform"])
@@ -120,14 +132,9 @@ def main():
             expect(asset.is_relative_to(opts.kit.resolve()) and sha(asset) == expected, "CI " + name)
     if opts.handoff:
         validate(read(opts.handoff))
-    parts = ["SKILL.md", "agents/openai.yaml", "references/rules.json",
-             "references/method.ar.md", "references/handoff.ar.md", "scripts/check.py"]
-    key = hashlib.sha256()
-    for part in parts:
-        key.update(part.encode() + b"\0")
-        key.update((ROOT / part).read_bytes().replace(b"\r\n", b"\n") + b"\0")
     print(json.dumps({"role": opts.role, "revision": RULES["revision"],
-                      "fingerprint": key.hexdigest(), "guideChecked": bool(opts.guide),
+                      "fingerprint": reference_fingerprint(), "structureOnly": True,
+                      "eligibilityChecked": False, "guideChecked": bool(opts.guide),
                       "kitChecked": bool(opts.kit), "structureChecked": bool(opts.handoff),
                       "releaseAuthorized": False}))
 

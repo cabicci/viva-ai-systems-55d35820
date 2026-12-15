@@ -1,6 +1,6 @@
 {
   "guide": "1.0",
-  "revision": "2026-12-14.1",
+  "revision": "2026-12-15.2",
   "guideSha256": "2ea552fd6f423699268eda17edb610d7c64259e3a01a9e64c63c901aa4ecab39",
   "ci": {
     "id": "masaarat-ci-01",
@@ -21,7 +21,8 @@
     "widths": [
       390,
       1366
-    ]
+    ],
+    "assistantManifestSha256": "61cc9d9b2142a1ef15ae92e4d51ce61533b7d4a02dd4b162133003c66d0c99aa"
   },
   "locales": [
     "ar-EG",
@@ -111,5 +112,28 @@
     ],
     "correctionCycles": 3,
     "autoPublish": false
+  },
+  "course": {
+    "domains": ["ai", "academic", "technical", "kids"],
+    "preparation": [
+      "inventory",
+      "map",
+      "independentReview"
+    ],
+    "gateOrder": [
+      "author",
+      "media",
+      "playback",
+      "accept"
+    ],
+    "initialQuality": [
+      "الدقة",
+      "التسلسل",
+      "الشرح",
+      "التقييم",
+      "اللغة"
+    ],
+    "studentPrerequisitesMandatory": false,
+    "fixedLessonCount": false
   }
 }
