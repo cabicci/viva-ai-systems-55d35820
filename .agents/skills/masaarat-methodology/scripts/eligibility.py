@@ -12,7 +12,7 @@ import check as c
 
 R = c.RULES
 PHASES = R["course"]["gateOrder"]
-SCOPE = ["domain", "course", "version"]
+SCOPE = R["course"]["comparisonCard"]["scope"]
 check = c.expect
 
 
@@ -83,15 +83,42 @@ def assignment(data, available):
     return use
 
 
+def design(spec, scope, evidence):
+    c.fields(spec, ["titles", "firstTask", "excludes", "decision", "comparison"], "design")
+    c.fields(spec["titles"], R["locales"], "course titles")
+    c.strings(spec["titles"], R["locales"], "course titles")
+    c.strings(spec, ["firstTask", "excludes", "comparison"], "design")
+    check(spec["decision"] in R["course"]["designDecisions"], "design decision")
+
+    # The reviewer signs this artifact with the map. Completeness and educational
+    # value still require comparing the findings with the independent catalogue.
+    report = c.read(evidence(spec["comparison"]))
+    c.fields(report, SCOPE + ["catalogueSha256", "complete", "findings", "matches"], "comparison")
+    scoped(report, scope)
+    c.fingerprint(report["catalogueSha256"], "catalogue digest")
+    check(report["complete"] is True, "incomplete comparison")
+    c.text(report["findings"], "comparison findings")
+    seen = set()
+    for match in array(report["matches"], "comparison candidates", empty=True):
+        c.fields(match, SCOPE + ["overlap", "difference"], "candidate")
+        c.strings(match, ["overlap", "difference"], "candidate")
+        check(match["domain"] in R["course"]["domains"], "candidate domain")
+        key = (match["domain"], exact_id(match["course"]), exact_id(match["version"]))
+        check(key != tuple(scope[field] for field in SCOPE), "self comparison")
+        check(key not in seen, "duplicate candidate")
+        seen.add(key)
+
+
 def course(plan, inventory, scope, evidence, decision_date):
     c.fields(inventory, SCOPE + ["ids"], "inventory")
     scoped(inventory, scope)
     old = ids(inventory["ids"], "inventory IDs", empty=True, parse=exact_id)
     fields = ["author", "audience", "entry", "promise", "rationale", "transition"]
-    c.fields(plan, SCOPE + fields + ["revision", "project", "sources", "stations", "coverage"], "map")
+    c.fields(plan, SCOPE + fields + ["revision", "design", "project", "sources", "stations", "coverage"], "map")
     scoped(plan, scope)
     check(plan["revision"] == R["revision"], "outdated map")
     c.strings(plan, fields, "map")
+    design(plan["design"], scope, evidence)
     sources = set()
     for src in array(plan["sources"], "sources"):
         c.fields(src, ["id", "reference", "checked", "scope", "evidence"], "source")
