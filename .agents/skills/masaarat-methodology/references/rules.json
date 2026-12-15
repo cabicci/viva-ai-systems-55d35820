@@ -1,6 +1,6 @@
 {
   "guide": "1.0",
-  "revision": "2026-12-15.2",
+  "revision": "2026-12-15.3",
   "guideSha256": "2ea552fd6f423699268eda17edb610d7c64259e3a01a9e64c63c901aa4ecab39",
   "ci": {
     "id": "masaarat-ci-01",
@@ -134,6 +134,13 @@
       "اللغة"
     ],
     "studentPrerequisitesMandatory": false,
-    "fixedLessonCount": false
+    "fixedLessonCount": false,
+    "designDecisions": ["new", "revise", "extend", "merge", "split"],
+    "comparisonCard": {
+      "scope": ["domain", "course", "version"],
+      "refreshOn": ["add", "edit", "approve", "withdraw", "rollback"],
+      "separateDrafts": true,
+      "automaticApproval": false
+    }
   }
 }
