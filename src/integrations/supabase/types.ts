@@ -3963,6 +3963,10 @@ export type Database = {
         }
         Returns: boolean
       }
+      complete_native_lesson: {
+        Args: { p_lesson: string; p_mission: string | null; p_user: string }
+        Returns: Json
+      }
       complete_subscription_mail: {
         Args: {
           p_block: boolean
