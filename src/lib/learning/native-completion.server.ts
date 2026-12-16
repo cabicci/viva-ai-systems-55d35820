@@ -45,14 +45,11 @@ export async function completeNativeLessonForUser(
   }
   const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
   if (expiry <= seconds()) throw new Error("LESSON_ACCESS_REQUIRED");
-  const result = await supabaseAdmin.rpc(
-    "complete_native_lesson" as never,
-    {
-      p_user: user.userId,
-      p_lesson: input.lessonId,
-      p_mission: missionId,
-    } as never,
-  );
+  const result = await supabaseAdmin.rpc("complete_native_lesson", {
+    p_user: user.userId,
+    p_lesson: input.lessonId,
+    p_mission: missionId,
+  });
   if (result.error) throw new Error(result.error.message);
   const receipt = result.data as { userId?: string; lessonId?: string; status?: string } | null;
   if (
