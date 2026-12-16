@@ -1,3 +1,4 @@
+import { intakeLoginUrl } from "@/lib/course-system/intake/return-context";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
@@ -71,11 +72,15 @@ export function CoursePasswordGate({
   area,
   courseId,
   locale,
+  lesson,
+  view,
   children,
 }: {
   area: Area;
   courseId: string;
   locale: SupportedLocale;
+  lesson?: string;
+  view?: "contents";
   children: ReactNode;
 }) {
   const t = COPY[locale] ?? COPY["ar-EG"];
@@ -133,9 +138,6 @@ export function CoursePasswordGate({
     }
   }
 
-  const returnTo =
-    typeof window === "undefined" ? undefined : window.location.pathname + window.location.search;
-
   return (
     <section className="mx-auto mt-6 max-w-md rounded-2xl border bg-card p-6 text-card-foreground shadow-sm">
       <div className="mb-4 flex items-center gap-3">
@@ -148,9 +150,7 @@ export function CoursePasswordGate({
         <>
           <p className="text-muted-foreground">{t.signIn}</p>
           <Button asChild className="mt-4">
-            <a
-              href={`/login?locale=${locale}${returnTo ? `&returnTo=${encodeURIComponent(returnTo)}` : ""}`}
-            >
+            <a href={intakeLoginUrl(area, courseId, locale, lesson, view)}>
               {t.signInCta}
             </a>
           </Button>

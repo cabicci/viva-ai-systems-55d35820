@@ -1,3 +1,4 @@
+import { intakeLoginUrl, resolveReturningChild, resolveReturningStep } from "@/lib/course-system/intake/return-context";
 import { StationGame } from "@/components/course-intake/StationGame";
 import { LibraryDesk } from "@/components/course-intake/LibraryDesk";
 import { MeetingAudio, MinutesExport, readMinutes, storeMinutes } from "@/components/course-intake/MeetingMinutes";
@@ -122,9 +123,7 @@ function CurriculumPage({
     queryFn: () => curriculumCourseSummary(area, locale, courseId),
   });
   const course = catalogue.data;
-  const step =
-    course?.stations.flatMap((s) => s.steps).find((s) => s.id === chosen) ??
-    course?.stations[0].steps[0];
+  const step = resolveReturningStep(course?.stations.flatMap((s) => s.steps) ?? [], chosen);
   const profileId =
     area === "kids" &&
     isAdmin &&
@@ -132,7 +131,7 @@ function CurriculumPage({
     (child === auth.user.id || (!child && parent.profiles.length === 0))
       ? auth.user.id
       : area === "kids"
-        ? (parent.profiles.find((p) => p.id === child)?.id ?? parent.profiles[0]?.id)
+        ? resolveReturningChild(parent.profiles, child)
         : undefined;
   const keep = scopedSearch(locale, profileId);
   const scope = {
@@ -166,7 +165,7 @@ function CurriculumPage({
   });
   // Cached delivery must not reveal protected content before this entry checks access.
   const visible =
-    auth.user && !auth.loading && delivery.isSuccess && delivery.isFetchedAfterMount
+    auth.user && !auth.loading && step && (area !== "kids" || profileId) && delivery.isSuccess && delivery.isFetchedAfterMount
       ? delivery.data
       : undefined;
   const sectionKey = auth.user && visible
@@ -216,7 +215,7 @@ function CurriculumPage({
         )}
         {!course && catalogue.isSuccess && <p>{c.courseUnavailable}</p>}
         {course && (
-          <CoursePasswordGate area={area} courseId={courseId} locale={locale}>
+          <CoursePasswordGate area={area} courseId={courseId} locale={locale} view={search.view}>
             {mode === "intro" && (
               <CourseIntroduction
                 courseId={course.id}
@@ -303,7 +302,7 @@ function CurriculumPage({
         >
           {c.backToContents}
         </Link>
-        <CoursePasswordGate area={area} courseId={courseId} locale={locale}>
+        <CoursePasswordGate area={area} courseId={courseId} locale={locale} lesson={chosen}>
           {area === "kids" && (
             <label className="mt-4 flex flex-wrap items-center gap-3">
               {c.child}
@@ -312,6 +311,7 @@ function CurriculumPage({
                 value={profileId ?? ""}
                 onChange={(e) => setChild(e.target.value)}
               >
+                <option value="" disabled>{c.child}</option>
                 {isAdmin && auth.user && <option value={auth.user.id}>{c.adminReview}</option>}
                 {parent.profiles.map((p) => (
                   <option key={p.id} value={p.id}>
@@ -324,7 +324,13 @@ function CurriculumPage({
           {step && !visible && (
             <LessonHero eyebrow={getLineCopy(locale)[area]} title={step.title} />
           )}
-          {course && !visible && (
+          {course && !step && <p role="status">{c.courseUnavailable}</p>}
+          {course && step && !auth.loading && !auth.user && (
+            <a className="mt-4 inline-block underline" href={intakeLoginUrl(area, courseId, locale, step.id)}>
+              {locale === "en" ? "Sign in" : "تسجيل الدخول"}
+            </a>
+          )}
+          {course && step && !visible && (area !== "kids" || !auth.user || profileId) && (
             <LessonLoadNotice
               locale={locale}
               loading={auth.loading || delivery.isFetching}
