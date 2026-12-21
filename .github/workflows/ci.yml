@@ -285,7 +285,14 @@ jobs:
           bunx vitest run src/lib/technical-education src/components/technical-education src/components/furniture-pilot
           bunx tsc --noEmit --strict --target ES2022 --module ESNext --moduleResolution bundler --lib ES2022,DOM --skipLibCheck --allowImportingTsExtensions scripts/billing/account-edge-runtime.d.ts supabase/functions/technical-stripe-checkout/index.ts supabase/functions/billing-stripe-portal/index.ts
 
+      - name: Test public build settings
+        run: bunx vitest run tests/tools/vite-public-backend.test.ts
+
       - name: Build with Git roadmap binding
+        env:
+          VITE_SUPABASE_URL: "http://127.0.0.1:54321"
+          VITE_SUPABASE_PUBLISHABLE_KEY: "sb_publishable_lab_fixture_no_backend"
+          VITE_SIGNED_COURSE_PLAYBACK: "true"
         run: bun run build:checked
 
       - name: Marketing consent and public route metadata
