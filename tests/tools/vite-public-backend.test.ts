@@ -12,7 +12,10 @@ const legacy = (role: string) => "mock." + Buffer.from(JSON.stringify({ role }))
 describe("public build settings", () => {
   it.each([{}, server, { CI: "true" }, { NODE_ENV: "production" }, { NODE_ENV: "development" }])(
     "rejects missing browser settings without using server credentials %#",
-    (env) => expect(() => requirePublicBackend(env)).toThrow(/together/),
+    (env) => {
+      expect(() => requirePublicBackend(env)).toThrow(/together/);
+      expect(() => publicBuildSettings("test", env, { ...env, ...server }, () => server)).toThrow(/together/);
+    },
   );
 
   it.each([
@@ -35,13 +38,32 @@ describe("public build settings", () => {
     expect(requirePublicBackend({ ...pair, VITE_SUPABASE_URL: origin + "/" })).toEqual({ url: origin, key });
   });
 
+  it("normalizes an HTTPS origin and retains signing when opt-out is requested", () => {
+    const remote = { ...other, VITE_SUPABASE_URL: other.VITE_SUPABASE_URL + "/" };
+    expect(publicBuildSettings("test", remote, { ...remote, VITE_SIGNED_COURSE_PLAYBACK: "false" }))
+      .toMatchObject({ url: other.VITE_SUPABASE_URL, key: other.VITE_SUPABASE_PUBLISHABLE_KEY, signedPlayback: true });
+  });
+
+  it.each(["1", "TRUE", "false"])("requires exact local opt-in, not %s", (value) => {
+    expect(publicBuildSettings("test", pair, { ...pair, VITE_SIGNED_COURSE_PLAYBACK: value }).signedPlayback)
+      .toBe(false);
+  });
+
+  it("rejects references before substituting public values", () => {
+    const variable = "${SERVER_FIXTURE}";
+    expect(() => publicBuildSettings("test", {}, pair, () => ({ ...pair, VITE_SUPABASE_URL: variable })))
+      .toThrow(/^Invalid VITE_SUPABASE_URL\.$/);
+    expect(() => publicBuildSettings("test", {}, pair, () => ({ ...pair, VITE_SUPABASE_PUBLISHABLE_KEY: variable })))
+      .toThrow(/^Expected a public Supabase key\.$/);
+  });
+
   it("accepts the local disposable anon format", () => {
     const anon = legacy("anon");
     expect(requirePublicBackend({ ...pair, VITE_SUPABASE_PUBLISHABLE_KEY: anon })).toEqual({ url, key: anon });
   });
 
   it.each(["http://remote.invalid", "https://x:y@site.invalid", "https://site.invalid/path", "https://site.invalid?x", "https://site.invalid#t", key])(
-    "rejects invalid origins without logging them %#",
+    "rejects invalid origins without echoing them %#",
     (bad) => expect(() => requirePublicBackend({ ...pair, VITE_SUPABASE_URL: bad })).toThrow(/^Invalid VITE_SUPABASE_URL\.$|^Expected an HTTPS Supabase origin or a local HTTP origin\.$/),
   );
 
