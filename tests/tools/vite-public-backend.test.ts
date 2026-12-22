@@ -105,3 +105,35 @@ describe("settings across builds", () => {
     expect(publicBuildSettings("test", spaced, spaced)).toMatchObject({ url, key, signedPlayback: true });
   });
 });
+
+describe("public build fallback", () => {
+  const empty = () => ({});
+  it.each(["production", "development"])("uses a complete pair only when absent in %s", (mode) => {
+    const settings = publicBuildSettings(mode, {}, {}, empty, other);
+    expect(settings).toEqual({ url: other.VITE_SUPABASE_URL, key: other.VITE_SUPABASE_PUBLISHABLE_KEY,
+      signedPlayback: true, server: {} });
+    expect(publicBuildSettings(mode, pair, pair, empty, other).url).toBe(url);
+    expect(publicBuildSettings(mode, {}, pair, () => pair, other).key).toBe(key);
+    expect(() => publicBuildSettings(mode, {}, {}, empty)).toThrow(/Both absent/);
+  });
+
+  it.each([
+    [{ VITE_SUPABASE_URL: url }, "Missing VITE_SUPABASE_PUBLISHABLE_KEY"],
+    [{ VITE_SUPABASE_PUBLISHABLE_KEY: key }, "Missing VITE_SUPABASE_URL"],
+    [{ ...pair, VITE_SUPABASE_URL: " " }, "Empty VITE_SUPABASE_URL"],
+    [{ ...pair, VITE_SUPABASE_PUBLISHABLE_KEY: "" }, "Empty VITE_SUPABASE_PUBLISHABLE_KEY"],
+  ] as const)("rejects partial settings %#", (partial, reason) => {
+    expect(() => publicBuildSettings("production", partial, pair, () => pair, other)).toThrow(reason);
+    expect(() => publicBuildSettings("development", {}, pair, () => partial, other)).toThrow(reason);
+  });
+
+  it("rejects a conflicting server, a mixed source, and implicit fallback in tests and GitHub", () => {
+    expect(() => publicBuildSettings("production", server, {}, empty, other)).toThrow(/Server origin/);
+    expect(() => publicBuildSettings("development", {}, server, empty, other)).toThrow(/Server origin/);
+    expect(() => publicBuildSettings("production", {}, pair, empty, other)).toThrow(/Both absent/);
+    expect(() => publicBuildSettings("test", {}, {}, empty, other)).toThrow(/Both absent/);
+    expect(() => publicBuildSettings("production", { GITHUB_ACTIONS: "true" }, {}, empty, other)).toThrow(/Both absent/);
+    expect(() => publicBuildSettings("production", {}, {}, empty, { ...other, VITE_SUPABASE_PUBLISHABLE_KEY: "invalid" }))
+      .toThrow(/public Supabase key/);
+  });
+});
