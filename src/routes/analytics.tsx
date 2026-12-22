@@ -16,6 +16,7 @@ import { loadPersonalAnalytics } from "@/lib/analytics/personal";
 import { useAuth } from "@/lib/auth-context";
 import { AuthSessionGate, requireAuthBeforeLoad } from "@/lib/auth-route-guard";
 import { Sidebar } from "@/components/dashboard/Sidebar";
+import { formatStatUnit } from "@/lib/locale/stat-units";
 import { useLocale } from "@/lib/locale/locale-context";
 import { useUiString } from "@/lib/locale/use-ui-strings";
 import { getUiString, type UiStringKey } from "@/lib/locale/ui-strings";
@@ -51,7 +52,7 @@ type CountMap = Record<string, number>;
 
 function fmtMinutes(totalSeconds: number, t: (key: UiStringKey) => string) {
   const mins = Math.round(totalSeconds / 60);
-  if (mins < 60) return t("account.stats.durationMinutes").replace("{minutes}", String(mins));
+  if (mins < 60) return formatStatUnit("minute", mins, t);
   const h = Math.floor(mins / 60);
   const m = mins % 60;
   return t("account.stats.durationHoursMinutes")
@@ -79,10 +80,7 @@ function eventDisplayLabel(eventType: string, t: (key: UiStringKey) => string) {
   return EVENT_DISPLAY_LABELS[eventType] ? t(EVENT_DISPLAY_LABELS[eventType]) : eventType;
 }
 function eventCount(count: number, t: (key: UiStringKey) => string) {
-  return t(count === 1 ? "analytics.eventCountOne" : "analytics.eventCount").replace(
-    "{count}",
-    String(count),
-  );
+  return formatStatUnit("event", count, t);
 }
 
 function StatCard({
@@ -188,14 +186,22 @@ function AnalyticsContent() {
   return (
     <div className="min-h-dvh bg-background flex flex-col overflow-x-clip" dir={dir}>
       <Sidebar />
-      <main className="flex-1 px-4 sm:px-6 py-6 sm:py-8 max-w-5xl mx-auto w-full min-w-0">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="flex-1 px-4 sm:px-6 py-6 sm:py-8 max-w-5xl mx-auto w-full min-w-0"
+      >
         <div className="mb-6">
           <Link
             to="/dashboard"
             search={localeSearch()}
             className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground mb-3"
           >
-            <ArrowLeft className="h-3.5 w-3.5" /> {t("analytics.back")}
+            <ArrowLeft
+              aria-hidden="true"
+              className={`h-3.5 w-3.5 ${dir === "rtl" ? "rotate-180" : ""}`}
+            />{" "}
+            {t("analytics.back")}
           </Link>
           <h1 className="text-2xl sm:text-3xl font-bold mb-1 flex items-center gap-2">
             <BarChart3 className="h-6 w-6 text-primary" /> {t("analytics.title")}
@@ -229,9 +235,7 @@ function AnalyticsContent() {
                 value={currentStreak}
                 hint={t("analytics.longestStreak").replace(
                   "{duration}",
-                  t(
-                    longestStreak === 1 ? "account.stats.daysUnitOne" : "account.stats.daysUnit",
-                  ).replace("{count}", String(longestStreak)),
+                  formatStatUnit("day", longestStreak, t),
                 )}
               />
               <StatCard

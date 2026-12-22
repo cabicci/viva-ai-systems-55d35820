@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from "react";
 import { persistValidLocaleCookie } from "./locale-search";
+import { isSupportedLocale } from "./resolve-locale";
 import { resolvePublicLocale } from "./resolve-public-locale";
 import { DEFAULT_LOCALE, LOCALE_META, type LocaleDirection, type SupportedLocale } from "./types";
 
@@ -85,6 +86,20 @@ export function useLocale(): LocaleContextValue {
     throw new Error("useLocale must be used within a LocaleProvider");
   }
   return context;
+}
+
+/**
+ * Locale for the shared 404/error boundaries. They may render outside
+ * LocaleProvider, so this never throws: the live provider locale wins,
+ * otherwise the shell's loader locale, otherwise DEFAULT_LOCALE.
+ */
+export const BoundaryLocaleContext = createContext<SupportedLocale>(DEFAULT_LOCALE);
+
+export function useBoundaryLocale(): SupportedLocale {
+  const context = useContext(LocaleContext);
+  const shellLocale = useContext(BoundaryLocaleContext);
+  if (context && isSupportedLocale(context.locale)) return context.locale;
+  return isSupportedLocale(shellLocale) ? shellLocale : DEFAULT_LOCALE;
 }
 
 export { DEFAULT_LOCALE };

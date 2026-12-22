@@ -10,6 +10,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { useLocale } from "@/lib/locale/locale-context";
+import { getUiString } from "@/lib/locale/ui-strings";
 import { campaignRenewalStatus } from "@/lib/billing/checkout-client";
 
 const copy = {
@@ -92,7 +93,7 @@ export function CampaignRenewalControl({ sourceKey }: { sourceKey: string }) {
           if (!busy) setOpen(value);
         }}
       >
-        <DialogContent>
+        <DialogContent closeLabel={getUiString(locale, "common.close")}>
           <DialogHeader>
             <DialogTitle>{label.stop}</DialogTitle>
             <DialogDescription>{label.description}</DialogDescription>

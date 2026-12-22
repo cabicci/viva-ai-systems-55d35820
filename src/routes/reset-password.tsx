@@ -61,8 +61,9 @@ function ResetPasswordPage() {
       ) : (
         <form onSubmit={onSubmit} className="space-y-4">
           <div className="space-y-2">
-            <Label>{t("auth.field.passwordNew")}</Label>
+            <Label htmlFor="reset-password">{t("auth.field.passwordNew")}</Label>
             <Input
+              id="reset-password"
               type="password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
@@ -70,8 +71,9 @@ function ResetPasswordPage() {
             />
           </div>
           <div className="space-y-2">
-            <Label>{t("auth.field.passwordConfirm")}</Label>
+            <Label htmlFor="reset-password-confirm">{t("auth.field.passwordConfirm")}</Label>
             <Input
+              id="reset-password-confirm"
               type="password"
               value={confirm}
               onChange={(e) => setConfirm(e.target.value)}

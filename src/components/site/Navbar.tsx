@@ -189,6 +189,7 @@ export function Navbar({ variant = "public" }: { variant?: "public" | "account" 
             </SheetTrigger>
             <SheetContent
               closeLabel={t("common.close")}
+              aria-describedby={undefined}
               side={dir === "rtl" ? "left" : "right"}
               className="w-[min(88vw,360px)] overflow-y-auto"
               onFocusCapture={({ currentTarget: drawer, target }) => {
@@ -206,7 +207,7 @@ export function Navbar({ variant = "public" }: { variant?: "public" | "account" 
                 });
               }}
             >
-              <SheetHeader>
+              <SheetHeader className="sm:text-start sm:rtl:pr-4">
                 <SheetTitle>{line ? c[line] : c.home}</SheetTitle>
               </SheetHeader>
               <nav aria-label={t("nav.menu")} className="mt-6 space-y-1">

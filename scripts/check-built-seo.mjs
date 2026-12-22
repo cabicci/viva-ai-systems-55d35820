@@ -25,6 +25,8 @@ for (const map of maps) {
   }
   window.close();
 }
+// An individual sitemap may be empty, but at least one page must be checked.
+assert.ok(groups.size > 0, "no page URLs found in any sitemap");
 for (const url of groups.values()) {
   const response = await fetch(new URL(url.pathname + url.search, base));
   assert.equal(response.status, 200, url.href);

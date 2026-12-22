@@ -185,7 +185,7 @@ function SignupPage() {
               t("auth.signup.submitting")
             ) : (
               <>
-                {t("auth.signup.submit")} <ArrowLeft className="h-4 w-4" />
+                {t("auth.signup.submit")} <ArrowLeft className="h-4 w-4 ltr:rotate-180" />
               </>
             )}
           </Button>

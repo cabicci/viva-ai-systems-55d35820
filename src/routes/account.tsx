@@ -20,6 +20,7 @@ import {
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth-context";
+import { activityDisplayValue, activitySecondsFromRead } from "@/lib/account-activity-display";
 import { AuthSessionGate, requireAuthBeforeLoadWithIntent } from "@/lib/auth-route-guard";
 import { useEntitlement, useStreak } from "@/lib/entitlements";
 import { captureError } from "@/lib/error-capture";
@@ -37,25 +38,19 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { formatStatUnit } from "@/lib/locale/stat-units";
 import { useLocale } from "@/lib/locale/locale-context";
 import { getUiString } from "@/lib/locale/ui-strings";
 import { buildLocalizedLearnerMeta } from "@/lib/locale/build-learner-route-meta";
 import { resolveRouteHeadLocale } from "@/lib/locale/resolve-route-head-locale";
 import { useUiString } from "@/lib/locale/use-ui-strings";
 import type { UiStringKey } from "@/lib/locale/ui-strings";
-import type { SupportedLocale } from "@/lib/locale/types";
+import { formatAccountDate as formatDate } from "@/lib/account-date";
 import { KidsConsentControl } from "@/components/kids/KidsConsentControl";
 import { KidsAiConsentControl } from "@/components/kids/KidsAiConsentControl";
 import { CommercialInvitations } from "@/components/billing/CommercialInvitations";
 import { AdminMfa } from "@/components/admin/AdminMfa";
 import { PhoneVerification } from "@/components/communications/PhoneVerification";
-
-const DATE_LOCALE: Record<SupportedLocale, string> = {
-  "ar-EG": "ar-EG",
-  "ar-MSA": "ar",
-  "ar-Gulf": "ar-AE",
-  en: "en",
-};
 
 export const Route = createFileRoute("/account")({
   beforeLoad: ({ search }) =>
@@ -69,19 +64,6 @@ export const Route = createFileRoute("/account")({
   component: AccountPage,
 });
 
-function formatDate(iso: string | null | undefined, locale: SupportedLocale) {
-  if (!iso) return "—";
-  try {
-    return new Date(iso).toLocaleDateString(DATE_LOCALE[locale], {
-      year: "numeric",
-      month: "long",
-      day: "numeric",
-    });
-  } catch {
-    return "—";
-  }
-}
-
 function formatDuration(totalSeconds: number, t: (key: UiStringKey) => string) {
   const h = Math.floor(totalSeconds / 3600);
   const m = Math.floor((totalSeconds % 3600) / 60);
@@ -90,14 +72,11 @@ function formatDuration(totalSeconds: number, t: (key: UiStringKey) => string) {
       .replace("{hours}", String(h))
       .replace("{minutes}", String(m));
   }
-  return t("account.stats.durationMinutes").replace("{minutes}", String(m));
+  return formatStatUnit("minute", m, t);
 }
 
 function formatDays(count: number, t: (key: UiStringKey) => string) {
-  return t(count === 1 ? "account.stats.daysUnitOne" : "account.stats.daysUnit").replace(
-    "{count}",
-    String(count),
-  );
+  return formatStatUnit("day", count, t);
 }
 
 function AccountPage() {
@@ -166,16 +145,17 @@ function AccountContent() {
     refetchInterval: (query) => subscriptionRefreshInterval(query.state.data),
   });
 
-  const { data: activitySec } = useQuery({
+  const { data: activitySec, isError: activityFailed } = useQuery({
     queryKey: ["account-activity-time", userId],
     queryFn: async () => {
-      if (!userId) return 0;
-      const { data } = await supabase
+      if (!userId) return null;
+      const read = await supabase
         .from("user_activity_time")
         .select("total_seconds")
         .eq("user_id", userId)
         .maybeSingle();
-      return (data?.total_seconds as number | undefined) ?? 0;
+      // Returned errors resolve to null. Thrown errors keep the existing query retry policy.
+      return activitySecondsFromRead(read);
     },
     enabled: !!userId,
   });
@@ -319,7 +299,7 @@ function AccountContent() {
           <StatTile
             icon={<Clock className="h-4 w-4 text-sky-400" />}
             label={t("account.stats.activityTime")}
-            value={formatDuration(activitySec ?? 0, t)}
+            value={activityDisplayValue(activitySec, (s) => formatDuration(s, t), activityFailed)}
           />
           <StatTile
             icon={<BookCheck className="h-4 w-4 text-emerald-400" />}
@@ -372,9 +352,10 @@ function AccountContent() {
       <Dialog open={confirmDelete} onOpenChange={setConfirmDelete}>
         <DialogContent
           dir={dir}
+          closeLabel={t("common.close")}
           className="max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] overflow-y-auto sm:max-w-lg"
         >
-          <DialogHeader>
+          <DialogHeader className="sm:text-start sm:rtl:pr-4">
             <DialogTitle>{t("account.deleteDialog.title")}</DialogTitle>
             <DialogDescription>{t("account.deleteDialog.description")}</DialogDescription>
           </DialogHeader>

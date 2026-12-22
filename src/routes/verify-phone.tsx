@@ -39,7 +39,7 @@ function VerifyPhoneContent() {
   const { locale, dir } = useLocale();
   const t = useUiString();
   return (
-    <main className="min-h-dvh px-4 py-8 sm:py-12" dir={dir}>
+    <div className="min-h-dvh px-4 py-8 sm:py-12" dir={dir}>
       <div className="mx-auto w-full max-w-lg">
         <div className="mb-8 flex flex-wrap items-center justify-between gap-4">
           <Link to="/" search={{ locale }} aria-label={t("nav.brand")}>
@@ -51,14 +51,16 @@ function VerifyPhoneContent() {
           </Link>
           <LanguageSelector />
         </div>
-        <p className="mb-3 break-all text-sm text-muted-foreground">
-          <bdi dir="ltr">{user?.email}</bdi>
-        </p>
-        <PhoneVerification key={user?.id} standalone />
-        <Link to="/account" search={{ locale }} className="text-sm text-primary underline">
-          {t("account.title")}
-        </Link>
+        <main id="main-content" tabIndex={-1}>
+          <p className="mb-3 break-all text-sm text-muted-foreground">
+            <bdi dir="ltr">{user?.email}</bdi>
+          </p>
+          <PhoneVerification key={user?.id} standalone />
+          <Link to="/account" search={{ locale }} className="text-sm text-primary underline">
+            {t("account.title")}
+          </Link>
+        </main>
       </div>
-    </main>
+    </div>
   );
 }

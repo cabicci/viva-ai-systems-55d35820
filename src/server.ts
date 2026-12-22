@@ -2,7 +2,7 @@ import { groups } from "./lib/seo/outline";
 import { isRestrictedSearchPath } from "./lib/seo/route-catalog";
 import "./lib/error-capture";
 
-import { renderErrorPage } from "./lib/error-page";
+import { brandedErrorResponse } from "./lib/error-page";
 import { collectReport, monitorHtml, reportPath } from "./lib/content-security-monitor.server";
 import { withPageNonce } from "./lib/page-nonce.server";
 
@@ -19,13 +19,6 @@ async function getServerEntry(): Promise<ServerEntry> {
     );
   }
   return serverEntryPromise;
-}
-
-function brandedErrorResponse(): Response {
-  return new Response(renderErrorPage(), {
-    status: 500,
-    headers: { "content-type": "text/html; charset=utf-8" },
-  });
 }
 
 function isCatastrophicSsrErrorBody(body: string, responseStatus: number): boolean {
@@ -91,7 +84,10 @@ async function readSmallSsrError(response: Response): Promise<string | null> {
 
 // h3 swallows in-handler throws into a normal 500 Response with body
 // {"unhandled":true,"message":"HTTPError"} instead of throwing.
-async function normalizeCatastrophicSsrResponse(response: Response): Promise<Response> {
+async function normalizeCatastrophicSsrResponse(
+  response: Response,
+  request: Request,
+): Promise<Response> {
   if (response.status < 500) return response;
   const contentType = response.headers.get("content-type") ?? "";
   if (!contentType.includes("application/json")) return response;
@@ -102,7 +98,7 @@ async function normalizeCatastrophicSsrResponse(response: Response): Promise<Res
   }
 
   console.error("SSR_HTTP_ERROR_NORMALIZED");
-  return brandedErrorResponse();
+  return brandedErrorResponse(request);
 }
 
 export default {
@@ -209,11 +205,11 @@ export default {
           result.headers.set("X-Robots-Tag", "noindex, nofollow");
           return result;
         }
-        return monitorHtml(await normalizeCatastrophicSsrResponse(response), url, nonce);
+        return monitorHtml(await normalizeCatastrophicSsrResponse(response, request), url, nonce);
       });
     } catch {
       console.error("SERVER_REQUEST_FAILED");
-      return monitorHtml(brandedErrorResponse(), url);
+      return monitorHtml(brandedErrorResponse(request), url);
     }
   },
 };
