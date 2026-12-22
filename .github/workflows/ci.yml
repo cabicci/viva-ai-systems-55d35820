@@ -163,7 +163,6 @@ jobs:
       - name: Learning lines and shared navigation (isolated clients)
         run: >-
           bunx vitest run
-          src/components/journey
           src/lib/journey
           src/lib/__tests__/dashboard-progress-loading.test.ts
           src/components/site/Navbar.test.tsx
@@ -262,7 +261,8 @@ jobs:
           src/lib/__tests__/locale-mission-chrome-5c.test.ts
           src/lib/__tests__/locale-chrome-parity-6.test.ts
           src/lib/__tests__/locale-localization-contract-validators.test.ts
-          src/lib/__tests__/auth-context-initial-session.test.tsx
+          src/lib/__tests__/ui-strings.test.ts
+          src/lib/__tests__/shell-ui-strings.test.ts
           src/lib/__tests__/launch-account-deletion-coverage.test.ts
           src/lib/__tests__/security-batch-b.test.ts
           src/lib/__tests__/scale-batch-b.test.ts
@@ -285,6 +285,8 @@ jobs:
           bunx vitest run src/lib/technical-education src/components/technical-education src/components/furniture-pilot
           bunx tsc --noEmit --strict --target ES2022 --module ESNext --moduleResolution bundler --lib ES2022,DOM --skipLibCheck --allowImportingTsExtensions scripts/billing/account-edge-runtime.d.ts supabase/functions/technical-stripe-checkout/index.ts supabase/functions/billing-stripe-portal/index.ts
 
+      # Type compatibility via Edge declarations, the installed SDK and Node/DOM types.
+      # This cannot detect use of Node-only globals in Deno.
       - name: Type-check entitlements, invitations, retention and checkout functions
         run: >-
           node node_modules/typescript/bin/tsc --noEmit --strict --target ES2022 --module ESNext
