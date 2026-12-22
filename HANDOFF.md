@@ -87,7 +87,7 @@
 
 **(ج) عايز أقفل المشروع وأطلع:**
 1. افتح `docs/RUNBOOK.md` → قسم **Decommission**.
-2. اعمل export للبيانات قبل أي حذف.
+2. راجع نطاق الاستعادة والحفظ مع المسؤول. طلب حذف حساب متعلم يتبع القسم 4 من الدليل.
 
 ## 8. قاعدة الـ 3 خطوات لأي درس جديد (لا تتجاوزها)
 
@@ -140,7 +140,7 @@
 
 - وثائق Lovable: https://docs.lovable.dev
 - Lovable Cloud (DB · Auth · Storage · Secrets): من داخل المنصة → Cloud.
-- History / Rollback: من داخل Lovable → أيقونة الساعة.
+- الرجوع عن إصدار من خلال مراجعة تغيير في GitHub موضّح في [دليل التشغيل، القسم 2](docs/RUNBOOK.md).
 - للطوارئ: راجع `docs/RUNBOOK.md`.
 - للمعمارية الكاملة: راجع `docs/ARCHITECTURE.md`.
 

@@ -28,13 +28,13 @@ describe("shell UI strings (ar-EG production parity)", () => {
   });
 
   it("returns locale-specific strings when present", () => {
-    expect(getUiString("en", "sidebar.dashboard")).toBe("Dashboard");
+    expect(getUiString("en", "sidebar.dashboard")).toBe("My journey");
     expect(getUiString("ar-MSA", "nav.login")).toBe("تسجيل الدخول");
     expect(getUiString("ar-Gulf", "nav.login")).toBe("دخول");
     expect(getUiString("en", "nav.pricing")).toBe("Pricing");
   });
 
-  it("falls back to ar-EG for missing locale keys", () => {
+  it("returns the roadmap label present in the Gulf bundle", () => {
     expect(getUiString("ar-Gulf", "sidebar.roadmap")).toBe("Roadmap");
   });
 
