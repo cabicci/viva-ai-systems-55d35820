@@ -285,6 +285,19 @@ jobs:
           bunx vitest run src/lib/technical-education src/components/technical-education src/components/furniture-pilot
           bunx tsc --noEmit --strict --target ES2022 --module ESNext --moduleResolution bundler --lib ES2022,DOM --skipLibCheck --allowImportingTsExtensions scripts/billing/account-edge-runtime.d.ts supabase/functions/technical-stripe-checkout/index.ts supabase/functions/billing-stripe-portal/index.ts
 
+      - name: Type-check entitlements, invitations, retention and checkout functions
+        run: >-
+          node node_modules/typescript/bin/tsc --noEmit --strict --target ES2022 --module ESNext
+          --moduleResolution bundler --lib ES2022,DOM --types node --allowImportingTsExtensions
+          scripts/billing/account-edge-runtime.d.ts
+          scripts/billing/edge-sdk-contract.ts
+          supabase/functions/billing-entitlement/index.ts
+          supabase/functions/billing-stripe-checkout/index.ts
+          supabase/functions/commerce-invitations/index.ts
+          supabase/functions/kids-retention-job/index.ts
+          supabase/functions/kids-retention-webhook/index.ts
+          supabase/functions/kids-stripe-checkout/index.ts
+
       - name: Test public build settings
         run: bunx vitest run tests/tools/vite-public-backend.test.ts
 
