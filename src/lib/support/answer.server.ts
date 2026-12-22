@@ -26,8 +26,13 @@ export type SupportAnswer = { text: string | null; source: "openai" | "fallback"
 export type ThreadRef = { family: string; thread: string; visibility: SupportVisibility };
 
 function publicClient(fetchImpl: typeof fetch) {
-  const url = process.env.SUPABASE_URL ?? process.env.VITE_SUPABASE_URL;
-  const key = process.env.SUPABASE_PUBLISHABLE_KEY ?? process.env.VITE_SUPABASE_PUBLISHABLE_KEY;
+  let url = process.env.SUPABASE_URL ?? process.env.VITE_SUPABASE_URL;
+  let key = process.env.SUPABASE_PUBLISHABLE_KEY ?? process.env.VITE_SUPABASE_PUBLISHABLE_KEY;
+  // Only the local dev server may use the validated file pair. Never fill a partial runtime pair.
+  if (url === undefined && key === undefined && import.meta.env?.DEV && import.meta.env.MODE === "development") {
+    url = import.meta.env.VITE_SUPABASE_URL;
+    key = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
+  }
   if (!url || !key) return null;
   return createClient(url, key, {
     auth: { persistSession: false, autoRefreshToken: false, storage: undefined },
