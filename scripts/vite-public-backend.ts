@@ -27,6 +27,7 @@ export function publicBuildSettings(
   inherited: Environment,
   loaded: Environment,
   read: ReadLayer = readLayer,
+  buildFallback?: Environment,
 ) {
   let source = inherited;
   if (!hasEither(source)) {
@@ -35,14 +36,24 @@ export function publicBuildSettings(
       if (hasEither(source)) break;
     }
   }
-  const { url, key } = requirePublicBackend(source);
-  if (source.VITE_SUPABASE_URL !== loaded.VITE_SUPABASE_URL ||
+  // Never fill just one field, override loaded values, or write the fallback to process.env.
+  const useFallback = buildFallback && (mode === "production" || mode === "development") &&
+    !hasEither(source) && !hasEither(loaded) && !inherited.GITHUB_ACTIONS && !loaded.GITHUB_ACTIONS;
+  const { url, key } = requirePublicBackend(useFallback ? buildFallback : source);
+  if (useFallback) {
+    for (const serverUrl of [inherited.SUPABASE_URL, loaded.SUPABASE_URL]) {
+      if (serverUrl !== undefined && serverUrl.trim().replace(/\/$/, "") !== url) {
+        throw new Error("Server origin does not match the public build fallback.");
+      }
+    }
+    console.warn("Using the built-in public browser settings for this build.");
+  } else if (source.VITE_SUPABASE_URL !== loaded.VITE_SUPABASE_URL ||
       source.VITE_SUPABASE_PUBLISHABLE_KEY !== loaded.VITE_SUPABASE_PUBLISHABLE_KEY) {
     throw new Error("Ambiguous public build settings. Supply both values explicitly in the same source.");
   }
   const isLocal = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/i;
   const local = isLocal.test(url) && isLocal.test(source.VITE_SUPABASE_URL ?? "");
-  const signedPlayback = !local || loaded.VITE_SIGNED_COURSE_PLAYBACK === "true";
+  const signedPlayback = !!useFallback || !local || loaded.VITE_SIGNED_COURSE_PLAYBACK === "true";
   const server = Object.fromEntries(Object.entries(loaded).filter(([name]) => !name.startsWith("VITE_")));
   return { url, key, signedPlayback, server };
 }
@@ -51,7 +62,11 @@ export function requirePublicBackend(source: Environment) {
   const url = source.VITE_SUPABASE_URL?.trim();
   const key = source.VITE_SUPABASE_PUBLISHABLE_KEY?.trim();
   if (!url || !key) {
-    throw new Error("Set VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY together.");
+    const reason = !hasEither(source) ? "Both absent" :
+      source.VITE_SUPABASE_URL === undefined ? "Missing VITE_SUPABASE_URL" :
+      source.VITE_SUPABASE_PUBLISHABLE_KEY === undefined ? "Missing VITE_SUPABASE_PUBLISHABLE_KEY" :
+      !url ? "Empty VITE_SUPABASE_URL" : "Empty VITE_SUPABASE_PUBLISHABLE_KEY";
+    throw new Error("Set VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY together. " + reason + ".");
   }
   let parsed: URL;
   try {

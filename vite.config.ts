@@ -10,13 +10,21 @@ import { publicBuildSettings } from "./scripts/vite-public-backend";
 import path from "node:path";
 import { computeAssistantBuildIdentities } from "./scripts/assistant/indexer-build.mjs";
 
+// Public browser settings from the pre-475 build. Never use a server key here.
+const SUPABASE_URL_FALLBACK = "https://abyqqeboyrkkwhjpwmtd.supabase.co";
+const SUPABASE_PUBLISHABLE_KEY_FALLBACK = "sb_publishable_3MyGQEicwQZylzNYIufi8g_fzNWmwgX";
+
 // Queue receipts track the algorithm; readiness also binds compiled sources and protected routes.
 const { indexerBuild: assistantIndexerBuild, deploymentFingerprint: assistantDeploymentFingerprint } =
   computeAssistantBuildIdentities(__dirname);
 
 export default function configure(env: ConfigEnv) {
   const settings = loadEnv(env.mode, process.cwd(), "");
-  const backend = publicBuildSettings(env.mode, process.env, settings);
+  const fallback = env.command === "build" ? {
+    VITE_SUPABASE_URL: SUPABASE_URL_FALLBACK,
+    VITE_SUPABASE_PUBLISHABLE_KEY: SUPABASE_PUBLISHABLE_KEY_FALLBACK,
+  } : undefined;
+  const backend = publicBuildSettings(env.mode, process.env, settings, undefined, fallback);
   // Do not turn a file's client settings into process overrides for a later build.
   Object.assign(process.env, backend.server);
   const signedPlayback = backend.signedPlayback;
