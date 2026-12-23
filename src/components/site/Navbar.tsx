@@ -1,6 +1,6 @@
 import { Link, useRouterState } from "@tanstack/react-router";
 import { Menu, ChevronDown } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
   Sheet,
@@ -40,6 +40,8 @@ export function Navbar({ variant = "public" }: { variant?: "public" | "account" 
     SAFE_LINE_RETURNS.find((entry) => entry === path) ??
     (line ? LINE_ROUTES[line] : "/my-learning");
   const authSearch = search({ returnTo });
+  const menuButton = useRef<HTMLButtonElement>(null);
+  const header = useRef<HTMLElement>(null);
   const [learningOpen, setLearningOpen] = useState(false);
   const aiLearningLinks = [
     { to: "/my-learning", label: c.learning },
@@ -69,17 +71,18 @@ export function Navbar({ variant = "public" }: { variant?: "public" | "account" 
       ];
   return (
     <header
+      ref={header}
       className="sticky top-0 z-50 border-b border-border/60 bg-surface-overlay backdrop-blur-xl"
       data-print-hide
       data-learning-line={line ?? "platform"}
       data-account-view={variant}
     >
-      <div className="container mx-auto flex h-20 items-center gap-3 px-4">
+      <div className="container mx-auto flex min-h-20 flex-wrap items-center gap-x-3 px-4 min-[73.75rem]:min-[1180px]:max-[80rem]:max-w-full">
         <Link to="/" search={search()} className="flex shrink-0 items-center" aria-label={c.home}>
           <img
             src="/brand/masaarat-logo-lockup.png"
             alt={t("nav.brand")}
-            className="h-9 w-auto max-w-[132px] select-none sm:h-11 sm:max-w-none"
+            className="h-9 w-auto max-w-[132px] object-contain select-none sm:h-11 sm:max-w-none"
             draggable={false}
           />
         </Link>
@@ -94,7 +97,7 @@ export function Navbar({ variant = "public" }: { variant?: "public" | "account" 
         )}
         <nav
           aria-label={t("nav.menu")}
-          className="hidden min-w-0 flex-1 items-center justify-center gap-5 whitespace-nowrap text-sm text-muted-foreground min-[1180px]:flex"
+          className="hidden min-w-0 flex-1 items-center justify-center gap-5 whitespace-nowrap text-sm text-muted-foreground min-[73.75rem]:min-[1180px]:flex"
         >
           {links.map(({ to, label }, index) => (
             <Link
@@ -158,7 +161,7 @@ export function Navbar({ variant = "public" }: { variant?: "public" | "account" 
         </nav>
         <div className="ms-auto flex shrink-0 items-center gap-2">
           <LanguageSelector />
-          <div className="hidden items-center gap-2 min-[1180px]:flex">
+          <div className="hidden items-center gap-2 min-[73.75rem]:min-[1180px]:flex">
             {user ? (
               <DashboardNavigation />
             ) : (
@@ -179,24 +182,41 @@ export function Navbar({ variant = "public" }: { variant?: "public" | "account" 
           <Sheet>
             <SheetTrigger asChild>
               <Button
+                ref={menuButton}
                 variant="ghost"
                 size="icon"
-                className="rounded-full min-[1180px]:hidden"
+                className="rounded-full min-[73.75rem]:min-[1180px]:hidden"
                 aria-label={t("nav.menu")}
               >
                 <Menu className="h-5 w-5" />
               </Button>
             </SheetTrigger>
             <SheetContent
+              data-site-navigation=""
               closeLabel={t("common.close")}
+              aria-describedby={undefined}
               side={dir === "rtl" ? "left" : "right"}
-              className="w-[min(88vw,360px)] overflow-y-auto"
+              overlayClassName="z-[101]"
+              className="z-[102] w-[min(88vw,360px)] overflow-y-auto [&>button:first-child]:after:absolute [&>button:first-child]:after:inset-0"
+              onCloseAutoFocus={(event) => {
+                // The mobile trigger can disappear while the drawer is open.
+                const trigger = menuButton.current;
+                if (!trigger || getComputedStyle(trigger).display !== "none") return;
+                const home = header.current?.querySelector<HTMLAnchorElement>("a[href]");
+                if (!home?.getClientRects().length) return;
+                event.preventDefault();
+                home.focus({ preventScroll: true });
+              }}
               onFocusCapture={({ currentTarget: drawer, target }) => {
                 if (!(target instanceof HTMLElement)) return;
                 // Keep the keyboard focus ring inside the drawer's own scrollport.
                 requestAnimationFrame(() => {
-                  if (document.activeElement !== target || !drawer.contains(target) ||
-                      !target.matches(":focus-visible")) return;
+                  if (
+                    document.activeElement !== target ||
+                    !drawer.contains(target) ||
+                    !target.matches(":focus-visible")
+                  )
+                    return;
                   const { top, bottom } = target.getBoundingClientRect();
                   const start = drawer.getBoundingClientRect().top + drawer.clientTop;
                   const end = start + drawer.clientHeight;
@@ -206,8 +226,10 @@ export function Navbar({ variant = "public" }: { variant?: "public" | "account" 
                 });
               }}
             >
-              <SheetHeader>
-                <SheetTitle>{line ? c[line] : c.home}</SheetTitle>
+              <SheetHeader className="@container sm:text-start">
+                <SheetTitle className="@max-[14.25rem]:pt-6 @min-[14.25rem]:sm:rtl:pr-6 [overflow-wrap:anywhere]">
+                  {line ? c[line] : c.home}
+                </SheetTitle>
               </SheetHeader>
               <nav aria-label={t("nav.menu")} className="mt-6 space-y-1">
                 {links.map(({ to, label }, index) => (

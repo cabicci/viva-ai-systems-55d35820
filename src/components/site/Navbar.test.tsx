@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within, cleanup } from "@testing-library/react";
+import { fireEvent, render, screen, within, cleanup, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Navbar } from "./Navbar";
 import { LearningLineCards } from "./LearningLines";
@@ -250,4 +250,30 @@ describe("learning lines and shared account navigation", () => {
       "/build-logs?locale=en",
     );
   });
+  it.each([false, true])(
+    "restores focus after Escape when the menu trigger is hidden=%s",
+    async (hidden) => {
+      render(<Navbar />);
+      const trigger = screen.getByRole("button", { name: "nav.menu" });
+      const home = screen.getByRole("link", { name: getLineCopy("en").home });
+      // jsdom has no layout. Keep the logo visible in both cases.
+      const rects = vi
+        .spyOn(home, "getClientRects")
+        .mockReturnValue([new DOMRect(0, 0, 120, 36)] as unknown as DOMRectList);
+      try {
+        trigger.focus();
+        fireEvent.click(trigger);
+        const drawer = await screen.findByRole("dialog");
+        await waitFor(() => expect(drawer.contains(document.activeElement)).toBe(true));
+        if (hidden) trigger.style.display = "none";
+        fireEvent.keyDown(document.activeElement!, { key: "Escape", code: "Escape" });
+        await waitFor(() => {
+          expect(drawer).not.toBeInTheDocument();
+          expect(hidden ? home : trigger).toHaveFocus();
+        });
+      } finally {
+        rects.mockRestore();
+      }
+    },
+  );
 });

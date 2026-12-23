@@ -35,7 +35,7 @@ describe("shell UI strings (ar-EG production parity)", () => {
   });
 
   it("returns the roadmap label present in the Gulf bundle", () => {
-    expect(getUiString("ar-Gulf", "sidebar.roadmap")).toBe("Roadmap");
+    expect(getUiString("ar-Gulf", "sidebar.roadmap")).toBe("خريطة العمل");
   });
 
   it("does not expose internal locale codes as label values", () => {

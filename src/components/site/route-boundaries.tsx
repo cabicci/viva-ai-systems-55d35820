@@ -1,5 +1,8 @@
 import { Link, useRouter } from "@tanstack/react-router";
 import { captureError } from "@/lib/error-capture";
+import { useBoundaryHomeSearch, useBoundaryLocale } from "@/lib/locale/locale-context";
+import { BOUNDARY_COPY } from "@/lib/boundary-copy";
+import { LOCALE_META } from "@/lib/locale/types";
 
 /**
  * Shared 404 boundary. Used as the root `notFoundComponent` and as
@@ -7,20 +10,30 @@ import { captureError } from "@/lib/error-capture";
  * it automatically.
  */
 export function RouteNotFound() {
+  const locale = useBoundaryLocale();
+  const homeSearch = useBoundaryHomeSearch(locale);
+  const copy = BOUNDARY_COPY[locale];
+  const meta = LOCALE_META[locale];
+
   return (
-    <div className="flex min-h-dvh items-center justify-center bg-background px-4" dir="rtl">
+    <div
+      id="main-content"
+      tabIndex={-1}
+      className="flex min-h-dvh items-center justify-center bg-background px-4"
+      lang={meta.lang}
+      dir={meta.dir}
+    >
       <div className="max-w-md text-center">
         <h1 className="text-7xl font-bold text-foreground">404</h1>
-        <h2 className="mt-4 text-xl font-semibold text-foreground">الصفحة مش موجودة</h2>
-        <p className="mt-2 text-sm text-muted-foreground">
-          الصفحة اللي بتدوّر عليها مش موجودة أو اتنقلت.
-        </p>
+        <h2 className="mt-4 text-xl font-semibold text-foreground">{copy.notFoundTitle}</h2>
+        <p className="mt-2 text-sm text-muted-foreground">{copy.notFoundBody}</p>
         <div className="mt-6">
           <Link
             to="/"
+            search={homeSearch}
             className="inline-flex items-center justify-center rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90"
           >
-            ارجع للرئيسية
+            {copy.notFoundHome}
           </Link>
         </div>
       </div>
@@ -36,16 +49,22 @@ export function RouteNotFound() {
 export function RouteError({ error, reset }: { error: unknown; reset: () => void }) {
   captureError("route", error);
   const router = useRouter();
+  const locale = useBoundaryLocale();
+  const homeSearch = useBoundaryHomeSearch(locale);
+  const copy = BOUNDARY_COPY[locale];
+  const meta = LOCALE_META[locale];
 
   return (
-    <div className="flex min-h-dvh items-center justify-center bg-background px-4" dir="rtl">
+    <div
+      id="main-content"
+      tabIndex={-1}
+      className="flex min-h-dvh items-center justify-center bg-background px-4"
+      lang={meta.lang}
+      dir={meta.dir}
+    >
       <div className="max-w-md text-center">
-        <h1 className="text-xl font-semibold tracking-tight text-foreground">
-          الصفحة دي ما اتحملتش
-        </h1>
-        <p className="mt-2 text-sm text-muted-foreground">
-          حصل خطأ من عندنا. جرّب تعيد المحاولة أو ارجع للرئيسية.
-        </p>
+        <h1 className="text-xl font-semibold tracking-tight text-foreground">{copy.errorTitle}</h1>
+        <p className="mt-2 text-sm text-muted-foreground">{copy.errorBody}</p>
         <div className="mt-6 flex flex-wrap justify-center gap-2">
           <button
             onClick={() => {
@@ -54,13 +73,14 @@ export function RouteError({ error, reset }: { error: unknown; reset: () => void
             }}
             className="inline-flex items-center justify-center rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90"
           >
-            إعادة المحاولة
+            {copy.retry}
           </button>
           <Link
             to="/"
+            search={homeSearch}
             className="inline-flex items-center justify-center rounded-md border border-input bg-background px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-accent"
           >
-            الرئيسية
+            {copy.home}
           </Link>
         </div>
       </div>

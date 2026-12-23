@@ -2,6 +2,7 @@ import { Link } from "@tanstack/react-router";
 import { useUiString } from "@/lib/locale/use-ui-strings";
 import { LanguageSelector } from "@/components/locale/LanguageSelector";
 import { useLocale } from "@/lib/locale/locale-context";
+import { useLocaleLinkSearch } from "@/lib/locale/use-locale-link-search";
 import { getLineCopy } from "@/lib/learning-lines";
 
 export function AuthShell({
@@ -18,11 +19,17 @@ export function AuthShell({
   const t = useUiString();
   const brand = t("nav.brand");
   const copy = getLineCopy(useLocale().locale);
+  const localeSearch = useLocaleLinkSearch();
 
   return (
     <div className="min-h-dvh flex overflow-x-hidden">
       <div className="hidden lg:flex flex-1 relative grid-bg overflow-hidden p-16 flex-col justify-between">
-        <Link to="/" className="flex items-center relative z-10" aria-label={brand}>
+        <Link
+          to="/"
+          search={localeSearch()}
+          className="flex items-center relative z-10"
+          aria-label={brand}
+        >
           <img
             src="/brand/masaarat-logo-lockup.png"
             alt={brand}
@@ -45,7 +52,7 @@ export function AuthShell({
             </div>
           )}
           <div className="lg:hidden mb-8">
-            <Link to="/" className="flex items-center" aria-label={brand}>
+            <Link to="/" search={localeSearch()} className="flex items-center" aria-label={brand}>
               <img
                 src="/brand/masaarat-logo-lockup.png"
                 alt={brand}
