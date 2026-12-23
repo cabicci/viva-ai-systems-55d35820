@@ -1,6 +1,7 @@
 import type { ComponentType, ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { formatStatUnit } from "@/lib/locale/stat-units";
 import { LocaleProvider } from "@/lib/locale/locale-context";
 import { getUiString } from "@/lib/locale/ui-strings";
 import type { SupportedLocale } from "@/lib/locale/types";
@@ -214,3 +215,86 @@ it("shows a localized generation error without exposing an untranslated provider
   expect(screen.queryByText("رسالة قديمة من المزوّد")).toBeNull();
   expect(state.run).toHaveBeenCalledTimes(5);
 });
+
+it.each(["en", "ar-EG", "ar-MSA", "ar-Gulf"] as const)(
+  "counts activity on the same local dates as the fourteen labels in %s",
+  (locale) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const t = (key: Parameters<typeof getUiString>[1]) => getUiString(locale, key);
+      const lang = locale === "ar-MSA" ? "ar" : locale === "ar-Gulf" ? "ar-AE" : locale;
+      for (const [month, day, hour] of [
+        [1, 5, 0],
+        [1, 16, 12],
+        [3, 9, 0],
+        [4, 25, 0],
+        [10, 30, 23],
+        [11, 2, 23],
+      ] as const) {
+        vi.setSystemTime(new Date(2026, month - 1, day, hour, 30));
+        const at = (delta: number) => new Date(2026, month - 1, day + delta);
+        const first = at(-13).getTime();
+        const last = at(1).getTime() - 1;
+        const stamps = [
+          new Date(first - 1).toISOString(),
+          new Date(first).toISOString(),
+          new Date(last).toISOString(),
+          new Date(last + 1).toISOString(),
+          "",
+          "not-a-date",
+          "2026-02-30T12:00:00Z",
+          "2026-01-16T12:00:00",
+        ];
+        const expected = Array<number>(14).fill(0);
+        expected[0] = 1;
+        expected[13] = 1;
+        if (month === 1 && day === 16) {
+          // Same instant on opposite sides of the printed date boundary.
+          stamps.push("2026-01-15T22:00:01.123456Z", "2026-01-16T00:00:01.123456+02:00");
+          const localDay = new Date("2026-01-15T22:00:01.123Z").getDate();
+          expected[localDay - 3] += 2;
+        }
+        if (month === 10 || month === 11) {
+          // Repeated wall-clock hours in Cairo and New York still represent two events.
+          if (month === 10) stamps.push("2026-10-29T23:30:00+03:00", "2026-10-29T23:30:00+02:00");
+          else stamps.push("2026-11-01T01:30:00-04:00", "2026-11-01T01:30:00-05:00");
+          for (const stamp of stamps.slice(-2)) {
+            const date = new Date(stamp);
+            const dates = Array.from({ length: 14 }, (_, i) => at(i - 13).toDateString());
+            expected[dates.indexOf(date.toDateString())] += 1;
+          }
+        }
+        state.analytics = {
+          ...(state.analytics as object),
+          events: stamps.map((created_at) => ({
+            event_type: "lesson_opened",
+            path_id: "business",
+            created_at,
+          })),
+        };
+        const { unmount } = setup("/analytics", locale);
+        const chart = screen
+          .getByRole("heading", { name: t("analytics.activityTitle") })
+          .closest("section")!;
+        const labels = expected.map((_, i) =>
+          at(i - 13).toLocaleDateString(lang, { month: "short", day: "numeric" }),
+        );
+        expect(chart.querySelectorAll("[title]")).toHaveLength(14);
+        expect(
+          Array.from(chart.querySelectorAll("[title]"), (bar) => bar.getAttribute("title")),
+        ).toEqual(
+          expected.map((count, i) =>
+            t("analytics.activityTooltip")
+              .replace("{date}", labels[i])
+              .replace("{events}", formatStatUnit("event", count, t)),
+          ),
+        );
+        expect(chart).toHaveTextContent(labels[0]);
+        expect(chart).toHaveTextContent(labels[13]);
+        unmount();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
