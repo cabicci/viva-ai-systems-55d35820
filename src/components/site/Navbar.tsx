@@ -1,6 +1,6 @@
 import { Link, useRouterState } from "@tanstack/react-router";
 import { Menu, ChevronDown } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
   Sheet,
@@ -40,6 +40,8 @@ export function Navbar({ variant = "public" }: { variant?: "public" | "account" 
     SAFE_LINE_RETURNS.find((entry) => entry === path) ??
     (line ? LINE_ROUTES[line] : "/my-learning");
   const authSearch = search({ returnTo });
+  const menuButton = useRef<HTMLButtonElement>(null);
+  const header = useRef<HTMLElement>(null);
   const [learningOpen, setLearningOpen] = useState(false);
   const aiLearningLinks = [
     { to: "/my-learning", label: c.learning },
@@ -69,6 +71,7 @@ export function Navbar({ variant = "public" }: { variant?: "public" | "account" 
       ];
   return (
     <header
+      ref={header}
       className="sticky top-0 z-50 border-b border-border/60 bg-surface-overlay backdrop-blur-xl"
       data-print-hide
       data-learning-line={line ?? "platform"}
@@ -179,6 +182,7 @@ export function Navbar({ variant = "public" }: { variant?: "public" | "account" 
           <Sheet>
             <SheetTrigger asChild>
               <Button
+                ref={menuButton}
                 variant="ghost"
                 size="icon"
                 className="rounded-full min-[73.75rem]:min-[1180px]:hidden"
@@ -193,7 +197,16 @@ export function Navbar({ variant = "public" }: { variant?: "public" | "account" 
               aria-describedby={undefined}
               side={dir === "rtl" ? "left" : "right"}
               overlayClassName="z-[101]"
-              className="z-[102] w-[min(88vw,360px)] overflow-y-auto"
+              className="z-[102] w-[min(88vw,360px)] overflow-y-auto [&>button:first-child]:after:absolute [&>button:first-child]:after:inset-0"
+              onCloseAutoFocus={(event) => {
+                // The mobile trigger can disappear while the drawer is open.
+                const trigger = menuButton.current;
+                if (!trigger || getComputedStyle(trigger).display !== "none") return;
+                const home = header.current?.querySelector<HTMLAnchorElement>("a[href]");
+                if (!home?.getClientRects().length) return;
+                event.preventDefault();
+                home.focus({ preventScroll: true });
+              }}
               onFocusCapture={({ currentTarget: drawer, target }) => {
                 if (!(target instanceof HTMLElement)) return;
                 // Keep the keyboard focus ring inside the drawer's own scrollport.
