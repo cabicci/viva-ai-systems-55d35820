@@ -191,7 +191,8 @@ export function Navbar({ variant = "public" }: { variant?: "public" | "account" 
               closeLabel={t("common.close")}
               aria-describedby={undefined}
               side={dir === "rtl" ? "left" : "right"}
-              className="w-[min(88vw,360px)] overflow-y-auto"
+              overlayClassName="z-[101]"
+              className="z-[102] w-[min(88vw,360px)] overflow-y-auto"
               onFocusCapture={({ currentTarget: drawer, target }) => {
                 if (!(target instanceof HTMLElement)) return;
                 // Keep the keyboard focus ring inside the drawer's own scrollport.
