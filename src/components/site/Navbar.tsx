@@ -74,7 +74,7 @@ export function Navbar({ variant = "public" }: { variant?: "public" | "account" 
       data-learning-line={line ?? "platform"}
       data-account-view={variant}
     >
-      <div className="container mx-auto flex min-h-20 flex-wrap items-center gap-x-3 px-4">
+      <div className="container mx-auto flex min-h-20 flex-wrap items-center gap-x-3 px-4 min-[73.75rem]:min-[1180px]:max-[80rem]:max-w-full">
         <Link to="/" search={search()} className="flex shrink-0 items-center" aria-label={c.home}>
           <img
             src="/brand/masaarat-logo-lockup.png"
@@ -94,7 +94,7 @@ export function Navbar({ variant = "public" }: { variant?: "public" | "account" 
         )}
         <nav
           aria-label={t("nav.menu")}
-          className="hidden min-w-0 flex-1 items-center justify-center gap-5 whitespace-nowrap text-sm text-muted-foreground min-[1180px]:flex"
+          className="hidden min-w-0 flex-1 items-center justify-center gap-5 whitespace-nowrap text-sm text-muted-foreground min-[73.75rem]:min-[1180px]:flex"
         >
           {links.map(({ to, label }, index) => (
             <Link
@@ -158,7 +158,7 @@ export function Navbar({ variant = "public" }: { variant?: "public" | "account" 
         </nav>
         <div className="ms-auto flex shrink-0 items-center gap-2">
           <LanguageSelector />
-          <div className="hidden items-center gap-2 min-[1180px]:flex">
+          <div className="hidden items-center gap-2 min-[73.75rem]:min-[1180px]:flex">
             {user ? (
               <DashboardNavigation />
             ) : (
@@ -181,7 +181,7 @@ export function Navbar({ variant = "public" }: { variant?: "public" | "account" 
               <Button
                 variant="ghost"
                 size="icon"
-                className="rounded-full min-[1180px]:hidden"
+                className="rounded-full min-[73.75rem]:min-[1180px]:hidden"
                 aria-label={t("nav.menu")}
               >
                 <Menu className="h-5 w-5" />
