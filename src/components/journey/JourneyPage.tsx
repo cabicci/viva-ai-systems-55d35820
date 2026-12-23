@@ -101,6 +101,10 @@ function PathCard({ path }: { path: PathView }) {
   const c = journeyCopy(locale);
   const s = summarizeJourney(path.steps, path.visit);
   const target = s.resume ?? s.next;
+  const percentText = getUiString(locale, "dashboard.progress.percentValue").replace(
+    "{value}",
+    String(s.percent),
+  );
   return (
     <article className={panel} data-journey-path={`${path.line}:${path.id}`}>
       <img
@@ -113,7 +117,7 @@ function PathCard({ path }: { path: PathView }) {
         <p className="text-sm font-semibold">
           {s.completed} / {s.total} {c.completed}
         </p>
-        <Progress value={s.percent} aria-label={`${path.title}: ${s.percent}%`} />
+        <Progress value={s.percent} aria-label={path.title} aria-valuetext={percentText} />
         <p className="text-xs text-muted-foreground">{c.available}</p>
       </div>
       {target && (

@@ -20,10 +20,9 @@ const LABELS_BY_LOCALE = {
   en: enLabels,
 } as const;
 
-const ROUTE_SOURCES = [
-  "src/routes/curriculum.tsx",
-  "src/routes/dashboard.tsx",
-].map((path) => readFileSync(resolve(process.cwd(), path), "utf8"));
+const ROUTE_SOURCES = ["src/routes/curriculum.tsx"].map((path) =>
+  readFileSync(resolve(process.cwd(), path), "utf8"),
+);
 
 describe("locale curriculum path labels (Phase 12.5A)", () => {
   it("defines all path title/tagline labels for four locales", () => {
@@ -58,7 +57,13 @@ describe("locale curriculum path labels (Phase 12.5A)", () => {
     expect(getCurriculumPathLabel("ar-EG", "creator", "title")).toBe(canonical!.title);
   });
 
-  it("wires curriculum and dashboard path chrome through getCurriculumPathLabel", () => {
+  it("wires curriculum and journey path chrome through getCurriculumPathLabel", () => {
+    const journey = readFileSync(
+      resolve(process.cwd(), "src/components/journey/JourneyPage.tsx"),
+      "utf8",
+    );
+    expect(journey).toContain('getPathDefinition("ai", locale).title');
+    expect(journey).toContain('getCurriculumPathLabel(locale, path.id, "title")');
     for (const source of ROUTE_SOURCES) {
       expect(source).toContain("getCurriculumPathLabel");
     }
