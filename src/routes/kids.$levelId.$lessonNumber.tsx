@@ -111,7 +111,7 @@ export function KidsLessonPage() {
     level, lessonNumber, locale,
   }), [authGeneration, user?.id, adminReview, levelId, lessonText, locale]);
   // A new local route incarnation also records A -> B -> A. It is not a grant.
-  const latestScope = useRef(scope);
+  const latestScope = useRef<LessonScope | null>(scope);
   latestScope.current = scope;
   // UI intent only. No lesson, answer, request or authority survives revalidation.
   const assistantIntent = useRef<{ id: number; scope: typeof assistantScope; profileId: string; open: boolean } | null>(null);
@@ -354,6 +354,8 @@ export function KidsLessonPage() {
 
   const chooseView = (child: boolean) => {
     if (!canReview || authLoading || !scopeCurrent(scope)) return;
+    // A pending effect must not restart the view the user just left.
+    if (child !== childViewChosen) latestScope.current = null;
     assistantIntent.current = null;
     retireOwner(owner.current);
     setView(null);

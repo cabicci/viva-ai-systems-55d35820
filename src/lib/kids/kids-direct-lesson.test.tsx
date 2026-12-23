@@ -592,6 +592,70 @@ describe("Kids dual-role parent context", () => {
     expect(mock.isAdmin).toBe(true);
   });
 
+  it.each(["administrator_preview", "kids_profile"])(
+    "does not restart %s when switching as soon as the lesson appears",
+    async (from) => {
+      mock.isAdmin = true;
+      readyParent();
+      mock.getActive.mockReturnValue(profile.id);
+      const toChild = from === "administrator_preview";
+      let previous: BodyContext | undefined;
+      let pending: ReturnType<typeof queuedCalls> | undefined;
+      // Switch at the first DOM commit, before the previous view's effect can run.
+      const observer = new MutationObserver(() => {
+        if (
+          !screen.queryByText("Opened protected lesson") ||
+          latestBody()?.actionContext.kind !== from
+        )
+          return;
+        observer.disconnect();
+        previous = latestBody();
+        pending = queuedCalls();
+        fireEvent.click(toChild ? childButton() : previewButton());
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+      try {
+        render(<KidsLessonPage />);
+        if (!toChild) {
+          await opened();
+          fireEvent.click(childButton());
+        }
+        await waitFor(() => expect(previous).toBeDefined());
+      } finally {
+        observer.disconnect();
+      }
+
+      expect(previous!.actionContext.isCurrent()).toBe(false);
+      const admin = "parent-1";
+      const child = profile.id;
+      const requests = () =>
+        mock.invoke.mock.calls.map(([name, options]) => [name, options.body.profileId]);
+      const expected = (toChild ? [admin, child] : [admin, child, admin]).flatMap((id) => [
+        ["kids-lesson-content", id],
+        ["kids-playback", id],
+      ]);
+      expect(requests()).toEqual(expected);
+      await pair(pending!, 0, "Fresh preview", toChild);
+      if (toChild) {
+        expect(
+          screen.getByText("This step is not ready. Video and content were not loaded."),
+        ).toBeInTheDocument();
+        expect(screen.queryByText("Opened protected lesson")).toBeNull();
+        expect(childButton()).toHaveAttribute("aria-pressed", "true");
+        expect(requests()).toEqual(expected);
+        fireEvent.click(previewButton());
+        await pair(pending!, 2, "Back to preview");
+        await opened("Back to preview");
+        expect(latestBody().actionContext.kind).toBe("administrator_preview");
+        expected.push(["kids-lesson-content", admin], ["kids-playback", admin]);
+      } else {
+        await opened("Fresh preview");
+        expect(latestBody().actionContext.kind).toBe("administrator_preview");
+      }
+      expect(requests()).toEqual(expected);
+    },
+  );
+
   it("honors protected endpoint denial for an owned child without administrator retry", async () => {
     mock.isAdmin = true; readyParent(); mock.getActive.mockReturnValue(profile.id);
     render(<KidsLessonPage />);
