@@ -25,7 +25,10 @@ const STAT_UNIT_KEYS = {
     few: "analytics.eventCountFew",
     other: "analytics.eventCount",
   },
-} as const satisfies Record<"day" | "minute" | "event", { field: string } & Record<StatUnitForm, UiStringKey>>;
+} as const satisfies Record<
+  "day" | "minute" | "event",
+  { field: string } & Record<StatUnitForm, UiStringKey>
+>;
 
 /** One: exactly 1. Two: exactly 2 (not 102). Few: non-negative integers whose remainder by 100 is 3..10. */
 function statUnitForm(count: number): StatUnitForm {

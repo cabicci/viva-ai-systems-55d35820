@@ -24,7 +24,12 @@ export function AuthShell({
   return (
     <div className="min-h-dvh flex overflow-x-hidden">
       <div className="hidden lg:flex flex-1 relative grid-bg overflow-hidden p-16 flex-col justify-between">
-        <Link to="/" search={localeSearch()} className="flex items-center relative z-10" aria-label={brand}>
+        <Link
+          to="/"
+          search={localeSearch()}
+          className="flex items-center relative z-10"
+          aria-label={brand}
+        >
           <img
             src="/brand/masaarat-logo-lockup.png"
             alt={brand}

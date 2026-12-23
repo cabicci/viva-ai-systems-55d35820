@@ -17,7 +17,9 @@ function readInput(read: () => string | null | undefined): string | undefined {
 function resolveRequestLocale(request: Request, includeUrl: boolean): SupportedLocale | undefined {
   try {
     return resolvePublicLocale({
-      urlLocale: includeUrl ? readInput(() => new URL(request.url).searchParams.get("locale")) : undefined,
+      urlLocale: includeUrl
+        ? readInput(() => new URL(request.url).searchParams.get("locale"))
+        : undefined,
       cookieLocale: readInput(() => parseLocaleCookieHeader(request.headers.get("cookie"))),
       countryCode: readInput(() => readCountryCodeFromHeaders(request.headers)),
     }).locale;
@@ -33,7 +35,8 @@ export function readErrorPageLocale(request: Request): SupportedLocale {
 export function brandedErrorResponse(request: Request): Response {
   const locale = readErrorPageLocale(request);
   // The standalone page cannot persist a URL selection before the user follows Home.
-  const keepDefault = locale === DEFAULT_LOCALE && resolveRequestLocale(request, false) !== DEFAULT_LOCALE;
+  const keepDefault =
+    locale === DEFAULT_LOCALE && resolveRequestLocale(request, false) !== DEFAULT_LOCALE;
   return new Response(renderErrorPage(locale, keepDefault), {
     status: 500,
     headers: { "content-type": "text/html; charset=utf-8", "cache-control": "private, no-store" },

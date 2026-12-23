@@ -26,9 +26,7 @@ export function RouteNotFound() {
       <div className="max-w-md text-center">
         <h1 className="text-7xl font-bold text-foreground">404</h1>
         <h2 className="mt-4 text-xl font-semibold text-foreground">{copy.notFoundTitle}</h2>
-        <p className="mt-2 text-sm text-muted-foreground">
-          {copy.notFoundBody}
-        </p>
+        <p className="mt-2 text-sm text-muted-foreground">{copy.notFoundBody}</p>
         <div className="mt-6">
           <Link
             to="/"
@@ -65,12 +63,8 @@ export function RouteError({ error, reset }: { error: unknown; reset: () => void
       dir={meta.dir}
     >
       <div className="max-w-md text-center">
-        <h1 className="text-xl font-semibold tracking-tight text-foreground">
-          {copy.errorTitle}
-        </h1>
-        <p className="mt-2 text-sm text-muted-foreground">
-          {copy.errorBody}
-        </p>
+        <h1 className="text-xl font-semibold tracking-tight text-foreground">{copy.errorTitle}</h1>
+        <p className="mt-2 text-sm text-muted-foreground">{copy.errorBody}</p>
         <div className="mt-6 flex flex-wrap justify-center gap-2">
           <button
             onClick={() => {

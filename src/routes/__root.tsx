@@ -9,7 +9,11 @@ import { RouteError, RouteNotFound } from "@/components/site/route-boundaries";
 import { CloudHydration, OwnedJourneyReadBoundary } from "@/components/site/CloudHydration";
 import { AnalyticsConsentGate } from "@/components/site/AnalyticsConsent";
 import { LocaleRouterProvider } from "@/lib/locale/locale-router-provider";
-import { BoundaryKeepDefaultContext, BoundaryLocaleContext, useLocale } from "@/lib/locale/locale-context";
+import {
+  BoundaryKeepDefaultContext,
+  BoundaryLocaleContext,
+  useLocale,
+} from "@/lib/locale/locale-context";
 import { parseLocaleSearchParam } from "@/lib/locale/locale-search";
 import { readLocaleRuntimeInputs } from "@/lib/locale/read-locale-runtime-inputs";
 import { resolvePublicLocale } from "@/lib/locale/resolve-public-locale";
