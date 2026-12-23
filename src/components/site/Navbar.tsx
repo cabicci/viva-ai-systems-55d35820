@@ -74,12 +74,12 @@ export function Navbar({ variant = "public" }: { variant?: "public" | "account" 
       data-learning-line={line ?? "platform"}
       data-account-view={variant}
     >
-      <div className="container mx-auto flex h-20 items-center gap-3 px-4">
+      <div className="container mx-auto flex min-h-20 flex-wrap items-center gap-x-3 px-4">
         <Link to="/" search={search()} className="flex shrink-0 items-center" aria-label={c.home}>
           <img
             src="/brand/masaarat-logo-lockup.png"
             alt={t("nav.brand")}
-            className="h-9 w-auto max-w-[132px] select-none sm:h-11 sm:max-w-none"
+            className="h-9 w-auto max-w-[132px] object-contain select-none sm:h-11 sm:max-w-none"
             draggable={false}
           />
         </Link>
