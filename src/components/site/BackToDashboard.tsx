@@ -29,14 +29,18 @@ export function BackToDashboard() {
   }
 
   return (
-    <Link
-      to="/my-learning"
-      search={localeSearch()}
-      aria-label={t("common.backToDashboard")}
-      className="fixed bottom-4 end-4 z-50 inline-flex max-w-[calc(100vw-2rem)] items-center gap-2 rounded-full glass border border-border/60 px-3 py-2 text-xs font-medium text-foreground/90 hover:text-foreground hover:bg-white/5 transition shadow-md"
-    >
-      <ArrowRight className="h-4 w-4 shrink-0 ltr:rotate-180" />
-      <span className="[overflow-wrap:anywhere]">{t("common.backToDashboard")}</span>
-    </Link>
+    <>
+      {/* Lets the last page controls scroll clear of the fixed link. */}
+      <div aria-hidden="true" className="h-16 sm:hidden" />
+      <Link
+        to="/my-learning"
+        search={localeSearch()}
+        aria-label={t("common.backToDashboard")}
+        className="fixed bottom-4 end-4 z-50 inline-flex max-w-[calc(100vw-2rem)] items-center gap-2 rounded-full glass border border-border/60 px-3 py-2 text-xs font-medium text-foreground/90 hover:text-foreground hover:bg-white/5 transition shadow-md"
+      >
+        <ArrowRight className="h-4 w-4 shrink-0 ltr:rotate-180" />
+        <span className="[overflow-wrap:anywhere]">{t("common.backToDashboard")}</span>
+      </Link>
+    </>
   );
 }
