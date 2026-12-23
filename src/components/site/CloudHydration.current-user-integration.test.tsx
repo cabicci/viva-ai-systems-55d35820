@@ -3,11 +3,26 @@ import { render, cleanup, act, waitFor } from "@testing-library/react";
 import { QueryClient } from "@tanstack/react-query";
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import type { JourneyReadView, JourneyReadController } from "@/lib/journey-current-user-context";
-declare global {
-  var __r39IO: { network: number; storage: number };
-  var __r39Sentinels: ReadonlyArray<readonly [string, string]>;
-  var __r39ReadSyntheticRaw: (key: string) => string | null;
-}
+import { blockBrowserIO } from "@/test/blocked-browser-io";
+import { buildLogStorageKey, missionStorageKey } from "@/lib/local-learning-owner";
+
+const stores = [localStorage, sessionStorage];
+const { key, getItem } = Storage.prototype;
+const snapshot = () =>
+  stores.map((store) =>
+    Array.from({ length: store.length }, (_, i) => key.call(store, i)!)
+      .sort()
+      .map((k) => [k, getItem.call(store, k)!] as const),
+  );
+const markers = ["actor-A", "actor-B", null].flatMap((actor) =>
+  [buildLogStorageKey(actor), missionStorageKey(actor)].map(
+    (k) => [k, JSON.stringify({ owner: actor, marker: "private-fixture-" + k })] as const,
+  ),
+);
+let saved: ReturnType<typeof snapshot>;
+let seeded: ReturnType<typeof snapshot>;
+let io: ReturnType<typeof blockBrowserIO> | undefined;
+
 const f = vi.hoisted(() => {
   const fixed = Object.freeze({ value: 0 }); let actor: string | null = "actor-A", loading = false, generation = fixed;
   let predicate: (this: object, captured: object) => unknown = captured => captured === fixed;
@@ -91,7 +106,6 @@ vi.mock("@/lib/locale/resolve-public-locale", () => ({ resolvePublicLocale: () =
 vi.mock("@/lib/locale/build-localized-public-meta", () => ({ buildLocalizedPublicMeta: () => ({ meta: [] }) }));
 vi.mock("@/lib/locale/resolve-route-head-locale", () => ({ resolveRouteHeadLocale: () => "en" }));
 vi.mock("@/lib/locale/ui-strings", () => ({ getUiString: () => "" }));
-vi.mock("@/lib/locale/types", () => ({ LOCALE_META: { en: { dir: "ltr", lang: "en" } } }));
 import { Route } from "@/routes/__root";
 import { useJourneyCurrentUserRead, useJourneyReadController } from "@/lib/journey-current-user-context";
 
@@ -101,6 +115,7 @@ let record: Record<string, unknown> = {}, events: string[] = [], clients: QueryC
 function Probe() {
   view = useJourneyCurrentUserRead(); controller = useJourneyReadController(); f.renders++;
   const status = view.status;
+  expect(JSON.stringify([view.logs, view.missions])).not.toContain("private-fixture-");
   React.useLayoutEffect(() => {
     childPhases.push({ status: view.status, reads: f.reads, renders: f.renders, cleanups: f.cleanups });
     if (f.childRetry) void view.retry();
@@ -121,14 +136,75 @@ const ready = async (actor = "actor-A") => { await waitFor(() => expect(view.sta
 const denied = (saved: JourneyReadView) => { expect(saved.logs).toBeUndefined(); expect(saved.missions).toBeUndefined(); expect(saved.error).toBeNull(); expect(["retired", "unavailable"]).toContain(saved.status); };
 const onUnhandled = (reason: unknown) => { events.push("unhandledRejection:" + String(reason)); };
 const onHandled = () => { events.push("rejectionHandled"); };
-beforeEach(() => { f.reset(); f.handle = (table, actor) => new Promise(resolve => resolve(response(table, actor))); childPhases = []; record = {}; events = []; globalThis.__r39IO.network = 0; globalThis.__r39IO.storage = 0; process.on("unhandledRejection", onUnhandled); process.on("rejectionHandled", onHandled); });
+beforeEach(() => {
+  expect(Storage.prototype.getItem).toBe(getItem);
+  saved = snapshot();
+  expect(new Set(markers.map(([k]) => k)).size).toBe(6);
+  for (const [k, v] of markers) localStorage.setItem(k, v);
+  seeded = snapshot();
+  io = blockBrowserIO();
+  expect(io.installed).toEqual(
+    expect.arrayContaining([
+      "network:fetch",
+      "network:XMLHttpRequest",
+      "network:WebSocket",
+      "storage:getItem",
+      "storage:setItem",
+      "storage:removeItem",
+      "storage:clear",
+      "storage:key",
+    ]),
+  );
+  f.reset();
+  f.handle = (table, actor) => new Promise((resolve) => resolve(response(table, actor)));
+  childPhases = [];
+  record = {};
+  events = [];
+  process.on("unhandledRejection", onUnhandled);
+  process.on("rejectionHandled", onHandled);
+});
 afterEach(async context => {
-  cleanup(); clients.forEach(c => c.clear()); clients = []; f.holdCommit = false;
-  await new Promise<void>(resolve => setTimeout(resolve, 25));
-  process.removeListener("unhandledRejection", onUnhandled); process.removeListener("rejectionHandled", onHandled);
-  const sentinels = globalThis.__r39Sentinels.every(([key, raw]) => globalThis.__r39ReadSyntheticRaw(key) === raw);
-  console.log("R39_CASE_RECORD " + JSON.stringify({ id: context.task.name, ...record, events, SDK_entries: f.entries, from_gets: f.fromGets, forbidden_io: globalThis.__r39IO, legacy_export_trap_calls: f.legacyCalls, warnings: f.warnings, private_reads: f.privateReads, own_then_reads: f.ownThen, synthetic_raw_sentinels_unchanged: sentinels }));
-  expect(events).toEqual([]); expect(globalThis.__r39IO).toEqual({ network: 0, storage: 0 }); expect(f.legacyCalls).toBe(0); expect(f.privateReads).toBe(0); expect(sentinels).toBe(true);
+  try {
+    const markerRendered = document.documentElement.outerHTML.includes("private-fixture-");
+    cleanup();
+    clients.forEach((c) => c.clear());
+    clients = [];
+    f.holdCommit = false;
+    await new Promise<void>((resolve) => setTimeout(resolve, 25));
+    expect(markerRendered).toBe(false);
+    expect(snapshot()).toEqual(seeded);
+    const sentinels = markers.every(([k, raw]) => getItem.call(localStorage, k) === raw);
+    console.log(
+      "R39_CASE_RECORD " +
+        JSON.stringify({
+          id: context.task.name,
+          ...record,
+          events,
+          SDK_entries: f.entries,
+          from_gets: f.fromGets,
+          forbidden_io: io?.counts,
+          legacy_export_trap_calls: f.legacyCalls,
+          warnings: f.warnings,
+          private_reads: f.privateReads,
+          own_then_reads: f.ownThen,
+          synthetic_raw_sentinels_unchanged: sentinels,
+        }),
+    );
+    expect(events).toEqual([]);
+    expect(io?.counts).toEqual({ network: 0, storage: 0 });
+    expect(f.legacyCalls).toBe(0);
+    expect(f.privateReads).toBe(0);
+    expect(sentinels).toBe(true);
+  } finally {
+    process.removeListener("unhandledRejection", onUnhandled);
+    process.removeListener("rejectionHandled", onHandled);
+    io?.restore();
+    io = undefined;
+    stores.forEach((store, i) => {
+      store.clear();
+      for (const [k, v] of saved[i]!) store.setItem(k, v);
+    });
+  }
 });
 describe("r39 actual root owned read shadow", () => {
   it("SH01 current exact SELECTs/projection/receivers; child-before-parent neutral then reconciliation", async () => {

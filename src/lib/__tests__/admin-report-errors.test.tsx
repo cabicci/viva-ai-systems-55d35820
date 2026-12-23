@@ -9,6 +9,7 @@ const state = vi.hoisted(() => ({
   page: null as ComponentType | null,
   locale: "en" as SupportedLocale,
   admin: true,
+  loaded: true,
   accountId: "00000000-0000-4000-8000-000000000001",
   authError: false,
   reads: {} as Record<string, any>,
@@ -45,10 +46,15 @@ vi.mock("@tanstack/react-start", () => ({
   },
 }));
 vi.mock("@tanstack/react-router", () => ({
-  createFileRoute: () => (options: { component: ComponentType }) => {
-    state.page = options.component;
-    return options;
-  },
+  createFileRoute:
+    () =>
+    (options: {
+      component: ComponentType;
+      validateSearch: (input: Record<string, unknown>) => unknown;
+    }) => {
+      state.page = options.component;
+      return { ...options, useSearch: () => options.validateSearch({}) };
+    },
   Link: ({ to, children, ...props }: { to: string; children: ReactNode }) => (
     <a href={to} {...props}>
       {children}
@@ -62,7 +68,7 @@ vi.mock("@supabase/supabase-js", () => ({
 vi.mock("@/lib/admin-route-guard", () => ({ requireAdminBeforeLoad: vi.fn() }));
 vi.mock("@/lib/auth-context", () => ({ useAuth: () => ({ user: { id: state.accountId } }) }));
 vi.mock("@/lib/entitlements", () => ({
-  useEntitlement: () => ({ isLoaded: true, isAdmin: state.admin }),
+  useEntitlement: () => ({ isLoaded: state.loaded, isAdmin: state.admin }),
 }));
 vi.mock("@/lib/locale/locale-context", () => ({ useLocale: () => ({ locale: state.locale }) }));
 vi.mock("@/components/admin/PhaseRibbon", () => ({ PhaseRibbon: () => null }));
@@ -106,6 +112,7 @@ beforeEach(() => {
   state.fetch.mockRejectedValue(new Error("Unexpected network call in isolated test"));
   vi.stubGlobal("fetch", state.fetch);
   state.admin = true;
+  state.loaded = true;
   state.authError = false;
   state.locale = "en";
   state.accountId = "00000000-0000-4000-8000-000000000001";
@@ -249,6 +256,23 @@ function section(c: (typeof cases)[number]) {
 }
 
 describe("actual admin queries and report UI", () => {
+  it.each([
+    { loaded: false, admin: true },
+    { loaded: true, admin: false },
+  ])("starts no report reads for loaded=$loaded and admin=$admin", async ({ loaded, admin }) => {
+    state.loaded = loaded;
+    state.admin = admin;
+    const client = mount();
+    await act(async () => {
+      await vi.dynamicImportSettled();
+    });
+    expect(client.getQueryCache().getAll()).toHaveLength(0);
+    expect(state.rpc).not.toHaveBeenCalled();
+    expect(state.from).not.toHaveBeenCalled();
+    expect(state.list).not.toHaveBeenCalled();
+    if (loaded) expect(screen.getByRole("heading", { name: "صفحة محظورة" })).toBeVisible();
+  });
+
   it.each(cases)("shows initial failure and working retry for $read", async (c) => {
     state.reads[c.read] = { data: null, error: { message: "private backend failure" } };
     mount();

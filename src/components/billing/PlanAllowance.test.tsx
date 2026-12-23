@@ -16,17 +16,21 @@ describe("localized subscription benefit bullets", () => {
           </LocaleProvider>,
         );
         const list = within(screen.getByRole("list"));
-        expect(list.getAllByRole("listitem")).toHaveLength(4);
-        expect(list.getByText(family ? /100|١٠٠/ : /300|٣٠٠/)).toBeInTheDocument();
-        expect(
-          list.getByText(locale === "en" ? /active subscription/ : /اشتراك.*ساري|سريان الاشتراك/),
-        ).toBeInTheDocument();
-        expect(
-          list.getByText(locale === "en" ? /do not roll over/ : /مش بيترحّل|لا يُرحّل|ما يترحّل/),
-        ).toBeInTheDocument();
-        expect(
-          list.getByText(locale === "en" ? /next renewal/ : /التجديد الجاي|التجديد القادم/),
-        ).toBeInTheDocument();
+        const items = list.getAllByRole("listitem");
+        expect(items).toHaveLength(5);
+        const en = locale === "en";
+        const hits = [
+          family ? /(?:^|[^\d٠-٩])(?:100|١٠٠)(?![\d٠-٩])/ : /(?:^|[^\d٠-٩])(?:300|٣٠٠)(?![\d٠-٩])/,
+          en ? /active subscription/ : /اشتراك.*ساري|سريان الاشتراك/,
+          en ? /do not roll over/ : /مش بيترحّل|لا يُرحّل|ما يترحّل/,
+          en ? /next renewal/ : /التجديد الجاي|التجديد القادم/,
+          en ? /^Two reports per package each month/ : /^تقريران شهريًا لكل باقة/,
+        ].map((pattern) => items.filter((item) => pattern.test(item.textContent ?? "")));
+        expect(hits.map((group) => group.length)).toEqual([1, 1, 1, 1, 1]);
+        expect(new Set(hits.flat()).size).toBe(5);
+        expect(hits[4]![0]).toHaveTextContent(
+          en ? /Separate from assistant questions/ : /مستقلة عن أسئلة المساعد/,
+        );
       },
     );
   }
