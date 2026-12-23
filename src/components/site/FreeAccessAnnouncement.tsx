@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { z } from "zod";
@@ -11,6 +11,7 @@ import { LOCALE_META } from "@/lib/locale/types";
 import { useUiString } from "@/lib/locale/use-ui-strings";
 
 const storageKey = "masaarat:free-access-announcement";
+const openNavigation = '[data-site-navigation][data-state="open"]';
 const response = z
   .object({ id: z.string().uuid(), ends_at: z.string(), server_time: z.string() })
   .nullable();
@@ -20,6 +21,9 @@ export function FreeAccessAnnouncement() {
   const { locale, dir } = useLocale();
   const t = useUiString();
   const [openedId, setOpenedId] = useState<string | null>(null);
+  // No trigger opens this dialog, so a manual close must return focus to the navigation drawer.
+  const navigationFocus = useRef<HTMLElement | null>(null);
+  const dismissed = useRef(false);
   const { data, isError } = useQuery({
     queryKey: ["free-access-announcement"],
     enabled: !loading,
@@ -64,15 +68,35 @@ export function FreeAccessAnnouncement() {
     timeZone: "Africa/Cairo",
   }).format(new Date(data.ends_at));
   const close = () => setOpenedId(null);
+  const dismiss = () => {
+    dismissed.current = true;
+    close();
+  };
 
   return (
-    <Dialog open onOpenChange={(open) => !open && close()}>
+    <Dialog open onOpenChange={(open) => !open && dismiss()}>
       <DialogContent
         dir={dir}
         className="z-[111] w-[calc(100%_-_2rem)] max-w-md rounded-2xl border-primary/20 p-6 text-start sm:p-8"
         overlayClassName="z-[110]"
         closeLabel={t("common.close")}
         closeButtonClassName="rtl:left-4 rtl:right-auto"
+        onOpenAutoFocus={() => {
+          const active = document.activeElement;
+          dismissed.current = false;
+          navigationFocus.current =
+            active instanceof HTMLElement && active.closest(openNavigation) ? active : null;
+        }}
+        onCloseAutoFocus={(event) => {
+          if (!dismissed.current) return;
+          dismissed.current = false;
+          const target = navigationFocus.current;
+          navigationFocus.current = null;
+          if (!target?.isConnected || !target.closest(openNavigation)) return;
+          if (document.activeElement !== document.body) return;
+          event.preventDefault();
+          target.focus({ preventScroll: true });
+        }}
       >
         <div className="space-y-3 rounded-xl bg-primary/5 px-4 py-5 sm:px-5">
           <DialogTitle className="pe-4 text-2xl font-black leading-tight text-foreground">

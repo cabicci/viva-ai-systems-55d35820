@@ -188,6 +188,7 @@ export function Navbar({ variant = "public" }: { variant?: "public" | "account" 
               </Button>
             </SheetTrigger>
             <SheetContent
+              data-site-navigation=""
               closeLabel={t("common.close")}
               aria-describedby={undefined}
               side={dir === "rtl" ? "left" : "right"}
