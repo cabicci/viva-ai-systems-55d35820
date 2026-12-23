@@ -1,7 +1,6 @@
 import { Link, useRouter } from "@tanstack/react-router";
 import { captureError } from "@/lib/error-capture";
-import { useBoundaryLocale } from "@/lib/locale/locale-context";
-import { buildLocaleNavigationSearch } from "@/lib/locale/locale-search";
+import { useBoundaryHomeSearch, useBoundaryLocale } from "@/lib/locale/locale-context";
 import { BOUNDARY_COPY } from "@/lib/boundary-copy";
 import { LOCALE_META } from "@/lib/locale/types";
 
@@ -12,6 +11,7 @@ import { LOCALE_META } from "@/lib/locale/types";
  */
 export function RouteNotFound() {
   const locale = useBoundaryLocale();
+  const homeSearch = useBoundaryHomeSearch(locale);
   const copy = BOUNDARY_COPY[locale];
   const meta = LOCALE_META[locale];
 
@@ -32,7 +32,7 @@ export function RouteNotFound() {
         <div className="mt-6">
           <Link
             to="/"
-            search={buildLocaleNavigationSearch(undefined, locale)}
+            search={homeSearch}
             className="inline-flex items-center justify-center rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90"
           >
             {copy.notFoundHome}
@@ -52,6 +52,7 @@ export function RouteError({ error, reset }: { error: unknown; reset: () => void
   captureError("route", error);
   const router = useRouter();
   const locale = useBoundaryLocale();
+  const homeSearch = useBoundaryHomeSearch(locale);
   const copy = BOUNDARY_COPY[locale];
   const meta = LOCALE_META[locale];
 
@@ -82,7 +83,7 @@ export function RouteError({ error, reset }: { error: unknown; reset: () => void
           </button>
           <Link
             to="/"
-            search={buildLocaleNavigationSearch(undefined, locale)}
+            search={homeSearch}
             className="inline-flex items-center justify-center rounded-md border border-input bg-background px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-accent"
           >
             {copy.home}

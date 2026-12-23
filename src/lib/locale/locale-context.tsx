@@ -102,4 +102,12 @@ export function useBoundaryLocale(): SupportedLocale {
   return isSupportedLocale(shellLocale) ? shellLocale : DEFAULT_LOCALE;
 }
 
+/** Keep explicit Egyptian Arabic on recovery links before the browser saves it. */
+export const BoundaryKeepDefaultContext = createContext(false);
+
+export function useBoundaryHomeSearch(locale: SupportedLocale): { locale?: SupportedLocale } {
+  const keepDefault = useContext(BoundaryKeepDefaultContext);
+  return locale !== DEFAULT_LOCALE || keepDefault ? { locale } : {};
+}
+
 export { DEFAULT_LOCALE };

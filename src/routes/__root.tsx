@@ -9,7 +9,7 @@ import { RouteError, RouteNotFound } from "@/components/site/route-boundaries";
 import { CloudHydration, OwnedJourneyReadBoundary } from "@/components/site/CloudHydration";
 import { AnalyticsConsentGate } from "@/components/site/AnalyticsConsent";
 import { LocaleRouterProvider } from "@/lib/locale/locale-router-provider";
-import { BoundaryLocaleContext, useLocale } from "@/lib/locale/locale-context";
+import { BoundaryKeepDefaultContext, BoundaryLocaleContext, useLocale } from "@/lib/locale/locale-context";
 import { parseLocaleSearchParam } from "@/lib/locale/locale-search";
 import { readLocaleRuntimeInputs } from "@/lib/locale/read-locale-runtime-inputs";
 import { resolvePublicLocale } from "@/lib/locale/resolve-public-locale";
@@ -106,8 +106,16 @@ function useRootLoaderDataSafe(): RootLoaderData {
 }
 
 function RootShell({ children }: { children: React.ReactNode }) {
-  const { effectiveLocale: requestedLocale } = useRootLoaderDataSafe();
+  const {
+    effectiveLocale: requestedLocale,
+    serverCookieLocale,
+    serverCountryCode,
+  } = useRootLoaderDataSafe();
   const effectiveLocale = isSupportedLocale(requestedLocale) ? requestedLocale : DEFAULT_LOCALE;
+  const keepDefault =
+    effectiveLocale === DEFAULT_LOCALE &&
+    resolvePublicLocale({ cookieLocale: serverCookieLocale, countryCode: serverCountryCode })
+      .locale !== DEFAULT_LOCALE;
   const meta = LOCALE_META[effectiveLocale];
 
   return (
@@ -120,7 +128,9 @@ function RootShell({ children }: { children: React.ReactNode }) {
           {getUiString(effectiveLocale, "a11y.skipToContent")}
         </a>
         <BoundaryLocaleContext.Provider value={effectiveLocale}>
-          {children}
+          <BoundaryKeepDefaultContext.Provider value={keepDefault}>
+            {children}
+          </BoundaryKeepDefaultContext.Provider>
         </BoundaryLocaleContext.Provider>
         <Scripts />
       </body>
