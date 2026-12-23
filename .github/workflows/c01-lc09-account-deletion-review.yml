@@ -20,6 +20,7 @@ concurrency:
 jobs:
   disposable-deletion:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     env:
       EXPECTED_PRODUCT_SHA: ${{ github.event.inputs.expected_product_sha || github.event.pull_request.head.sha }}
       LC09_DISPOSABLE_DB: "1"
