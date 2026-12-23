@@ -13,7 +13,10 @@ const CURRICULUM_LAYOUT_SOURCE = readFileSync(
   resolve(process.cwd(), "src/components/site/CurriculumLayout.tsx"),
   "utf8",
 );
-const DASHBOARD_SOURCE = readFileSync(resolve(process.cwd(), "src/routes/dashboard.tsx"), "utf8");
+const JOURNEY_SOURCE = readFileSync(
+  resolve(process.cwd(), "src/components/journey/JourneyPage.tsx"),
+  "utf8",
+);
 const LEARN_SOURCE = readFileSync(
   resolve(process.cwd(), "src/routes/learn.$pathId.$lessonId.tsx"),
   "utf8",
@@ -51,15 +54,15 @@ describe("locale learner directionality (inherited RTL regression)", () => {
     expect(STYLES_SOURCE).not.toMatch(/^\s*html\s*\{\s*direction:\s*rtl;/m);
   });
 
-  it("binds curriculum and dashboard shells to locale dir", () => {
+  it("binds curriculum and journey shells to locale dir", () => {
     expect(CURRICULUM_SOURCE).toContain("<CurriculumLayout");
     expect(CURRICULUM_LAYOUT_SOURCE).toMatch(/dir=\{dir\}/);
-    expect(DASHBOARD_SOURCE).toMatch(/dir=\{dir\}/);
+    expect(JOURNEY_SOURCE).toMatch(/dir=\{dir\}/);
   });
 
   it("uses logical alignment on learner path and module cards", () => {
-    expect(DASHBOARD_SOURCE).toContain("text-start");
-    expect(DASHBOARD_SOURCE).not.toContain("text-right");
+    // Cards inherit the locale direction. JourneyPage.test exercises the rendered cards.
+    expect(JOURNEY_SOURCE).not.toMatch(/text-(?:right|left)\b/);
     expect(CURRICULUM_SOURCE).not.toContain("text-right");
   });
 

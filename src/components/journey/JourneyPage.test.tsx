@@ -2,6 +2,10 @@ import { render, screen, waitFor, within, cleanup, fireEvent } from "@testing-li
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, createRootRoute, createRouter, RouterProvider } from "@tanstack/react-router";
 import { beforeEach, afterEach, it, expect, vi } from "vitest";
+import {
+  getCurriculumLessonLabel,
+  getCurriculumPathLabel,
+} from "@/lib/locale-curriculum/resolve-curriculum-label";
 import { JourneyPage } from "./JourneyPage";
 vi.mock("./LearningRecordPanel", () => ({ LearningRecordPanel: () => <section data-testid="learning-record-panel" /> }));
 const state = vi.hoisted(() => ({
@@ -112,7 +116,7 @@ beforeEach(() => {
   }));
 });
 afterEach(cleanup);
-it.each(["ar-EG", "ar-MSA", "ar-Gulf", "en"])(
+it.each(["ar-EG", "ar-MSA", "ar-Gulf", "en"] as const)(
   "renders one AI path and separate Technical and Academic progress in %s",
   async (locale) => {
     state.locale = locale;
@@ -120,6 +124,28 @@ it.each(["ar-EG", "ar-MSA", "ar-Gulf", "en"])(
     await screen.findByText("Academic fixture");
     const cards = container.querySelectorAll("[data-journey-path]");
     expect(cards).toHaveLength(3);
+    expect(screen.getByRole("main").parentElement).toHaveAttribute(
+      "dir",
+      locale === "en" ? "ltr" : "rtl",
+    );
+    const percentages = { "ai:ai": 0, "technical:furniture": 1, "academic:AC-BUS": 50 };
+    for (const [id, percent] of Object.entries(percentages)) {
+      const card = container.querySelector<HTMLElement>('[data-journey-path="' + id + '"]')!;
+      const title = within(card).getByRole("heading", { level: 3 }).textContent!;
+      const bar = within(card).getByRole("progressbar");
+      expect(title.trim()).not.toBe("");
+      expect(bar).toHaveAttribute("aria-valuenow", String(percent));
+      expect(bar).toHaveAttribute("aria-valuetext", percent + (locale === "en" ? "%" : "٪"));
+      expect(bar).toHaveAccessibleName(title);
+      for (const node of [card, ...card.querySelectorAll("[class]")]) {
+        expect(node.className.toString()).not.toMatch(/(?:^|\s|:)text-(?:left|right)(?:\s|$)/);
+      }
+      if (id === "ai:ai") {
+        expect(card).toHaveTextContent(getCurriculumPathLabel(locale, "intro", "title"));
+        expect(card).toHaveTextContent(getCurriculumLessonLabel(locale, "intro-m1-l1-what-is-ai"));
+        if (locale === "en") expect(card.textContent).not.toMatch(/[\u0600-\u06ff]/);
+      }
+    }
     expect(container.querySelector('[data-journey-path="ai:ai"]')).toHaveTextContent("0 / 100");
     expect(container.querySelector('[data-journey-path="technical:furniture"]')).toHaveTextContent(
       "1 / 80",

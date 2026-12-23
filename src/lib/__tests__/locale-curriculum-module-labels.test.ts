@@ -20,11 +20,9 @@ const LABELS_BY_LOCALE = {
   en: enLabels,
 } as const;
 
-const ROUTE_SOURCES = [
-  "src/routes/curriculum.tsx",
-  "src/routes/dashboard.tsx",
-  "src/routes/learn.$pathId.$lessonId.tsx",
-].map((path) => readFileSync(resolve(process.cwd(), path), "utf8"));
+const ROUTE_SOURCES = ["src/routes/curriculum.tsx", "src/routes/learn.$pathId.$lessonId.tsx"].map(
+  (path) => readFileSync(resolve(process.cwd(), path), "utf8"),
+);
 
 describe("locale curriculum module labels (Phase 12.5B)", () => {
   it("defines all module title/subtitle labels for four locales", () => {
@@ -73,7 +71,14 @@ describe("locale curriculum module labels (Phase 12.5B)", () => {
     expect(getCurriculumModuleLabel("ar-EG", "creator-m1", "title")).toBe(canonicalTitle);
   });
 
-  it("wires curriculum, dashboard, and learn module chrome through getCurriculumModuleLabel", () => {
+  it("wires curriculum and learn module chrome through getCurriculumModuleLabel", () => {
+    // The journey combines AI modules into one path and links to the localized curriculum.
+    const journey = readFileSync(
+      resolve(process.cwd(), "src/components/journey/JourneyPage.tsx"),
+      "utf8",
+    );
+    expect(journey).toContain("getCurriculumLessonLabel(locale, l.id)");
+    expect(journey).not.toContain("station: module.title");
     for (const source of ROUTE_SOURCES) {
       expect(source).toContain("getCurriculumModuleLabel");
     }

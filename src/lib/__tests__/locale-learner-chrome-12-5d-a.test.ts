@@ -87,15 +87,19 @@ describe("locale learner chrome (Phase 12.5D-A)", () => {
     expect(PAYWALL_SOURCE).toContain("useUiString");
   });
 
-  it("formats dashboard percent via ui key", () => {
-    expect(readFileSync(resolve(process.cwd(), "src/routes/dashboard.tsx"), "utf8")).toContain(
-      "dashboard.progress.percentValue",
+  it("formats journey progress via the locale-specific percent key", () => {
+    const journey = readFileSync(
+      resolve(process.cwd(), "src/components/journey/JourneyPage.tsx"),
+      "utf8",
     );
+    expect(journey).toContain("dashboard.progress.percentValue");
     expect(getUiString("en", "dashboard.progress.percentValue").replace("{value}", "42")).toBe(
       "42%",
     );
-    expect(getUiString("ar-EG", "dashboard.progress.percentValue").replace("{value}", "42")).toBe(
-      "42٪",
-    );
+    for (const locale of ARABIC_LOCALES) {
+      expect(getUiString(locale, "dashboard.progress.percentValue").replace("{value}", "42")).toBe(
+        "42٪",
+      );
+    }
   });
 });
