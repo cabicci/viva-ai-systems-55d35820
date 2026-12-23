@@ -264,7 +264,7 @@ describe("learning lines and shared account navigation", () => {
         trigger.focus();
         fireEvent.click(trigger);
         const drawer = await screen.findByRole("dialog");
-        await waitFor(() => expect(drawer).toContainElement(document.activeElement));
+        await waitFor(() => expect(drawer.contains(document.activeElement)).toBe(true));
         if (hidden) trigger.style.display = "none";
         fireEvent.keyDown(document.activeElement!, { key: "Escape", code: "Escape" });
         await waitFor(() => {
