@@ -31,7 +31,7 @@ export function RouteNotFound() {
           <Link
             to="/"
             search={homeSearch}
-            className="inline-flex items-center justify-center rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90"
+            className="inline-flex items-center justify-center rounded-md bg-[var(--pastel-blue)] px-4 py-2 text-sm font-medium text-foreground/80 transition-colors hover:brightness-95"
           >
             {copy.notFoundHome}
           </Link>
@@ -71,7 +71,7 @@ export function RouteError({ error, reset }: { error: unknown; reset: () => void
               router.invalidate();
               reset();
             }}
-            className="inline-flex items-center justify-center rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90"
+            className="inline-flex items-center justify-center rounded-md bg-[var(--pastel-blue)] px-4 py-2 text-sm font-medium text-foreground/80 transition-colors hover:brightness-95"
           >
             {copy.retry}
           </button>
