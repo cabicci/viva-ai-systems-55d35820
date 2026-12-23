@@ -146,6 +146,7 @@ jobs:
           src/lib/__tests__/learner-route-ssr.test.ts
           src/lib/kids/auth-intent.test.ts
           src/lib/__tests__/locale-auth.test.ts
+          src/test/boundary-home-locale.ssr.test.tsx
 
       - name: Academic written integration (no generation, payments or email sends)
         run: |

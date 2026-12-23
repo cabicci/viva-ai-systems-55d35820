@@ -28,6 +28,7 @@ type RootLoaderData = {
   serverCountryCode?: string;
   serverCookieLocale?: string;
   serverUrlLocale?: string;
+  keepDefault?: boolean;
 };
 
 export const Route = createRootRouteWithContext<{ queryClient: QueryClient; journeyReadMode?: "legacy" | "read-only-shadow" }>()({
@@ -84,6 +85,10 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient; jour
         serverCountryCode: countryCode,
         serverCookieLocale: cookieLocale,
         serverUrlLocale: urlLocale,
+        keepDefault:
+          localeRuntime.source === "url" &&
+          localeRuntime.locale === DEFAULT_LOCALE &&
+          resolvePublicLocale({ cookieLocale, countryCode }).locale !== DEFAULT_LOCALE,
       };
     } catch {
       return {
@@ -110,16 +115,8 @@ function useRootLoaderDataSafe(): RootLoaderData {
 }
 
 function RootShell({ children }: { children: React.ReactNode }) {
-  const {
-    effectiveLocale: requestedLocale,
-    serverCookieLocale,
-    serverCountryCode,
-  } = useRootLoaderDataSafe();
+  const { effectiveLocale: requestedLocale, keepDefault = false } = useRootLoaderDataSafe();
   const effectiveLocale = isSupportedLocale(requestedLocale) ? requestedLocale : DEFAULT_LOCALE;
-  const keepDefault =
-    effectiveLocale === DEFAULT_LOCALE &&
-    resolvePublicLocale({ cookieLocale: serverCookieLocale, countryCode: serverCountryCode })
-      .locale !== DEFAULT_LOCALE;
   const meta = LOCALE_META[effectiveLocale];
 
   return (

@@ -51,7 +51,10 @@ for (const kind of ["404", "error"] as const) {
       const data = await loader({} as never);
       vi.spyOn(Route, "useLoaderData").mockReturnValue(data);
 
-      if (!("shellComponent" in Route.options) || typeof Route.options.shellComponent !== "function") {
+      if (
+        !("shellComponent" in Route.options) ||
+        typeof Route.options.shellComponent !== "function"
+      ) {
         throw new Error("Missing root shell");
       }
       const Shell = Route.options.shellComponent as React.ComponentType<React.PropsWithChildren>;
@@ -78,8 +81,9 @@ for (const kind of ["404", "error"] as const) {
       await router.load();
       const html = renderToString(<RouterProvider router={router} />);
       expect(html).toContain("skip-to-content");
-      expect(html).toContain(expected.endsWith("=en") ? 'lang="en"' : 'lang="ar"');
-      expect(html).toContain(expected.endsWith("=en") ? 'dir="ltr"' : 'dir="rtl"');
+      const root = html.match(/<html\b[^>]*>/)?.[0];
+      expect(root).toContain(expected.endsWith("=en") ? 'lang="en"' : 'lang="ar"');
+      expect(root).toContain(expected.endsWith("=en") ? 'dir="ltr"' : 'dir="rtl"');
       const href = html.match(/<a [^>]*href="(\/[^"]*)"/)?.[1];
       expect(href).toBe(expected);
     });
