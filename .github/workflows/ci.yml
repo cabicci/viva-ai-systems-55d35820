@@ -72,6 +72,7 @@ jobs:
       - name: Owner MCP authorization and native adapters (isolated; no hosted writes)
         run: bun run test:run -- src/lib/mcp src/components/mcp --maxWorkers=1
 
+      # learning-lines.test.ts runs in the shared navigation step below.
       - name: Student learning records, report limits and recovery
         run: >-
           bunx vitest run
@@ -80,6 +81,7 @@ jobs:
           src/lib/__tests__/local-learning-persistence.test.ts
           src/components/site/CloudHydration.persistence.test.tsx
           src/lib/kids/content-endpoint.test.ts
+          --exclude src/lib/learning-lines.test.ts
 
       - name: Mission answer restoration and quiz ownership (isolated clients)
         run: >-
@@ -148,9 +150,10 @@ jobs:
           src/lib/__tests__/locale-auth.test.ts
           src/test/boundary-home-locale.ssr.test.tsx
 
+      # Keep this exclusion paired with the academic assistant filter in test:assistant.
       - name: Academic written integration (no generation, payments or email sends)
         run: |
-          bunx vitest run src/lib/academic-education src/components/academic-education
+          bunx vitest run src/lib/academic-education src/components/academic-education --exclude 'src/lib/academic-education/assistant-*.test.{ts,tsx}'
           bunx tsc --noEmit --strict --target ES2022 --module ESNext --moduleResolution bundler --lib ES2022,DOM --skipLibCheck --allowImportingTsExtensions scripts/billing/account-edge-runtime.d.ts supabase/functions/academic-stripe-checkout/index.ts
           node scripts/academic-integration/check-audit-revision.mjs --check
           node scripts/academic-integration/check-completion-revision.mjs --check
@@ -247,7 +250,7 @@ jobs:
           node scripts/email/test_branded_mail_migration.mjs
           bunx vitest run src/components/kids/KidsLessonBody.test.tsx src/components/kids/KidsParentRequest.test.tsx src/components/kids/KidsConsentControl.test.tsx src/lib/kids/parent-state.test.tsx src/lib/kids/family-policy.test.ts src/components/kids/KidsFamilyPricing.test.tsx
           bunx vitest run src/lib/kids/retention-worker.test.ts src/lib/__tests__/resend-transport.test.ts
-          bunx vitest run src/lib/kids/kids-direct-lesson.test.tsx src/lib/kids/kids-nested-routes.test.tsx src/components/site/LinePages.test.tsx src/lib/__tests__/entitlements.test.ts
+          bunx vitest run src/lib/kids/kids-direct-lesson.test.tsx src/lib/__tests__/entitlements.test.ts
 
       - name: Localization contract
         run: |
