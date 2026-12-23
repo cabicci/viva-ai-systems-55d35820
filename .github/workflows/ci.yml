@@ -304,6 +304,53 @@ jobs:
           supabase/functions/kids-retention-webhook/index.ts
           supabase/functions/kids-stripe-checkout/index.ts
 
+      - name: Check Edge entrypoint coverage
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import shlex
+          import yaml
+
+          workflow = yaml.safe_load(Path(".github/workflows/ci.yml").read_text())
+          actual = {p.as_posix() for p in Path("supabase/functions").glob("*/index.ts") if not p.parent.name.startswith("_")}
+          listed = set()
+          for step in workflow["jobs"]["verify"]["steps"]:
+              if "if" in step or step.get("continue-on-error"):
+                  continue
+              for line in step.get("run", "").splitlines():
+                  if not line.startswith(("bunx tsc ", "node node_modules/typescript/bin/tsc ")):
+                      continue
+                  if any(c in line for c in "|;&#"):
+                      continue
+                  args = shlex.split(line)
+                  if "--strict" in args and "--noEmit" in args:
+                      listed.update(a for a in args if a.startswith("supabase/functions/") and a.endswith("/index.ts"))
+          if not actual or actual != listed:
+              raise SystemExit(f"Update Edge type checks. Missing {sorted(actual - listed)}, stale {sorted(listed - actual)}")
+          print(f"Edge type checks list all {len(actual)} entrypoints")
+          PY
+
+      # Type compatibility only. Node declarations support the SDK, not Deno runtime validation.
+      - name: Type-check the retired academic endpoint and Kids functions
+        run: >-
+          node node_modules/typescript/bin/tsc --noEmit --strict --target ES2022 --module ESNext
+          --moduleResolution bundler --lib ES2022,DOM --types node --allowImportingTsExtensions
+          scripts/billing/account-edge-runtime.d.ts
+          scripts/billing/edge-sdk-contract.ts
+          supabase/functions/academic-assistant/index.ts
+          supabase/functions/kids-catalogue/index.ts
+          supabase/functions/kids-lesson-content/index.ts
+          supabase/functions/kids-lesson-help/index.ts
+          supabase/functions/kids-playback/index.ts
+
+      - name: Type-check the assistant runtime and its imports
+        run: >-
+          node node_modules/typescript/bin/tsc --noEmit --strict --target ES2022 --module ESNext
+          --moduleResolution bundler --lib ES2022,DOM --types node --allowImportingTsExtensions --resolveJsonModule
+          scripts/billing/account-edge-runtime.d.ts
+          scripts/billing/edge-sdk-contract.ts
+          supabase/functions/assistant-runtime/index.ts
+
       - name: Test public build settings
         run: bunx vitest run tests/tools/vite-public-backend.test.ts
 
