@@ -198,8 +198,12 @@ export function Navbar({ variant = "public" }: { variant?: "public" | "account" 
                 if (!(target instanceof HTMLElement)) return;
                 // Keep the keyboard focus ring inside the drawer's own scrollport.
                 requestAnimationFrame(() => {
-                  if (document.activeElement !== target || !drawer.contains(target) ||
-                      !target.matches(":focus-visible")) return;
+                  if (
+                    document.activeElement !== target ||
+                    !drawer.contains(target) ||
+                    !target.matches(":focus-visible")
+                  )
+                    return;
                   const { top, bottom } = target.getBoundingClientRect();
                   const start = drawer.getBoundingClientRect().top + drawer.clientTop;
                   const end = start + drawer.clientHeight;
@@ -209,8 +213,10 @@ export function Navbar({ variant = "public" }: { variant?: "public" | "account" 
                 });
               }}
             >
-              <SheetHeader className="sm:text-start sm:rtl:pr-4">
-                <SheetTitle>{line ? c[line] : c.home}</SheetTitle>
+              <SheetHeader className="@container sm:text-start">
+                <SheetTitle className="@max-[14.25rem]:pt-6 @min-[14.25rem]:sm:rtl:pr-6 [overflow-wrap:anywhere]">
+                  {line ? c[line] : c.home}
+                </SheetTitle>
               </SheetHeader>
               <nav aria-label={t("nav.menu")} className="mt-6 space-y-1">
                 {links.map(({ to, label }, index) => (
