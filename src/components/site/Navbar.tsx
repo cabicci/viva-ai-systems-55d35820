@@ -294,7 +294,7 @@ export function Navbar({ variant = "public" }: { variant?: "public" | "account" 
                       <Link
                         to="/signup"
                         search={authSearch}
-                        className="rounded-full bg-primary px-5 py-3 text-center font-bold text-primary-foreground"
+                        className="rounded-full bg-[var(--pastel-blue)] px-5 py-3 text-center font-bold text-foreground/80"
                       >
                         {t("nav.signup")}
                       </Link>
