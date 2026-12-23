@@ -79,6 +79,40 @@ function pathDisplayLabel(pathId: string, locale: SupportedLocale) {
 function eventDisplayLabel(eventType: string, t: (key: UiStringKey) => string) {
   return EVENT_DISPLAY_LABELS[eventType] ? t(EVENT_DISPLAY_LABELS[eventType]) : eventType;
 }
+// Chart dates follow the browser's calendar, not subscription or streak boundaries.
+function chartDay(date: Date) {
+  return date.getFullYear() * 10000 + (date.getMonth() + 1) * 100 + date.getDate();
+}
+
+function activityDays(events: readonly { created_at: string }[], locale: SupportedLocale) {
+  const today = new Date();
+  const counts = new Map<number, number>();
+  for (const { created_at: stamp } of events) {
+    // The source is timestamptz. Never guess a zone for an incomplete timestamp.
+    if (
+      typeof stamp !== "string" ||
+      !/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(
+        stamp,
+      )
+    )
+      continue;
+    const instant = new Date(stamp);
+    if (!Number.isFinite(instant.getTime())) continue;
+    // Date can silently roll e.g. February 30 into March.
+    if (new Date(stamp.slice(0, 10)).getUTCDate() !== Number(stamp.slice(8, 10))) continue;
+    const day = chartDay(instant);
+    counts.set(day, (counts.get(day) ?? 0) + 1);
+  }
+
+  const language = locale === "ar-MSA" ? "ar" : locale === "ar-Gulf" ? "ar-AE" : locale;
+  const formatter = new Intl.DateTimeFormat(language, { day: "numeric", month: "short" });
+  return Array.from({ length: 14 }, (_, i) => {
+    // Noon avoids midnight clock changes. Step by calendar dates, not 24-hour intervals.
+    const date = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 13 + i, 12);
+    return { label: formatter.format(date), count: counts.get(chartDay(date)) ?? 0 };
+  });
+}
+
 function eventCount(count: number, t: (key: UiStringKey) => string) {
   return formatStatUnit("event", count, t);
 }
@@ -149,21 +183,7 @@ function AnalyticsContent() {
     const quizAccuracy = quizTotal ? Math.round((quizCorrect / quizTotal) * 100) : 0;
 
     // Last 14 days activity buckets
-    const days: { label: string; count: number }[] = [];
-    const dayMs = 24 * 60 * 60 * 1000;
-    const now = new Date();
-    for (let i = 13; i >= 0; i--) {
-      const d = new Date(now.getTime() - i * dayMs);
-      const key = d.toISOString().slice(0, 10);
-      const count = data.events.filter((e) => e.created_at?.slice(0, 10) === key).length;
-      days.push({
-        label: d.toLocaleDateString(
-          locale === "ar-MSA" ? "ar" : locale === "ar-Gulf" ? "ar-AE" : locale,
-          { day: "numeric", month: "short" },
-        ),
-        count,
-      });
-    }
+    const days = activityDays(data.events, locale);
     const dayMax = Math.max(1, ...days.map((d) => d.count));
 
     return {
@@ -280,7 +300,10 @@ function AnalyticsContent() {
                 {stats.days.map((d, i) => {
                   const h = (d.count / stats.dayMax) * 100;
                   return (
-                    <div key={i} className="flex-1 flex flex-col items-center gap-1">
+                    <div
+                      key={i}
+                      className="flex-1 h-full flex flex-col items-center justify-end gap-1"
+                    >
                       <div
                         className="w-full rounded-t-md bg-[image:var(--gradient-primary)] transition-all"
                         style={{ height: `${Math.max(h, 4)}%`, opacity: d.count ? 1 : 0.2 }}
