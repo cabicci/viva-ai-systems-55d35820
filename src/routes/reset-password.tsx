@@ -1,4 +1,4 @@
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { PasswordInput } from "@/components/auth/PasswordInput";
@@ -12,6 +12,14 @@ import { useLocale } from "@/lib/locale/locale-context";
 import { getUiString } from "@/lib/locale/ui-strings";
 import { resolveRouteHeadLocale } from "@/lib/locale/resolve-route-head-locale";
 import { authReturnNavigation, parseRecoveryIntentSearch } from "@/lib/auth-return";
+
+/** A processed link clears its fragment, so a leftover one was rejected by the auth client. */
+function hasUnusedRecoveryFragment() {
+  const params = new URLSearchParams(window.location.hash.slice(1));
+  return ["access_token", "refresh_token", "type", "error", "error_code", "error_description"].some(
+    (key) => params.has(key),
+  );
+}
 
 export const Route = createFileRoute("/reset-password")({
   validateSearch: parseRecoveryIntentSearch,
@@ -33,16 +41,27 @@ function ResetPasswordPage() {
   const [confirm, setConfirm] = useState("");
   const [mismatch, setMismatch] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [ready, setReady] = useState(false);
+  const [link, setLink] = useState<"checking" | "ready" | "failed">("checking");
 
   useEffect(() => {
+    let active = true;
+    const settle = (hasSession: boolean) => {
+      if (!active) return;
+      const next = hasSession && !hasUnusedRecoveryFragment() ? "ready" : "failed";
+      setLink((current) => (current === "ready" ? current : next));
+    };
     const { data: sub } = supabase.auth.onAuthStateChange((event) => {
-      if (event === "PASSWORD_RECOVERY" || event === "SIGNED_IN") setReady(true);
+      if (event === "PASSWORD_RECOVERY") setLink("ready");
+      else if (event === "SIGNED_IN") settle(true);
     });
-    supabase.auth.getSession().then(({ data }) => {
-      if (data.session) setReady(true);
-    });
-    return () => sub.subscription.unsubscribe();
+    supabase.auth.getSession().then(
+      ({ data }) => settle(Boolean(data.session)),
+      () => settle(false),
+    );
+    return () => {
+      active = false;
+      sub.subscription.unsubscribe();
+    };
   }, []);
 
   async function onSubmit(e: React.FormEvent) {
@@ -62,8 +81,31 @@ function ResetPasswordPage() {
 
   return (
     <AuthShell title={t("auth.reset.title")} subtitle={t("auth.reset.subtitle")}>
-      {!ready ? (
-        <p className="text-center text-sm text-muted-foreground">{t("auth.reset.verifyLink")}</p>
+      {/* Always mounted, so replacing the wait with the form is announced without moving focus. */}
+      <p
+        role="status"
+        className={link === "checking" ? "text-center text-sm text-muted-foreground" : "sr-only"}
+      >
+        {link === "checking"
+          ? t("auth.reset.verifyLink")
+          : link === "ready"
+            ? t("auth.reset.formReady")
+            : ""}
+      </p>
+      {link === "checking" ? null : link === "failed" ? (
+        <div className="text-center space-y-4">
+          <p role="alert" className="text-sm text-muted-foreground">
+            {t("auth.reset.linkFailed")}
+          </p>
+          <Link
+            to="/forgot-password"
+            search={search}
+            state={{ focusHeading: true }}
+            className="text-primary hover:underline"
+          >
+            {t("auth.reset.requestNewLink")}
+          </Link>
+        </div>
       ) : (
         <form onSubmit={onSubmit} className="space-y-4">
           <div className="space-y-2">

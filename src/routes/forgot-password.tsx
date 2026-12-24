@@ -1,5 +1,5 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
-import { useState } from "react";
+import { createFileRoute, Link, useLocation } from "@tanstack/react-router";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -11,6 +11,12 @@ import { useLocale } from "@/lib/locale/locale-context";
 import { getUiString } from "@/lib/locale/ui-strings";
 import { resolveRouteHeadLocale } from "@/lib/locale/resolve-route-head-locale";
 import { parseRecoveryIntentSearch, recoveryRedirectUrl } from "@/lib/auth-return";
+
+declare module "@tanstack/react-router" {
+  interface HistoryState {
+    focusHeading?: true;
+  }
+}
 
 export const Route = createFileRoute("/forgot-password")({
   validateSearch: parseRecoveryIntentSearch,
@@ -29,6 +35,13 @@ function ForgotPasswordPage() {
   const [email, setEmail] = useState("");
   const [loading, setLoading] = useState(false);
   const [sent, setSent] = useState(false);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const focusHeading = useLocation({ select: (location) => location.state.focusHeading === true });
+
+  // The link that opened this page is gone, so keyboard focus has no place left.
+  useEffect(() => {
+    if (focusHeading) heading.current?.focus();
+  }, [focusHeading]);
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -43,7 +56,11 @@ function ForgotPasswordPage() {
   }
 
   return (
-    <AuthShell title={t("auth.forgot.title")} subtitle={t("auth.forgot.subtitle")}>
+    <AuthShell
+      title={t("auth.forgot.title")}
+      subtitle={t("auth.forgot.subtitle")}
+      headingRef={heading}
+    >
       {sent ? (
         <div className="text-center space-y-4">
           <p className="text-sm text-muted-foreground">{t("auth.forgot.sentMessage")}</p>
