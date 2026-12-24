@@ -996,6 +996,335 @@ describe("campaign access, questions and email notices", () => {
       );
     });
 
+    describe("questions follow the paid card period that opens the lesson page", () => {
+      const fingerprint = "a".repeat(64);
+      let lessons: Record<"builder" | "business" | "intro", string>;
+      beforeEach(async () => {
+        await installLineAccess();
+        // The course-access wrapper and delivery reader come from 0034 and 0043.
+        await db.exec(`
+          ALTER FUNCTION billing.assistant_content_allowed(uuid,text,text,text,text,uuid)
+            SET SCHEMA curriculum_private;
+          ALTER FUNCTION curriculum_private.assistant_content_allowed(uuid,text,text,text,text,uuid)
+            RENAME TO previous_assistant_content_allowed;
+        `);
+        const statement = (file: string, start: string) => {
+          const text = sql("drizzle/migrations/" + file);
+          const from = text.indexOf(start);
+          if (from < 0) throw new Error("Missing statement: " + start);
+          return text.slice(from, text.indexOf("--> statement-breakpoint", from));
+        };
+        await db.exec(
+          statement(
+            "0034_course_intake.sql",
+            "CREATE OR REPLACE FUNCTION billing.assistant_content_allowed(",
+          ),
+        );
+        await db.exec(
+          statement(
+            "0034_course_intake.sql",
+            "DO $$ DECLARE d text; old_text text:=$q$billing.assistant_content_allowed(",
+          ),
+        );
+        await db.exec(
+          statement(
+            "0043_kids_ai_purpose_consent.sql",
+            "CREATE FUNCTION public.assistant_question_delivery(",
+          ),
+        );
+        const pick = (path: string, free = false) =>
+          value(
+            `SELECT lesson_id v FROM billing.commerce_lesson_catalog
+             WHERE path_id=$1 AND billing.assistant_free_lesson(lesson_id)=$2 ORDER BY 1 LIMIT 1`,
+            [path, free],
+          );
+        lessons = {
+          builder: await pick("builder"),
+          business: await pick("business"),
+          intro: await pick("intro", true),
+        };
+      });
+      const install = () =>
+        db.exec(sql("drizzle/migrations/0101_assistant_paid_line_questions.sql"));
+      const card = (from: string, to: string, state = "paid_active") =>
+        db.query(
+          `INSERT INTO billing.subscriptions(user_id,plan_version_id,market_price_id,access_state,billing_state,
+            current_period_start,current_period_end,market_code,currency_code,billing_interval,idempotency_key)
+          SELECT $1,v.id,m.id,$2,'active',now()+$3::interval,now()+$4::interval,'EG','EGP','month','question-card'
+          FROM billing.market_prices m JOIN billing.plan_versions v ON v.id=m.plan_version_id
+           JOIN billing.plan_catalog p ON p.id=v.plan_id
+          WHERE p.plan_key='pro' AND v.billing_interval='month' AND m.market_code='EG' AND m.status='active' LIMIT 1`,
+          [user, state, from, to],
+        );
+      const record = (
+        entitlement: Record<string, unknown>,
+        columns: { state?: string; denial?: string; invalidation?: string } = {},
+      ) =>
+        db.query(
+          `INSERT INTO billing.user_entitlement_snapshots(user_id,snapshot_version,access_state,entitlement_json,
+            generated_at,expires_at,denial_reason_code,invalidation_reason)
+          VALUES($1,1,$2,$3::jsonb,now()-interval '9 days',now()-interval '1 day',$4,$5)`,
+          [
+            user,
+            columns.state ?? "paid_active",
+            JSON.stringify(entitlement),
+            columns.denial ?? null,
+            columns.invalidation ?? null,
+          ],
+        );
+      const manual = async () => {
+        await offer();
+        await manualPurchase();
+        await db.exec("UPDATE billing.commerce_control SET access_enabled=true");
+      };
+      const campaign = async () => {
+        await card("-40 days", "-1 day");
+        await actor(admin);
+        await free("create", { ...opening(), targets: ["ai"] });
+      };
+      const reserve = (who: string, lesson: string, id: string = randomUUID()) =>
+        value("SELECT public.reserve_assistant_question($1,'ai','ai',$2,'ar-EG',NULL,$3,$4) v", [
+          who,
+          lesson,
+          id,
+          fingerprint,
+        ]);
+      const settle = (id: string, lesson: string) =>
+        value("SELECT public.settle_assistant_question($1,$2,$3,'answered',$4::jsonb) v", [
+          user,
+          id,
+          fingerprint,
+          JSON.stringify({ proof: [{ lessonId: lesson }] }),
+        ]);
+      const asked = (who: string, lesson: string) =>
+        recover(() => reserve(who, lesson)).then(
+          (result) => result.status,
+          (error: Error) => error.message,
+        );
+      const saved = (lesson: string) =>
+        recover(() =>
+          value(
+            "SELECT public.record_learning_assessment($1,$2,NULL,'ai','ai',$3,'ar-EG',$4,'{}','{}','{}','quiz') v",
+            [user, randomUUID(), lesson, "b".repeat(64)],
+          ),
+        ).then(
+          () => "saved",
+          (error: Error) => error.message,
+        );
+      const open = { builder: true, business: true, intro: true };
+      const introOnly = { builder: false, business: false, intro: true };
+      const check = async (who: string, want: typeof open) => {
+        await actor(who, true);
+        const listed = (
+          await value("SELECT public.assistant_card_content_access($1,'business') v", [who])
+        ).lessons?.entitled_lesson_ids;
+        for (const key of ["builder", "business", "intro"] as const) {
+          expect(listed?.includes(lessons[key]) ?? false, key + " card list").toBe(want[key]);
+          expect(await asked(who, lessons[key]), key + " question").toBe(
+            want[key] ? "reserved" : "ASSISTANT_ACCESS_DENIED",
+          );
+        }
+      };
+
+      const periods: [string, () => Promise<unknown>, typeof open][] = [
+        ["one day left", () => card("-29 days", "1 day"), open],
+        ["one second left", () => card("-30 days", "1 second"), open],
+        ["the exact end", () => card("-30 days", "0 seconds"), introOnly],
+        ["one second past", () => card("-30 days", "-1 second"), introOnly],
+        ["one day past", () => card("-40 days", "-1 day"), introOnly],
+        [
+          "cancelled with time left",
+          () => card("-1 day", "20 days", "canceled_at_period_end"),
+          open,
+        ],
+        [
+          "cancelled and past",
+          () => card("-30 days", "-1 day", "canceled_at_period_end"),
+          introOnly,
+        ],
+        ["a manual order", manual, open],
+        [
+          "an expired manual order",
+          async () => {
+            await manual();
+            await db.exec(
+              "UPDATE billing.commerce_entitlements SET starts_at=now()-interval '40 days',ends_at=now()-interval '1 day'",
+            );
+          },
+          introOnly,
+        ],
+        [
+          "a manual order beside an old card",
+          async () => {
+            await manual();
+            await card("-40 days", "-1 day");
+          },
+          open,
+        ],
+      ];
+      it.each(periods)("answers the buyer only: %s", async (_, setup, want) => {
+        await setup();
+        await install();
+        await check(user, want);
+        await check(other, introOnly);
+      });
+
+      it("keeps an open campaign available to everyone after an old card", async () => {
+        await campaign();
+        await install();
+        await check(user, open);
+        await check(other, open);
+      });
+
+      const ordinary = { paid_content_entitled: true, denial_reason_code: null };
+      const paid = () => card("-1 day", "20 days");
+      const closed = { builder: false, business: false, intro: false };
+      const denials: [string, () => Promise<unknown>, typeof open][] = [
+        ...["refunded", "refund_pending", "past_due", "expired", "paid_scheduled"].map(
+          (state): [string, () => Promise<unknown>, typeof open] => [
+            state,
+            () => card("-1 day", "20 days", state),
+            introOnly,
+          ],
+        ),
+        ["suspended", () => card("-1 day", "20 days", "suspended"), closed],
+        [
+          "an unconfirmed email",
+          async () => {
+            await paid();
+            await db.query("UPDATE auth.users SET email_confirmed_at=NULL WHERE id=$1", [user]);
+          },
+          closed,
+        ],
+        [
+          "a recorded denial",
+          async () => {
+            await paid();
+            await record({ paid_content_entitled: false, denial_reason_code: "ADMIN_DENIED" });
+          },
+          introOnly,
+        ],
+        [
+          "a denial in its own column",
+          async () => {
+            await paid();
+            await record(ordinary, { denial: "ADMIN_DENIED" });
+          },
+          introOnly,
+        ],
+        [
+          "an invalidated record",
+          async () => {
+            await paid();
+            await record(ordinary, { invalidation: "REVOKED" });
+          },
+          introOnly,
+        ],
+        [
+          "an unknown recorded state",
+          async () => {
+            await paid();
+            await record(ordinary, { state: "mystery" });
+          },
+          introOnly,
+        ],
+        [
+          "a record without its reason key",
+          async () => {
+            await paid();
+            await record({ paid_content_entitled: true });
+          },
+          introOnly,
+        ],
+        [
+          "a record without its entitlement key",
+          async () => {
+            await paid();
+            await record({ denial_reason_code: null });
+          },
+          introOnly,
+        ],
+        ["an ordinary record without a card", () => record(ordinary), introOnly],
+      ];
+      it.each(denials)("stays closed for %s", async (_, setup, want) => {
+        await setup();
+        await install();
+        await check(user, want);
+      });
+
+      it("charges once, keeps saving unchanged and refuses unlisted scopes", async () => {
+        await paid();
+        await record(ordinary);
+        await actor(user, true);
+        const before = await saved(lessons.business);
+        expect(before).toContain("LEARNING_ACCESS_REQUIRED");
+        expect(await asked(user, lessons.business)).toContain("ASSISTANT_ACCESS_DENIED");
+        await install();
+        expect(await saved(lessons.business)).toBe(before);
+        expect(await asked(user, "no-such-lesson")).toContain("ASSISTANT_ACCESS_DENIED");
+        for (const [area, course, locale, child] of [
+          ["ai", "other", "ar-EG", null],
+          ["academic", "ai", "ar-EG", null],
+          ["ai", "ai", "fr", null],
+          ["ai", "ai", "ar-EG", randomUUID()],
+        ])
+          expect(
+            await value("SELECT billing.assistant_question_allowed($1,$2,$3,$4,$5,$6) v", [
+              user,
+              area,
+              course,
+              lessons.business,
+              locale,
+              child,
+            ]),
+          ).toBe(false);
+        const id = randomUUID();
+        expect((await reserve(user, lessons.business, id)).status).toBe("reserved");
+        expect((await settle(id, lessons.business)).charged_units).toBe(1);
+        expect((await settle(id, lessons.business)).replay).toBe(true);
+        expect(
+          (
+            await value("SELECT public.assistant_question_delivery($1,$2,$3) v", [
+              user,
+              id,
+              fingerprint,
+            ])
+          ).status,
+        ).toBe("settled");
+        const refunded = randomUUID();
+        expect((await reserve(user, lessons.business, refunded)).status).toBe("reserved");
+        await db.exec("UPDATE billing.subscriptions SET access_state='refunded'");
+        await expect(recover(() => settle(refunded, lessons.business))).rejects.toThrow(
+          "ASSISTANT_ACCESS_DENIED",
+        );
+        expect(
+          await value(
+            "SELECT sum(used)::int v FROM billing.assistant_allowance_periods WHERE user_id=$1",
+            [user],
+          ),
+        ).toBe(1);
+      });
+
+      it("keeps both helpers private and stops when a reader has changed", async () => {
+        const reader = "public.settle_assistant_question(uuid,uuid,text,text,jsonb)";
+        const definition = await value("SELECT pg_get_functiondef($1::regprocedure) v", [reader]);
+        await db.exec(
+          definition.replace("billing.assistant_content_allowed(", "billing.another_reader("),
+        );
+        await expect(recover(install)).rejects.toThrow("ASSISTANT_QUESTION_READER_CHANGED");
+        await db.exec(definition);
+        await install();
+        for (const role of ["anon", "authenticated", "service_role"])
+          for (const helper of [
+            "billing.assistant_card_line_active(uuid)",
+            "billing.assistant_question_allowed(uuid,text,text,text,text,uuid)",
+          ])
+            expect(
+              await value("SELECT has_function_privilege($1,$2,'EXECUTE') v", [role, helper]),
+            ).toBe(false);
+      });
+    });
+
     it("freezes a manual paid balance from opening and resumes the same allowance and usage", async () => {
       await offer();
       const { order } = await manualPurchase();
