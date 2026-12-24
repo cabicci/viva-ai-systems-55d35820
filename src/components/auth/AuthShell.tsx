@@ -10,11 +10,14 @@ export function AuthShell({
   subtitle,
   children,
   showLanguageSelector = false,
+  headingRef,
 }: {
   title: string;
   subtitle: string;
   children: React.ReactNode;
   showLanguageSelector?: boolean;
+  /** Lets a page move focus to its heading after an in-app link. */
+  headingRef?: React.Ref<HTMLHeadingElement>;
 }) {
   const t = useUiString();
   const brand = t("nav.brand");
@@ -61,7 +64,13 @@ export function AuthShell({
               />
             </Link>
           </div>
-          <h1 className="text-3xl font-bold break-words">{title}</h1>
+          <h1
+            ref={headingRef}
+            tabIndex={headingRef ? -1 : undefined}
+            className="text-3xl font-bold break-words"
+          >
+            {title}
+          </h1>
           <p className="text-muted-foreground mt-2 mb-8">{subtitle}</p>
           {children}
         </div>
