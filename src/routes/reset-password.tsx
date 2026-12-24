@@ -81,14 +81,28 @@ function ResetPasswordPage() {
 
   return (
     <AuthShell title={t("auth.reset.title")} subtitle={t("auth.reset.subtitle")}>
-      {link === "checking" ? (
-        <p className="text-center text-sm text-muted-foreground">{t("auth.reset.verifyLink")}</p>
-      ) : link === "failed" ? (
+      {/* Always mounted, so replacing the wait with the form is announced without moving focus. */}
+      <p
+        role="status"
+        className={link === "checking" ? "text-center text-sm text-muted-foreground" : "sr-only"}
+      >
+        {link === "checking"
+          ? t("auth.reset.verifyLink")
+          : link === "ready"
+            ? t("auth.reset.formReady")
+            : ""}
+      </p>
+      {link === "checking" ? null : link === "failed" ? (
         <div className="text-center space-y-4">
           <p role="alert" className="text-sm text-muted-foreground">
             {t("auth.reset.linkFailed")}
           </p>
-          <Link to="/forgot-password" search={search} className="text-primary hover:underline">
+          <Link
+            to="/forgot-password"
+            search={search}
+            state={{ focusHeading: true }}
+            className="text-primary hover:underline"
+          >
             {t("auth.reset.requestNewLink")}
           </Link>
         </div>

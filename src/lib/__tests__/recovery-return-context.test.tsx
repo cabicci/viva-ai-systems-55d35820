@@ -1,5 +1,5 @@
 import type { ComponentType, ReactNode } from "react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import {
   authReturnNavigation,
@@ -10,6 +10,7 @@ import {
 const state = vi.hoisted(() => ({
   pages: {} as Record<string, ComponentType>,
   search: {} as Record<string, unknown>,
+  location: { state: {} as { focusHeading?: true } },
   navigate: vi.fn(),
   reset: vi.fn(),
   update: vi.fn(),
@@ -24,14 +25,18 @@ vi.mock("@tanstack/react-router", () => ({
     return { ...options, useSearch: () => state.search };
   },
   useNavigate: () => state.navigate,
+  useLocation: ({ select }: { select: (location: typeof state.location) => unknown }) =>
+    select(state.location),
   Link: ({
     to,
     search,
+    state: _historyState,
     children,
     ...props
   }: {
     to: string;
     search?: Record<string, unknown>;
+    state?: unknown;
     children: ReactNode;
   }) => {
     const query = new URLSearchParams(
@@ -272,4 +277,141 @@ it("keeps the form when the session check fails after a recovery event", async (
   await act(async () => fail(new Error("x")));
   expect(screen.getByRole("button", { name: "auth.reset.submit" })).toBeTruthy();
   expect(screen.queryByRole("alert")).toBeNull();
+});
+
+// Real router, page frame and texts; only the auth client stays synthetic.
+describe("announcement and focus", () => {
+  const authChange = (event: string) => act(() => state.onAuth.mock.calls.at(-1)![0](event));
+  const announced = "You can now enter your new password.";
+
+  async function open(path: string) {
+    vi.resetModules();
+    for (const id of [
+      "@tanstack/react-router",
+      "@/components/auth/AuthShell",
+      "@/lib/locale/use-ui-strings",
+      "@/lib/locale/locale-context",
+    ])
+      vi.doUnmock(id);
+    vi.doMock("@/components/locale/LanguageSelector", () => ({ LanguageSelector: () => null }));
+    vi.doMock("@/lib/auth-context", () => ({
+      useAuth: () => ({ user: null, session: null, loading: false, generation: 0 }),
+    }));
+    const { createMemoryHistory, createRootRoute, createRouter, Outlet, RouterProvider } =
+      await import("@tanstack/react-router");
+    const { LocaleProvider } = await import("@/lib/locale/locale-context");
+    const pages = {
+      "/login": (await import("@/routes/login")).Route,
+      "/forgot-password": (await import("@/routes/forgot-password")).Route,
+      "/reset-password": (await import("@/routes/reset-password")).Route,
+    };
+    vi.stubGlobal("scrollTo", vi.fn());
+    const root = createRootRoute({
+      component: () => (
+        <LocaleProvider initialLocale="en">
+          <Outlet />
+        </LocaleProvider>
+      ),
+    });
+    const children = Object.entries(pages).map(([id, route]) =>
+      route.update({ id, path: id, getParentRoute: () => root } as never),
+    );
+    const router = createRouter({
+      routeTree: root.addChildren(children as never),
+      history: createMemoryHistory({ initialEntries: [path] }),
+    } as never);
+    await router.load();
+    render(<RouterProvider router={router as never} />);
+    return router;
+  }
+  const heading = () => screen.getByRole("heading", { level: 1 });
+  const logo = () => screen.getAllByRole("link").find((a) => a.querySelector("img"))!;
+  /** A browser turns Enter on a focused link into this click; jsdom does not. */
+  const press = (link: HTMLElement) => {
+    act(() => link.focus());
+    fireEvent.click(link, { detail: 0 });
+  };
+  /** Every text the live region goes through, as a screen reader would be told. */
+  function listen(region: HTMLElement) {
+    const texts: string[] = [];
+    const observer = new MutationObserver(() => texts.push(region.textContent ?? ""));
+    observer.observe(region, { childList: true, characterData: true, subtree: true });
+    return texts;
+  }
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("announces the form once in the same region; later events keep text, value and focus", async () => {
+    let finish!: (value: unknown) => void;
+    state.getSession.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    await open("/reset-password?locale=en");
+    const region = await screen.findByRole("status");
+    expect(region.textContent).toBe("Verifying your link...");
+    const texts = listen(region);
+    act(() => logo().focus());
+    await act(async () => finish(await signedIn()));
+    expect(screen.getByRole("status")).toBe(region);
+    expect(texts).toEqual([announced]);
+    expect(document.activeElement).toBe(logo());
+
+    const field = document.getElementById("reset-password") as HTMLInputElement;
+    act(() => field.focus());
+    fireEvent.change(field, { target: { value: "synthetic-only" } });
+    for (const event of ["PASSWORD_RECOVERY", "SIGNED_IN", "PASSWORD_RECOVERY"]) {
+      authChange(event);
+      await act(async () => {});
+    }
+    expect(texts).toEqual([announced]);
+    expect(document.getElementById("reset-password")).toBe(field);
+    expect(field.value).toBe("synthetic-only");
+    expect(document.activeElement).toBe(field);
+  });
+
+  it("announces a late recovery event once while the new-link link has focus", async () => {
+    state.getSession.mockImplementation(none);
+    await open("/reset-password?locale=en");
+    expect(await screen.findAllByRole("alert")).toHaveLength(1);
+    const region = screen.getByRole("status");
+    expect(region.textContent).toBe("");
+    const texts = listen(region);
+    const link = screen.getByRole("link", { name: "Request a new link" });
+    act(() => link.focus());
+    authChange("PASSWORD_RECOVERY");
+    await act(async () => {});
+    expect(texts).toEqual([announced]);
+    expect(screen.queryByRole("alert")).toBeNull();
+    // The focused link is gone with the failure. Nothing else is focused in its place.
+    expect(link.isConnected).toBe(false);
+    expect(document.activeElement).toBe(document.body);
+    expect(document.getElementById("reset-password")).toBeTruthy();
+  });
+
+  it("moves focus to the request heading after Enter on the link, and never takes it back", async () => {
+    state.getSession.mockImplementation(none);
+    const router = await open("/reset-password?locale=en");
+    press(await screen.findByRole("link", { name: "Request a new link" }));
+    await waitFor(() => expect(document.activeElement).toBe(heading()));
+    expect(router.state.location.pathname).toBe("/forgot-password");
+    expect(router.state.location.href).not.toContain("focusHeading");
+
+    act(() => logo().focus());
+    fireEvent.change(screen.getByLabelText("Email"), { target: { value: "a@example.test" } });
+    fireEvent.submit(screen.getByLabelText("Email").closest("form")!);
+    await waitFor(() => expect(state.reset).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.queryByLabelText("Email")).toBeNull());
+    expect(document.activeElement).toBe(logo());
+  });
+
+  it("leaves focus alone when the request page is opened directly", async () => {
+    await open("/forgot-password?locale=en");
+    await waitFor(() => expect(heading().textContent).toBeTruthy());
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it("leaves focus alone when the request page is opened from login", async () => {
+    const router = await open("/login?locale=en");
+    press(await screen.findByRole("link", { name: "Forgot password?" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/forgot-password"));
+    await screen.findByLabelText("Email");
+    expect(document.activeElement).not.toBe(heading());
+  });
 });

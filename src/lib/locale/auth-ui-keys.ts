@@ -46,6 +46,7 @@ export const AUTH_UI_KEYS = [
   "auth.reset.title",
   "auth.reset.subtitle",
   "auth.reset.verifyLink",
+  "auth.reset.formReady",
   "auth.reset.linkFailed",
   "auth.reset.requestNewLink",
   "auth.reset.submit",
