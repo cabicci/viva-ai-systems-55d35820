@@ -3,7 +3,7 @@
 // routes through runtime.server.ts). Test edge functions are untouched.
 //
 // Rules:
-// - New checkout requires BOTH kill switches ON (env flag + database).
+// - New checkout requires Live mode, a matching key and both switches ON.
 // - Webhook / portal / refunds are lifecycle and work even when checkout is OFF.
 // - Every database call carries the Live environment header, so RPCs use
 //   gateway_code=stripe_us_live and stripe_environment='live' rows only.
@@ -13,6 +13,7 @@ import {
   coordinateCheckout,
   type CheckoutIntent,
 } from "../../../../supabase/functions/_shared/stripe-checkout-intent";
+import { checkoutEnvironmentMatches } from "../../../../supabase/functions/_shared/billing-mode";
 import { createScopedCheckout } from "./scoped-checkout-intent";
 import {
   campaignStripeMarker,
@@ -284,6 +285,8 @@ export async function createLiveCheckout(
   if (!TRUSTED_APP_ORIGINS.has(appOrigin))
     return { status: 403, body: { error: "UNTRUSTED_ORIGIN" } };
   try {
+    if (!checkoutEnvironmentMatches(deps.getEnv, LIVE))
+      return { status: 503, body: { error: "STRIPE_LIVE_CHECKOUT_DISABLED" } };
     await assertLiveCheckoutAllowed(LIVE, deps);
   } catch {
     return { status: 503, body: { error: "STRIPE_LIVE_CHECKOUT_DISABLED" } };

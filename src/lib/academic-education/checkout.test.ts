@@ -27,6 +27,7 @@ beforeEach(() => {
             SUPABASE_URL: "https://db.test",
             SUPABASE_SERVICE_ROLE_KEY: "fixture-service",
             SUPABASE_ANON_KEY: "fixture-public",
+            STRIPE_BILLING_MODE: "test",
             STRIPE_SECRET_KEY: stripeKey,
           })[name],
       },

@@ -1,7 +1,8 @@
 // Server-owned Stripe mode selection for the site. Browser code never decides
 // the mode. Parsing is shared with the backend functions so both runtimes
 // read STRIPE_BILLING_MODE identically.
-//   unset / "test"  -> Test flow, exactly as before.
+//   unset           -> unavailable for checkout; keep the Test portal available.
+//   "test"          -> Test flow.
 //   "live"          -> Live flow only. Never falls back to Test.
 //   anything else   -> unavailable (fail closed; Test functions also lock).
 // New Live checkout additionally needs STRIPE_LIVE_ENABLED=true AND the DB
@@ -19,6 +20,7 @@ export async function decideBillingMode(
   getEnv: (name: string) => string | undefined,
   databaseLiveEnabled: () => Promise<boolean>,
 ): Promise<BillingModeAnswer> {
+  if (intent === "checkout" && !billingModeSelector(getEnv)) return "live_unavailable";
   if (!isTestStripeLocked(getEnv)) return "test";
   if (billingModeSelector(getEnv) !== "live") return "live_unavailable";
   if (intent === "portal") return "live";

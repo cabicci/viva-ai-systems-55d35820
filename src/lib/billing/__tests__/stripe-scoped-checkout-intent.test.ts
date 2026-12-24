@@ -71,7 +71,11 @@ function fixture(
   };
   const deps: LiveDeps = {
     getEnv: (name) =>
-      name === "STRIPE_LIVE_ENABLED" ? "true" : name === "STRIPE_BILLING_MODE" ? "live" : undefined,
+      ({
+        STRIPE_LIVE_ENABLED: "true",
+        STRIPE_BILLING_MODE: "live",
+        STRIPE_LIVE_SECRET_KEY: "sk_live_fixture",
+      })[name],
     databaseLiveEnabled: async () => true,
     rpc: async <T>(name: string, body: Record<string, unknown>): Promise<T> => {
       if (name === `get_${scope}_stripe_checkout_context`) return { ...params } as T;

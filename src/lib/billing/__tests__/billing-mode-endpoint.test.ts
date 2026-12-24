@@ -5,22 +5,22 @@ import server from "../../../server";
 afterEach(() => vi.unstubAllEnvs());
 
 describe("published Worker billing mode dispatch", () => {
-  it.each(["checkout", "portal"])(
-    "serves GET %s as Test JSON when mode is unset",
-    async (intent) => {
-      vi.stubEnv("STRIPE_BILLING_MODE", undefined);
-      vi.stubEnv("STRIPE_LIVE_ENABLED", undefined);
-      const response = await server.fetch(
-        new Request(`https://masaarat.ai/api/billing/mode?intent=${intent}`),
-        {},
-        {},
-      );
-      expect(response.status).toBe(200);
-      expect(response.headers.get("content-type")).toContain("application/json");
-      expect(response.headers.get("cache-control")).toBe("no-store");
-      expect(await response.json()).toEqual({ mode: "test" });
-    },
-  );
+  it.each([
+    ["checkout", "live_unavailable"],
+    ["portal", "test"],
+  ])("serves GET %s as %s when mode is unset", async (intent, expected) => {
+    vi.stubEnv("STRIPE_BILLING_MODE", undefined);
+    vi.stubEnv("STRIPE_LIVE_ENABLED", undefined);
+    const response = await server.fetch(
+      new Request(`https://masaarat.ai/api/billing/mode?intent=${intent}`),
+      {},
+      {},
+    );
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toContain("application/json");
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(await response.json()).toEqual({ mode: expected });
+  });
   it.each(["invalid", ""])("rejects invalid/missing intent %s with 400 JSON", async (intent) => {
     const response = await server.fetch(
       new Request(`https://masaarat.ai/api/billing/mode?intent=${intent}`),

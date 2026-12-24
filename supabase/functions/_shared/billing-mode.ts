@@ -5,14 +5,30 @@
 // (process.env), so every runtime sees the same value. No request field,
 // header or query parameter is ever consulted.
 //
-//   unset / "" / "test"  -> Test mode, existing behaviour unchanged.
-//   anything else        -> Test Stripe is LOCKED (fail closed). Only "live"
-//                           enables Live; unknown values lock Test and keep
-//                           Live unavailable.
+// Unset keeps legacy Test lifecycle handling only. Starting a checkout
+// requires an explicit, matching mode and key in the executing runtime.
+import {
+  assertKeyMatchesEnvironment,
+  STRIPE_SECRET_NAMES,
+  type StripeEnvironment,
+} from "./stripe-environment.ts";
+
 export type GetEnv = (name: string) => string | undefined;
 
 export function billingModeSelector(getEnv: GetEnv): string {
   return (getEnv("STRIPE_BILLING_MODE") ?? "").trim().toLowerCase();
+}
+
+// Run before reserving offers, preparing orders or contacting the provider.
+// Keep transport-level key validation as well.
+export function checkoutEnvironmentMatches(getEnv: GetEnv, expected: StripeEnvironment): boolean {
+  if (billingModeSelector(getEnv) !== expected) return false;
+  try {
+    assertKeyMatchesEnvironment(getEnv(STRIPE_SECRET_NAMES[expected].key) ?? "", expected);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function isTestStripeLocked(getEnv: GetEnv): boolean {

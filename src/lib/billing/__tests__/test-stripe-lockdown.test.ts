@@ -21,11 +21,12 @@ async function load(
   entry: string,
   mode: string | undefined,
   route: (f: Fetched) => any = () => ({}),
+  key = "rk_test_fixture",
 ) {
   let handler!: (r: Request) => Promise<Response>;
   const fetched: Fetched[] = [];
   const values: Record<string, string> = {
-    STRIPE_SECRET_KEY: "rk_test_fixture",
+    STRIPE_SECRET_KEY: key,
     STRIPE_WEBHOOK_SECRET: WHSEC,
     SUPABASE_URL: "https://db.example.test",
     SUPABASE_ANON_KEY: "anon",
@@ -77,18 +78,25 @@ const post = (body: unknown, auth = true) =>
   });
 
 describe("shared mode source", () => {
-  it("only unset/empty/test keep Test open; anything else locks it", () => {
+  it("only unset/empty/test keep Test lifecycle open", () => {
     for (const v of [undefined, "", "test", " TEST "])
       expect(isTestStripeLocked(() => v)).toBe(false);
     for (const v of ["live", "LIVE", "prod", "1"]) expect(isTestStripeLocked(() => v)).toBe(true);
   });
-  it("site and functions agree: Test mode on the site means Test is not locked", async () => {
-    for (const v of [undefined, "test", "live", "weird"]) {
-      const getEnv = (n: string) => (n === "STRIPE_BILLING_MODE" ? v : undefined);
-      expect((await decideBillingMode("checkout", getEnv, async () => true)) === "test").toBe(
-        !isTestStripeLocked(getEnv),
-      );
-    }
+  it.each([
+    [undefined, "live_unavailable", "test"],
+    ["", "live_unavailable", "test"],
+    ["  ", "live_unavailable", "test"],
+    [" TEST ", "test", "test"],
+    ["test", "test", "test"],
+    [" LIVE ", "live", "live"],
+    ["other", "live_unavailable", "live_unavailable"],
+  ])("routes checkout and portal independently for %j", async (mode, checkout, portal) => {
+    const getEnv = (n: string) => (n === "STRIPE_BILLING_MODE" ? mode : "true");
+    const db = vi.fn(async () => true);
+    expect(await decideBillingMode("checkout", getEnv, db)).toBe(checkout);
+    expect(await decideBillingMode("portal", getEnv, db)).toBe(portal);
+    expect(db).toHaveBeenCalledTimes(checkout === "live" ? 1 : 0);
   });
   it("only revoke-type events pass the lock", () => {
     for (const t of [
@@ -122,14 +130,54 @@ describe("direct calls to Test checkout / portal functions", () => {
       expect((await fn.handler()(post(body))).status).toBe(503);
       expect(fn.fetched).toHaveLength(0);
     });
-    it(`${entry}: unset and "test" keep current Test behaviour (auth still required)`, async () => {
-      for (const mode of [undefined, "test"]) {
+    const portal = entry === "billing-stripe-portal";
+    it(`${entry}: allowed modes still require authentication`, async () => {
+      for (const mode of portal ? [undefined, "", "  ", "test"] : ["test", " TEST "]) {
         const fn = await load(entry, mode);
         const res = await fn.handler()(post(body, false));
         expect(res.status).toBe(401);
         vi.resetModules();
       }
     });
+    if (portal) continue;
+    it.each([undefined, "", "   "])(
+      `${entry}: refuses missing mode %j before I/O`,
+      async (mode) => {
+        const fn = await load(entry, mode);
+        const res = await fn.handler()(post(body));
+        expect(res.status).toBe(503);
+        expect(await res.json()).toEqual({ error: "TEST_STRIPE_LOCKED" });
+        expect(fn.fetched).toHaveLength(0);
+      },
+    );
+    it.each([
+      ["empty", ""],
+      ["other mode", "rk_live_fixture"],
+      ["malformed", "bad"],
+    ])(`${entry}: refuses unusable Test credentials (%s)`, async (_reason, key) => {
+      const fn = await load(entry, "test", undefined, key);
+      expect((await fn.handler()(post(body))).status).toBe(503);
+      expect(fn.fetched).toHaveLength(0);
+    });
+    it.each([undefined, "unknown", "test"])(
+      `${entry}: method handling precedes mode %j`,
+      async (mode) => {
+        const fn = await load(entry, mode);
+        const call = (method: string) =>
+          fn.handler()(
+            new Request("https://fn.local/", {
+              method,
+              headers: { Origin: ORIGIN },
+            }),
+          );
+        const preflight = await call("OPTIONS");
+        expect(preflight.status).toBe(entry === "billing-stripe-checkout" ? 204 : 200);
+        expect(preflight.headers.get("access-control-allow-origin")).toBe(ORIGIN);
+        expect(preflight.headers.get("access-control-allow-methods")).toBe("POST, OPTIONS");
+        expect((await call("GET")).status).toBe(405);
+        expect(fn.fetched).toHaveLength(0);
+      },
+    );
   }
 });
 

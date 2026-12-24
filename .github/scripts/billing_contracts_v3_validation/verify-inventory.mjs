@@ -3,7 +3,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-// Reviewed current inventory: 36 suites/606 tests, including Live isolation and native schema proofs.
+// Reviewed current inventory: 36 suites/656 tests, including Live isolation and native schema proofs.
 export const billingInventory = new Map([
   ["automatic-trial-absence.test.ts", 4],
   ["billing-concurrency.integration.test.ts", 3],
@@ -32,7 +32,7 @@ export const billingInventory = new Map([
   ["stripe-live-offers.test.ts", 19],
   ["stripe-live-risk-schema.integration.test.ts", 2],
   ["stripe-live-risk.test.ts", 33],
-  ["stripe-live.test.ts", 65],
+  ["stripe-live.test.ts", 73],
   ["stripe-refunds.integration.test.ts", 8],
   ["stripe-refunds.test.ts", 23],
   ["stripe-resubscription-generation.integration.test.ts", 10],
@@ -40,7 +40,7 @@ export const billingInventory = new Map([
   ["stripe-scoped-checkout-recovery.test.ts", 29],
   ["subscription-display.functions.test.ts", 15],
   ["subscription-display.test.ts", 29],
-  ["test-stripe-lockdown.test.ts", 31],
+  ["test-stripe-lockdown.test.ts", 73],
 ]);
 
 export const quizInventory = new Map([["quiz-attempt-db-acl.integration.test.ts", 1]]);

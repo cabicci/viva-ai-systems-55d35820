@@ -20,7 +20,7 @@ describe("Stripe deployed handler boundaries", () => {
       serve: (fn: typeof handler) => {
         handler = fn;
       },
-      env: { get: () => "test" },
+      env: { get: (name: string) => (name === "STRIPE_SECRET_KEY" ? "sk_test_fixture" : "test") },
     });
     await import(checkoutModule);
     const response = await handler(new Request("https://test.local/checkout", { method: "POST" }));
@@ -36,7 +36,7 @@ describe("Stripe deployed handler boundaries", () => {
       serve: (fn: typeof handler) => {
         handler = fn;
       },
-      env: { get: () => "test" },
+      env: { get: (name: string) => (name === "STRIPE_SECRET_KEY" ? "sk_test_fixture" : "test") },
     });
     await import(kidsCheckoutModule);
     const response = await handler(
@@ -80,7 +80,7 @@ describe("Stripe deployed handler boundaries", () => {
       env: {
         get: (key: string) =>
           key === "STRIPE_BILLING_MODE"
-            ? undefined // Test mode: setting unset
+            ? "test"
             : key === "STRIPE_SECRET_KEY"
               ? "sk_test_fixture_only"
               : "https://db.example.test",

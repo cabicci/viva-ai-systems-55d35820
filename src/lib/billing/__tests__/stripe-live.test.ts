@@ -95,7 +95,49 @@ const paidInvoice = (id: string) => ({
   },
 });
 
+const liveCheckoutEnv = {
+  STRIPE_BILLING_MODE: " LIVE ",
+  STRIPE_LIVE_SECRET_KEY: "sk_live_fixture",
+  STRIPE_LIVE_ENABLED: "true",
+};
+
 describe("Live checkout gate (default OFF)", () => {
+  it.each([undefined, "", "  ", "test", "unknown"])(
+    "rejects a mismatched checkout mode %j even with both switches on",
+    async (mode) => {
+      const env: Record<string, string> = { ...liveCheckoutEnv };
+      if (mode === undefined) delete env.STRIPE_BILLING_MODE;
+      else env.STRIPE_BILLING_MODE = mode;
+      const h = harness({ env, db: true });
+      const res = await createLiveCheckout(
+        USER,
+        { product: "kids", billingInterval: "month", marketCode: "EG" },
+        "https://masaarat.ai",
+        h.deps,
+      );
+      expect(res).toEqual({ status: 503, body: { error: "STRIPE_LIVE_CHECKOUT_DISABLED" } });
+      expect(h.dbChecks()).toBe(0);
+      expect(h.rpcCalls).toHaveLength(0);
+      expect(h.stripeCalls).toHaveLength(0);
+    },
+  );
+  it.each([
+    ["empty", ""],
+    ["other mode", "rk_test_fixture"],
+    ["malformed", "bad"],
+  ])("rejects unusable Live credentials before I/O (%s)", async (_reason, key) => {
+    const h = harness({ env: { ...liveCheckoutEnv, STRIPE_LIVE_SECRET_KEY: key }, db: true });
+    const res = await createLiveCheckout(
+      USER,
+      { product: "core", planKey: "pro", billingInterval: "month", marketCode: "EG" },
+      "https://masaarat.ai",
+      h.deps,
+    );
+    expect(res.status).toBe(503);
+    expect(h.dbChecks()).toBe(0);
+    expect(h.rpcCalls).toHaveLength(0);
+    expect(h.stripeCalls).toHaveLength(0);
+  });
   it("refuses every product with 503 and touches neither the database nor Stripe", async () => {
     for (const body of [
       { product: "core", planKey: "pro", billingInterval: "month", marketCode: "EG" },
@@ -103,7 +145,7 @@ describe("Live checkout gate (default OFF)", () => {
       { product: "academic", academicAssistant: true, billingInterval: "month", marketCode: "EG" },
       { product: "technical", billingInterval: "month", marketCode: "EG" },
     ] as const) {
-      const h = harness({ env: {}, db: true });
+      const h = harness({ env: { ...liveCheckoutEnv, STRIPE_LIVE_ENABLED: "false" }, db: true });
       const res = await createLiveCheckout(USER, body, "https://masaarat.ai", h.deps);
       expect(res).toEqual({ status: 503, body: { error: "STRIPE_LIVE_CHECKOUT_DISABLED" } });
       expect(h.rpcCalls).toHaveLength(0);
@@ -113,7 +155,7 @@ describe("Live checkout gate (default OFF)", () => {
   });
 
   it("stays closed when only the env flag is on", async () => {
-    const h = harness({ env: { STRIPE_LIVE_ENABLED: "true" }, db: false });
+    const h = harness({ env: liveCheckoutEnv, db: false });
     const res = await createLiveCheckout(
       USER,
       { product: "kids", billingInterval: "month", marketCode: "EG" },
@@ -121,6 +163,7 @@ describe("Live checkout gate (default OFF)", () => {
       h.deps,
     );
     expect(res.status).toBe(503);
+    expect(h.dbChecks()).toBe(1);
     expect(h.stripeCalls).toHaveLength(0);
   });
 });
@@ -175,7 +218,7 @@ describe("Live checkout when both switches are ON", () => {
     let intent: any;
     let session: any;
     return harness({
-      env: { STRIPE_LIVE_ENABLED: "true" },
+      env: liveCheckoutEnv,
       db: true,
       rpc: {
         get_kids_stripe_checkout_context: () => ctx,
@@ -267,7 +310,7 @@ describe("Live checkout when both switches are ON", () => {
     });
     expect(h.stripeCalls).toHaveLength(0);
     const c = harness({
-      env: { STRIPE_LIVE_ENABLED: "true" },
+      env: liveCheckoutEnv,
       db: true,
       rpc: {
         get_stripe_checkout_context: () => ({
@@ -340,7 +383,7 @@ describe("Live checkout when both switches are ON", () => {
 
   it("verifies the core price against the plan context", async () => {
     const h = harness({
-      env: { STRIPE_LIVE_ENABLED: "true" },
+      env: liveCheckoutEnv,
       db: true,
       rpc: {
         get_stripe_checkout_context: () => ({
@@ -379,7 +422,7 @@ describe("Live checkout when both switches are ON", () => {
 
   it("rejects a Test object returned during a Live checkout", async () => {
     const h = harness({
-      env: { STRIPE_LIVE_ENABLED: "true" },
+      env: liveCheckoutEnv,
       db: true,
       rpc: {
         get_stripe_checkout_context: () => ({
@@ -801,17 +844,21 @@ describe("Live origin allow-list", () => {
   }
 
   it("refuses an untrusted origin before any database or Stripe call, even with both switches ON", async () => {
-    const h = harness({ env: { STRIPE_LIVE_ENABLED: "true" }, db: true });
-    const res = await createLiveCheckout(
-      USER,
-      { product: "kids", billingInterval: "month", marketCode: "EG" },
-      "https://id-preview--658adce0-747d-4c8e-90e3-d22225070b94.lovable.app",
-      h.deps,
-    );
-    expect(res).toEqual({ status: 403, body: { error: "UNTRUSTED_ORIGIN" } });
-    expect(h.rpcCalls).toHaveLength(0);
-    expect(h.stripeCalls).toHaveLength(0);
-    expect(h.dbChecks()).toBe(0);
+    const noMode: Record<string, string> = { ...liveCheckoutEnv };
+    delete noMode.STRIPE_BILLING_MODE;
+    for (const env of [liveCheckoutEnv, noMode]) {
+      const h = harness({ env, db: true });
+      const res = await createLiveCheckout(
+        USER,
+        { product: "kids", billingInterval: "month", marketCode: "EG" },
+        "https://id-preview--658adce0-747d-4c8e-90e3-d22225070b94.lovable.app",
+        h.deps,
+      );
+      expect(res).toEqual({ status: 403, body: { error: "UNTRUSTED_ORIGIN" } });
+      expect(h.rpcCalls).toHaveLength(0);
+      expect(h.stripeCalls).toHaveLength(0);
+      expect(h.dbChecks()).toBe(0);
+    }
     const p = harness({ env: { STRIPE_LIVE_PORTAL_CONFIGURATION_ID: "bpc_x" } });
     expect(
       (await createLivePortal(USER, "core", "https://viva-ai-systems.lovable.app", p.deps)).status,
