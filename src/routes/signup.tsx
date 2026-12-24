@@ -2,6 +2,8 @@ import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { PasswordInput } from "@/components/auth/PasswordInput";
+import { passwordCopy } from "@/components/auth/password-copy";
 import { Label } from "@/components/ui/label";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
@@ -27,6 +29,7 @@ export const Route = createFileRoute("/signup")({
 function SignupPage() {
   const t = useUiString();
   const { locale } = useLocale();
+  const labels = passwordCopy[locale];
   const navigate = useNavigate();
   const search = Route.useSearch();
   const [email, setEmail] = useState(search.email ?? "");
@@ -132,10 +135,11 @@ function SignupPage() {
           </div>
           <div className="space-y-2">
             <Label htmlFor="signup-password">{t("auth.field.password")}</Label>
-            <Input
+            <PasswordInput
               id="signup-password"
               name="password"
-              type="password"
+              showLabel={labels.show}
+              hideLabel={labels.hide}
               autoComplete="new-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}

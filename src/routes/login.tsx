@@ -3,6 +3,8 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { useAuth, type AuthGeneration } from "@/lib/auth-context";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { PasswordInput } from "@/components/auth/PasswordInput";
+import { passwordCopy } from "@/components/auth/password-copy";
 import { Label } from "@/components/ui/label";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
@@ -32,6 +34,7 @@ function LoginPage() {
   const t = useUiString();
   const navigate = useNavigate();
   const { locale } = useLocale();
+  const labels = passwordCopy[locale];
   const auth = useAuth();
   const search: AuthIntentSearch & ReturnType<typeof parsePaymentLoginSearch> = Route.useSearch();
   const returnKey = JSON.stringify({ ...search, locale: search.locale ?? locale });
@@ -207,11 +210,12 @@ function LoginPage() {
         </div>
         <div className="space-y-2">
           <Label htmlFor="login-password">{t("auth.field.password")}</Label>
-          <Input
+          <PasswordInput
             id="login-password"
             name="password"
             autoComplete="current-password"
-            type="password"
+            showLabel={labels.show}
+            hideLabel={labels.hide}
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             required
