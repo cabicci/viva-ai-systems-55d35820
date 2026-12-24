@@ -1,7 +1,8 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { PasswordInput } from "@/components/auth/PasswordInput";
+import { passwordCopy } from "@/components/auth/password-copy";
 import { Label } from "@/components/ui/label";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
@@ -24,11 +25,13 @@ export const Route = createFileRoute("/reset-password")({
 function ResetPasswordPage() {
   const t = useUiString();
   const { locale } = useLocale();
+  const labels = passwordCopy[locale];
   const rawSearch = Route.useSearch();
   const search = parseRecoveryIntentSearch({ ...rawSearch, locale: rawSearch.locale ?? locale });
   const navigate = useNavigate();
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
+  const [mismatch, setMismatch] = useState(false);
   const [loading, setLoading] = useState(false);
   const [ready, setReady] = useState(false);
 
@@ -45,7 +48,10 @@ function ResetPasswordPage() {
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (password.length < 6) return toast.error(t("auth.reset.toast.passwordShort"));
-    if (password !== confirm) return toast.error(t("auth.reset.toast.passwordMismatch"));
+    if (password !== confirm) {
+      setMismatch(true);
+      return;
+    }
     setLoading(true);
     const { error } = await supabase.auth.updateUser({ password });
     setLoading(false);
@@ -62,23 +68,40 @@ function ResetPasswordPage() {
         <form onSubmit={onSubmit} className="space-y-4">
           <div className="space-y-2">
             <Label htmlFor="reset-password">{t("auth.field.passwordNew")}</Label>
-            <Input
+            <PasswordInput
               id="reset-password"
-              type="password"
+              autoComplete="new-password"
+              showLabel={labels.showNew}
+              hideLabel={labels.hideNew}
               value={password}
-              onChange={(e) => setPassword(e.target.value)}
+              onChange={(e) => {
+                setPassword(e.target.value);
+                setMismatch(false);
+              }}
               required
             />
           </div>
           <div className="space-y-2">
             <Label htmlFor="reset-password-confirm">{t("auth.field.passwordConfirm")}</Label>
-            <Input
+            <PasswordInput
               id="reset-password-confirm"
-              type="password"
+              autoComplete="new-password"
+              showLabel={labels.showConfirm}
+              hideLabel={labels.hideConfirm}
               value={confirm}
-              onChange={(e) => setConfirm(e.target.value)}
+              aria-invalid={mismatch || undefined}
+              aria-describedby={mismatch ? "reset-mismatch" : undefined}
+              onChange={(e) => {
+                setConfirm(e.target.value);
+                setMismatch(false);
+              }}
               required
             />
+            {mismatch && (
+              <p id="reset-mismatch" role="alert" className="text-sm text-destructive">
+                {t("auth.reset.toast.passwordMismatch")}
+              </p>
+            )}
           </div>
           <Button type="submit" variant="hero" size="lg" className="w-full" disabled={loading}>
             {loading ? t("auth.reset.submitting") : t("auth.reset.submit")}
