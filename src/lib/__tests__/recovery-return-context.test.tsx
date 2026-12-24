@@ -153,3 +153,54 @@ it("does not navigate when the mocked password update fails", async () => {
   await waitFor(() => expect(state.update).toHaveBeenCalledTimes(1));
   expect(state.navigate).not.toHaveBeenCalled();
 });
+
+it.each([
+  { edited: "confirmation", index: 1, final: "synthetic-only" },
+  { edited: "new password", index: 0, final: "different-only" },
+])("keeps a mismatch inline until the $edited is corrected, then updates once", async (row) => {
+  const { container } = page("/reset-password");
+  const send = await screen.findByRole("button", { name: "auth.reset.submit" });
+  const form = send.closest("form")!;
+  const fields = container.querySelectorAll<HTMLInputElement>('input[type="password"]');
+  const read = () => Array.from(fields, (field) => [field.type, field.value]);
+  expect(fields).toHaveLength(2);
+  for (const field of fields) expect(field.getAttribute("autocomplete")).toBe("new-password");
+
+  fireEvent.change(fields[0], { target: { value: "synthetic-only" } });
+  fireEvent.change(fields[1], { target: { value: "different-only" } });
+  fireEvent.click(screen.getByRole("button", { name: "Show new password" }));
+  expect(read().map(([type]) => type)).toEqual(["text", "password"]);
+  fireEvent.click(screen.getByRole("button", { name: "Show password confirmation" }));
+  expect(read().map(([type]) => type)).toEqual(["text", "text"]);
+
+  fireEvent.submit(form);
+  const alert = screen.getByRole("alert");
+  expect(alert.textContent).toBe("auth.reset.toast.passwordMismatch");
+  expect(fields[1].getAttribute("aria-describedby")).toBe(alert.id);
+  expect(fields[1].getAttribute("aria-invalid")).toBe("true");
+  expect(read()).toEqual([
+    ["password", "synthetic-only"],
+    ["password", "different-only"],
+  ]);
+  expect(state.update).not.toHaveBeenCalled();
+
+  // Revealing the text is not a correction.
+  fireEvent.click(screen.getByRole("button", { name: "Show password confirmation" }));
+  expect(fields[1].type).toBe("text");
+  expect(screen.getAllByRole("alert")).toHaveLength(1);
+  expect(state.update).not.toHaveBeenCalled();
+
+  fireEvent.change(fields[row.index], { target: { value: row.final } });
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(fields[1].hasAttribute("aria-invalid")).toBe(false);
+  expect(fields[1].hasAttribute("aria-describedby")).toBe(false);
+
+  fireEvent.submit(form);
+  await waitFor(() => expect(state.update).toHaveBeenCalledTimes(1));
+  expect(state.update.mock.calls[0][0]).toEqual({ password: row.final });
+  expect(read()).toEqual([
+    ["password", row.final],
+    ["password", row.final],
+  ]);
+  expect(screen.queryByRole("alert")).toBeNull();
+});
