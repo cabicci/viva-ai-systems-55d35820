@@ -5,6 +5,11 @@ import { useLocale } from "@/lib/locale/locale-context";
 import { Button } from "@/components/ui/button";
 import { PaymentMethods } from "@/components/commerce/PaymentMethods";
 import {
+  cardHandoffFailure,
+  clearCardFailure,
+  type CheckoutFailure,
+} from "@/lib/commerce/payment-methods";
+import {
   BillingUnavailableError,
   billingUnavailableMessage,
   resolveCheckoutUrl,
@@ -39,7 +44,7 @@ export function KidsCheckoutButtons({ market }: { market: "EG" | "INTL" }) {
   const [pending, setPending] = useState(false);
   const [selectedInterval, setSelectedInterval] = useState<"month" | "year" | null>(null);
 
-  const [checkoutError, setCheckoutError] = useState<string>();
+  const [checkoutError, setCheckoutError] = useState<CheckoutFailure>();
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [paymentBusy, setPaymentBusy] = useState(false);
   const returnFocusRef = useRef<HTMLButtonElement | null>(null);
@@ -48,6 +53,7 @@ export function KidsCheckoutButtons({ market }: { market: "EG" | "INTL" }) {
     if (pending) return;
     setPending(true);
     setCheckoutError(undefined);
+    let handingOff = false;
     try {
       const { data: session } = await supabase.auth.getSession();
       if (!session.session) {
@@ -61,6 +67,7 @@ export function KidsCheckoutButtons({ market }: { market: "EG" | "INTL" }) {
         return;
       }
       // The 10% family variant is decided on the server from the parent's account.
+      handingOff = true;
       const url = await resolveCheckoutUrl(
         { product: "kids", billingInterval, marketCode: market, locale },
         async () => {
@@ -75,8 +82,10 @@ export function KidsCheckoutButtons({ market }: { market: "EG" | "INTL" }) {
       );
       window.location.assign(url);
     } catch (e) {
+      const message =
+        e instanceof BillingUnavailableError ? billingUnavailableMessage(locale) : words.error;
       setCheckoutError(
-        e instanceof BillingUnavailableError ? billingUnavailableMessage(locale) : words.error,
+        handingOff ? cardHandoffFailure(e, message) : { source: "general", message },
       );
       setPending(false);
     }
@@ -107,10 +116,12 @@ export function KidsCheckoutButtons({ market }: { market: "EG" | "INTL" }) {
           market={market}
           disabled={pending}
           onBusyChange={setPaymentBusy}
+          onLeaveCard={() => setCheckoutError(clearCardFailure)}
+          onActionStart={() => setCheckoutError(undefined)}
           stripe={() => checkout(selectedInterval)}
           checkout={{
             title: locale === "en" ? "Kids family plan" : "باقة كيدز العائلية",
-            error: checkoutError,
+            error: checkoutError?.message,
             open: checkoutOpen,
             onOpenChange: setCheckoutOpen,
             hideTrigger: true,

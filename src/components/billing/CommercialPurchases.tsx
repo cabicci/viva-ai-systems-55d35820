@@ -6,6 +6,7 @@ import { useLocale } from "@/lib/locale/locale-context";
 import { commercialCopy } from "@/lib/billing/commercial-copy";
 import { packageBenefits } from "@/lib/billing/package-benefits";
 import { PaymentMethods } from "@/components/commerce/PaymentMethods";
+import { cardFailureSource, type CheckoutFailure } from "@/lib/commerce/payment-methods";
 import { curriculumCatalogue } from "@/lib/course-system/intake/client";
 import { isManagementCourse } from "@/lib/seo/management-program";
 import { getLineCopy } from "@/lib/learning-lines";
@@ -17,6 +18,7 @@ import {
 } from "@/lib/billing/checkout-client";
 
 type Area = "ai" | "academic" | "technical" | "kids";
+type PurchaseKind = "curriculum_lifetime" | "question_topup";
 
 /** Selection is only an intent. The server verifies publication, ownership and price. */
 export function CommercialPurchases({ area }: { area: Area }) {
@@ -28,7 +30,16 @@ export function CommercialPurchases({ area }: { area: Area }) {
   const [childId, setChildId] = useState("");
   const [busy, setBusy] = useState(false);
   const [manualBusy, setManualBusy] = useState(false);
-  const [failed, setFailed] = useState<"curriculum_lifetime" | "question_topup" | null>(null);
+  const [failed, setFailed] = useState<{
+    kind: PurchaseKind;
+    source: CheckoutFailure["source"];
+  } | null>(null);
+  function leaveCard(kind: PurchaseKind) {
+    setFailed((current) => (current?.kind === kind && current.source === "card" ? null : current));
+  }
+  function startAction(kind: PurchaseKind) {
+    setFailed((current) => (current?.kind === kind ? null : current));
+  }
   const pending = useRef<{ signature: string; id: string; offerKey: string } | null>(null);
   const running = useRef(false);
   const options = useQuery({
@@ -69,10 +80,7 @@ export function CommercialPurchases({ area }: { area: Area }) {
   const children = options.data?.children ?? [];
   const child = children.find((item) => item.id === childId);
 
-  async function checkout(
-    kind: "curriculum_lifetime" | "question_topup",
-    offer?: { code: string; phone?: string },
-  ) {
+  async function checkout(kind: PurchaseKind, offer?: { code: string; phone?: string }) {
     if (
       running.current ||
       !user ||
@@ -124,7 +132,7 @@ export function CommercialPurchases({ area }: { area: Area }) {
     } catch (error) {
       if (error instanceof BillingUnavailableError && error.code === "COMMERCIAL_REQUEST_EXPIRED")
         pending.current = null;
-      setFailed(kind);
+      setFailed({ kind, source: cardFailureSource(error) });
     } finally {
       running.current = false;
       setBusy(false);
@@ -223,9 +231,11 @@ export function CommercialPurchases({ area }: { area: Area }) {
                   wallet_scope: selectedArea === "kids" ? "family" : "account",
                 }}
                 disabled={busy || !selected || (selectedArea === "kids" && !child)}
+                onLeaveCard={() => leaveCard("curriculum_lifetime")}
+                onActionStart={() => startAction("curriculum_lifetime")}
                 checkout={{
                   title: w.lifetime,
-                  error: failed === "curriculum_lifetime" ? w.unavailable : undefined,
+                  error: failed?.kind === "curriculum_lifetime" ? w.unavailable : undefined,
                   summary: (
                     <div className="space-y-1">
                       <p>{w.lifetimePrice}</p>
@@ -270,9 +280,11 @@ export function CommercialPurchases({ area }: { area: Area }) {
                 busy ||
                 (area === "kids" && (options.isPending || !!options.error || !children.length))
               }
+              onLeaveCard={() => leaveCard("question_topup")}
+              onActionStart={() => startAction("question_topup")}
               checkout={{
                 title: w.topup,
-                error: failed === "question_topup" ? w.unavailable : undefined,
+                error: failed?.kind === "question_topup" ? w.unavailable : undefined,
                 summary: (
                   <div className="space-y-1">
                     <p>{w.topupPrice}</p>

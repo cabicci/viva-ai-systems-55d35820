@@ -5,6 +5,11 @@ import { adminOfferCopy } from "@/lib/commerce/admin-offer-copy";
 import type { PackageKey } from "@/lib/commerce/contracts";
 import { Select } from "./AdminShared";
 import { PaymentMethods } from "./PaymentMethods";
+import {
+  cardHandoffFailure,
+  clearCardFailure,
+  type CheckoutFailure,
+} from "@/lib/commerce/payment-methods";
 import { supabase } from "@/integrations/supabase/client";
 import { resolveCheckoutUrl, billingUnavailableMessage } from "@/lib/billing/checkout-client";
 import { stripeSelection } from "@/lib/commerce/stripe-selection";
@@ -15,12 +20,15 @@ export function RedeemOffer() {
   const [pack, setPack] = useState<PackageKey>("pro"),
     [market, setMarket] = useState<"EG" | "INTL">("EG"),
     [interval, setInterval] = useState<"month" | "year">("month");
-  const [busy, setBusy] = useState(false), [error, setError] = useState("");
-  useEffect(() => { setError(""); }, [pack, market, interval]);
+  const [busy, setBusy] = useState(false),
+    [error, setError] = useState<CheckoutFailure>();
+  useEffect(() => {
+    setError(undefined);
+  }, [pack, market, interval]);
   async function checkout() {
     if (busy) return;
     setBusy(true);
-    setError("");
+    setError(undefined);
     try {
       const selected = stripeSelection(pack, market, interval, locale);
       const url = await resolveCheckoutUrl(selected.live, async () => {
@@ -30,8 +38,8 @@ export function RedeemOffer() {
         return data.url as string;
       });
       window.location.assign(url);
-    } catch {
-      setError(billingUnavailableMessage(locale));
+    } catch (err) {
+      setError(cardHandoffFailure(err, billingUnavailableMessage(locale)));
     } finally { setBusy(false); }
   }
   return (
@@ -74,11 +82,17 @@ export function RedeemOffer() {
         market={market}
         interval={interval}
         disabled={busy}
+        onLeaveCard={() => setError(clearCardFailure)}
+        onActionStart={() => setError(undefined)}
         stripe={() => void checkout()}
       >
         {w.continue}
       </PaymentMethods>
-      {error && <p role="alert" className="text-destructive">{error}</p>}
+      {error && (
+        <p role="alert" className="text-destructive">
+          {error.message}
+        </p>
+      )}
     </section>
   );
 }

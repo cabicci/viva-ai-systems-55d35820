@@ -1,5 +1,42 @@
 import type { PaymentMethod } from "./contracts";
 
+export type CheckoutFailure = { source: "card" | "general"; message: string };
+
+/** A card handoff can also report a session, price or eligibility problem. */
+export function cardFailureSource(cause: unknown): CheckoutFailure["source"] {
+  const error = cause as { code?: unknown; status?: number; context?: { status?: number } } | null;
+  const status = error?.context?.status ?? error?.status;
+  if (status === 401 || status === 403) return "general";
+  const code = error?.code;
+  if (
+    typeof code !== "string" ||
+    !code ||
+    code === "LIVE_UNAVAILABLE" ||
+    code === "MODE_UNKNOWN" ||
+    code === "UNKNOWN_CHECKOUT_ERROR"
+  )
+    return status !== undefined && status >= 400 && status < 500 ? "general" : "card";
+  // A 409 can also identify an expired card attempt. Prefer a specific code.
+  const cardOnly = [
+    "LIVE_NETWORK_ERROR",
+    "LIVE_URL_INVALID",
+    "LIVE_CHECKOUT_UNAVAILABLE",
+    "STRIPE_LIVE_CHECKOUT_DISABLED",
+    "LIVE_PURCHASE_NOT_AVAILABLE",
+    "LIVE_OFFER_NOT_AVAILABLE",
+    "COMMERCIAL_REQUEST_EXPIRED",
+  ].includes(code);
+  return cardOnly ? "card" : "general";
+}
+
+export function cardHandoffFailure(cause: unknown, message: string): CheckoutFailure {
+  return { source: cardFailureSource(cause), message };
+}
+
+export function clearCardFailure(error: CheckoutFailure | undefined) {
+  return error?.source === "card" ? undefined : error;
+}
+
 /** A configured method is usable only for the selected currency. */
 export function manualMethodAvailable(method: PaymentMethod | undefined, currency: string) {
   return (

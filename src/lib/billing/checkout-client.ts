@@ -34,7 +34,10 @@ export type LiveCheckoutRequest = (
 export type LivePortalScope = "core" | "kids" | "academic" | "technical";
 
 export class BillingUnavailableError extends Error {
-  constructor(public code: string) {
+  constructor(
+    public code: string,
+    public readonly status?: number,
+  ) {
     super(code);
     this.name = "BillingUnavailableError";
   }
@@ -56,6 +59,7 @@ async function serverMode(
   scope?: LivePortalScope,
 ): Promise<"test" | "live"> {
   let mode: unknown;
+  let status: number | undefined;
   try {
     const token = scope ? await deps.accessToken() : null;
     if (scope && !token) throw new BillingUnavailableError("UNAUTHORIZED");
@@ -66,6 +70,7 @@ async function serverMode(
         ...(token ? { headers: { Authorization: `Bearer ${token}` } } : {}),
       },
     );
+    if (!res.ok && intent === "checkout") status = res.status;
     mode = res.ok ? (await res.json())?.mode : null;
   } catch {
     mode = null;
@@ -73,6 +78,7 @@ async function serverMode(
   if (mode === "test" || mode === "live") return mode;
   throw new BillingUnavailableError(
     mode === "live_unavailable" ? "LIVE_UNAVAILABLE" : "MODE_UNKNOWN",
+    status,
   );
 }
 
@@ -95,10 +101,15 @@ async function postLive(
     throw new BillingUnavailableError("LIVE_NETWORK_ERROR");
   }
   const data = await res.json().catch(() => null);
-  if (!res.ok)
-    throw new BillingUnavailableError(
-      typeof data?.error === "string" ? data.error : "LIVE_UNAVAILABLE",
-    );
+  if (!res.ok) {
+    const code = typeof data?.error === "string" ? data.error : "LIVE_UNAVAILABLE";
+    if (path === "/api/stripe-live/checkout") {
+      // Preserve machine codes and HTTP status, never the server's free-form error text.
+      const safeCode = /^[A-Z][A-Z0-9_]{0,79}$/.test(code) ? code : "UNKNOWN_CHECKOUT_ERROR";
+      throw new BillingUnavailableError(safeCode, res.status);
+    }
+    throw new BillingUnavailableError(code);
+  }
   const url = typeof data?.url === "string" ? data.url : "";
   let origin = "";
   try {

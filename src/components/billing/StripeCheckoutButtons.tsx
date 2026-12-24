@@ -9,6 +9,11 @@ import { useLocaleLinkSearch } from "@/lib/locale/use-locale-link-search";
 import { getKidsCheckoutCopy } from "@/lib/kids/checkout-copy";
 import { PaymentMethods } from "@/components/commerce/PaymentMethods";
 import {
+  cardHandoffFailure,
+  clearCardFailure,
+  type CheckoutFailure,
+} from "@/lib/commerce/payment-methods";
+import {
   BillingUnavailableError,
   billingUnavailableMessage,
   resolveCheckoutUrl,
@@ -26,7 +31,7 @@ export function StripeCheckoutButtons({
 }) {
   const [loading, setLoading] = useState<BillingInterval | null>(null);
   const [pendingInterval, setPendingInterval] = useState<BillingInterval | null>(null);
-  const [checkoutError, setCheckoutError] = useState<string>();
+  const [checkoutError, setCheckoutError] = useState<CheckoutFailure>();
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [paymentBusy, setPaymentBusy] = useState(false);
   const returnFocusRef = useRef<HTMLButtonElement | null>(null);
@@ -40,6 +45,7 @@ export function StripeCheckoutButtons({
     if (loading) return;
     setLoading(billingInterval);
     setCheckoutError(undefined);
+    let handingOff = false;
     try {
       const { data: sessionData } = await supabase.auth.getSession();
       if (!sessionData.session) {
@@ -47,6 +53,7 @@ export function StripeCheckoutButtons({
         return;
       }
 
+      handingOff = true;
       const url = await resolveCheckoutUrl(
         { product: "core", planKey: plan, billingInterval, marketCode },
         async () => {
@@ -59,10 +66,12 @@ export function StripeCheckoutButtons({
       );
       window.location.assign(url);
     } catch (e) {
-      setCheckoutError(
+      const message =
         e instanceof BillingUnavailableError
           ? billingUnavailableMessage(locale)
-          : t("pricing.checkout.error"),
+          : t("pricing.checkout.error");
+      setCheckoutError(
+        handingOff ? cardHandoffFailure(e, message) : { source: "general", message },
       );
       setLoading(null);
     }
@@ -98,10 +107,12 @@ export function StripeCheckoutButtons({
           market={marketCode}
           disabled={loading !== null}
           onBusyChange={setPaymentBusy}
+          onLeaveCard={() => setCheckoutError(clearCardFailure)}
+          onActionStart={() => setCheckoutError(undefined)}
           stripe={() => startCheckout(pendingInterval)}
           checkout={{
             title: t(plan === "pro" ? "pricing.plan.pro.name" : "pricing.plan.proPlus.name"),
-            error: checkoutError,
+            error: checkoutError?.message,
             open: checkoutOpen,
             onOpenChange: setCheckoutOpen,
             hideTrigger: true,

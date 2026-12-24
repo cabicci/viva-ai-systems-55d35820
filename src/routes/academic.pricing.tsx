@@ -14,6 +14,11 @@ import { useState } from "react";
 import { useAuth } from "@/lib/auth-context";
 import { supabase } from "@/integrations/supabase/client";
 import { PaymentMethods } from "@/components/commerce/PaymentMethods";
+import {
+  cardHandoffFailure,
+  clearCardFailure,
+  type CheckoutFailure,
+} from "@/lib/commerce/payment-methods";
 import { commerceCopy } from "@/lib/commerce/copy";
 import { academicCatalogue, academicCommand } from "@/lib/academic-education/client";
 import { useQuery } from "@tanstack/react-query";
@@ -61,7 +66,7 @@ function AcademicPricing() {
   });
   const hasStripe = !status.isError && status.data?.stripe;
   const [paymentBusy, setPaymentBusy] = useState(false);
-  const [checkoutError, setCheckoutError] = useState<string>();
+  const [checkoutError, setCheckoutError] = useState<CheckoutFailure>();
   const [interval, setInterval] = useState<"month" | "year">("month");
   const [market, setMarket] = useState<"EG" | "INTL">("EG");
   const [busy, setBusy] = useState(false),
@@ -118,9 +123,9 @@ function AcademicPricing() {
       );
       window.location.assign(url);
     } catch (e) {
-      setCheckoutError(
-        e instanceof BillingUnavailableError ? billingUnavailableMessage(locale) : w.error,
-      );
+      const message =
+        e instanceof BillingUnavailableError ? billingUnavailableMessage(locale) : w.error;
+      setCheckoutError(cardHandoffFailure(e, message));
       setBusy(false);
     }
   }
@@ -185,9 +190,11 @@ function AcademicPricing() {
                   disabled={busy}
                   initialMethod="instapay"
                   onBusyChange={setPaymentBusy}
+                  onLeaveCard={() => setCheckoutError(clearCardFailure)}
+                  onActionStart={() => setCheckoutError(undefined)}
                   checkout={{
                     title: text.title,
-                    error: checkoutError,
+                    error: checkoutError?.message,
                     summary: (
                       <CheckoutPlanSummary product="academic" market={market} interval={interval} />
                     ),
