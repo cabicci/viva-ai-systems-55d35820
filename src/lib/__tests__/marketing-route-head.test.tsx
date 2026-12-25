@@ -1,17 +1,21 @@
 import { languageLinks, localizedUrl } from "@/lib/seo/language-urls";
 import { readFileSync } from "node:fs";
+import { useState } from "react";
 import {
   createMemoryHistory,
   createRootRoute,
   createRoute,
   createRouter,
   HeadContent,
+  notFound,
   Outlet,
   RouterProvider,
 } from "@tanstack/react-router";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AnalyticsConsentGate } from "@/components/site/AnalyticsConsent";
+import { RouteError, RouteNotFound } from "@/components/site/route-boundaries";
+import { BOUNDARY_COPY } from "@/lib/boundary-copy";
 import { ANALYTICS_CONSENT_STORAGE_KEY, resetAnalyticsRuntimeForTests } from "@/lib/analytics";
 import { ANALYTICS_CONSENT_COPY } from "@/lib/analytics-consent-copy";
 import { buildLocalizedPublicMeta } from "@/lib/locale/build-localized-public-meta";
@@ -23,7 +27,10 @@ import { SITE_STRUCTURED_DATA } from "@/lib/seo/site-structured-data";
 
 vi.mock("@/lib/locale/locale-context", () => ({
   useLocale: () => ({ locale: "en", dir: "ltr", lang: "en" }),
+  useBoundaryLocale: () => "en",
+  useBoundaryHomeSearch: () => ({ locale: "en" }),
 }));
+vi.mock("@/lib/error-capture", () => ({ captureError: vi.fn() }));
 vi.mock("@/lib/trustedsite", () => ({ applyTrustedSiteConsent: vi.fn() }));
 vi.mock("@/lib/auth-context", () => ({ useAuth: () => ({ user: null, loading: false }) }));
 
@@ -105,6 +112,146 @@ describe("settled localized page-view metadata", () => {
       expect(document.getElementById("masaarat-meta-pixel-script")).toBeNull();
     },
   );
+
+  describe("guest notice on shared route boundaries", () => {
+    const copy = ANALYTICS_CONSENT_COPY.en;
+    const recovery = BOUNDARY_COPY.en;
+
+    function RetryPage() {
+      const [failed, setFailed] = useState(true);
+      return failed ? (
+        <RouteError error={new Error("fixture")} reset={() => setFailed(false)} />
+      ) : (
+        <main>Recovered</main>
+      );
+    }
+
+    async function mountGuest(path: string, retryComponent = RetryPage) {
+      localStorage.removeItem(ANALYTICS_CONSENT_STORAGE_KEY);
+      const root = createRootRoute({
+        notFoundComponent: RouteNotFound,
+        component: () => (
+          <>
+            <AnalyticsConsentGate />
+            <Outlet />
+            <div id="privacy-settings-controls" />
+          </>
+        ),
+      });
+      const home = createRoute({
+        getParentRoute: () => root,
+        path: "/",
+        component: () => <main>Home page</main>,
+      });
+      const missing = createRoute({
+        getParentRoute: () => root,
+        path: "/about",
+        loader: () => {
+          throw notFound();
+        },
+      });
+      const retry = createRoute({
+        getParentRoute: () => root,
+        path: "/pricing",
+        component: retryComponent,
+      });
+      const router = createRouter({
+        routeTree: root.addChildren([home, missing, retry]),
+        history: createMemoryHistory({ initialEntries: [path] }),
+      });
+      await router.load();
+      render(<RouterProvider router={router} />);
+      await screen.findByRole("complementary", { name: copy.ariaLabel });
+      return router;
+    }
+
+    function checkNotice(inline: boolean) {
+      const notice = screen.getByRole("complementary", { name: copy.ariaLabel });
+      const host = document.getElementById("privacy-settings-controls")!;
+      expect(host.contains(notice)).toBe(inline);
+      expect(notice.classList.contains("fixed")).toBe(!inline);
+      expect(screen.getByRole("button", { name: copy.deny })).toBeEnabled();
+      expect(screen.getByRole("button", { name: copy.accept })).toBeEnabled();
+      expect(localStorage.getItem(ANALYTICS_CONSENT_STORAGE_KEY)).toBeNull();
+      expect(pageViews()).toHaveLength(0);
+    }
+
+    it.each(["/unknown-page", "/about"])("places the notice below the 404 on %s", async (path) => {
+      await mountGuest(path);
+      const home = screen.getByRole("link", { name: recovery.notFoundHome });
+      expect(home).toHaveAttribute("href", "/?locale=en");
+      checkNotice(true);
+    });
+
+    it("lets a guest go home without choosing and restores the floating notice", async () => {
+      await mountGuest("/unknown-page");
+      fireEvent.click(screen.getByRole("link", { name: recovery.notFoundHome }));
+      await screen.findByText("Home page");
+      checkNotice(false);
+    });
+
+    it("moves an existing notice when a child route reports not found", async () => {
+      const router = await mountGuest("/");
+      checkNotice(false);
+      await act(() => router.navigate({ to: "/about" }));
+      await screen.findByRole("link", { name: recovery.notFoundHome });
+      checkNotice(true);
+    });
+
+    it("keeps the home link after declining on a missing page", async () => {
+      await mountGuest("/unknown-page");
+      fireEvent.click(screen.getByRole("button", { name: copy.deny }));
+      expect(screen.queryByRole("complementary", { name: copy.ariaLabel })).toBeNull();
+      expect(localStorage.getItem(ANALYTICS_CONSENT_STORAGE_KEY)).toBe("denied");
+      expect(screen.getByRole("link", { name: recovery.notFoundHome })).toBeInTheDocument();
+      expect(pageViews()).toHaveLength(0);
+    });
+
+    it("returns the notice below a repeated error without recording a choice while loading", async () => {
+      let finish!: () => void;
+      const pending = new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      function DelayedRetry() {
+        const [loading, setLoading] = useState(false);
+        if (loading) return <main>Retry in progress</main>;
+        return (
+          <RouteError
+            error={new Error("fixture")}
+            reset={() => {
+              setLoading(true);
+              void pending.then(() => setLoading(false));
+            }}
+          />
+        );
+      }
+      await mountGuest("/pricing", DelayedRetry);
+      checkNotice(true);
+      fireEvent.click(screen.getByRole("button", { name: recovery.retry }));
+      await screen.findByText("Retry in progress");
+      expect(localStorage.getItem(ANALYTICS_CONSENT_STORAGE_KEY)).toBeNull();
+      expect(pageViews()).toHaveLength(0);
+      await act(async () => {
+        finish();
+        await pending;
+      });
+      await screen.findByRole("button", { name: recovery.retry });
+      checkNotice(true);
+    });
+
+    it("floats the notice again after a retry at the same URL", async () => {
+      const router = await mountGuest("/pricing");
+      checkNotice(true);
+      expect(screen.getByRole("link", { name: recovery.home })).toHaveAttribute(
+        "href",
+        "/?locale=en",
+      );
+      fireEvent.click(screen.getByRole("button", { name: recovery.retry }));
+      await screen.findByText("Recovered");
+      expect(router.state.location.pathname).toBe("/pricing");
+      checkNotice(false);
+    });
+  });
 
   async function mountRouter() {
     let releaseHead: (() => void) | undefined;

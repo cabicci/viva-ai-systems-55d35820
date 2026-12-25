@@ -5,6 +5,7 @@ import { ANALYTICS_CONSENT_COPY } from "@/lib/analytics-consent-copy";
 import { applyTrustedSiteConsent } from "@/lib/trustedsite";
 import { useLocale } from "@/lib/locale/locale-context";
 import { useAuth } from "@/lib/auth-context";
+import { useRouteBoundaryShown } from "@/lib/route-boundary-shown";
 import {
   clearPendingRegistration,
   completePendingRegistration,
@@ -30,6 +31,8 @@ export function AnalyticsConsentGate() {
     pathname.startsWith("/kids/") ||
     pathname.startsWith("/courses/kids/");
   const sensitivePage = isSensitiveAnalyticsUrl(locationHref);
+  const boundaryShown = useRouteBoundaryShown();
+  const inlineNotice = sensitivePage || boundaryShown;
   const copy = ANALYTICS_CONSENT_COPY[locale];
   const pageView = useRouterState({
     select: (state) => {
@@ -95,7 +98,7 @@ export function AnalyticsConsentGate() {
         aria-label={copy.ariaLabel}
         dir={dir}
         lang={lang}
-        className={`${sensitivePage ? "relative mx-auto my-4 w-[calc(100%_-_2rem)]" : "fixed inset-x-4 bottom-4 z-[100] mx-auto max-h-[max(40dvh,calc(100dvh_-_7rem))] scroll-py-4 overflow-y-auto [@media(max-height:12rem)]:bottom-1 [@media(max-height:12rem)]:py-1 [@media(max-height:12rem)]:scroll-py-1"} max-w-3xl rounded-2xl border border-border bg-background/95 p-4 shadow-2xl backdrop-blur`}
+        className={`${inlineNotice ? "relative mx-auto my-4 w-[calc(100%_-_2rem)]" : "fixed inset-x-4 bottom-4 z-[100] mx-auto max-h-[max(40dvh,calc(100dvh_-_7rem))] scroll-py-4 overflow-y-auto [@media(max-height:12rem)]:bottom-1 [@media(max-height:12rem)]:py-1 [@media(max-height:12rem)]:scroll-py-1"} max-w-3xl rounded-2xl border border-border bg-background/95 p-4 shadow-2xl backdrop-blur`}
       >
         <p className="text-sm font-bold">{copy.title}</p>
         <p className="mt-1 text-sm leading-6 text-muted-foreground">
@@ -122,7 +125,7 @@ export function AnalyticsConsentGate() {
         </div>
       </aside>
     );
-    return sensitivePage && controlsRoot ? createPortal(notice, controlsRoot) : notice;
+    return inlineNotice && controlsRoot ? createPortal(notice, controlsRoot) : notice;
   }
   const controls = (
     <>

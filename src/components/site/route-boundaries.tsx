@@ -3,6 +3,7 @@ import { captureError } from "@/lib/error-capture";
 import { useBoundaryHomeSearch, useBoundaryLocale } from "@/lib/locale/locale-context";
 import { BOUNDARY_COPY } from "@/lib/boundary-copy";
 import { LOCALE_META } from "@/lib/locale/types";
+import { useMarkRouteBoundaryShown } from "@/lib/route-boundary-shown";
 
 /**
  * Shared 404 boundary. Used as the root `notFoundComponent` and as
@@ -10,6 +11,7 @@ import { LOCALE_META } from "@/lib/locale/types";
  * it automatically.
  */
 export function RouteNotFound() {
+  useMarkRouteBoundaryShown();
   const locale = useBoundaryLocale();
   const homeSearch = useBoundaryHomeSearch(locale);
   const copy = BOUNDARY_COPY[locale];
@@ -47,6 +49,7 @@ export function RouteNotFound() {
  * lands here unless a route opts in to its own boundary.
  */
 export function RouteError({ error, reset }: { error: unknown; reset: () => void }) {
+  useMarkRouteBoundaryShown();
   captureError("route", error);
   const router = useRouter();
   const locale = useBoundaryLocale();
