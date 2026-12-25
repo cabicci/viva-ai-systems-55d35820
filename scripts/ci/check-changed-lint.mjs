@@ -11,6 +11,8 @@ function git(...args) {
 
 const fields = git("diff", "--name-status", "--find-renames", "-z", base, "HEAD", "--").split("\0");
 const changes = [];
+// Generator output, by exact path. Every other TypeScript file is compared.
+const generated = new Set(["src/routeTree.gen.ts", "src/integrations/supabase/types.ts"]);
 for (let i = 0; i < fields.length - 1; ) {
   const status = fields[i++][0];
   const oldPath = fields[i++];
@@ -18,7 +20,9 @@ for (let i = 0; i < fields.length - 1; ) {
   if ([oldPath, path].some((p) => /(^|\/)eslint\.config\.[^/]+$/.test(p))) {
     throw new Error("Review ESLint configuration changes separately before comparing diagnostics");
   }
-  if (status !== "D" && /\.tsx?$/.test(path)) {
+  if (status !== "D" && generated.has(path)) {
+    console.log("Generated file not compared:", JSON.stringify(path));
+  } else if (status !== "D" && /\.tsx?$/.test(path)) {
     changes.push({ path, oldPath: status === "A" ? null : oldPath });
   }
 }
