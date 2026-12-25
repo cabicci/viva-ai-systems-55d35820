@@ -37,6 +37,7 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  DialogTrigger,
 } from "@/components/ui/dialog";
 import { formatStatUnit } from "@/lib/locale/stat-units";
 import { useLocale } from "@/lib/locale/locale-context";
@@ -337,40 +338,36 @@ function AccountContent() {
           <Button variant="glass" size="lg" onClick={() => signOut()} className="justify-start">
             <LogOut className="h-4 w-4" /> {t("sidebar.signOut")}
           </Button>
-          <Button
-            variant="destructive"
-            size="lg"
-            onClick={() => setConfirmDelete(true)}
-            className="justify-start"
-          >
-            <Trash2 className="h-4 w-4" /> {t("account.manage.deleteAccount")}
-          </Button>
+          <Dialog open={confirmDelete} onOpenChange={setConfirmDelete}>
+            <DialogTrigger asChild>
+              <Button variant="destructive" size="lg" className="justify-start">
+                <Trash2 className="h-4 w-4" /> {t("account.manage.deleteAccount")}
+              </Button>
+            </DialogTrigger>
+            <DialogContent
+              dir={dir}
+              closeLabel={t("common.close")}
+              className="max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] overflow-y-auto sm:max-w-lg"
+            >
+              <DialogHeader className="sm:text-start sm:rtl:pr-4">
+                <DialogTitle>{t("account.deleteDialog.title")}</DialogTitle>
+                <DialogDescription>{t("account.deleteDialog.description")}</DialogDescription>
+              </DialogHeader>
+              <DialogFooter className="gap-2">
+                <Button variant="glass" onClick={() => setConfirmDelete(false)} disabled={deleting}>
+                  {t("account.deleteDialog.cancel")}
+                </Button>
+                <Button variant="destructive" onClick={handleDelete} disabled={deleting}>
+                  {deleting
+                    ? t("account.deleteDialog.confirming")
+                    : t("account.deleteDialog.confirm")}
+                </Button>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
         </div>
         <p className="text-xs text-muted-foreground mt-4">{t("account.manage.deleteNote")}</p>
       </section>
-
-      <Dialog open={confirmDelete} onOpenChange={setConfirmDelete}>
-        <DialogContent
-          dir={dir}
-          closeLabel={t("common.close")}
-          className="max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] overflow-y-auto sm:max-w-lg"
-        >
-          <DialogHeader className="sm:text-start sm:rtl:pr-4">
-            <DialogTitle>{t("account.deleteDialog.title")}</DialogTitle>
-            <DialogDescription>{t("account.deleteDialog.description")}</DialogDescription>
-          </DialogHeader>
-          <DialogFooter className="gap-2">
-            <Button variant="glass" onClick={() => setConfirmDelete(false)} disabled={deleting}>
-              {t("account.deleteDialog.cancel")}
-            </Button>
-            <Button variant="destructive" onClick={handleDelete} disabled={deleting}>
-              {deleting
-                ? t("account.deleteDialog.confirming")
-                : t("account.deleteDialog.confirm")}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
     </>
   );
 }
