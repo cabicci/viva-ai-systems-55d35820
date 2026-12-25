@@ -88,6 +88,7 @@ jobs:
           src/components/journey
           src/lib/__tests__/local-learning-persistence.test.ts
           src/components/site/CloudHydration.persistence.test.tsx
+          src/components/site/CloudHydration.current-user-integration.test.tsx
           src/lib/kids/content-endpoint.test.ts
           --exclude src/lib/learning-lines.test.ts
 
@@ -130,7 +131,7 @@ jobs:
         run: bunx vitest run src/lib/__tests__/audit-source-compatibility.test.ts src/lib/__tests__/automation-payback-source.test.ts src/lib/__tests__/lesson-metric-examples.test.ts src/lib/__tests__/contextual-audit-asset-revision.test.ts src/lib/__tests__/weekly-review-video-title.test.ts
 
       - name: Payment read states (mocked queries, no orders changed)
-        run: bunx vitest run src/lib/__tests__/payments-read-states.test.tsx
+        run: bunx vitest run src/lib/__tests__/payments-read-states.test.tsx src/components/billing/CommercialPurchases.test.tsx src/components/billing/StripeCheckoutButtons.test.tsx
 
       - name: Accessible progress values
         run: bunx vitest run src/components/ui/progress.test.tsx
