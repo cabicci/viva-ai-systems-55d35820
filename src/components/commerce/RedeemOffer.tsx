@@ -5,13 +5,14 @@ import { adminOfferCopy } from "@/lib/commerce/admin-offer-copy";
 import type { PackageKey } from "@/lib/commerce/contracts";
 import { Select } from "./AdminShared";
 import { PaymentMethods } from "./PaymentMethods";
+import { subscriptionPurchase, uncertainCardCopy, useCardOutcome } from "@/lib/commerce/card-outcome";
 import {
   cardHandoffFailure,
   clearCardFailure,
   type CheckoutFailure,
 } from "@/lib/commerce/payment-methods";
 import { supabase } from "@/integrations/supabase/client";
-import { resolveCheckoutUrl, billingUnavailableMessage } from "@/lib/billing/checkout-client";
+import { resolveCheckoutUrl } from "@/lib/billing/checkout-client";
 import { stripeSelection } from "@/lib/commerce/stripe-selection";
 export function RedeemOffer() {
   const { locale } = useLocale(),
@@ -22,24 +23,27 @@ export function RedeemOffer() {
     [interval, setInterval] = useState<"month" | "year">("month");
   const [busy, setBusy] = useState(false),
     [error, setError] = useState<CheckoutFailure>();
+  const card = useCardOutcome(subscriptionPurchase(pack));
   useEffect(() => {
     setError(undefined);
   }, [pack, market, interval]);
   async function checkout() {
     if (busy) return;
+    const attempt = card.begin();
     setBusy(true);
     setError(undefined);
     try {
       const selected = stripeSelection(pack, market, interval, locale);
-      const url = await resolveCheckoutUrl(selected.live, async () => {
-        const { data, error } = await supabase.functions.invoke(selected.functionName, { body: selected.body });
+      const url = await resolveCheckoutUrl(selected.live, async (headers) => {
+        const { data, error } = await supabase.functions.invoke(selected.functionName, { headers, body: selected.body });
         if (error || typeof data?.url !== "string" || new URL(data.url).origin !== "https://checkout.stripe.com")
           throw new Error("CHECKOUT_UNAVAILABLE");
         return data.url as string;
-      });
-      window.location.assign(url);
+      }, undefined, attempt.check);
+      attempt.open(url);
     } catch (err) {
-      setError(cardHandoffFailure(err, billingUnavailableMessage(locale)));
+      if (!attempt.fail(err))
+        setError(cardHandoffFailure(err, uncertainCardCopy(locale).failed));
     } finally { setBusy(false); }
   }
   return (
@@ -82,13 +86,14 @@ export function RedeemOffer() {
         market={market}
         interval={interval}
         disabled={busy}
+        cardOutcome={card}
         onLeaveCard={() => setError(clearCardFailure)}
         onActionStart={() => setError(undefined)}
         stripe={() => void checkout()}
       >
         {w.continue}
       </PaymentMethods>
-      {error && (
+      {error && card.showsFailure && (
         <p role="alert" className="text-destructive">
           {error.message}
         </p>

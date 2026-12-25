@@ -3,6 +3,7 @@ import { Outlet, createRootRouteWithContext, HeadContent, Scripts } from "@tanst
 
 import appCss from "../styles.css?url";
 import { AuthProvider } from "@/lib/auth-context";
+import { CardOutcomeProvider } from "@/components/commerce/CardOutcomeProvider";
 import { Toaster } from "@/components/ui/sonner";
 import { BackToDashboard } from "@/components/site/BackToDashboard";
 import { RouteError, RouteNotFound } from "@/components/site/route-boundaries";
@@ -153,24 +154,26 @@ function RootComponent() {
         serverUrlLocale={serverUrlLocale}
       >
         <AuthProvider>
-          {journeyReadMode === undefined || journeyReadMode === "legacy" ? (
-            <>
-              <CloudHydration />
-              <AnalyticsConsentGate />
-              <Outlet />
-              <div id="privacy-settings-controls" />
-              <BackToDashboard />
-              <LocaleToaster />
-            </>
-          ) : (
-            <OwnedJourneyReadBoundary enabled={journeyReadMode === "read-only-shadow"}>
-              <AnalyticsConsentGate />
-              <Outlet />
-              <div id="privacy-settings-controls" />
-              <BackToDashboard />
-              <LocaleToaster />
-            </OwnedJourneyReadBoundary>
-          )}
+          <CardOutcomeProvider>
+            {journeyReadMode === undefined || journeyReadMode === "legacy" ? (
+              <>
+                <CloudHydration />
+                <AnalyticsConsentGate />
+                <Outlet />
+                <div id="privacy-settings-controls" />
+                <BackToDashboard />
+                <LocaleToaster />
+              </>
+            ) : (
+              <OwnedJourneyReadBoundary enabled={journeyReadMode === "read-only-shadow"}>
+                <AnalyticsConsentGate />
+                <Outlet />
+                <div id="privacy-settings-controls" />
+                <BackToDashboard />
+                <LocaleToaster />
+              </OwnedJourneyReadBoundary>
+            )}
+          </CardOutcomeProvider>
         </AuthProvider>
       </LocaleRouterProvider>
     </QueryClientProvider>

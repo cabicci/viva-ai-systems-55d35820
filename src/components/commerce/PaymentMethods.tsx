@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { CheckoutStep, type CheckoutPresentation } from "./CheckoutStep";
 import { useServerFn } from "@tanstack/react-start";
 import { Link } from "@tanstack/react-router";
@@ -18,6 +18,13 @@ import { OfferPhone } from "./OfferPhone";
 import { normalizeOfferPhone } from "@/lib/commerce/offer-input";
 import { adminOfferCopy, offerError } from "@/lib/commerce/admin-offer-copy";
 import { ReceiptUpload } from "./ReceiptUpload";
+import { UncertainCardNotice } from "./UncertainCardNotice";
+import {
+  subscriptionPurchase,
+  uncertainCardCopy,
+  useCardOutcome,
+  type CardOutcome,
+} from "@/lib/commerce/card-outcome";
 import {
   cardHandoffFailure,
   clearCardFailure,
@@ -32,7 +39,6 @@ import {
 } from "@/components/billing/StripeCheckoutTrust";
 import {
   resolveCheckoutUrl,
-  billingUnavailableMessage,
   type LiveCheckoutRequest,
 } from "@/lib/billing/checkout-client";
 
@@ -43,6 +49,8 @@ type PaymentMethodsProps = {
   initialMethod?: "stripe" | "instapay";
   academicAssistant?: boolean;
   onBusyChange?: (busy: boolean) => void;
+  /** Share the parent's record so either card path keeps the same notice. */
+  cardOutcome?: CardOutcome;
   children: React.ReactNode;
 } & (
   | {
@@ -70,6 +78,7 @@ export function PaymentMethods({
   checkout,
   onLeaveCard,
   onActionStart,
+  cardOutcome,
   children,
 }: PaymentMethodsProps) {
   const { locale } = useLocale(),
@@ -82,7 +91,8 @@ export function PaymentMethods({
     [phone, setPhone] = useState(""),
     [quoteValue, setQuote] = useState<{ selection: string; quote: Quote }>(),
     [order, setOrder] = useState<Order>(),
-    [error, setError] = useState<CheckoutFailure>(),
+    [error, setError] = useState<string>(),
+    [cardFailure, setCardFailure] = useState<CheckoutFailure>(),
     [busy, setBusy] = useState(false);
   const [localCheckoutOpen, setCheckoutOpen] = useState(false);
   const checkoutOpen = checkout?.open ?? localCheckoutOpen;
@@ -109,6 +119,8 @@ export function PaymentMethods({
     ? requestedMethod
     : effectivePaymentMethod(requestedMethod, availableMethods, market === "EG" ? "EGP" : "USD");
   const oneTimeKey = JSON.stringify(oneTime);
+  const ownOutcome = useCardOutcome(oneTimeKey ?? subscriptionPurchase(packageKey));
+  const card = cardOutcome ?? ownOutcome;
   const selection = JSON.stringify([
     packageKey,
     market,
@@ -119,6 +131,20 @@ export function PaymentMethods({
     academicAssistant,
     oneTimeKey,
   ]);
+  const { view, retireFailure } = card;
+  // A layout effect ends the old view in the same commit, before any later reply can be read.
+  useLayoutEffect(() => {
+    // A new object each time, so returning to the same selection does not revive an old attempt.
+    view.current = inventoryEnabled ? { selection, phone } : null;
+    return () => {
+      view.current = null;
+    };
+  }, [view, inventoryEnabled, selection, phone]);
+  // A card failure belongs to the selection it was for, here and in the parent screen.
+  // Changing only the payment method is handled by onLeaveCard below.
+  useLayoutEffect(() => {
+    retireFailure();
+  }, [retireFailure, packageKey, market, interval, academicAssistant, oneTimeKey, code, phone]);
   const activeSelection = useRef(selection);
   activeSelection.current = selection;
   const quote = quoteValue?.selection === selection ? quoteValue.quote : undefined;
@@ -148,7 +174,7 @@ export function PaymentMethods({
     const leftCard = previousMethod.current === "stripe" && method !== "stripe";
     previousMethod.current = method;
     if (leftCard) {
-      setError(clearCardFailure);
+      setCardFailure(clearCardFailure);
       onLeaveCard?.();
     }
   }, [inventoryEnabled, manualInventoryUnavailable, method, onLeaveCard]);
@@ -158,6 +184,7 @@ export function PaymentMethods({
     actionInFlight.current = true;
     setBusy(true);
     setError(undefined);
+    setCardFailure(undefined);
     try {
       await action();
     } finally {
@@ -213,18 +240,19 @@ export function PaymentMethods({
       if (activeSelection.current === captured) setQuote({ selection: captured, quote: result });
     } catch (err) {
       if (activeSelection.current === captured)
-        setError({ source: "general", message: offerError(err, locale, w.error) });
+        setError(offerError(err, locale, w.error));
     }
   }
   async function proceed() {
     const free = quote?.offer_kind === "complimentary";
     if (confirmationBlocked) return;
     if (quote?.phone_required && !normalizeOfferPhone(phone)) {
-      setError({ source: "general", message: s.phoneError });
+      setError(s.phoneError);
       return;
     }
     onActionStart?.();
     if (oneTime && method === "stripe") {
+      const attempt = card.begin();
       try {
         await stripe(
           hasOfferCode
@@ -237,12 +265,14 @@ export function PaymentMethods({
             : undefined,
         );
       } catch (err) {
-        setError(cardHandoffFailure(err, billingUnavailableMessage(locale)));
+        if (!attempt.fail(err))
+          setCardFailure(cardHandoffFailure(err, uncertainCardCopy(locale).failed));
       }
       return;
     }
     if (!oneTime && hasOfferCode && method === "stripe" && !free) {
       if (!quote?.live_stripe_available) return;
+      const attempt = card.begin();
       try {
         const selection: LiveCheckoutRequest =
           packageKey === "pro" || packageKey === "pro_plus"
@@ -274,18 +304,23 @@ export function PaymentMethods({
           async () => {
             throw new Error("CODED_TEST_CHECKOUT_FORBIDDEN");
           },
+          undefined,
+          attempt.check,
         );
-        window.location.assign(url);
+        attempt.open(url);
       } catch (err) {
-        setError(cardHandoffFailure(err, billingUnavailableMessage(locale)));
+        if (!attempt.fail(err))
+          setCardFailure(cardHandoffFailure(err, uncertainCardCopy(locale).failed));
       }
       return;
     }
     if (method === "stripe" && !free) {
+      const attempt = card.begin();
       try {
         await stripe();
       } catch (err) {
-        setError(cardHandoffFailure(err, billingUnavailableMessage(locale)));
+        if (!attempt.fail(err))
+          setCardFailure(cardHandoffFailure(err, uncertainCardCopy(locale).failed));
       }
       return;
     }
@@ -318,7 +353,7 @@ export function PaymentMethods({
       if (activeSelection.current === captured) setOrder(result);
     } catch (err) {
       if (activeSelection.current === captured)
-        setError({ source: "general", message: offerError(err, locale, w.error) });
+        setError(offerError(err, locale, w.error));
     }
   }
   const paymentContent = order ? (
@@ -504,9 +539,14 @@ export function PaymentMethods({
           <StripeCheckoutTrust showLinkHelp />
         )}
       </fieldset>
+      {cardFailure && card.showsFailure && (
+        <p role="alert" className="text-destructive">
+          {cardFailure.message}
+        </p>
+      )}
       {error && (
         <p role="alert" className="text-destructive">
-          {error.message}
+          {error}
         </p>
       )}
     </div>
@@ -525,9 +565,13 @@ export function PaymentMethods({
       disabled={busy || disabled}
       trigger={children}
     >
+      <UncertainCardNotice card={card} />
       {paymentContent}
     </CheckoutStep>
   ) : (
-    paymentContent
+    <>
+      <UncertainCardNotice card={card} />
+      {paymentContent}
+    </>
   );
 }

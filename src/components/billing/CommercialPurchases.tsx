@@ -6,12 +6,12 @@ import { useLocale } from "@/lib/locale/locale-context";
 import { commercialCopy } from "@/lib/billing/commercial-copy";
 import { packageBenefits } from "@/lib/billing/package-benefits";
 import { PaymentMethods } from "@/components/commerce/PaymentMethods";
+import { uncertainCardCopy, useCardOutcome } from "@/lib/commerce/card-outcome";
 import { cardFailureSource, type CheckoutFailure } from "@/lib/commerce/payment-methods";
 import { curriculumCatalogue } from "@/lib/course-system/intake/client";
 import { isManagementCourse } from "@/lib/seo/management-program";
 import { getLineCopy } from "@/lib/learning-lines";
 import {
-  BillingUnavailableError,
   loadCommercialPurchaseOptions,
   resolveCheckoutUrl,
   type LiveCheckoutRequest,
@@ -34,6 +34,17 @@ export function CommercialPurchases({ area }: { area: Area }) {
     kind: PurchaseKind;
     source: CheckoutFailure["source"];
   } | null>(null);
+  const lifetimeCard = useCardOutcome(
+    JSON.stringify([
+      "curriculum_lifetime",
+      selectedArea,
+      course,
+      selectedArea === "kids" ? childId : null,
+    ]),
+  );
+  const topupCard = useCardOutcome(
+    JSON.stringify(["question_topup", area === "kids" ? "family" : "account"]),
+  );
   function leaveCard(kind: PurchaseKind) {
     setFailed((current) => (current?.kind === kind && current.source === "card" ? null : current));
   }
@@ -120,19 +131,25 @@ export function CommercialPurchases({ area }: { area: Area }) {
           }
         : {}),
     };
+    const card = kind === "curriculum_lifetime" ? lifetimeCard : topupCard;
+    // A curriculum is one right. Each question top-up is an independent order.
+    const attempt = card.begin(kind === "question_topup" ? request.requestId : undefined);
     running.current = true;
     setBusy(true);
     setFailed(null);
     try {
       // One-time products never fall back to a subscription or another payment rail.
-      const url = await resolveCheckoutUrl(request, async () => {
-        throw new Error("PURCHASE_UNAVAILABLE");
-      });
-      window.location.assign(url);
+      const url = await resolveCheckoutUrl(
+        request,
+        async () => {
+          throw new Error("PURCHASE_UNAVAILABLE");
+        },
+        undefined,
+        attempt.check,
+      );
+      attempt.open(url);
     } catch (error) {
-      if (error instanceof BillingUnavailableError && error.code === "COMMERCIAL_REQUEST_EXPIRED")
-        pending.current = null;
-      setFailed({ kind, source: cardFailureSource(error) });
+      if (!attempt.fail(error)) setFailed({ kind, source: cardFailureSource(error) });
     } finally {
       running.current = false;
       setBusy(false);
@@ -231,11 +248,15 @@ export function CommercialPurchases({ area }: { area: Area }) {
                   wallet_scope: selectedArea === "kids" ? "family" : "account",
                 }}
                 disabled={busy || !selected || (selectedArea === "kids" && !child)}
+                cardOutcome={lifetimeCard}
                 onLeaveCard={() => leaveCard("curriculum_lifetime")}
                 onActionStart={() => startAction("curriculum_lifetime")}
                 checkout={{
                   title: w.lifetime,
-                  error: failed?.kind === "curriculum_lifetime" ? w.unavailable : undefined,
+                  error:
+                    failed?.kind === "curriculum_lifetime" && lifetimeCard.showsFailure
+                      ? uncertainCardCopy(locale).failed
+                      : undefined,
                   summary: (
                     <div className="space-y-1">
                       <p>{w.lifetimePrice}</p>
@@ -280,11 +301,15 @@ export function CommercialPurchases({ area }: { area: Area }) {
                 busy ||
                 (area === "kids" && (options.isPending || !!options.error || !children.length))
               }
+              cardOutcome={topupCard}
               onLeaveCard={() => leaveCard("question_topup")}
               onActionStart={() => startAction("question_topup")}
               checkout={{
                 title: w.topup,
-                error: failed?.kind === "question_topup" ? w.unavailable : undefined,
+                error:
+                  failed?.kind === "question_topup" && topupCard.showsFailure
+                    ? uncertainCardCopy(locale).failed
+                    : undefined,
                 summary: (
                   <div className="space-y-1">
                     <p>{w.topupPrice}</p>

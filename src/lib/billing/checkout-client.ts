@@ -1,6 +1,7 @@
 // Browser-side entry for every purchase / manage-subscription button.
 // The server picks Test or Live; a failed Live request is never retried on
 // Test and a failed Test request is never retried on Live.
+import type { Session } from "@supabase/supabase-js";
 import { supabase } from "@/integrations/supabase/client";
 import type { SupportedLocale as Locale } from "@/lib/locale/types";
 import type {
@@ -33,24 +34,41 @@ export type LiveCheckoutRequest = (
 ) & { offer?: { code: string; phone?: string; key: string; renewal?: boolean } };
 export type LivePortalScope = "core" | "kids" | "academic" | "technical";
 
+/**
+ * What is known about one purchase request. `refused` needs a code that the
+ * server returns only before it opens a card session for that request.
+ */
+export type PurchaseOutcome = "not_sent" | "refused" | "unknown";
+
 export class BillingUnavailableError extends Error {
   constructor(
     public code: string,
     public readonly status?: number,
+    public readonly outcome: PurchaseOutcome = "not_sent",
   ) {
     super(code);
     this.name = "BillingUnavailableError";
   }
 }
 
+/**
+ * Throws when the click that started a purchase no longer applies. It gets the
+ * session whose token would be sent, and runs again with nothing before sending.
+ */
+export type CheckoutCheck = (session?: Session | null) => void;
+
 export type BillingClientDeps = {
   fetch: typeof fetch;
-  accessToken: () => Promise<string | null>;
+  accessToken: (check?: CheckoutCheck) => Promise<string | null>;
 };
 
 const defaultDeps: BillingClientDeps = {
   fetch: (...args) => fetch(...args),
-  accessToken: async () => (await supabase.auth.getSession()).data.session?.access_token ?? null,
+  accessToken: async (check) => {
+    const { session } = (await supabase.auth.getSession()).data;
+    check?.(session);
+    return session?.access_token ?? null;
+  },
 };
 
 async function serverMode(
@@ -82,14 +100,44 @@ async function serverMode(
   );
 }
 
+type Product = LiveCheckoutRequest["product"];
+
+/** Refusals made before any card session, each with the only status it comes with. */
+const REFUSED = new Map([
+  ["INVALID_CHECKOUT_SELECTION", 400],
+  ["UNAUTHORIZED", 401],
+  ["UNTRUSTED_ORIGIN", 403],
+  ["STRIPE_LIVE_CHECKOUT_DISABLED", 503],
+]);
+/** Subscriptions check these before the session. One-time purchases can repeat them after it. */
+const SUBSCRIPTION_REFUSED = new Map([
+  ["LIVE_PRICE_NOT_REGISTERED", 503],
+  ["LIVE_PRICE_MISMATCH", 503],
+  ["LIVE_CUSTOMER_MISMATCH", 503],
+]);
+
+/** An HTTP status alone never settles a request. Every other reply leaves it unknown. */
+function refusalOutcome(code: string, status: number, product: Product): PurchaseOutcome {
+  const oneTime = product === "curriculum_lifetime" || product === "question_topup";
+  const refused =
+    REFUSED.get(code) === status || (!oneTime && SUBSCRIPTION_REFUSED.get(code) === status);
+  return refused ? "refused" : "unknown";
+}
+
 async function postLive(
   path: string,
   body: unknown,
   expectedOrigin: string,
   deps: BillingClientDeps,
+  product?: Product,
+  check?: CheckoutCheck,
 ): Promise<string> {
-  const token = await deps.accessToken();
+  const token = await deps.accessToken(check);
+  // Nothing waits between this check and the request.
+  check?.();
   if (!token) throw new BillingUnavailableError("UNAUTHORIZED");
+  // Once a purchase request starts, only a proven refusal settles it.
+  const unsettled: PurchaseOutcome = product === undefined ? "not_sent" : "unknown";
   let res: Response;
   try {
     res = await deps.fetch(path, {
@@ -98,15 +146,19 @@ async function postLive(
       body: JSON.stringify(body),
     });
   } catch {
-    throw new BillingUnavailableError("LIVE_NETWORK_ERROR");
+    throw new BillingUnavailableError("LIVE_NETWORK_ERROR", undefined, unsettled);
   }
   const data = await res.json().catch(() => null);
   if (!res.ok) {
     const code = typeof data?.error === "string" ? data.error : "LIVE_UNAVAILABLE";
-    if (path === "/api/stripe-live/checkout") {
+    if (product !== undefined) {
       // Preserve machine codes and HTTP status, never the server's free-form error text.
       const safeCode = /^[A-Z][A-Z0-9_]{0,79}$/.test(code) ? code : "UNKNOWN_CHECKOUT_ERROR";
-      throw new BillingUnavailableError(safeCode, res.status);
+      throw new BillingUnavailableError(
+        safeCode,
+        res.status,
+        refusalOutcome(safeCode, res.status, product),
+      );
     }
     throw new BillingUnavailableError(code);
   }
@@ -117,15 +169,23 @@ async function postLive(
   } catch {
     /* invalid */
   }
-  if (origin !== expectedOrigin) throw new BillingUnavailableError("LIVE_URL_INVALID");
+  if (origin !== expectedOrigin)
+    throw new BillingUnavailableError("LIVE_URL_INVALID", undefined, unsettled);
   return url;
 }
 
-/** Returns the Stripe URL to open. `test` is the existing Test call, untouched. */
+/** The checked sign-in for one Test call. The library keeps a header that is already set. */
+export type TestCheckoutHeaders = { Authorization: string };
+
+/**
+ * Returns the Stripe URL to open. `test` is the existing Test call.
+ * `check` stops either path before anything is sent.
+ */
 export async function resolveCheckoutUrl(
   live: LiveCheckoutRequest,
-  test: () => Promise<string>,
+  test: (headers?: TestCheckoutHeaders) => Promise<string>,
   deps: BillingClientDeps = defaultDeps,
+  check?: CheckoutCheck,
 ): Promise<string> {
   const mode = await serverMode("checkout", deps);
   if (live.offer && mode !== "live") throw new BillingUnavailableError("LIVE_OFFER_NOT_AVAILABLE");
@@ -134,8 +194,21 @@ export async function resolveCheckoutUrl(
     mode !== "live"
   )
     throw new BillingUnavailableError("LIVE_PURCHASE_NOT_AVAILABLE");
-  if (mode === "test") return test();
-  return postLive("/api/stripe-live/checkout", live, "https://checkout.stripe.com", deps);
+  if (mode === "test") {
+    if (!check) return test();
+    const token = await deps.accessToken(check);
+    check();
+    if (!token) throw new BillingUnavailableError("UNAUTHORIZED");
+    return test({ Authorization: `Bearer ${token}` });
+  }
+  return postLive(
+    "/api/stripe-live/checkout",
+    live,
+    "https://checkout.stripe.com",
+    deps,
+    live.product,
+    check,
+  );
 }
 
 export async function loadCommercialPurchaseOptions(

@@ -6,7 +6,6 @@ import { formatAmount } from "@/lib/commerce/copy";
 import { adminOfferCopy } from "@/lib/commerce/admin-offer-copy";
 import {
   BillingUnavailableError,
-  billingUnavailableMessage,
   resolveCheckoutUrl,
 } from "@/lib/billing/checkout-client";
 import { cardFailureSource } from "@/lib/commerce/payment-methods";
@@ -236,6 +235,8 @@ describe("Package selection to checkout presentation", () => {
 });
 
 describe("Payment method errors", () => {
+  const failed =
+    "We couldn't complete this payment request. If you made an earlier attempt, check its result first.";
   const submit = () => fireEvent.click(screen.getByRole("button", { name: "Confirm checkout" }));
   const selectCard = () =>
     fireEvent.change(screen.getByRole("combobox"), { target: { value: "stripe" } });
@@ -255,9 +256,9 @@ describe("Payment method errors", () => {
     fireEvent.change(select, { target: { value: "instapay" } });
     expect(select.value).toBe("stripe");
     await act(async () => fail(new Error("Synthetic card failure")));
-    expect((await screen.findByRole("alert")).textContent).toBe(billingUnavailableMessage("en"));
+    expect((await screen.findByRole("alert")).textContent).toBe(failed);
     selectCard();
-    expect(screen.getByRole("alert").textContent).toBe(billingUnavailableMessage("en"));
+    expect(screen.getByRole("alert").textContent).toBe(failed);
     await manual();
     expect(select.value).toBe("instapay");
     expect(screen.queryByRole("alert")).toBeNull();
