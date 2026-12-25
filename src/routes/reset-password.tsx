@@ -140,7 +140,7 @@ function ResetPasswordPage() {
               required
             />
             {mismatch && (
-              <p id="reset-mismatch" role="alert" className="text-sm text-destructive">
+              <p id="reset-mismatch" role="alert" className="text-sm text-[#9f1239]">
                 {t("auth.reset.toast.passwordMismatch")}
               </p>
             )}
