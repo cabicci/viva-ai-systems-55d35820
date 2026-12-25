@@ -412,6 +412,116 @@ describe("settled localized page-view metadata", () => {
     expect(pageViews()).toHaveLength(1);
     expect(localStorage.getItem(ANALYTICS_CONSENT_STORAGE_KEY)).toBe("denied");
   });
+
+  describe("consent notice on the account page", () => {
+    const copy = ANALYTICS_CONSENT_COPY.en;
+    const savedChoice = () => localStorage.getItem(ANALYTICS_CONSENT_STORAGE_KEY);
+    const findNotice = () => screen.queryByRole("complementary", { name: copy.ariaLabel });
+    const host = () => document.getElementById("privacy-settings-controls")!;
+    beforeEach(() => localStorage.removeItem(ANALYTICS_CONSENT_STORAGE_KEY));
+
+    /** The gate, the page and the host are in the same order as in the app root. */
+    async function visit(path: string) {
+      const root = createRootRoute({
+        component: () => (
+          <>
+            <AnalyticsConsentGate />
+            <Outlet />
+            <div id="privacy-settings-controls" />
+          </>
+        ),
+      });
+      const pages = ["/pricing", "/account", "/account-x"].map((page) =>
+        createRoute({
+          getParentRoute: () => root,
+          path: page,
+          component: () => <main>{page}</main>,
+        }),
+      );
+      const router = createRouter({
+        routeTree: root.addChildren(pages),
+        history: createMemoryHistory({ initialEntries: [path] }),
+      });
+      await router.load();
+      render(<RouterProvider router={router} />);
+      return router;
+    }
+
+    async function expectNotice(page: string, place: "after the content" | "fixed") {
+      await waitFor(() => {
+        const main = screen.getByRole("main");
+        expect(main.textContent).toBe(page);
+        const notice = findNotice()!;
+        expect(notice).not.toBeNull();
+        const inline = place === "after the content";
+        expect(host().contains(notice)).toBe(inline);
+        expect(notice.className.split(" ").includes("relative")).toBe(inline);
+        expect(notice.className.split(" ").includes("fixed")).toBe(!inline);
+        const followsContent =
+          (main.compareDocumentPosition(notice) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+        expect(followsContent).toBe(inline);
+      });
+    }
+
+    it("has its host right after the page content in both app root layouts", () => {
+      const root = readFileSync("src/routes/__root.tsx", "utf8");
+      const order =
+        /<AnalyticsConsentGate \/>\s*<Outlet \/>\s*<div id="privacy-settings-controls" \/>/g;
+      expect(root.match(order)).toHaveLength(2);
+      expect(root.match(/<AnalyticsConsentGate \/>/g)).toHaveLength(2);
+    });
+
+    it.each(["/account", "/account/", "/account?locale=ar-EG", "/account/?locale=ar-EG"])(
+      "follows the content without covering it at %s",
+      async (path) => {
+        await visit(path);
+        await expectNotice("/account", "after the content");
+        expect(savedChoice()).toBeNull();
+        expect(pageViews()).toHaveLength(0);
+      },
+    );
+
+    it.each([
+      ["/pricing", "/account"],
+      ["/account", "/pricing"],
+    ])("moves with the page from %s to %s and back before a choice", async (first, second) => {
+      const place = (page: string) => (page === "/account" ? "after the content" : "fixed");
+      const router = await visit(first);
+      await expectNotice(first, place(first));
+      for (const page of [second, first]) {
+        await act(() => router.navigate({ to: page }));
+        await expectNotice(page, place(page));
+      }
+      expect(savedChoice()).toBeNull();
+      expect(pageViews()).toHaveLength(0);
+    });
+
+    it("stays fixed on a page whose path only starts like the account page", async () => {
+      await visit("/account-x");
+      await expectNotice("/account-x", "fixed");
+    });
+
+    it("still records one account page view after an earlier grant", async () => {
+      localStorage.setItem(ANALYTICS_CONSENT_STORAGE_KEY, "granted");
+      const router = await visit("/account");
+      await waitFor(() => expect(pageViews()).toHaveLength(1));
+      expect(pageViews()[0].page_path).toBe("/account");
+      expect(findNotice()).toBeNull();
+      await act(() => router.invalidate());
+      expect(pageViews()).toHaveLength(1);
+    });
+
+    it("saves a refusal on the account page and closes without recording a view", async () => {
+      await visit("/account");
+      await expectNotice("/account", "after the content");
+      fireEvent.click(screen.getByRole("button", { name: copy.deny }));
+      expect(savedChoice()).toBe("denied");
+      expect(findNotice()).toBeNull();
+      const settings = screen.getByRole("button", { name: copy.settingsAria });
+      expect(host().contains(settings)).toBe(true);
+      expect(pageViews()).toHaveLength(0);
+    });
+  });
 });
 
 describe("public route identity", () => {

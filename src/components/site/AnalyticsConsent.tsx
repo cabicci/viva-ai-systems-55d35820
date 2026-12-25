@@ -35,7 +35,9 @@ export function AnalyticsConsentGate() {
     pathname.startsWith("/courses/kids/");
   const sensitivePage = isSensitiveAnalyticsUrl(locationHref);
   const boundaryShown = useRouteBoundaryShown();
-  const inlineNotice = sensitivePage || boundaryShown;
+  // Display only. The fixed notice covers the last account controls, even at full scroll.
+  const inlineNotice =
+    sensitivePage || boundaryShown || pathname === "/account" || pathname === "/account/";
   const copy = ANALYTICS_CONSENT_COPY[locale];
   const pageView = useRouterState({
     select: (state) => {
