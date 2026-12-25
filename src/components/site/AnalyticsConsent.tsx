@@ -20,6 +20,9 @@ import {
   type AnalyticsConsent,
 } from "@/lib/analytics";
 
+const choiceClass =
+  "rounded-lg border border-[#02425c] bg-[#fcfeff] text-sm font-semibold text-[#02425c] hover:bg-[#e5f7ef] active:bg-[#a2dfc4] focus-visible:outline-solid focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-[#02425c]";
+
 export function AnalyticsConsentGate() {
   const { locale, dir, lang } = useLocale();
   const { user, loading: authLoading } = useAuth();
@@ -103,21 +106,24 @@ export function AnalyticsConsentGate() {
         <p className="text-sm font-bold">{copy.title}</p>
         <p className="mt-1 text-sm leading-6 text-muted-foreground">
           {copy.description}{" "}
-          <Link to="/privacy" className="text-primary underline">
+          <Link
+            to="/privacy"
+            className="text-[#02425c] visited:text-[#02425c] underline hover:bg-[#e5f7ef] active:bg-[#a2dfc4] focus-visible:outline-solid focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-[#02425c]"
+          >
             {copy.privacyPolicy}
           </Link>
         </p>
         <div className="mt-3 flex flex-wrap gap-2">
           <button
             type="button"
-            className="rounded-lg border border-border px-4 py-2 text-sm font-semibold"
+            className={`${choiceClass} px-4 py-2`}
             onClick={() => choose("denied")}
           >
             {copy.deny}
           </button>
           <button
             type="button"
-            className="rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground"
+            className={`${choiceClass} px-[calc(1rem-1px)] py-[calc(0.5rem-1px)]`}
             onClick={() => choose("granted")}
           >
             {copy.accept}

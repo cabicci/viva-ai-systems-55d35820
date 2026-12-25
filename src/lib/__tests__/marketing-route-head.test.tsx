@@ -126,7 +126,11 @@ describe("settled localized page-view metadata", () => {
       );
     }
 
-    async function mountGuest(path: string, retryComponent = RetryPage) {
+    async function mountGuest(
+      path: string,
+      retryComponent = RetryPage,
+      retryLoader?: () => Promise<never>,
+    ) {
       localStorage.removeItem(ANALYTICS_CONSENT_STORAGE_KEY);
       const root = createRootRoute({
         notFoundComponent: RouteNotFound,
@@ -154,6 +158,8 @@ describe("settled localized page-view metadata", () => {
         getParentRoute: () => root,
         path: "/pricing",
         component: retryComponent,
+        loader: retryLoader,
+        errorComponent: RouteError,
       });
       const router = createRouter({
         routeTree: root.addChildren([home, missing, retry]),
@@ -237,6 +243,42 @@ describe("settled localized page-view metadata", () => {
       });
       await screen.findByRole("button", { name: recovery.retry });
       checkNotice(true);
+    });
+
+    it("restores the guest notice when the route loader fails again after a delay", async () => {
+      let finish!: () => void;
+      const pending = new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      const secondError = new Error("second load failed");
+      const loader = vi.fn(async () => {
+        await pending;
+        throw secondError;
+      });
+      loader.mockRejectedValueOnce(new Error("first load failed"));
+      const router = await mountGuest("/pricing", () => <main>Pricing</main>, loader);
+      await screen.findByRole("button", { name: recovery.retry });
+      checkNotice(true);
+
+      fireEvent.click(screen.getByRole("button", { name: recovery.retry }));
+      await waitFor(() => expect(loader).toHaveBeenCalledTimes(2));
+      expect(router.state.isLoading).toBe(true);
+      expect(localStorage.getItem(ANALYTICS_CONSENT_STORAGE_KEY)).toBeNull();
+      expect(pageViews()).toHaveLength(0);
+
+      await act(async () => {
+        finish();
+        await pending;
+      });
+      await waitFor(() => expect(router.state.matches.at(-1)?.error).toBe(secondError));
+      await screen.findByRole("button", { name: recovery.retry });
+      expect(loader).toHaveBeenCalledTimes(2);
+      expect(router.state.location.pathname).toBe("/pricing");
+      checkNotice(true);
+
+      await act(() => router.navigate({ to: "/" }));
+      await screen.findByText("Home page");
+      checkNotice(false);
     });
 
     it("floats the notice again after a retry at the same URL", async () => {
