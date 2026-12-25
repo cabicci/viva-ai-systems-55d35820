@@ -3,6 +3,12 @@ import { render, screen, fireEvent, waitFor, cleanup, act } from "@testing-libra
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import { PaymentMethods } from "./PaymentMethods";
 import { formatAmount } from "@/lib/commerce/copy";
+import { adminOfferCopy } from "@/lib/commerce/admin-offer-copy";
+import {
+  BillingUnavailableError,
+  resolveCheckoutUrl,
+} from "@/lib/billing/checkout-client";
+import { cardFailureSource } from "@/lib/commerce/payment-methods";
 const live = vi.hoisted(() => ({ locale: "en", command: vi.fn(), stripe: vi.fn() }));
 vi.mock("@tanstack/react-start", () => ({ useServerFn: (fn: unknown) => fn }));
 vi.mock("@tanstack/react-router", () => ({
@@ -225,5 +231,155 @@ describe("Package selection to checkout presentation", () => {
     fireEvent.click(screen.getByRole("button", { name: "Confirm checkout" }));
     expect(live.stripe).toHaveBeenCalledTimes(1);
     await act(async () => finish());
+  });
+});
+
+describe("Payment method errors", () => {
+  const failed =
+    "We couldn't complete this payment request. If you made an earlier attempt, check its result first.";
+  const submit = () => fireEvent.click(screen.getByRole("button", { name: "Confirm checkout" }));
+  const selectCard = () =>
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "stripe" } });
+
+  it("keeps a pending card attempt locked and retires its error only on a manual choice", async () => {
+    let fail!: (error: Error) => void;
+    live.stripe.mockReturnValueOnce(
+      new Promise<void>((_, reject) => {
+        fail = reject;
+      }),
+    );
+    render(page());
+    await open();
+    submit();
+    const select = screen.getByRole("combobox") as HTMLSelectElement;
+    expect(select.disabled).toBe(true);
+    fireEvent.change(select, { target: { value: "instapay" } });
+    expect(select.value).toBe("stripe");
+    await act(async () => fail(new Error("Synthetic card failure")));
+    expect((await screen.findByRole("alert")).textContent).toBe(failed);
+    selectCard();
+    expect(screen.getByRole("alert").textContent).toBe(failed);
+    await manual();
+    expect(select.value).toBe("instapay");
+    expect(screen.queryByRole("alert")).toBeNull();
+    await review();
+    expect(screen.queryByRole("alert")).toBeNull();
+    submit();
+    await screen.findByText(order.reference);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(actions("create_order")).toHaveLength(1);
+    expect(actions("create_order")[0][0].data.data).toMatchObject({
+      package: "pro",
+      market: "EG",
+      billing_interval: "month",
+      method: "instapay",
+      code: "",
+      renewal: false,
+    });
+    expect(live.stripe).toHaveBeenCalledTimes(1);
+  });
+
+  it("retains an invalid coupon and its error across payment method changes", async () => {
+    render(page());
+    await open();
+    const input = screen.getByRole("textbox", {
+      name: "Offer code (optional)",
+    }) as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "LABCODE" } });
+    live.command.mockRejectedValueOnce(new Error("COMMERCE_OFFER_INELIGIBLE"));
+    fireEvent.click(screen.getByRole("button", { name: "Review price" }));
+    const message = adminOfferCopy("en").invalidOffer;
+    expect((await screen.findByRole("alert")).textContent).toBe(message);
+    await manual();
+    expect(input.value).toBe("LABCODE");
+    expect(screen.getByRole("alert").textContent).toBe(message);
+    selectCard();
+    expect(screen.getByRole("alert").textContent).toBe(message);
+    expect(actions("quote")).toHaveLength(1);
+    expect(live.stripe).not.toHaveBeenCalled();
+  });
+
+  it("preserves a new manual error through a rerender and a round trip to card", async () => {
+    live.stripe.mockRejectedValueOnce(new Error("Synthetic card failure"));
+    const view = render(page());
+    await open();
+    submit();
+    await screen.findByRole("alert");
+    await manual();
+    expect(screen.queryByRole("alert")).toBeNull();
+    await review();
+    live.command.mockRejectedValueOnce(new Error("COMMERCE_METHOD_UNAVAILABLE"));
+    submit();
+    const message = adminOfferCopy("en").methodError;
+    expect((await screen.findByRole("alert")).textContent).toBe(message);
+    view.rerender(page());
+    expect(screen.getByRole("alert").textContent).toBe(message);
+    selectCard();
+    expect((screen.getByRole("combobox") as HTMLSelectElement).value).toBe("stripe");
+    expect(screen.getByRole("alert").textContent).toBe(message);
+    await manual();
+    expect(screen.getByRole("alert").textContent).toBe(message);
+    expect(actions("create_order")).toHaveLength(1);
+    expect(live.stripe).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("Checkout failure source", () => {
+  for (const [status, body, source] of [
+    [401, '{"error":"COMMERCIAL_REQUEST_EXPIRED"}', "general"],
+    [403, '{"error":"LIVE_CHECKOUT_UNAVAILABLE"}', "general"],
+    [409, '{"error":"COMMERCIAL_REQUEST_EXPIRED"}', "card"],
+    [409, '{"error":"LIVE_UNAVAILABLE"}', "general"],
+    [409, "<html>synthetic response text</html>", "general"],
+    [409, '{"error":"synthetic response text"}', "general"],
+    [503, '{"error":"synthetic response text"}', "card"],
+    [503, '{"error":"UNKNOWN_SERVER_CODE"}', "general"],
+    [503, "{}", "card"],
+  ] as const) {
+    it(`classifies ${status} ${body} from the checkout client`, async () => {
+      const test = vi.fn();
+      const failure: unknown = await resolveCheckoutUrl(
+        { product: "core", planKey: "pro", billingInterval: "month", marketCode: "EG" },
+        test,
+        {
+          accessToken: async () => "synthetic-session",
+          fetch: async (url) =>
+            url === "/api/billing/mode?intent=checkout"
+              ? new Response(JSON.stringify({ mode: "live" }))
+              : new Response(body, { status }),
+        },
+      ).catch((error: unknown) => error);
+      expect(failure).toBeInstanceOf(BillingUnavailableError);
+      expect(failure).toMatchObject({ status });
+      if (body === '{"error":"synthetic response text"}')
+        expect(failure).toMatchObject({ code: "UNKNOWN_CHECKOUT_ERROR" });
+      expect(cardFailureSource(failure)).toBe(source);
+      expect(String(failure)).not.toContain("synthetic response text");
+      expect(JSON.stringify(failure)).not.toContain("synthetic response text");
+      expect(test).not.toHaveBeenCalled();
+    });
+  }
+
+  it("preserves a rejected mode check without attempting checkout", async () => {
+    const test = vi.fn();
+    const token = vi.fn();
+    const failure: unknown = await resolveCheckoutUrl(
+      { product: "core", planKey: "pro", billingInterval: "month", marketCode: "EG" },
+      test,
+      { accessToken: token, fetch: async () => new Response("", { status: 403 }) },
+    ).catch((error: unknown) => error);
+    expect(failure).toMatchObject({ status: 403, code: "MODE_UNKNOWN" });
+    expect(cardFailureSource(failure)).toBe("general");
+    expect(test).not.toHaveBeenCalled();
+    expect(token).not.toHaveBeenCalled();
+  });
+
+  it("retains unlabelled client errors from the test provider, except server outages", () => {
+    for (const status of [400, 401, 403, 409, 422, 429]) {
+      expect(cardFailureSource({ context: { status } })).toBe("general");
+      expect(cardFailureSource({ status })).toBe("general");
+    }
+    expect(cardFailureSource({ context: { status: 503 } })).toBe("card");
+    expect(cardFailureSource(new TypeError("Synthetic offline"))).toBe("card");
   });
 });

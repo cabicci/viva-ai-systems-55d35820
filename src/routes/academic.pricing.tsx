@@ -14,6 +14,12 @@ import { useState } from "react";
 import { useAuth } from "@/lib/auth-context";
 import { supabase } from "@/integrations/supabase/client";
 import { PaymentMethods } from "@/components/commerce/PaymentMethods";
+import { uncertainCardCopy, useCardOutcome } from "@/lib/commerce/card-outcome";
+import {
+  cardHandoffFailure,
+  clearCardFailure,
+  type CheckoutFailure,
+} from "@/lib/commerce/payment-methods";
 import { commerceCopy } from "@/lib/commerce/copy";
 import { academicCatalogue, academicCommand } from "@/lib/academic-education/client";
 import { useQuery } from "@tanstack/react-query";
@@ -61,7 +67,8 @@ function AcademicPricing() {
   });
   const hasStripe = !status.isError && status.data?.stripe;
   const [paymentBusy, setPaymentBusy] = useState(false);
-  const [checkoutError, setCheckoutError] = useState<string>();
+  const card = useCardOutcome("academic");
+  const [checkoutError, setCheckoutError] = useState<CheckoutFailure>();
   const [interval, setInterval] = useState<"month" | "year">("month");
   const [market, setMarket] = useState<"EG" | "INTL">("EG");
   const [busy, setBusy] = useState(false),
@@ -90,6 +97,7 @@ function AcademicPricing() {
     }
   }
   async function checkout() {
+    const attempt = card.begin();
     setBusy(true);
     setCheckoutError(undefined);
     try {
@@ -101,8 +109,9 @@ function AcademicPricing() {
           marketCode: market,
           locale,
         },
-        async () => {
+        async (headers) => {
           const { data, error } = await supabase.functions.invoke("academic-stripe-checkout", {
+            headers,
             body: {
               marketCode: market,
               billingInterval: interval,
@@ -115,12 +124,13 @@ function AcademicPricing() {
           if (testUrl.origin !== "https://checkout.stripe.com") throw new Error("Invalid checkout");
           return testUrl.href;
         },
+        undefined,
+        attempt.check,
       );
-      window.location.assign(url);
+      if (!attempt.open(url)) setBusy(false);
     } catch (e) {
-      setCheckoutError(
-        e instanceof BillingUnavailableError ? billingUnavailableMessage(locale) : w.error,
-      );
+      if (!attempt.fail(e))
+        setCheckoutError(cardHandoffFailure(e, uncertainCardCopy(locale).failed));
       setBusy(false);
     }
   }
@@ -185,9 +195,12 @@ function AcademicPricing() {
                   disabled={busy}
                   initialMethod="instapay"
                   onBusyChange={setPaymentBusy}
+                  cardOutcome={card}
+                  onLeaveCard={() => setCheckoutError(clearCardFailure)}
+                  onActionStart={() => setCheckoutError(undefined)}
                   checkout={{
                     title: text.title,
-                    error: checkoutError,
+                    error: card.showsFailure ? checkoutError?.message : undefined,
                     summary: (
                       <CheckoutPlanSummary product="academic" market={market} interval={interval} />
                     ),

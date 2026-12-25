@@ -290,6 +290,10 @@ describe("site wiring", () => {
       'product: "technical"',
     ],
   };
+  const neutralFailure = new Set([
+    "src/components/billing/StripeCheckoutButtons.tsx",
+    "src/components/kids/KidsCheckoutButtons.tsx",
+  ]);
   for (const [file, needles] of Object.entries(files)) {
     it(`${file} routes its Test call through the server-owned mode`, () => {
       const src = readFileSync(file, "utf8");
@@ -298,7 +302,11 @@ describe("site wiring", () => {
       const invokes = src.match(/functions\.invoke\(/g)?.length ?? 0;
       const resolvers = (src.match(/resolve(Checkout|Portal)Url\(/g) ?? []).length;
       expect(invokes).toBe(resolvers);
-      expect(src).toContain("BillingUnavailableError");
+      if (neutralFailure.has(file)) {
+        // Every failure goes through the shared attempt and shows only the neutral message.
+        expect(src).toMatch(/if \(!attempt\.fail\(e\)\)\s*setCheckoutError\(/);
+        expect(src).toContain("const message = uncertainCardCopy(locale).failed;");
+      } else expect(src).toContain("BillingUnavailableError");
     });
   }
 });

@@ -64,7 +64,8 @@ export function CheckoutStep({
       )}
       <DialogContent
         dir={english ? "ltr" : "rtl"}
-        className="max-h-[85dvh] w-[calc(100%_-_2rem)] overflow-y-auto rounded-2xl text-start"
+        overlayClassName="z-[103]"
+        className="z-[104] max-h-[85dvh] w-[calc(100%_-_2rem)] overflow-y-auto rounded-2xl text-start"
         closeLabel={english ? "Back to packages" : "العودة إلى الباقات"}
         closeDisabled={busy}
         closeButtonClassName={english ? undefined : "left-4 right-auto"}

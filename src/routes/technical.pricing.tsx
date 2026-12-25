@@ -14,6 +14,12 @@ import { useState } from "react";
 import { useAuth } from "@/lib/auth-context";
 import { supabase } from "@/integrations/supabase/client";
 import { PaymentMethods } from "@/components/commerce/PaymentMethods";
+import { uncertainCardCopy, useCardOutcome } from "@/lib/commerce/card-outcome";
+import {
+  cardHandoffFailure,
+  clearCardFailure,
+  type CheckoutFailure,
+} from "@/lib/commerce/payment-methods";
 import { commerceCopy } from "@/lib/commerce/copy";
 import { useTechnicalProgress } from "@/lib/technical-education/client";
 import { adminOfferCopy } from "@/lib/commerce/admin-offer-copy";
@@ -44,7 +50,8 @@ function TechnicalPricing() {
   const { user } = useAuth();
   const { stripe: hasStripe } = useTechnicalProgress();
   const [paymentBusy, setPaymentBusy] = useState(false);
-  const [checkoutError, setCheckoutError] = useState<string>();
+  const card = useCardOutcome("technical");
+  const [checkoutError, setCheckoutError] = useState<CheckoutFailure>();
   const [interval, setInterval] = useState<"month" | "year">("month");
   const [market, setMarket] = useState<"EG" | "INTL">("EG");
   const [busy, setBusy] = useState(false),
@@ -73,13 +80,15 @@ function TechnicalPricing() {
     }
   }
   async function checkout() {
+    const attempt = card.begin();
     setBusy(true);
     setCheckoutError(undefined);
     try {
       const url = await resolveCheckoutUrl(
         { product: "technical", billingInterval: interval, marketCode: market, locale },
-        async () => {
+        async (headers) => {
           const { data, error } = await supabase.functions.invoke("technical-stripe-checkout", {
+            headers,
             body: { marketCode: market, billingInterval: interval, locale },
           });
           if (error || typeof data?.url !== "string") throw new Error("Unavailable");
@@ -87,12 +96,13 @@ function TechnicalPricing() {
           if (testUrl.origin !== "https://checkout.stripe.com") throw new Error("Invalid checkout");
           return testUrl.href;
         },
+        undefined,
+        attempt.check,
       );
-      window.location.assign(url);
+      if (!attempt.open(url)) setBusy(false);
     } catch (e) {
-      setCheckoutError(
-        e instanceof BillingUnavailableError ? billingUnavailableMessage(locale) : w.error,
-      );
+      if (!attempt.fail(e))
+        setCheckoutError(cardHandoffFailure(e, uncertainCardCopy(locale).failed));
       setBusy(false);
     }
   }
@@ -155,9 +165,12 @@ function TechnicalPricing() {
                   disabled={busy}
                   initialMethod="instapay"
                   onBusyChange={setPaymentBusy}
+                  cardOutcome={card}
+                  onLeaveCard={() => setCheckoutError(clearCardFailure)}
+                  onActionStart={() => setCheckoutError(undefined)}
                   checkout={{
                     title: text.title,
-                    error: checkoutError,
+                    error: card.showsFailure ? checkoutError?.message : undefined,
                     summary: (
                       <CheckoutPlanSummary
                         product="technical"

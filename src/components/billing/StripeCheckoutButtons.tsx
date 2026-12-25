@@ -8,11 +8,13 @@ import { useUiString } from "@/lib/locale/use-ui-strings";
 import { useLocaleLinkSearch } from "@/lib/locale/use-locale-link-search";
 import { getKidsCheckoutCopy } from "@/lib/kids/checkout-copy";
 import { PaymentMethods } from "@/components/commerce/PaymentMethods";
+import { uncertainCardCopy, useCardOutcome } from "@/lib/commerce/card-outcome";
 import {
-  BillingUnavailableError,
-  billingUnavailableMessage,
-  resolveCheckoutUrl,
-} from "@/lib/billing/checkout-client";
+  cardHandoffFailure,
+  clearCardFailure,
+  type CheckoutFailure,
+} from "@/lib/commerce/payment-methods";
+import { resolveCheckoutUrl } from "@/lib/billing/checkout-client";
 
 type PaidPlanKey = "pro" | "pro_plus";
 type BillingInterval = "month" | "year";
@@ -26,7 +28,8 @@ export function StripeCheckoutButtons({
 }) {
   const [loading, setLoading] = useState<BillingInterval | null>(null);
   const [pendingInterval, setPendingInterval] = useState<BillingInterval | null>(null);
-  const [checkoutError, setCheckoutError] = useState<string>();
+  const [checkoutError, setCheckoutError] = useState<CheckoutFailure>();
+  const card = useCardOutcome("core");
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [paymentBusy, setPaymentBusy] = useState(false);
   const returnFocusRef = useRef<HTMLButtonElement | null>(null);
@@ -38,32 +41,39 @@ export function StripeCheckoutButtons({
 
   async function startCheckout(billingInterval: BillingInterval) {
     if (loading) return;
+    const attempt = card.begin();
     setLoading(billingInterval);
     setCheckoutError(undefined);
+    let handingOff = false;
     try {
       const { data: sessionData } = await supabase.auth.getSession();
+      attempt.check(sessionData.session);
       if (!sessionData.session) {
         window.location.assign("/login");
         return;
       }
 
+      handingOff = true;
       const url = await resolveCheckoutUrl(
         { product: "core", planKey: plan, billingInterval, marketCode },
-        async () => {
+        async (headers) => {
           const { data, error } = await supabase.functions.invoke("billing-stripe-checkout", {
+            headers,
             body: { planKey: plan, billingInterval, marketCode },
           });
           if (error || !data?.url) throw error ?? new Error("Missing Checkout URL");
           return data.url as string;
         },
+        undefined,
+        attempt.check,
       );
-      window.location.assign(url);
+      if (!attempt.open(url)) setLoading(null);
     } catch (e) {
-      setCheckoutError(
-        e instanceof BillingUnavailableError
-          ? billingUnavailableMessage(locale)
-          : t("pricing.checkout.error"),
-      );
+      const message = uncertainCardCopy(locale).failed;
+      if (!attempt.fail(e))
+        setCheckoutError(
+          handingOff ? cardHandoffFailure(e, message) : { source: "general", message },
+        );
       setLoading(null);
     }
   }
@@ -98,10 +108,13 @@ export function StripeCheckoutButtons({
           market={marketCode}
           disabled={loading !== null}
           onBusyChange={setPaymentBusy}
+          cardOutcome={card}
+          onLeaveCard={() => setCheckoutError(clearCardFailure)}
+          onActionStart={() => setCheckoutError(undefined)}
           stripe={() => startCheckout(pendingInterval)}
           checkout={{
             title: t(plan === "pro" ? "pricing.plan.pro.name" : "pricing.plan.proPlus.name"),
-            error: checkoutError,
+            error: card.showsFailure ? checkoutError?.message : undefined,
             open: checkoutOpen,
             onOpenChange: setCheckoutOpen,
             hideTrigger: true,
