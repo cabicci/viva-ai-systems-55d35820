@@ -10,12 +10,14 @@ import {
   LINE_CURRICULUM,
 } from "@/lib/learning-lines";
 import { SUPPORTED_LOCALES } from "@/lib/locale/types";
+import { useLocaleLinkSearch } from "@/lib/locale/use-locale-link-search";
 const state = vi.hoisted(() => ({
   path: "/",
   locale: "en" as "en" | "ar-EG" | "ar-MSA" | "ar-Gulf",
   user: null as null | { id: string },
   admin: false,
   signOut: vi.fn(),
+  selectLocale: vi.fn(),
 }));
 vi.mock("@tanstack/react-router", () => ({
   useRouterState: ({ select }: { select: (state: unknown) => unknown }) =>
@@ -33,7 +35,10 @@ vi.mock("@tanstack/react-router", () => ({
   }) => (
     <a
       href={
-        to + (search ? `?${new URLSearchParams(search as Record<string, string>).toString()}` : "")
+        to +
+        (search && Object.keys(search).length
+          ? `?${new URLSearchParams(search as Record<string, string>).toString()}`
+          : "")
       }
       {...props}
     >
@@ -49,14 +54,20 @@ vi.mock("@/lib/locale/locale-context", () => ({
   useLocale: () => ({ dir: state.locale === "en" ? "ltr" : "rtl", locale: state.locale }),
 }));
 vi.mock("@/lib/locale/use-locale-link-search", () => ({
-  useLocaleLinkSearch: () => (base?: Record<string, unknown>) => ({
+  useLocaleLinkSearch: vi.fn(() => (base?: Record<string, unknown>) => ({
     ...base,
     locale: state.locale,
-  }),
+  })),
 }));
 vi.mock("@/lib/locale/use-ui-strings", () => ({ useUiString: () => (key: string) => key }));
-vi.mock("@/components/locale/LanguageSelector", () => ({
-  LanguageSelector: () => <span>Language</span>,
+vi.mock("@/lib/locale/feature-flags", async () => ({
+  ...(await vi.importActual<typeof import("@/lib/locale/feature-flags")>(
+    "@/lib/locale/feature-flags",
+  )),
+  localeUiEnabled: true,
+}));
+vi.mock("@/lib/locale/use-locale-navigation", () => ({
+  useLocaleNavigation: () => state.selectLocale,
 }));
 afterEach(cleanup);
 beforeEach(() => {
@@ -65,6 +76,7 @@ beforeEach(() => {
   state.user = null;
   state.admin = false;
   state.signOut.mockClear();
+  state.selectLocale.mockClear();
 });
 describe("learning lines and shared account navigation", () => {
   it.each(SUPPORTED_LOCALES)("offers all complete clickable cards preserving %s", (locale) => {
@@ -85,6 +97,40 @@ describe("learning lines and shared account navigation", () => {
       );
     });
   });
+  it.each(SUPPORTED_LOCALES)(
+    "carries the header selection into desktop and mobile links for %s",
+    async (locale) => {
+      const real = await vi.importActual<typeof import("@/lib/locale/use-locale-link-search")>(
+        "@/lib/locale/use-locale-link-search",
+      );
+      // Keep the other tests' explicit locale fixture. Here the Egyptian default is implicit.
+      await vi.mocked(useLocaleLinkSearch).withImplementation(real.useLocaleLinkSearch, () => {
+        state.locale = locale === "en" ? "ar-EG" : "en";
+        const view = render(<Navbar />);
+        const picker = screen.getByRole("combobox", { name: "locale.selector.label" });
+        const options = within(picker).getAllByRole("option");
+        expect(options.map((option) => option.getAttribute("value"))).toEqual(SUPPORTED_LOCALES);
+        fireEvent.change(picker, { target: { value: locale } });
+        expect(state.selectLocale).toHaveBeenCalledWith(locale);
+        state.locale = locale;
+        view.rerender(<Navbar />);
+        expect(picker).toHaveValue(locale);
+
+        function checkLinks(container: HTMLElement) {
+          const links = within(container).getAllByRole("link");
+          for (const link of links) {
+            const url = new URL(link.getAttribute("href")!, "https://test");
+            expect(url.searchParams.getAll("locale")).toEqual(locale === "ar-EG" ? [] : [locale]);
+            expect(url.searchParams.has("previewLocale")).toBe(false);
+          }
+        }
+
+        checkLinks(screen.getByRole("banner"));
+        fireEvent.click(screen.getByRole("button", { name: "nav.menu" }));
+        checkLinks(screen.getByRole("dialog"));
+      });
+    },
+  );
   it("keeps the public home header simple and uses unified registration", () => {
     render(<Navbar />);
     const header = screen.getByRole("banner");

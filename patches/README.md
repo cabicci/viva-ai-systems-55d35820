@@ -1,11 +1,11 @@
 # Dependency security compatibility
 
-The root overrides use Seroval 1.6.11, Minimatch 11.0.1 and React Email render
+The root overrides use Seroval 1.6.11, Minimatch 11.0.10 and React Email render
 2.2.0. The renderer's HTML-to-text 10 dependency removes the unfixed Deepmerge
 4.3.1 path. The other two versions fix the reported serializer injection and
 glob preprocessing advisories. Keep `bun audit` enabled for every severity.
 
-`minimatch@11.0.1.patch` adds an ESM default export and its type declaration for
+`minimatch@11.0.10.patch` adds an ESM default export and its type declaration for
 the existing named `minimatch` function. Installed ESLint 9 dependencies import
 that legacy default; the function already carries their `Minimatch` static API.
 The patch changes no matcher, parser, limits or security fix. `vite.config.ts`
