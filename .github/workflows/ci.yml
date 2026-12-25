@@ -49,6 +49,34 @@ jobs:
           python -m unittest discover -s scripts -p test_verify_action_pins.py
           python scripts/verify_action_pins.py
 
+      - name: Check the project guide and historical entry points
+        run: |
+          python - <<'PY'
+          import re
+          from pathlib import Path
+
+          root = Path.cwd()
+          guide = root / "README.md"
+          content = guide.read_text(encoding="utf-8")
+          if not content.strip() or len(content.splitlines()) > 150:
+              raise SystemExit("Keep the project guide between 1 and 150 lines.")
+          links = re.findall(r"\]\(([^)\s]+)\)", content)
+          if "AGENTS.md" not in links:
+              raise SystemExit("Link the active architecture rules from the guide.")
+          for link in links:
+              if "://" in link or link.startswith("#"):
+                  continue
+              target = (root / link.partition("#")[0]).resolve()
+              if not target.is_relative_to(root) or not target.is_file():
+                  raise SystemExit(f"Invalid local guide link: {link!r}")
+          for name in ("HANDOFF.md", "START_HERE.md", "docs/ARCHITECTURE.md", "docs/CURRENT_STATUS.md"):
+              page = root / name
+              pointer = "(README.md)" if page.parent == root else "(../README.md)"
+              if pointer not in page.read_text(encoding="utf-8")[:1000]:
+                  raise SystemExit(f"Missing guide pointer near the start of {name}.")
+          print(f"Checked {len(links)} guide links and four historical entry points.")
+          PY
+
       - name: Roadmap binding (disposable local Git repositories)
         run: bun test scripts/__tests__/roadmap-guard.test.ts
 
