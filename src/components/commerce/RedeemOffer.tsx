@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useLocale } from "@/lib/locale/locale-context";
 import { commerceCopy } from "@/lib/commerce/copy";
-import { adminOfferCopy } from "@/lib/commerce/admin-offer-copy";
+import { offerCopy } from "@/lib/commerce/offer-copy";
 import type { PackageKey } from "@/lib/commerce/contracts";
 import { Select } from "./AdminShared";
 import { PaymentMethods } from "./PaymentMethods";
@@ -16,7 +16,7 @@ import { stripeSelection } from "@/lib/commerce/stripe-selection";
 export function RedeemOffer() {
   const { locale } = useLocale(),
     w = commerceCopy(locale),
-    s = adminOfferCopy(locale);
+    s = offerCopy(locale);
   const [pack, setPack] = useState<PackageKey>("pro"),
     [market, setMarket] = useState<"EG" | "INTL">("EG"),
     [interval, setInterval] = useState<"month" | "year">("month");

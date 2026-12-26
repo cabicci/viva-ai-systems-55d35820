@@ -1,5 +1,5 @@
 import { useLocale } from "@/lib/locale/locale-context";
-import { adminOfferCopy } from "@/lib/commerce/admin-offer-copy";
+import { offerCopy } from "@/lib/commerce/offer-copy";
 export function OfferPhone({
   value,
   onChange,
@@ -8,7 +8,7 @@ export function OfferPhone({
   onChange: (value: string) => void;
 }) {
   const { locale } = useLocale(),
-    s = adminOfferCopy(locale);
+    s = offerCopy(locale);
   return (
     <div className="space-y-1">
       <label className="grid gap-1">
