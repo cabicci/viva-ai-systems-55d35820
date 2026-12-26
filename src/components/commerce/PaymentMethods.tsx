@@ -16,7 +16,7 @@ import type {
 import { Button } from "@/components/ui/button";
 import { OfferPhone } from "./OfferPhone";
 import { normalizeOfferPhone } from "@/lib/commerce/offer-input";
-import { adminOfferCopy, offerError } from "@/lib/commerce/admin-offer-copy";
+import { offerCopy, offerError } from "@/lib/commerce/offer-copy";
 import { ReceiptUpload } from "./ReceiptUpload";
 import { UncertainCardNotice } from "./UncertainCardNotice";
 import {
@@ -83,7 +83,7 @@ export function PaymentMethods({
 }: PaymentMethodsProps) {
   const { locale } = useLocale(),
     w = commerceCopy(locale),
-    s = adminOfferCopy(locale);
+    s = offerCopy(locale);
   const command = useServerFn(commerceCommand);
   const [methods, setMethods] = useState<PaymentMethod[]>([]),
     [requestedMethod, setMethod] = useState<string>(initialMethod),

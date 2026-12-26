@@ -21,7 +21,7 @@ import {
 } from "@/lib/commerce/payment-methods";
 import { commerceCopy } from "@/lib/commerce/copy";
 import { useTechnicalProgress } from "@/lib/technical-education/client";
-import { adminOfferCopy } from "@/lib/commerce/admin-offer-copy";
+import { offerCopy } from "@/lib/commerce/offer-copy";
 import { technicalUiCopy } from "@/lib/technical-education/ui-copy";
 import { Button } from "@/components/ui/button";
 import {
@@ -45,7 +45,7 @@ function TechnicalPricing() {
   const c = getLineCopy(locale);
   const w = commerceCopy(locale),
     text = technicalUiCopy(locale),
-    offers = adminOfferCopy(locale);
+    offers = offerCopy(locale);
   const { user } = useAuth();
   const { stripe: hasStripe } = useTechnicalProgress();
   const [paymentBusy, setPaymentBusy] = useState(false);

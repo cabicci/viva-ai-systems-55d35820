@@ -22,7 +22,7 @@ import {
 import { commerceCopy } from "@/lib/commerce/copy";
 import { academicCatalogue, academicCommand } from "@/lib/academic-education/client";
 import { useQuery } from "@tanstack/react-query";
-import { adminOfferCopy } from "@/lib/commerce/admin-offer-copy";
+import { offerCopy } from "@/lib/commerce/offer-copy";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -50,7 +50,7 @@ function AcademicPricing() {
       details: c.academicIntro,
       login: locale === "en" ? "Sign in" : "تسجيل الدخول",
     },
-    offers = adminOfferCopy(locale);
+    offers = offerCopy(locale);
   const { user, loading } = useAuth();
   const catalogue = useQuery({
     queryKey: ["academic-catalogue", user?.id ?? "anonymous", locale],

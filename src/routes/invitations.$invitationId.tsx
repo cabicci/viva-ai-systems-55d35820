@@ -11,7 +11,7 @@ import { useLocale } from "@/lib/locale/locale-context";
 import { Navbar } from "@/components/site/Navbar";
 import { OfferPhone } from "@/components/commerce/OfferPhone";
 import { normalizeOfferPhone } from "@/lib/commerce/offer-input";
-import { adminOfferCopy, offerError } from "@/lib/commerce/admin-offer-copy";
+import { offerCopy, offerError } from "@/lib/commerce/offer-copy";
 import { Button } from "@/components/ui/button";
 export const Route = createFileRoute("/invitations/$invitationId")({
   head: () => ({ meta: [{ name: "robots", content: "noindex, nofollow" }] }),
@@ -70,7 +70,7 @@ function ScopedInvitation({
     if (!active.current || !userId || loading || !validInvitation || !result.data || busy) return;
     setError("");
     if (result.data?.offer_id && !normalizeOfferPhone(phone)) {
-      setError(adminOfferCopy(locale).phoneError);
+      setError(offerCopy(locale).phoneError);
       return;
     }
     setBusy(true);
