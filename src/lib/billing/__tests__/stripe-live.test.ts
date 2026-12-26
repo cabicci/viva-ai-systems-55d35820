@@ -27,7 +27,13 @@ function harness(opts: {
   const stripeCalls: StripeCall[] = [];
   let dbChecks = 0;
   const deps: LiveDeps = {
-    getEnv: (n) => ({ STRIPE_BILLING_MODE: "live", STRIPE_LIVE_SECRET_KEY: "rk_live_fixture", STRIPE_LIVE_WEBHOOK_SECRET: SECRET, ...opts.env })[n],
+    getEnv: (n) =>
+      ({
+        STRIPE_BILLING_MODE: "live",
+        STRIPE_LIVE_SECRET_KEY: "rk_live_fixture",
+        STRIPE_LIVE_WEBHOOK_SECRET: SECRET,
+        ...opts.env,
+      })[n],
     databaseLiveEnabled: async () => {
       dbChecks += 1;
       return opts.db ?? false;

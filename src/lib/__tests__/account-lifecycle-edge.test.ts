@@ -74,28 +74,36 @@ it("keeps the Edge entrypoint's local modules within the Lovable function bundle
       if (!fileName.startsWith(".")) continue;
       const target = resolve(dirname(path), fileName);
       const location = relative(root, target);
-      expect(isAbsolute(location) || location === ".." || location.startsWith(".." + sep), fileName)
-        .toBe(false);
+      expect(
+        isAbsolute(location) || location === ".." || location.startsWith(".." + sep),
+        fileName,
+      ).toBe(false);
       remaining.push(target);
     }
   }
 });
 describe("protected account lifecycle batch entrypoint", () => {
-  it.each([undefined, "", " ", "test", "invalid"])("refuses %s mode even with both credentials", async (mode) => {
-    environment.STRIPE_SECRET_KEY = "sk_test_synthetic_only";
-    if (mode === undefined) delete environment.STRIPE_BILLING_MODE;
-    else environment.STRIPE_BILLING_MODE = mode;
-    expect((await call({ action: "run_batch" })).status).toBe(503);
-    expect(createClient).not.toHaveBeenCalled();
-    expect(rpc).not.toHaveBeenCalled();
-  });
-  it.each([undefined, "sk_test_synthetic_only"])("refuses a missing or incorrect Live key", async key => {
-    if (key === undefined) delete environment.STRIPE_LIVE_SECRET_KEY;
-    else environment.STRIPE_LIVE_SECRET_KEY = key;
-    expect((await call({ action: "purge_financial", user_id: first })).status).toBe(503);
-    expect(createClient).not.toHaveBeenCalled();
-    expect(rpc).not.toHaveBeenCalled();
-  });
+  it.each([undefined, "", " ", "test", "invalid"])(
+    "refuses %s mode even with both credentials",
+    async (mode) => {
+      environment.STRIPE_SECRET_KEY = "sk_test_synthetic_only";
+      if (mode === undefined) delete environment.STRIPE_BILLING_MODE;
+      else environment.STRIPE_BILLING_MODE = mode;
+      expect((await call({ action: "run_batch" })).status).toBe(503);
+      expect(createClient).not.toHaveBeenCalled();
+      expect(rpc).not.toHaveBeenCalled();
+    },
+  );
+  it.each([undefined, "sk_test_synthetic_only"])(
+    "refuses a missing or incorrect Live key",
+    async (key) => {
+      if (key === undefined) delete environment.STRIPE_LIVE_SECRET_KEY;
+      else environment.STRIPE_LIVE_SECRET_KEY = key;
+      expect((await call({ action: "purge_financial", user_id: first })).status).toBe(503);
+      expect(createClient).not.toHaveBeenCalled();
+      expect(rpc).not.toHaveBeenCalled();
+    },
+  );
   it("runs only deletion candidates when finance is paused", async () => {
     environment.ACCOUNT_DELETION_ENABLED = "true";
     environment.ACCOUNT_FINANCIAL_PURGE_ENABLED = "false";
@@ -103,7 +111,8 @@ describe("protected account lifecycle batch entrypoint", () => {
     expect((await call({ action: "run_batch" })).status).toBe(200);
     expect(rpc).toHaveBeenCalledExactlyOnceWith("lc09_deletion_candidates", { p_limit: 2 });
     expect(createClient).toHaveBeenCalledWith(
-      environment.SUPABASE_URL, environment.SUPABASE_SERVICE_ROLE_KEY,
+      environment.SUPABASE_URL,
+      environment.SUPABASE_SERVICE_ROLE_KEY,
       expect.objectContaining({ global: { headers: { "x-masaarat-stripe-environment": "live" } } }),
     );
   });

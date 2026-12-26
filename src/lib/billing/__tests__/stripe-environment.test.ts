@@ -57,7 +57,18 @@ describe("Live kill switch (default OFF)", () => {
   });
 
   it("is off when the database switch is off or errors", async () => {
-    expect(await isLiveEnabled(deps({ STRIPE_BILLING_MODE: "live", STRIPE_LIVE_SECRET_KEY: "rk_live_fixture", STRIPE_LIVE_ENABLED: "true" }, false))).toBe(false);
+    expect(
+      await isLiveEnabled(
+        deps(
+          {
+            STRIPE_BILLING_MODE: "live",
+            STRIPE_LIVE_SECRET_KEY: "rk_live_fixture",
+            STRIPE_LIVE_ENABLED: "true",
+          },
+          false,
+        ),
+      ),
+    ).toBe(false);
     const failing = {
       getEnv: () => "true",
       databaseLiveEnabled: async (): Promise<boolean> => {
@@ -74,13 +85,18 @@ describe("Live kill switch (default OFF)", () => {
   });
 
   it("never returns the test key for live, even when on", async () => {
-    const d = deps({ STRIPE_BILLING_MODE: "live", STRIPE_LIVE_ENABLED: "true", STRIPE_SECRET_KEY: "sk_test_x" });
+    const d = deps({
+      STRIPE_BILLING_MODE: "live",
+      STRIPE_LIVE_ENABLED: "true",
+      STRIPE_SECRET_KEY: "sk_test_x",
+    });
     await expect(resolveStripeKey("live", d)).rejects.toThrow("STRIPE_LIVE_CHECKOUT_DISABLED");
   });
 
   it("rejects a retired environment even with a legacy key", async () => {
-    await expect(resolveStripeKey("test" as never, deps({ STRIPE_SECRET_KEY: "sk_test_x" })))
-      .rejects.toThrow("STRIPE_LIVE_CHECKOUT_DISABLED");
+    await expect(
+      resolveStripeKey("test" as never, deps({ STRIPE_SECRET_KEY: "sk_test_x" })),
+    ).rejects.toThrow("STRIPE_LIVE_CHECKOUT_DISABLED");
   });
 });
 
@@ -92,7 +108,9 @@ describe("object/row mixing", () => {
     expect(() => assertObjectEnvironment({ livemode: true }, "test" as never)).toThrow(
       "STRIPE_ENVIRONMENT_MISMATCH",
     );
-    expect(() => assertObjectEnvironment({}, "test" as never)).toThrow("STRIPE_ENVIRONMENT_MISMATCH");
+    expect(() => assertObjectEnvironment({}, "test" as never)).toThrow(
+      "STRIPE_ENVIRONMENT_MISMATCH",
+    );
     expect(() => assertMetadataEnvironment({ environment: "test" }, "live")).toThrow();
     expect(() => assertRowEnvironment({ stripe_environment: "test" }, "live")).toThrow();
     expect(() => assertRowEnvironment({ stripe_environment: "live" }, "live")).not.toThrow();
@@ -126,17 +144,39 @@ describe("kill switch scope: new checkout only", () => {
       "STRIPE_LIVE_CHECKOUT_DISABLED",
     );
     await expect(
-      assertLiveCheckoutAllowed("live", deps({ STRIPE_BILLING_MODE: "live", STRIPE_LIVE_SECRET_KEY: "rk_live_fixture", STRIPE_LIVE_ENABLED: "true" }, false)),
+      assertLiveCheckoutAllowed(
+        "live",
+        deps(
+          {
+            STRIPE_BILLING_MODE: "live",
+            STRIPE_LIVE_SECRET_KEY: "rk_live_fixture",
+            STRIPE_LIVE_ENABLED: "true",
+          },
+          false,
+        ),
+      ),
     ).rejects.toThrow("STRIPE_LIVE_CHECKOUT_DISABLED");
   });
 
   it("allows new live checkout only when both switches are on", async () => {
     await expect(
-      assertLiveCheckoutAllowed("live", deps({ STRIPE_BILLING_MODE: "live", STRIPE_LIVE_SECRET_KEY: "rk_live_fixture", STRIPE_LIVE_ENABLED: "true" }, true)),
+      assertLiveCheckoutAllowed(
+        "live",
+        deps(
+          {
+            STRIPE_BILLING_MODE: "live",
+            STRIPE_LIVE_SECRET_KEY: "rk_live_fixture",
+            STRIPE_LIVE_ENABLED: "true",
+          },
+          true,
+        ),
+      ),
     ).resolves.toBeUndefined();
   });
 
   it("refuses all retired checkout modes", async () => {
-    await expect(assertLiveCheckoutAllowed("test" as never, deps({}))).rejects.toThrow("STRIPE_LIVE_CHECKOUT_DISABLED");
+    await expect(assertLiveCheckoutAllowed("test" as never, deps({}))).rejects.toThrow(
+      "STRIPE_LIVE_CHECKOUT_DISABLED",
+    );
   });
 });

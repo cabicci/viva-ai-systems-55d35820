@@ -1,5 +1,8 @@
 // Server-owned. A closed sales gate must not strand existing subscribers.
-import { hasLiveCheckoutConfig, isLiveEnabled } from "../../../supabase/functions/_shared/stripe-environment";
+import {
+  hasLiveCheckoutConfig,
+  isLiveEnabled,
+} from "../../../supabase/functions/_shared/stripe-environment";
 
 export type BillingIntent = "checkout" | "portal";
 export type BillingModeAnswer = "live" | "live_unavailable";

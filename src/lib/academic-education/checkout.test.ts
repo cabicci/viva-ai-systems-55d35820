@@ -91,9 +91,11 @@ beforeEach(() => {
     },
   };
   runtime.liveRuntime.mockReset().mockReturnValue(deps);
-  runtime.authenticateBearer.mockReset().mockImplementation(async (request: Request) =>
-    request.headers.get("authorization") === "Bearer fixture" ? actor : null,
-  );
+  runtime.authenticateBearer
+    .mockReset()
+    .mockImplementation(async (request: Request) =>
+      request.headers.get("authorization") === "Bearer fixture" ? actor : null,
+    );
   scoped.mockReset().mockResolvedValue({
     id: "cs_academic",
     url: "https://checkout.stripe.com/c/pay/cs_academic",

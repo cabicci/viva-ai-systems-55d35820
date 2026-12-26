@@ -30,7 +30,12 @@ vi.mock("@/integrations/supabase/auth-middleware", () => ({
 }));
 vi.mock("@/lib/billing/live/runtime.server", () => ({
   liveRuntime: () => ({
-    getEnv: (key: string) => (key === "STRIPE_BILLING_MODE" ? state.mode : key === "STRIPE_LIVE_SECRET_KEY" ? state.key : state.flag),
+    getEnv: (key: string) =>
+      key === "STRIPE_BILLING_MODE"
+        ? state.mode
+        : key === "STRIPE_LIVE_SECRET_KEY"
+          ? state.key
+          : state.flag,
     databaseLiveEnabled: async () => {
       if (state.gateFailure) throw new Error("Synthetic gate failure");
       return state.enabled;

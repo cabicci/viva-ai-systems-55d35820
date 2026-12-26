@@ -240,7 +240,10 @@ describe("Mapped Live coded offers", () => {
           offer: { code: "SYNTHETIC", key: "key" },
         },
         {
-          fetch: async () => { calls++; return Response.json({ mode: "test" }); },
+          fetch: async () => {
+            calls++;
+            return Response.json({ mode: "test" });
+          },
           accessToken: async () => null,
         },
       ),

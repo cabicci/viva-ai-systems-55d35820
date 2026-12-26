@@ -4,8 +4,15 @@ const id = (value: any): string | null => (typeof value === "string" ? value : (
 
 /** Keys Masaarat writes on its own Stripe customers/subscriptions. Anything without them is another product. */
 export const MASAARAT_METADATA_KEYS = [
-  "app", "environment", "product_scope", "internal_subscription_id", "plan_version_id",
-  "market_price_id", "checkout_generation", "user_id", "plan_key",
+  "app",
+  "environment",
+  "product_scope",
+  "internal_subscription_id",
+  "plan_version_id",
+  "market_price_id",
+  "checkout_generation",
+  "user_id",
+  "plan_key",
 ] as const;
 export function hasMasaaratMetadata(metadata: unknown): boolean {
   if (!metadata || typeof metadata !== "object") return false;
@@ -14,11 +21,7 @@ export function hasMasaaratMetadata(metadata: unknown): boolean {
 }
 
 /** Resolve money through Stripe's invoice-payment relation, never refund metadata. */
-export async function resolveStripeRefund(
-  refundId: string,
-  get: StripeGet,
-  environment: "live",
-) {
+export async function resolveStripeRefund(refundId: string, get: StripeGet, environment: "live") {
   const envError = "REFUND_LIVE_REQUIRED";
   if (environment !== "live") throw new Error(envError);
   if (!/^re_[A-Za-z0-9_]+$/.test(refundId)) throw new Error("REFUND_ID_INVALID");
@@ -57,7 +60,7 @@ export async function resolveStripeRefund(
     // Non-invoice payment (e.g. a one-time payment of another product on the
     // same account) is outside this bridge. In Live, a payment that belongs to
     // a Masaarat customer but lacks invoice evidence must fail loudly instead.
-    if ((hasMasaaratMetadata(intent.metadata) || (await masaaratCustomer(id(intent.customer), get))))
+    if (hasMasaaratMetadata(intent.metadata) || (await masaaratCustomer(id(intent.customer), get)))
       throw new Error("REFUND_INVOICE_EVIDENCE_MISSING");
     return null;
   }
@@ -77,7 +80,10 @@ export async function resolveStripeRefund(
   const subscriptionId =
     id(invoice.parent?.subscription_details?.subscription) ?? id(invoice.subscription);
   if (!subscriptionId) {
-    if ((hasMasaaratMetadata(invoice.metadata) || (await masaaratCustomer(id(invoice.customer), get))))
+    if (
+      hasMasaaratMetadata(invoice.metadata) ||
+      (await masaaratCustomer(id(invoice.customer), get))
+    )
       throw new Error("REFUND_SUBSCRIPTION_EVIDENCE_MISSING");
     return null;
   }

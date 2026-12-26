@@ -22,8 +22,12 @@ function harness(mode: string | undefined, key?: string) {
   const deps: LiveDeps = {
     getEnv: (name) => env[name],
     databaseLiveEnabled: vi.fn(async () => true),
-    rpc: vi.fn(async () => { throw new Error("UNEXPECTED_DATABASE_CALL"); }),
-    stripe: vi.fn(async () => { throw new Error("UNEXPECTED_PROVIDER_CALL"); }),
+    rpc: vi.fn(async () => {
+      throw new Error("UNEXPECTED_DATABASE_CALL");
+    }),
+    stripe: vi.fn(async () => {
+      throw new Error("UNEXPECTED_PROVIDER_CALL");
+    }),
   };
   return deps;
 }
@@ -39,8 +43,9 @@ describe("new card attempts fail closed before any reservation", () => {
       ["wrong key", "live", "sk_test_fixture"],
     ] as const)(selection.product + " rejects %s", async (_label, mode, key) => {
       const deps = harness(mode, key);
-      expect(await decideBillingMode("checkout", deps.getEnv, deps.databaseLiveEnabled))
-        .toBe("live_unavailable");
+      expect(await decideBillingMode("checkout", deps.getEnv, deps.databaseLiveEnabled)).toBe(
+        "live_unavailable",
+      );
       const result = await createLiveCheckout(
         { id: "synthetic", email: "synthetic@example.invalid" },
         { ...selection, offer: { code: "SYNTHETIC", key: "fixture", renewal: false } },
@@ -57,15 +62,26 @@ describe("new card attempts fail closed before any reservation", () => {
 
 describe("signed events cannot cross environments", () => {
   it.each([
-    "invoice.paid", "invoice.payment_failed", "checkout.session.completed",
-    "customer.subscription.updated", "customer.subscription.deleted", "refund.created", "refund.failed",
+    "invoice.paid",
+    "invoice.payment_failed",
+    "checkout.session.completed",
+    "customer.subscription.updated",
+    "customer.subscription.deleted",
+    "refund.created",
+    "refund.failed",
   ])("rejects non-live %s without granting or revoking access", async (type) => {
     const deps = harness("live", "rk_live_fixture");
     const now = Math.floor(Date.now() / 1000);
     const body = JSON.stringify({
-      id: "evt_fixture", type, livemode: false, created: now, data: { object: { id: "synthetic" } },
+      id: "evt_fixture",
+      type,
+      livemode: false,
+      created: now,
+      data: { object: { id: "synthetic" } },
     });
-    const signature = createHmac("sha256", signingSecret).update(now + "." + body).digest("hex");
+    const signature = createHmac("sha256", signingSecret)
+      .update(now + "." + body)
+      .digest("hex");
     const result = await handleLiveWebhookEvent(body, "t=" + now + ",v1=" + signature, deps);
     expect(result).toEqual({ status: 400, body: { error: "TEST_EVENT_REJECTED" } });
     expect(deps.rpc).not.toHaveBeenCalled();

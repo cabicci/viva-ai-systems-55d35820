@@ -92,17 +92,27 @@ describe("explicit invitation dispatch and receipt custody", () => {
     h.claim.customers = [];
     h.claim.storage_objects = [{ bucket: "commerce-receipts", name: user + "/" + group }];
     await purgeLiveFinancialAccount(user, h.deps);
-    const storage = h.events.findIndex(e => e.type === "storage" && e.financial);
+    const storage = h.events.findIndex((e) => e.type === "storage" && e.financial);
     expect(storage).toBeGreaterThanOrEqual(0);
-    expect(h.events.filter(e => e.type === "storage")).toHaveLength(1);
-    expect(h.events.findIndex(e => e.name === "lc09_complete_financial_purge" && e.args.p_release === false))
-      .toBeGreaterThan(storage);
+    expect(h.events.filter((e) => e.type === "storage")).toHaveLength(1);
+    expect(
+      h.events.findIndex(
+        (e) =>
+          e.type === "rpc" &&
+          e.name === "lc09_complete_financial_purge" &&
+          e.args.p_release === false,
+      ),
+    ).toBeGreaterThan(storage);
 
     h.events.length = 0;
     h.control.failStorage = true;
     await expect(purgeLiveFinancialAccount(user, h.deps)).rejects.toThrow("STORAGE_FAILED");
-    const calls = h.events.filter(e => e.name === "lc09_complete_financial_purge");
+    const calls = h.events.filter((e) => e.name === "lc09_complete_financial_purge");
     expect(calls).toHaveLength(1);
-    expect(calls[0].args).toEqual({ p_user_id: user, p_lease_token: h.claim.lease_token, p_release: true });
+    expect(calls[0].args).toEqual({
+      p_user_id: user,
+      p_lease_token: h.claim.lease_token,
+      p_release: true,
+    });
   });
 });

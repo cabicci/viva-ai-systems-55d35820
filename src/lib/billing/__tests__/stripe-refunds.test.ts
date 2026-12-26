@@ -108,15 +108,21 @@ describe("Stripe refund authoritative invoice correlation", () => {
   it("accepts the actual Refund shape without livemode while checking payment objects", async () => {
     const { objects, get } = fixture();
     delete objects["/refunds/re_synthetic"].livemode;
-    expect((await resolveStripeRefund("re_synthetic", get, "live"))?.rpc.p_gateway_invoice_id).toBe("in_synthetic");
+    expect((await resolveStripeRefund("re_synthetic", get, "live"))?.rpc.p_gateway_invoice_id).toBe(
+      "in_synthetic",
+    );
     objects["/payment_intents/pi_synthetic"].livemode = false;
-    await expect(resolveStripeRefund("re_synthetic", get, "live")).rejects.toThrow("REFUND_LIVE_REQUIRED");
+    await expect(resolveStripeRefund("re_synthetic", get, "live")).rejects.toThrow(
+      "REFUND_LIVE_REQUIRED",
+    );
   });
   it.each([undefined, null, "", "test"])(
-    "requires explicit Live mode before any provider query (%s)", async mode => {
+    "requires explicit Live mode before any provider query (%s)",
+    async (mode) => {
       const { get, paths } = fixture();
-      await expect(resolveStripeRefund("re_synthetic", get, mode as unknown as "live"))
-        .rejects.toThrow("REFUND_LIVE_REQUIRED");
+      await expect(
+        resolveStripeRefund("re_synthetic", get, mode as unknown as "live"),
+      ).rejects.toThrow("REFUND_LIVE_REQUIRED");
       expect(paths).toEqual([]);
     },
   );
@@ -137,26 +143,33 @@ describe("Stripe refund authoritative invoice correlation", () => {
       "REFUND_LIVE_REQUIRED",
     );
     delete objects["/payment_intents/pi_synthetic"].livemode;
-    await expect(resolveStripeRefund("re_synthetic", get, "live")).rejects.toThrow("REFUND_LIVE_REQUIRED");
+    await expect(resolveStripeRefund("re_synthetic", get, "live")).rejects.toThrow(
+      "REFUND_LIVE_REQUIRED",
+    );
   });
   it("supports charge-linked refunds and flags old invoices", async () => {
     const { objects, get } = fixture();
     objects["/refunds/re_synthetic"].payment_intent = null;
     objects["/refunds/re_synthetic"].charge = "ch_synthetic";
     objects["/subscriptions/sub_synthetic"].latest_invoice = "in_newer";
-    expect((await resolveStripeRefund("re_synthetic", get, "live"))?.rpc.p_is_latest_invoice).toBe(false);
+    expect((await resolveStripeRefund("re_synthetic", get, "live"))?.rpc.p_is_latest_invoice).toBe(
+      false,
+    );
   });
-  it.each(["refund", "invoice", "subscription", "intent"])("rejects non-live %s data", async (kind) => {
-    const { objects, get } = fixture();
-    const paths = {
-      refund: "/refunds/re_synthetic",
-      invoice: "/invoices/in_synthetic",
-      subscription: "/subscriptions/sub_synthetic",
-      intent: "/payment_intents/pi_synthetic",
-    };
-    objects[paths[kind as keyof typeof paths]].livemode = false;
-    await expect(resolveStripeRefund("re_synthetic", get, "live")).rejects.toThrow();
-  });
+  it.each(["refund", "invoice", "subscription", "intent"])(
+    "rejects non-live %s data",
+    async (kind) => {
+      const { objects, get } = fixture();
+      const paths = {
+        refund: "/refunds/re_synthetic",
+        invoice: "/invoices/in_synthetic",
+        subscription: "/subscriptions/sub_synthetic",
+        intent: "/payment_intents/pi_synthetic",
+      };
+      objects[paths[kind as keyof typeof paths]].livemode = false;
+      await expect(resolveStripeRefund("re_synthetic", get, "live")).rejects.toThrow();
+    },
+  );
   it("rejects incomplete and ambiguous invoice allocation", async () => {
     const { objects, get } = fixture();
     objects.payments.has_more = true;
@@ -181,13 +194,17 @@ describe("Stripe refund authoritative invoice correlation", () => {
   it("requires invoice evidence for a Masaarat customer", async () => {
     const { objects, get } = fixture();
     objects.payments.data = [];
-    await expect(resolveStripeRefund("re_synthetic", get, "live")).rejects.toThrow("EVIDENCE_MISSING");
+    await expect(resolveStripeRefund("re_synthetic", get, "live")).rejects.toThrow(
+      "EVIDENCE_MISSING",
+    );
   });
   it("does not resolve through a non-live charge", async () => {
     const { objects, get } = fixture();
     objects["/refunds/re_synthetic"].payment_intent = null;
     objects["/charges/ch_synthetic"].livemode = false;
-    await expect(resolveStripeRefund("re_synthetic", get, "live")).rejects.toThrow("REFUND_LIVE_REQUIRED");
+    await expect(resolveStripeRefund("re_synthetic", get, "live")).rejects.toThrow(
+      "REFUND_LIVE_REQUIRED",
+    );
   });
 });
 
@@ -199,22 +216,28 @@ function webhook(cancel: boolean, held = true) {
   const calls: string[] = [];
   const secret = "whsec_live_synthetic";
   const deps: LiveDeps = {
-    getEnv: name => name === "STRIPE_LIVE_WEBHOOK_SECRET" ? secret : undefined,
+    getEnv: (name) => (name === "STRIPE_LIVE_WEBHOOK_SECRET" ? secret : undefined),
     databaseLiveEnabled: async () => false,
     rpc: async <T>(name: string, args: Record<string, unknown>): Promise<T> => {
       calls.push(name);
       if (name === "lc09_financial_expired") return false as T;
       if (name === "apply_stripe_live_risk_hold") {
         expect(args).toMatchObject({
-          p_event_id: "evt_signed_risk", p_charge_id: "ch_synthetic", p_invoice_id: "in_synthetic",
-          p_subscription_id: "sub_synthetic", p_reason: "refund.succeeded", p_user_id: owner,
+          p_event_id: "evt_signed_risk",
+          p_charge_id: "ch_synthetic",
+          p_invoice_id: "in_synthetic",
+          p_subscription_id: "sub_synthetic",
+          p_reason: "refund.succeeded",
+          p_user_id: owner,
         });
         return { processed: true, held } as T;
       }
       if (name !== "apply_stripe_refund_event") throw new Error("Unexpected RPC " + name);
       expect(args).toMatchObject({
-        p_gateway_invoice_id: "in_synthetic", p_gateway_event_id: "evt_signed",
-        p_gateway_refund_id: "re_synthetic", p_status: objects["/refunds/re_synthetic"].status,
+        p_gateway_invoice_id: "in_synthetic",
+        p_gateway_event_id: "evt_signed",
+        p_gateway_refund_id: "re_synthetic",
+        p_status: objects["/refunds/re_synthetic"].status,
         p_amount_minor: objects["/refunds/re_synthetic"].amount,
       });
       return { processed: true, cancel_subscription: cancel } as T;
@@ -231,30 +254,42 @@ function webhook(cancel: boolean, held = true) {
   const deliver = (type = "refund.created") => {
     const now = Math.floor(Date.now() / 1000);
     const body = JSON.stringify({
-      id: "evt_signed", type, created: now, livemode: true,
+      id: "evt_signed",
+      type,
+      created: now,
+      livemode: true,
       data: { object: { id: "re_synthetic" } },
     });
-    const signature = createHmac("sha256", secret).update(now + "." + body).digest("hex");
+    const signature = createHmac("sha256", secret)
+      .update(now + "." + body)
+      .digest("hex");
     return handleLiveWebhookEvent(body, "t=" + now + ",v1=" + signature, deps);
   };
   return { deliver, objects, deleted, calls };
 }
 
 describe("signed Live refund deliveries", () => {
-  it.each([false, true])("cancels only on confirmed full-refund decision (%s)", async cancel => {
+  it.each([false, true])("cancels only on confirmed full-refund decision (%s)", async (cancel) => {
     const h = webhook(cancel);
     if (cancel) h.objects["/refunds/re_synthetic"].amount = 16900;
     expect((await h.deliver()).status).toBe(200);
     expect(h.calls).toEqual([
-      "lc09_financial_expired", "apply_stripe_live_risk_hold", "apply_stripe_refund_event",
+      "lc09_financial_expired",
+      "apply_stripe_live_risk_hold",
+      "apply_stripe_refund_event",
     ]);
-    expect(h.deleted).toEqual(cancel ? ["/subscriptions/sub_synthetic?invoice_now=false&prorate=false"] : []);
+    expect(h.deleted).toEqual(
+      cancel ? ["/subscriptions/sub_synthetic?invoice_now=false&prorate=false"] : [],
+    );
   });
   it.each(["canceled", "pending", "failed", "requires_action"])(
-    "records %s without cancellation or a successful-refund hold", async status => {
+    "records %s without cancellation or a successful-refund hold",
+    async (status) => {
       const h = webhook(false);
       h.objects["/refunds/re_synthetic"].status = status;
-      expect((await h.deliver(status === "failed" ? "refund.failed" : "refund.updated")).status).toBe(200);
+      expect(
+        (await h.deliver(status === "failed" ? "refund.failed" : "refund.updated")).status,
+      ).toBe(200);
       expect(h.calls).toEqual(["lc09_financial_expired", "apply_stripe_refund_event"]);
       expect(h.deleted).toEqual([]);
     },

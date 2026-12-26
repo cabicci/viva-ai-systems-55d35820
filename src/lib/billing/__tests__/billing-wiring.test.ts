@@ -33,14 +33,22 @@ describe("server-owned billing mode", () => {
     expect(
       await decideBillingMode(
         "checkout",
-        env({ STRIPE_BILLING_MODE: "live", STRIPE_LIVE_SECRET_KEY: "rk_live_fixture", STRIPE_LIVE_ENABLED: "true" }),
+        env({
+          STRIPE_BILLING_MODE: "live",
+          STRIPE_LIVE_SECRET_KEY: "rk_live_fixture",
+          STRIPE_LIVE_ENABLED: "true",
+        }),
         async () => false,
       ),
     ).toBe("live_unavailable");
     expect(
       await decideBillingMode(
         "checkout",
-        env({ STRIPE_BILLING_MODE: "live", STRIPE_LIVE_SECRET_KEY: "rk_live_fixture", STRIPE_LIVE_ENABLED: "true" }),
+        env({
+          STRIPE_BILLING_MODE: "live",
+          STRIPE_LIVE_SECRET_KEY: "rk_live_fixture",
+          STRIPE_LIVE_ENABLED: "true",
+        }),
         async () => {
           throw new Error("db");
         },
@@ -49,7 +57,11 @@ describe("server-owned billing mode", () => {
     expect(
       await decideBillingMode(
         "checkout",
-        env({ STRIPE_BILLING_MODE: "live", STRIPE_LIVE_SECRET_KEY: "rk_live_fixture", STRIPE_LIVE_ENABLED: "true" }),
+        env({
+          STRIPE_BILLING_MODE: "live",
+          STRIPE_LIVE_SECRET_KEY: "rk_live_fixture",
+          STRIPE_LIVE_ENABLED: "true",
+        }),
         async () => true,
       ),
     ).toBe("live");
@@ -199,7 +211,14 @@ describe("Live route with the real checkout logic", () => {
   const deps = (o: Partial<LiveDeps> = {}): LiveDeps & { stripeCalls: string[] } => {
     const stripeCalls: string[] = [];
     return {
-      getEnv: (n: string) => (({ STRIPE_BILLING_MODE: "live", STRIPE_LIVE_SECRET_KEY: "rk_live_fixture", STRIPE_LIVE_ENABLED: "true" }) as Record<string, string>)[n],
+      getEnv: (n: string) =>
+        (
+          ({
+            STRIPE_BILLING_MODE: "live",
+            STRIPE_LIVE_SECRET_KEY: "rk_live_fixture",
+            STRIPE_LIVE_ENABLED: "true",
+          }) as Record<string, string>
+        )[n],
       databaseLiveEnabled: async () => true,
       rpc: async (name: string) => {
         if (name === "get_technical_stripe_checkout_context")
@@ -252,9 +271,7 @@ describe("Live route with the real checkout logic", () => {
 
 describe("site wiring", () => {
   const files = {
-    "src/components/billing/StripeCheckoutButtons.tsx": [
-      "resolveCheckoutUrl",
-    ],
+    "src/components/billing/StripeCheckoutButtons.tsx": ["resolveCheckoutUrl"],
     "src/components/kids/KidsCheckoutButtons.tsx": ["resolveCheckoutUrl"],
     "src/components/billing/StripePortalButton.tsx": ["resolvePortalUrl"],
     "src/routes/academic.pricing.tsx": [

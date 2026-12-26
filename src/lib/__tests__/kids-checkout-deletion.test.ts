@@ -34,16 +34,18 @@ function fixture(failure?: "blocked" | "denied" | "lost") {
         const sealed = new URLSearchParams(String(body.p_parameters));
         sealed.set("expires_at", String(expires));
         sealed.set("metadata[checkout_generation]", generation);
-        return [{
-          checkout_generation: generation,
-          checkout_session_id: null,
-          idempotency_key: idempotencyKey,
-          parameters: sealed.toString(),
-          selection_parameters: body.p_parameters,
-          session_expires_at: new Date(expires * 1000).toISOString(),
-          create_started_at: new Date().toISOString(),
-          legacy: false,
-        }] as T;
+        return [
+          {
+            checkout_generation: generation,
+            checkout_session_id: null,
+            idempotency_key: idempotencyKey,
+            parameters: sealed.toString(),
+            selection_parameters: body.p_parameters,
+            session_expires_at: new Date(expires * 1000).toISOString(),
+            create_started_at: new Date().toISOString(),
+            legacy: false,
+          },
+        ] as T;
       }
       if (name === record) {
         expect(body).toEqual({
@@ -91,16 +93,17 @@ function fixture(failure?: "blocked" | "denied" | "lost") {
       } as T;
     },
   };
-  const checkout = () => createScopedCheckout({
-    userId,
-    scope: "kids",
-    parameters,
-    offer: false,
-    deps,
-    async afterSession() {
-      events.push("ready");
-    },
-  });
+  const checkout = () =>
+    createScopedCheckout({
+      userId,
+      scope: "kids",
+      parameters,
+      offer: false,
+      deps,
+      async afterSession() {
+        events.push("ready");
+      },
+    });
   return { events, checkout };
 }
 
@@ -112,8 +115,14 @@ describe("Kids checkout racing account deletion", () => {
       url: "https://checkout.stripe.com/c/kids",
     });
     expect(events).toEqual([
-      prepare, create, record, retrieve, "attach_scoped_checkout_intent",
-      "ready", retrieve, "confirm_scoped_checkout_intent",
+      prepare,
+      create,
+      record,
+      retrieve,
+      "attach_scoped_checkout_intent",
+      "ready",
+      retrieve,
+      "confirm_scoped_checkout_intent",
     ]);
   });
 

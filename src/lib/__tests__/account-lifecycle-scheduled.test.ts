@@ -28,7 +28,11 @@ const createClient = vi.fn(() => ({ rpc, auth: { getUser } }));
 const readEnv = vi.fn((name: string) => environment[name]);
 function expectNoErasure() {
   expect(rpc.mock.calls.some(([name]) => String(name).startsWith("lc09_"))).toBe(false);
-  for (const flag of ["ACCOUNT_DELETION_ENABLED", "ACCOUNT_FINANCIAL_PURGE_ENABLED", "STRIPE_SECRET_KEY"]) {
+  for (const flag of [
+    "ACCOUNT_DELETION_ENABLED",
+    "ACCOUNT_FINANCIAL_PURGE_ENABLED",
+    "STRIPE_SECRET_KEY",
+  ]) {
     expect(readEnv).not.toHaveBeenCalledWith(flag);
   }
 }
@@ -128,9 +132,7 @@ describe("target-only immediate worker entrypoint", () => {
     environment.RESEND_API_KEY = "synthetic-existing-mail-key";
     environment.RESEND_FROM_EMAIL = "notifications@mail.masaarat.ai";
   });
-  it.each([
-    ["welcome", "claim_account_welcome_email", "p_user"],
-  ])(
+  it.each([["welcome", "claim_account_welcome_email", "p_user"]])(
     "claims only the requested %s and never unrelated mail or deletion",
     async (stream, name, key) => {
       const response = await call(undefined, request(stream));
@@ -191,7 +193,9 @@ describe("target-only immediate worker entrypoint", () => {
     );
     expect(rpc).toHaveBeenNthCalledWith(2, "claim_contact_automation", { p_owner: null, p_id: id });
     expect(rpc).toHaveBeenNthCalledWith(3, "begin_contact_mail_send", {
-      p_id: id, p_claim: "lease", p_owner: null,
+      p_id: id,
+      p_claim: "lease",
+      p_owner: null,
     });
     expect(rpc).toHaveBeenNthCalledWith(4, "complete_contact_acknowledgement", {
       p_id: id,
@@ -215,7 +219,11 @@ describe("target-only immediate worker entrypoint", () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ contactAdministration: { ownerConfigured: false } });
     expect(rpc).toHaveBeenCalledExactlyOnceWith("admin_contact_automation_command", {
-      p_actor: actor, p_action: "status", p_id: null, p_owner: null, p_reference: null,
+      p_actor: actor,
+      p_action: "status",
+      p_id: null,
+      p_owner: null,
+      p_reference: null,
     });
     expect(send).not.toHaveBeenCalled();
     expectNoErasure();
@@ -224,10 +232,17 @@ describe("target-only immediate worker entrypoint", () => {
     const response = await call(undefined, request("email_access"));
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ email_access: { accepted: 0, deferred: 0 } });
-    expect(rpc).toHaveBeenCalledExactlyOnceWith("email_access_mail", { p_action: "claim", p_data: { id } });
-    expectNoErasure(); expect(send).not.toHaveBeenCalled();
-    rpc.mockClear(); environment.SUBSCRIPTION_MAIL_ENABLED = "false";
-    expect(await (await call(undefined, request("email_access"))).json()).toEqual({ enabled: false });
+    expect(rpc).toHaveBeenCalledExactlyOnceWith("email_access_mail", {
+      p_action: "claim",
+      p_data: { id },
+    });
+    expectNoErasure();
+    expect(send).not.toHaveBeenCalled();
+    rpc.mockClear();
+    environment.SUBSCRIPTION_MAIL_ENABLED = "false";
+    expect(await (await call(undefined, request("email_access"))).json()).toEqual({
+      enabled: false,
+    });
     expect(rpc).not.toHaveBeenCalled();
   });
   it.each([
@@ -265,7 +280,11 @@ describe("target-only immediate worker entrypoint", () => {
 });
 
 describe("mail and account deletion are independently authorized", () => {
-  it.each([["true", "true"], ["true", "false"], ["false", "true"]])(
+  it.each([
+    ["true", "true"],
+    ["true", "false"],
+    ["false", "true"],
+  ])(
     "never runs deletion or finance through the mail scheduler (%s, %s)",
     async (deletion, financial) => {
       environment.ACCOUNT_DELETION_ENABLED = deletion;

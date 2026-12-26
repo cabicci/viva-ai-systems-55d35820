@@ -26,14 +26,16 @@ export function assertObjectEnvironment(
   object: { livemode?: unknown } | null | undefined,
   environment: StripeEnvironment,
 ): void {
-  if (environment !== "live" || object?.livemode !== true) throw new Error("STRIPE_ENVIRONMENT_MISMATCH");
+  if (environment !== "live" || object?.livemode !== true)
+    throw new Error("STRIPE_ENVIRONMENT_MISMATCH");
 }
 
 export function assertMetadataEnvironment(
   metadata: Record<string, unknown> | null | undefined,
   environment: StripeEnvironment,
 ): void {
-  if (environment !== "live" || metadata?.environment !== "live") throw new Error("STRIPE_ENVIRONMENT_MISMATCH");
+  if (environment !== "live" || metadata?.environment !== "live")
+    throw new Error("STRIPE_ENVIRONMENT_MISMATCH");
 }
 
 // Database rows tagged with stripe_environment must match the request env.
@@ -41,7 +43,8 @@ export function assertRowEnvironment(
   row: { stripe_environment?: unknown } | null | undefined,
   environment: StripeEnvironment,
 ): void {
-  if (environment !== "live" || row?.stripe_environment !== "live") throw new Error("STRIPE_ENVIRONMENT_MISMATCH");
+  if (environment !== "live" || row?.stripe_environment !== "live")
+    throw new Error("STRIPE_ENVIRONMENT_MISMATCH");
 }
 
 export function lookupKeySuffix(environment: StripeEnvironment): string {
@@ -106,7 +109,11 @@ export async function verifyStripeSignature(
     false,
     ["sign"],
   );
-  const digest = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(`${timestamp}.${payload}`));
+  const digest = await crypto.subtle.sign(
+    "HMAC",
+    key,
+    new TextEncoder().encode(`${timestamp}.${payload}`),
+  );
   const expected = hex(digest);
   return signatures.some((s) => secureEqual(s, expected));
 }
@@ -129,7 +136,11 @@ export async function assertLiveCheckoutAllowed(
   environment: StripeEnvironment,
   deps: LiveGateDeps,
 ): Promise<void> {
-  if (environment !== "live" || !hasLiveCheckoutConfig(deps.getEnv) || !(await isLiveEnabled(deps))) {
+  if (
+    environment !== "live" ||
+    !hasLiveCheckoutConfig(deps.getEnv) ||
+    !(await isLiveEnabled(deps))
+  ) {
     throw new Error("STRIPE_LIVE_CHECKOUT_DISABLED");
   }
 }
@@ -137,7 +148,10 @@ export async function assertLiveCheckoutAllowed(
 // Lifecycle operations (webhook/portal/refund) need the Live key but NOT the
 // kill switch, so existing Live subscriptions keep working when new checkout
 // is closed.
-export function resolveLifecycleKey(environment: StripeEnvironment, getEnv: (name: string) => string | undefined): string {
+export function resolveLifecycleKey(
+  environment: StripeEnvironment,
+  getEnv: (name: string) => string | undefined,
+): string {
   if (environment !== "live") throw new Error("STRIPE_ENVIRONMENT_MISMATCH");
   const value = getEnv(STRIPE_SECRET_NAMES.live.key);
   if (!value) throw new Error(`MISSING_${STRIPE_SECRET_NAMES[environment].key}`);

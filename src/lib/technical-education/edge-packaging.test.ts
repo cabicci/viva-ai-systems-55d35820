@@ -38,9 +38,14 @@ it.each(["account-deletion-job", "account-welcome-job"])(
 it.each(["technical", "kids"])("%s uses the shared live checkout coordinator", (scope) => {
   expect(existsSync(resolve("supabase/functions", scope + "-stripe-checkout"))).toBe(false);
   const live = readFileSync(resolve("src/lib/billing/live/stripe-live.ts"), "utf8");
-  const coordinator = readFileSync(resolve("src/lib/billing/live/scoped-checkout-intent.ts"), "utf8");
+  const coordinator = readFileSync(
+    resolve("src/lib/billing/live/scoped-checkout-intent.ts"),
+    "utf8",
+  );
   expect(live).toContain("get_" + scope + "_stripe_checkout_context");
   expect(live).toContain("await createScopedCheckout(");
-  expect(coordinator).toContain('from "../../../../supabase/functions/_shared/stripe-checkout-intent"');
+  expect(coordinator).toContain(
+    'from "../../../../supabase/functions/_shared/stripe-checkout-intent"',
+  );
   expect(coordinator).toContain("await coordinateCheckout<ScopedIntent>(");
 });
