@@ -8,7 +8,7 @@ Owner policy: [approved-commercial-policy-2026-11-02.md](approved-commercial-pol
 
 Prepared in the existing repository. No merge, database migration, website publication, live customer payment, or customer-subscription mutation was performed. The owner confirmed there are no current site subscriptions; an unnecessary existing-subscription migration script was removed before delivery.
 
-Two explicitly authorized Stripe LIVE catalogue prices were created and read back. Their identifiers and verified amounts are recorded in [stripe-live-catalogue-2026-11-02.json](stripe-live-catalogue-2026-11-02.json). Catalogue creation does not publish their website checkout.
+Two explicitly authorized Stripe LIVE catalogue prices were created and read back. The owner keeps a copy of the dated financial receipt. The receipt is omitted from the current version of this repository. Catalogue creation does not publish their website checkout.
 
 ## Implemented behavior
 

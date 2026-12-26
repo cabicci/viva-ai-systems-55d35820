@@ -1,5 +1,7 @@
 # LC-08 / LC-35 — available security review, 30 September 2026
 
+Historical review: This report reflects the assessment and decisions at the time of review. It does not establish the platform’s current security posture or the present status of any finding.
+
 Scope: the remaining RAG direct-read gate, installed dependency advisories,
 and the existing auth, grounding and server-boundary regression tests. This
 does not reopen accepted media/content/payment acceptance. The owner declined

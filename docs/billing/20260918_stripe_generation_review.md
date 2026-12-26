@@ -64,7 +64,7 @@ it preserves nullable provenance columns and does not undo historical row change
 Internal test subscription: `7b7e5d64-6598-445f-846a-b10b9b0c63f5`.
 Last read-only inventory: expired/canceled, inactive gateway mapping, four payment
 transactions and twelve subscription events. Stripe customer:
-`cus_VHZuia6kqMalf6`. Keep replay protection until dependency-safe cleanup is
+`[customer reference withheld]`. Keep replay protection until dependency-safe cleanup is
 executed. Provider-retained paid invoices/events and reusable catalog/portal
 configuration must be distinguished from deletable trial records. Do not delete
 the owner's account or learning progress. Zero active subscriptions is not proof
