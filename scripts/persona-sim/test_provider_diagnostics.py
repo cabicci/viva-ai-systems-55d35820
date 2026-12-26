@@ -10,6 +10,31 @@ from unittest.mock import Mock
 SYNTHETIC_KEY = "synthetic-test-credential-not-a-real-key"
 
 
+class RetiredRehearsalTest(unittest.TestCase):
+    def test_stops_before_imports_or_settings(self):
+        # Never import the old script, even when checking a broken revision.
+        path = Path(__file__).with_name("run.py")
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        statements = tree.body[1:] if ast.get_docstring(tree) is not None else tree.body
+        while statements and isinstance(statements[0], ast.ImportFrom) and statements[0].module == "__future__":
+            statements = statements[1:]
+        direct, imported = statements[:2]
+        self.assertIsInstance(direct, ast.If)
+        self.assertEqual(ast.dump(direct.test), ast.dump(ast.parse('__name__ == "__main__"', mode="eval").body))
+        self.assertFalse(direct.orelse)
+        self.assertEqual(len(direct.body), 1)
+        for stop, error in ((direct.body[0], "SystemExit"), (imported, "ImportError")):
+            self.assertIsInstance(stop, ast.Raise)
+            self.assertIsNone(stop.cause)
+            self.assertIsInstance(stop.exc, ast.Call)
+            self.assertIsInstance(stop.exc.func, ast.Name)
+            self.assertEqual(stop.exc.func.id, error)
+            self.assertFalse(stop.exc.keywords)
+            self.assertEqual(len(stop.exc.args), 1)
+            self.assertIsInstance(stop.exc.args[0], ast.Constant)
+            self.assertIsInstance(stop.exc.args[0].value, str)
+
+
 class ProviderDiagnosticsTest(unittest.TestCase):
     def setUp(self):
         path = Path(__file__).with_name("run_v18_10p_5paths_pro.py")
