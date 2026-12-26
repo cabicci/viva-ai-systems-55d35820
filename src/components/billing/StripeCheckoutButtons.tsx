@@ -56,14 +56,6 @@ export function StripeCheckoutButtons({
       handingOff = true;
       const url = await resolveCheckoutUrl(
         { product: "core", planKey: plan, billingInterval, marketCode },
-        async (headers) => {
-          const { data, error } = await supabase.functions.invoke("billing-stripe-checkout", {
-            headers,
-            body: { planKey: plan, billingInterval, marketCode },
-          });
-          if (error || !data?.url) throw error ?? new Error("Missing Checkout URL");
-          return data.url as string;
-        },
         undefined,
         attempt.check,
       );

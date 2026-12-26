@@ -72,7 +72,7 @@ export function uncertainCardCopy(locale: SupportedLocale): UncertainCardCopy {
   return UNCERTAIN[locale] ?? UNCERTAIN.en;
 }
 
-/** `failed` claims nothing more. A Test call can fail after it was sent. */
+/** `failed` claims nothing more. A request can fail after it was sent. */
 type AttemptOutcome = PurchaseOutcome | "failed";
 
 /** Only the checkout client knows whether a purchase request was sent and refused. */

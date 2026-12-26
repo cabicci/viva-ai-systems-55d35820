@@ -3,9 +3,6 @@ project_id = "abyqqeboyrkkwhjpwmtd"
 [functions.kids-catalogue]
 verify_jwt = false # Public approved lesson names only; raw bodies stay private.
 
-[functions.billing-stripe-webhook]
-verify_jwt = false
-
 [functions.kids-retention-job]
 verify_jwt = false # Dedicated high-entropy service job secret; no client JWT authority.
 
@@ -23,11 +20,3 @@ verify_jwt = false # Svix signature verification before DB access.
 
 [functions.commerce-invitations]
 verify_jwt = true # Explicit signed-in admin batch; handler and SQL revalidate identity/role.
-
-[functions.technical-stripe-checkout]
-verify_jwt = false
-
-[functions.academic-stripe-checkout]
-verify_jwt = false # Handler verifies the caller with Auth before any operation.
-
-

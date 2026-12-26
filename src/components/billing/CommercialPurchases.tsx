@@ -139,14 +139,7 @@ export function CommercialPurchases({ area }: { area: Area }) {
     setFailed(null);
     try {
       // One-time products never fall back to a subscription or another payment rail.
-      const url = await resolveCheckoutUrl(
-        request,
-        async () => {
-          throw new Error("PURCHASE_UNAVAILABLE");
-        },
-        undefined,
-        attempt.check,
-      );
+      const url = await resolveCheckoutUrl(request, undefined, attempt.check);
       attempt.open(url);
     } catch (error) {
       if (!attempt.fail(error)) setFailed({ kind, source: cardFailureSource(error) });

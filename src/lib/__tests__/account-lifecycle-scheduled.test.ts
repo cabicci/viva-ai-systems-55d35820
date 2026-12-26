@@ -25,7 +25,17 @@ let environment: Record<string, string>;
 const rpc = vi.fn();
 const getUser = vi.fn();
 const createClient = vi.fn(() => ({ rpc, auth: { getUser } }));
-const batch = vi.fn();
+const readEnv = vi.fn((name: string) => environment[name]);
+function expectNoErasure() {
+  expect(rpc.mock.calls.some(([name]) => String(name).startsWith("lc09_"))).toBe(false);
+  for (const flag of [
+    "ACCOUNT_DELETION_ENABLED",
+    "ACCOUNT_FINANCIAL_PURGE_ENABLED",
+    "STRIPE_SECRET_KEY",
+  ]) {
+    expect(readEnv).not.toHaveBeenCalledWith(flag);
+  }
+}
 const call = (authorization = `Bearer ${secret}`, body?: string, adminAuthorization?: string) =>
   endpoint(
     new Request("https://isolated.test/account-welcome-job", {
@@ -40,7 +50,6 @@ const call = (authorization = `Bearer ${secret}`, body?: string, adminAuthorizat
 
 beforeEach(() => {
   vi.clearAllMocks();
-  batch.mockResolvedValue({ completed: 0, deferred: 0 });
   rpc.mockResolvedValue({ data: [], error: null });
   send.mockResolvedValue({ ok: true, emailId: "synthetic-provider-id" });
   environment = {
@@ -65,12 +74,11 @@ beforeEach(() => {
       if (name.endsWith("/academic-mail-worker.ts")) return academic;
       if (name.endsWith("/email-access-mail-worker.ts")) return emailAccess;
       if (name.endsWith("/resend.ts")) return { sendTransactionalEmail: send };
-      if (name.endsWith("/account-lifecycle-worker.ts"))
-        return { createAccountLifecycleWorker: () => ({ runBatch: batch }) };
+      if (name.includes("account-lifecycle")) throw new Error("Unexpected lifecycle dependency");
       return {};
     },
     {
-      env: { get: (name: string) => environment[name] },
+      env: { get: readEnv },
       serve: (fn: typeof endpoint) => {
         endpoint = fn;
       },
@@ -103,7 +111,7 @@ describe("packaged lifecycle dependency boundary", () => {
         inspect(resolve(dirname(file), specifier.text));
       }
     };
-    inspect(resolve("supabase/functions/_shared/account-lifecycle-worker.ts"));
+    inspect(resolve("supabase/functions/_shared/account-lifecycle-live-worker.ts"));
     inspect(resolve("supabase/functions/_shared/account-welcome-worker.ts"));
     inspect(resolve("supabase/functions/_shared/immediate-mail-request.ts"));
     inspect(resolve("supabase/functions/_shared/contact-automation-worker.ts"));
@@ -124,16 +132,14 @@ describe("target-only immediate worker entrypoint", () => {
     environment.RESEND_API_KEY = "synthetic-existing-mail-key";
     environment.RESEND_FROM_EMAIL = "notifications@mail.masaarat.ai";
   });
-  it.each([
-    ["welcome", "claim_account_welcome_email", "p_user"],
-  ])(
+  it.each([["welcome", "claim_account_welcome_email", "p_user"]])(
     "claims only the requested %s and never unrelated mail or deletion",
     async (stream, name, key) => {
       const response = await call(undefined, request(stream));
       expect(response.status).toBe(200);
       expect(await response.json()).toEqual({ [stream]: { accepted: 0, deferred: 0 } });
       expect(rpc).toHaveBeenCalledExactlyOnceWith(name, { [key]: id });
-      expect(batch).not.toHaveBeenCalled();
+      expectNoErasure();
       expect(send).not.toHaveBeenCalled();
     },
   );
@@ -150,7 +156,7 @@ describe("target-only immediate worker entrypoint", () => {
         p_action: "claim",
         p_data: { [key]: id },
       });
-      expect(batch).not.toHaveBeenCalled();
+      expectNoErasure();
       expect(send).not.toHaveBeenCalled();
       rpc.mockClear();
       environment.SUBSCRIPTION_MAIL_ENABLED = "false";
@@ -187,7 +193,9 @@ describe("target-only immediate worker entrypoint", () => {
     );
     expect(rpc).toHaveBeenNthCalledWith(2, "claim_contact_automation", { p_owner: null, p_id: id });
     expect(rpc).toHaveBeenNthCalledWith(3, "begin_contact_mail_send", {
-      p_id: id, p_claim: "lease", p_owner: null,
+      p_id: id,
+      p_claim: "lease",
+      p_owner: null,
     });
     expect(rpc).toHaveBeenNthCalledWith(4, "complete_contact_acknowledgement", {
       p_id: id,
@@ -195,7 +203,7 @@ describe("target-only immediate worker entrypoint", () => {
       p_email_id: "synthetic-provider-id",
       p_block: false,
     });
-    expect(batch).not.toHaveBeenCalled();
+    expectNoErasure();
   });
   it("requires the forwarded admin identity and runs no delivery for administration", async () => {
     const actor = "12345678-1234-4234-8234-123456789012";
@@ -211,19 +219,30 @@ describe("target-only immediate worker entrypoint", () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ contactAdministration: { ownerConfigured: false } });
     expect(rpc).toHaveBeenCalledExactlyOnceWith("admin_contact_automation_command", {
-      p_actor: actor, p_action: "status", p_id: null, p_owner: null, p_reference: null,
+      p_actor: actor,
+      p_action: "status",
+      p_id: null,
+      p_owner: null,
+      p_reference: null,
     });
     expect(send).not.toHaveBeenCalled();
-    expect(batch).not.toHaveBeenCalled();
+    expectNoErasure();
   });
   it("claims only the requested email grant invitation through existing scheduler authorization", async () => {
     const response = await call(undefined, request("email_access"));
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ email_access: { accepted: 0, deferred: 0 } });
-    expect(rpc).toHaveBeenCalledExactlyOnceWith("email_access_mail", { p_action: "claim", p_data: { id } });
-    expect(batch).not.toHaveBeenCalled(); expect(send).not.toHaveBeenCalled();
-    rpc.mockClear(); environment.SUBSCRIPTION_MAIL_ENABLED = "false";
-    expect(await (await call(undefined, request("email_access"))).json()).toEqual({ enabled: false });
+    expect(rpc).toHaveBeenCalledExactlyOnceWith("email_access_mail", {
+      p_action: "claim",
+      p_data: { id },
+    });
+    expectNoErasure();
+    expect(send).not.toHaveBeenCalled();
+    rpc.mockClear();
+    environment.SUBSCRIPTION_MAIL_ENABLED = "false";
+    expect(await (await call(undefined, request("email_access"))).json()).toEqual({
+      enabled: false,
+    });
     expect(rpc).not.toHaveBeenCalled();
   });
   it.each([
@@ -237,7 +256,7 @@ describe("target-only immediate worker entrypoint", () => {
   ])("rejects malformed scope before any database access", async (body) => {
     expect((await call(undefined, body)).status).toBe(400);
     expect(createClient).not.toHaveBeenCalled();
-    expect(batch).not.toHaveBeenCalled();
+    expectNoErasure();
   });
   it("rejects browser credentials before parsing an immediate request", async () => {
     expect((await call("Bearer browser-jwt", "invalid-json")).status).toBe(401);
@@ -247,11 +266,11 @@ describe("target-only immediate worker entrypoint", () => {
     environment.ACCOUNT_WELCOME_ENABLED = "false";
     expect(await (await call(undefined, request("welcome"))).json()).toEqual({ enabled: false });
     expect(rpc).not.toHaveBeenCalled();
-    expect(batch).not.toHaveBeenCalled();
+    expectNoErasure();
   });
   it("preserves legacy cron JSON as a batch request", async () => {
     expect((await call(undefined, JSON.stringify({ source: "cron" }))).status).toBe(200);
-    expect(batch).toHaveBeenCalledTimes(1);
+    expectNoErasure();
     expect(rpc.mock.calls.map((c) => c[0])).toContain("claim_account_welcome_emails_v2");
     expect(rpc).toHaveBeenCalledWith("technical_mail_command", {
       p_action: "claim",
@@ -260,47 +279,41 @@ describe("target-only immediate worker entrypoint", () => {
   });
 });
 
-describe("lifecycle through the existing protected scheduled entrypoint", () => {
-  it("runs enabled lifecycle without a new lifecycle token, Vault binding or Resend key", async () => {
-    const response = await call();
-    expect(response.status).toBe(200);
-    expect(await response.json()).toMatchObject({ lifecycle: { completed: 0, deferred: 0 } });
-    expect(batch).toHaveBeenCalledExactlyOnceWith({
-      deletionEnabled: true,
-      financialEnabled: true,
-    });
-  });
+describe("mail and account deletion are independently authorized", () => {
+  it.each([
+    ["true", "true"],
+    ["true", "false"],
+    ["false", "true"],
+  ])(
+    "never runs deletion or finance through the mail scheduler (%s, %s)",
+    async (deletion, financial) => {
+      environment.ACCOUNT_DELETION_ENABLED = deletion;
+      environment.ACCOUNT_FINANCIAL_PURGE_ENABLED = financial;
+      environment.STRIPE_BILLING_MODE = "live";
+      environment.STRIPE_LIVE_SECRET_KEY = "sk_live_synthetic_only";
+      expect(await (await call()).json()).toEqual({ enabled: false });
+      expect(createClient).not.toHaveBeenCalled();
+      expectNoErasure();
+    },
+  );
   it("rejects browser JWTs and missing credentials before any database access", async () => {
     expect((await call("Bearer browser-jwt")).status).toBe(401);
     delete environment.ACCOUNT_WELCOME_JOB_SECRET;
     expect((await call()).status).toBe(401);
     expect(createClient).not.toHaveBeenCalled();
-    expect(batch).not.toHaveBeenCalled();
+    expectNoErasure();
   });
-  it("keeps account and financial switches separate", async () => {
-    environment.ACCOUNT_DELETION_ENABLED = "false";
-    expect((await call()).status).toBe(200);
-    expect(batch).toHaveBeenCalledExactlyOnceWith({
-      deletionEnabled: false,
-      financialEnabled: true,
-    });
-    batch.mockClear();
-    environment.ACCOUNT_FINANCIAL_PURGE_ENABLED = "false";
-    expect(await (await call()).json()).toEqual({ enabled: false });
-    expect(batch).not.toHaveBeenCalled();
-  });
-  it("keeps lifecycle running if an enabled mail stream is unconfigured", async () => {
+  it("does not turn a mail configuration failure into an erasure attempt", async () => {
     environment.ACCOUNT_WELCOME_ENABLED = "true";
     const response = await call();
     expect(response.status).toBe(503);
-    expect(await response.json()).toMatchObject({
-      welcome: { error: "mail_stream_failed" },
-      lifecycle: { completed: 0, deferred: 0 },
-    });
-    expect(batch).toHaveBeenCalledTimes(1);
+    const result = await response.json();
+    expect(result).toMatchObject({ welcome: { error: "mail_stream_failed" } });
+    expect(result).not.toHaveProperty("lifecycle");
+    expectNoErasure();
   });
-  it.each([undefined, "sk_live_synthetic_only"])(
-    "blocks invalid Stripe credentials without preventing mail: %s",
+  it.each([undefined, "sk_test_synthetic_only", "sk_live_synthetic_only"])(
+    "does not require legacy Stripe credentials to send mail: %s",
     async (stripeKey) => {
       if (stripeKey) environment.STRIPE_SECRET_KEY = stripeKey;
       else delete environment.STRIPE_SECRET_KEY;
@@ -308,13 +321,11 @@ describe("lifecycle through the existing protected scheduled entrypoint", () => 
       environment.RESEND_API_KEY = "synthetic-existing-mail-key";
       environment.RESEND_FROM_EMAIL = "hello@example.test";
       const response = await call();
-      expect(response.status).toBe(503);
-      expect(await response.json()).toMatchObject({
-        welcome: { accepted: 0, deferred: 0 },
-        lifecycle: { error: "mail_stream_failed" },
-      });
-      expect(batch).not.toHaveBeenCalled();
+      expect(response.status).toBe(200);
+      const result = await response.json();
+      expect(result).toMatchObject({ welcome: { accepted: 0, deferred: 0 } });
+      expect(result).not.toHaveProperty("lifecycle");
+      expectNoErasure();
     },
   );
 });
-

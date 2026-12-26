@@ -90,9 +90,11 @@ export const commerceCommand = createServerFn({ method: "POST" })
         ) {
           try {
             const { liveRuntime } = await import("@/lib/billing/live/runtime.server");
+            const { hasLiveCheckoutConfig } =
+              await import("../../../supabase/functions/_shared/stripe-environment");
             const runtime = liveRuntime();
             if (
-              runtime.getEnv("STRIPE_BILLING_MODE")?.trim().toLowerCase() === "live" &&
+              hasLiveCheckoutConfig(runtime.getEnv) &&
               runtime.getEnv("STRIPE_LIVE_ENABLED") === "true" &&
               (await runtime.databaseLiveEnabled())
             ) {

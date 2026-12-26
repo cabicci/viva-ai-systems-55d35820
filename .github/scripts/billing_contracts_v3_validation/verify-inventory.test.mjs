@@ -13,9 +13,9 @@ const validLog = [
   ` Tests  ${total} passed (${total})`,
 ].join("\n");
 
-test("accepts the reviewed 36-suite, 606-test inventory and the separate quiz ACL proof", () => {
-  assert.equal(total, 606);
-  assert.match(verifyInventory(validLog, "A", names), /36 named suites, 606 passing tests/);
+test("accepts the reviewed 36-suite, 615-test inventory and the separate quiz ACL proof", () => {
+  assert.equal(total, 615);
+  assert.match(verifyInventory(validLog, "A", names), /36 named suites, 615 passing tests/);
   const quiz = ` ✓ src/lib/__tests__/quiz-attempt-db-acl.integration.test.ts (1 test)\n Test Files  1 passed (1)\n Tests  1 passed (1)`;
   assert.match(verifyInventory(quiz, "C"), /1 named suites, 1 passing tests/);
   assert.equal(quizInventory.size, 1);

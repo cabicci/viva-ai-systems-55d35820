@@ -29,13 +29,7 @@ export function StripePortalButton({ scope = "adult" }: { scope?: "adult" | "kid
         return;
       }
 
-      const url = await resolvePortalUrl(scope === "kids" ? "kids" : "core", async () => {
-        const { data, error } = await supabase.functions.invoke("billing-stripe-portal", {
-          body: { scope },
-        });
-        if (error || !data?.url) throw error ?? new Error("Missing portal URL");
-        return data.url as string;
-      });
+      const url = await resolvePortalUrl(scope === "kids" ? "kids" : "core");
       window.location.assign(url);
     } catch (e) {
       toast.error(e instanceof BillingUnavailableError ? billingUnavailableMessage(locale) : t("pricing.checkout.error"));

@@ -1,6 +1,5 @@
 // Browser-side entry for every purchase / manage-subscription button.
-// The server picks Test or Live; a failed Live request is never retried on
-// Test and a failed Test request is never retried on Live.
+// Require explicit authorization from the server before each Live request.
 import type { Session } from "@supabase/supabase-js";
 import { supabase } from "@/integrations/supabase/client";
 import type { SupportedLocale as Locale } from "@/lib/locale/types";
@@ -71,11 +70,11 @@ const defaultDeps: BillingClientDeps = {
   },
 };
 
-async function serverMode(
+async function requireLiveMode(
   intent: "checkout" | "portal",
   deps: BillingClientDeps,
   scope?: LivePortalScope,
-): Promise<"test" | "live"> {
+): Promise<void> {
   let mode: unknown;
   let status: number | undefined;
   try {
@@ -93,7 +92,7 @@ async function serverMode(
   } catch {
     mode = null;
   }
-  if (mode === "test" || mode === "live") return mode;
+  if (mode === "live") return;
   throw new BillingUnavailableError(
     mode === "live_unavailable" ? "LIVE_UNAVAILABLE" : "MODE_UNKNOWN",
     status,
@@ -174,33 +173,13 @@ async function postLive(
   return url;
 }
 
-/** The checked sign-in for one Test call. The library keeps a header that is already set. */
-export type TestCheckoutHeaders = { Authorization: string };
-
-/**
- * Returns the Stripe URL to open. `test` is the existing Test call.
- * `check` stops either path before anything is sent.
- */
+/** The final session check still runs after the mode lookup and immediately before POST. */
 export async function resolveCheckoutUrl(
   live: LiveCheckoutRequest,
-  test: (headers?: TestCheckoutHeaders) => Promise<string>,
   deps: BillingClientDeps = defaultDeps,
   check?: CheckoutCheck,
 ): Promise<string> {
-  const mode = await serverMode("checkout", deps);
-  if (live.offer && mode !== "live") throw new BillingUnavailableError("LIVE_OFFER_NOT_AVAILABLE");
-  if (
-    (live.product === "curriculum_lifetime" || live.product === "question_topup") &&
-    mode !== "live"
-  )
-    throw new BillingUnavailableError("LIVE_PURCHASE_NOT_AVAILABLE");
-  if (mode === "test") {
-    if (!check) return test();
-    const token = await deps.accessToken(check);
-    check();
-    if (!token) throw new BillingUnavailableError("UNAUTHORIZED");
-    return test({ Authorization: `Bearer ${token}` });
-  }
+  await requireLiveMode("checkout", deps);
   return postLive(
     "/api/stripe-live/checkout",
     live,
@@ -233,11 +212,9 @@ export async function loadCommercialPurchaseOptions(
 
 export async function resolvePortalUrl(
   scope: LivePortalScope,
-  test: () => Promise<string>,
   deps: BillingClientDeps = defaultDeps,
 ): Promise<string> {
-  const mode = await serverMode("portal", deps, scope);
-  if (mode === "test") return test();
+  await requireLiveMode("portal", deps, scope);
   return postLive("/api/stripe-live/portal", { scope }, "https://billing.stripe.com", deps);
 }
 

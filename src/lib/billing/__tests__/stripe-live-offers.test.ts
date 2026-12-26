@@ -229,8 +229,8 @@ describe("Mapped Live coded offers", () => {
     for (const field of ["amount", "coupon_id", "promotion_code_id", "mode"])
       expect(liveCheckoutSchema.safeParse({ ...selection, [field]: "bad" }).success).toBe(false);
   });
-  it("coded checkout never invokes Test callback when server selects Test", async () => {
-    let called = false;
+  it("coded checkout never posts if the server responds with a retired mode", async () => {
+    let calls = 0;
     await expect(
       resolveCheckoutUrl(
         {
@@ -239,13 +239,15 @@ describe("Mapped Live coded offers", () => {
           marketCode: "EG",
           offer: { code: "SYNTHETIC", key: "key" },
         },
-        async () => {
-          called = true;
-          return "test";
+        {
+          fetch: async () => {
+            calls++;
+            return Response.json({ mode: "test" });
+          },
+          accessToken: async () => null,
         },
-        { fetch: async () => Response.json({ mode: "test" }), accessToken: async () => null },
       ),
-    ).rejects.toThrow("LIVE_OFFER_NOT_AVAILABLE");
-    expect(called).toBe(false);
+    ).rejects.toMatchObject({ code: "MODE_UNKNOWN" });
+    expect(calls).toBe(1);
   });
 });

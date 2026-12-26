@@ -1,10 +1,8 @@
 // @vitest-environment node
 import { describe, it, expect, vi } from "vitest";
 import { handleCommerceInvitations } from "../../../supabase/functions/commerce-invitations/handler";
-import {
-  purgeFinancialAccount,
-  type FinancialPurgeDependencies,
-} from "../../../supabase/functions/_shared/account-lifecycle-handler";
+import { purgeLiveFinancialAccount } from "../../../supabase/functions/_shared/account-lifecycle-live";
+import { harness, user } from "../__tests__/account-lifecycle-fixture";
 const actor = "00000000-0000-4000-8000-000000000001",
   group = "00000000-0000-4000-8000-000000000002";
 const request = () =>
@@ -90,26 +88,31 @@ describe("explicit invitation dispatch and receipt custody", () => {
     expect(send).not.toHaveBeenCalled();
   });
   it("removes retained private receipt objects before marking financial erasure complete", async () => {
-    const deps: FinancialPurgeDependencies = {
-      claim: vi.fn(async () => ({
-        stage: "financial_due" as const,
-        user_id: actor,
-        lease_token: "lease",
-        customers: [],
-        storage_objects: [{ bucket: "commerce-receipts", name: `${actor}/${group}` }],
-      })),
-      eraseCustomer: vi.fn(),
-      removeStorage: vi.fn(async () => {}),
-      complete: vi.fn(async () => {}),
-    };
-    await purgeFinancialAccount(actor, deps);
-    expect(deps.removeStorage).toHaveBeenCalledOnce();
-    expect(vi.mocked(deps.removeStorage!).mock.invocationCallOrder[0]).toBeLessThan(
-      vi.mocked(deps.complete).mock.invocationCallOrder[0],
-    );
-    vi.mocked(deps.removeStorage!).mockRejectedValue(new Error("Storage unavailable"));
-    vi.mocked(deps.complete).mockClear();
-    await expect(purgeFinancialAccount(actor, deps)).rejects.toThrow(/unavailable/);
-    expect(deps.complete).toHaveBeenCalledExactlyOnceWith(actor, "lease", true);
+    const h = harness("financial");
+    h.claim.customers = [];
+    h.claim.storage_objects = [{ bucket: "commerce-receipts", name: user + "/" + group }];
+    await purgeLiveFinancialAccount(user, h.deps);
+    const storage = h.events.findIndex((e) => e.type === "storage" && e.financial);
+    expect(storage).toBeGreaterThanOrEqual(0);
+    expect(h.events.filter((e) => e.type === "storage")).toHaveLength(1);
+    expect(
+      h.events.findIndex(
+        (e) =>
+          e.type === "rpc" &&
+          e.name === "lc09_complete_financial_purge" &&
+          e.args.p_release === false,
+      ),
+    ).toBeGreaterThan(storage);
+
+    h.events.length = 0;
+    h.control.failStorage = true;
+    await expect(purgeLiveFinancialAccount(user, h.deps)).rejects.toThrow("STORAGE_FAILED");
+    const calls = h.events.filter((e) => e.name === "lc09_complete_financial_purge");
+    expect(calls).toHaveLength(1);
+    expect(calls[0].args).toEqual({
+      p_user_id: user,
+      p_lease_token: h.claim.lease_token,
+      p_release: true,
+    });
   });
 });

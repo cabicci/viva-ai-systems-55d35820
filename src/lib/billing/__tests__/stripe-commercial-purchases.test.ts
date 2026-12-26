@@ -140,6 +140,7 @@ function harness(kind: keyof typeof COMMERCIAL_LIVE_CATALOGUE = "lifetime_course
         STRIPE_LIVE_WEBHOOK_SECRET: secret,
         STRIPE_LIVE_ENABLED: "true",
         STRIPE_BILLING_MODE: "live",
+        STRIPE_LIVE_SECRET_KEY: "rk_live_fixture",
       })[n],
     databaseLiveEnabled: async () => true,
     rpc: rpc as any,

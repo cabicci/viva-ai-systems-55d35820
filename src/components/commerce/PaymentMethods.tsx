@@ -301,9 +301,6 @@ export function PaymentMethods({
               ...(quote.phone_required ? { phone: normalizeOfferPhone(phone) ?? undefined } : {}),
             },
           },
-          async () => {
-            throw new Error("CODED_TEST_CHECKOUT_FORBIDDEN");
-          },
           undefined,
           attempt.check,
         );

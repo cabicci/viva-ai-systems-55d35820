@@ -1,9 +1,9 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // Stripe LIVE flows for every Masaarat package. Server-only (imported by server
-// routes through runtime.server.ts). Test edge functions are untouched.
+// routes through runtime.server.ts).
 //
 // Rules:
-// - New checkout requires BOTH kill switches ON (env flag + database).
+// - New checkout requires explicit Live mode, a matching key and both switches.
 // - Webhook / portal / refunds are lifecycle and work even when checkout is OFF.
 // - Every database call carries the Live environment header, so RPCs use
 //   gateway_code=stripe_us_live and stripe_environment='live' rows only.
