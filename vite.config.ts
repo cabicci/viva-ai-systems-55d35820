@@ -7,6 +7,7 @@
 import { defineConfig } from "@lovable.dev/vite-tanstack-config";
 import { loadEnv, type ConfigEnv } from "vite";
 import { publicBuildSettings } from "./scripts/vite-public-backend";
+import { packedUiCatalogs } from "./scripts/vite-ui-catalogs";
 import path from "node:path";
 import { computeAssistantBuildIdentities } from "./scripts/assistant/indexer-build.mjs";
 
@@ -33,7 +34,7 @@ export default function configure(env: ConfigEnv) {
   // @cloudflare/vite-plugin builds from this — wrangler.jsonc main alone is insufficient.
   return defineConfig({
     vite: {
-      plugins: [{
+      plugins: [packedUiCatalogs(__dirname), {
         name: "keep-lesson-packages-server-only",
         apply: "build",
         generateBundle(_options, bundle) {

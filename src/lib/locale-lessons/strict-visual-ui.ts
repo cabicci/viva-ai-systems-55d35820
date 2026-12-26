@@ -1,12 +1,10 @@
-import arGulfUi from "@/locales/ar-Gulf/ui.json";
-import arMsaUi from "@/locales/ar-MSA/ui.json";
-import enUi from "@/locales/en/ui.json";
+import { arGulfUi, arMSAUi, enUi } from "../locale/ui-catalogs";
 import type { LessonPackageLocale } from "./types";
 
 type UiCatalog = Readonly<Record<string, string>>;
 
 const STRICT_VISUAL_UI_CATALOGS: Record<LessonPackageLocale, UiCatalog> = {
-  "ar-MSA": arMsaUi as UiCatalog,
+  "ar-MSA": arMSAUi as UiCatalog,
   "ar-Gulf": arGulfUi as UiCatalog,
   en: enUi as UiCatalog,
 };
