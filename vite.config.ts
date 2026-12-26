@@ -50,7 +50,9 @@ export default function configure(env: ConfigEnv) {
                 const id = moduleId.replaceAll("\\", "/").split("?")[0];
                 const isLocalizedBody = /\/locale-lessons\/[^/]+\/lessons\/[^/]+\.json$/.test(id);
                 const isNativeBody =
-                  /\/components\/intro\/lessons\/(?!index\.ts$|lesson-registry\.ts$)[^/]+\.ts$/.test(id);
+                  /\/components\/intro\/lessons\/(?!index\.ts$|lesson-registry\.ts$)[^/]+\.ts$/.test(
+                    id,
+                  );
                 if (isLocalizedBody || isNativeBody)
                   this.error("Learner lesson packages must only be bundled on the server.");
               }
