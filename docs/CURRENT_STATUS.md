@@ -50,7 +50,7 @@ Regression evidence: four locale cases failed against the original shell; all 13
 
 ## 2026-10-01 — Contact acknowledgement mail source (PR #123)
 
-Support/institutional acknowledgements now have four localized, branded templates and a service-only durable outbox/worker. Account preferred_locale takes priority; visitors use the selected form locale and an explicit request type. Current Resend UI confirms mail.masaarat.ai Verified; automated senders use that subdomain with info@masaarat.ai / sales@masaarat.ai Reply-To. Gmail preview delivery is separate evidence. No marketing consent is inferred.
+Support/institutional acknowledgements now have four localized, branded templates and a service-only durable outbox/worker. Account preferred_locale takes priority; visitors use the selected form locale and an explicit request type. Current Resend UI confirms mail.masaarat.ai Verified; automated senders use that subdomain with designated operational Reply-To addresses. Gmail preview delivery is separate evidence. No marketing consent is inferred.
 
 Local acknowledgement tests: 12/12 passed, including isolated PostgreSQL ACL, deduplication, leasing and bounded retries. CI 420 succeeded on e2d37fc47d350a34b62689fbccb0568fdbb8db42 before the sender-domain/formatting correction; the final head requires fresh CI. Production read-only inspection finds no contact outbox/claim RPC and no contact schedule; the existing welcome job remains unchanged. Migration, deployment, protected configuration, signed delivery receipt and inbox acceptance remain open; CONTACT_MAIL_ENABLED stays off. No contact resubmission or new test email occurred. Overall NO-GO, Kids stop and Stripe TEST remain unchanged. See docs/email/contact-acknowledgements.md for activation and rollback; HubSpot acceptance/local enqueue are explicitly non-atomic.
 
@@ -64,7 +64,7 @@ The added scope assertion failed against the original provider (two tests passed
 
 ## 2026-09-30 — GA4 SPA page views: GTM v4 live
 
-The optional Google email subscriptions were unchecked and saved with owner approval on info@masaarat.ai. GA4 Enhanced Measurement's browser-history page changes were disabled, saved, and reopened to verify the setting. Other enhanced-measurement options were preserved.
+The optional Google email subscriptions were unchecked and saved with owner approval using the designated operational address. GA4 Enhanced Measurement's browser-history page changes were disabled, saved, and reopened to verify the setting. Other enhanced-measurement options were preserved.
 
 GTM-5BVZ85DR version 4 was published on 2026-09-30 at 09:16:03 as shown by Google and is Live. The seven reviewed changes are the Google setup tag, one GA4 page_view event tag, the masaarat_page_view trigger, three page data-layer variables, and paused TikTok. The Google tag uses send_page_view=false, runs as setup once per page, and has no independent firing trigger; the event runs once per event and stops if setup fails. Both require analytics_storage. Meta remains application-owned.
 
