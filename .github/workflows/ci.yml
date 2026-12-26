@@ -30,6 +30,125 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
+      - name: Compare source reachability and generated styles on this review only
+        if: github.event_name == 'pull_request' && github.event.pull_request.base.sha == '63a9106e79d127cef6095062a98a8f1807ce3e69' && github.head_ref == 'review/platform-44-clean-63a9106e' && github.event.pull_request.head.repo.full_name == github.repository
+        run: |
+          node --input-type=module <<'JS'
+          import { execFileSync } from "node:child_process";
+          import { readFileSync } from "node:fs";
+          import { createRequire } from "node:module";
+          import { resolve, relative, extname } from "node:path";
+          import { createHash } from "node:crypto";
+          import assert from "node:assert/strict";
+          import ts from "typescript";
+          const base = "63a9106e79d127cef6095062a98a8f1807ce3e69";
+          const focus = ["src/components/ui/separator.tsx","src/components/ui/toggle.tsx","src/hooks/use-count-up.ts"];
+          const allNamed = ["src/components/brand/BrandMark.tsx","src/components/dashboard/DashboardSkeleton.tsx","src/components/dashboard/StreakCard.tsx","src/components/dashboard/WelcomeHint.tsx","src/components/site/Hero.tsx","src/components/site/KidsHomeIntroduction.tsx","src/components/site/LineOverview.tsx","src/components/ui/separator.tsx","src/components/ui/toggle.tsx","src/components/ui/tooltip.tsx","src/hooks/use-count-up.ts","src/hooks/use-mobile.tsx","src/hooks/use-platform-time.ts","src/lib/line-overview-copy.ts","src/lib/turnstile.functions.ts","src/components/academic-education/AcademicOverviewPage.tsx","src/lib/academic-education/overview-copy.ts","src/components/ui/skeleton.tsx","src/components/dashboard/StartWowBanner.tsx","src/components/locale/LocalePackagePreviewRenderer.tsx","src/components/locale/LocalePreviewQuiz.tsx"];
+          const expected = ["bg-border","h-[1px]","w-[1px]","hover:text-muted-foreground","hover:text-accent-foreground","data-[state=on]:bg-accent","data-[state=on]:text-accent-foreground","min-w-8","min-w-10"];
+          const git = (...args) => execFileSync("git",args,{encoding:"utf8",maxBuffer:8*1024*1024});
+          assert.equal(git("diff","--name-only",base,"HEAD").trim(), ".github/workflows/ci.yml");
+          assert.equal(git("diff","--name-only","HEAD","--","src").trim(), "");
+          const files = git("ls-files","-z").split("\0").filter(Boolean);
+          const modules = files.filter(p=>/\.[mc]?[jt]sx?$/.test(p));
+          const src = modules.filter(p=>p.startsWith("src/"));
+          const source = new Set(src);
+          const opts = ts.convertCompilerOptionsFromJson({moduleResolution:"bundler",baseUrl:process.cwd(),allowImportingTsExtensions:true,allowJs:true,paths:{"@/*":["./src/*"]}},process.cwd()).options;
+          const cache = ts.createModuleResolutionCache(process.cwd(),x=>x,opts);
+          const deps = new Map(), refs = new Map(src.map(p=>[p,new Set()]));
+          const dynamic = new Set(), gaps = [], other = new Set(), rawText = new Map();
+          for (const p of modules) {
+            const raw=readFileSync(p,"utf8");
+            rawText.set(p,raw);
+            const inputs=new Set(ts.preProcessFile(raw,true,true).importedFiles.map(x=>x.fileName));
+            if (/\bimport\.meta\.glob\b|\b(?:import|require)\s*\(\s*(?!\s|["'])/.test(raw) && source.has(p)) dynamic.add(p);
+            const edges=new Set();
+            for (let x of inputs) {
+              if (/^\.\.?\//.test(x)&&/^(?:src|scripts|supabase)\//.test(p)) x=x.replace(/[?#].*$/,"");
+              if (!/^(?:@\/|\.)/.test(x)) continue;
+              const mod=ts.resolveModuleName(x,resolve(p),opts,ts.sys,cache).resolvedModule;
+              const dest=mod && relative(process.cwd(),mod.resolvedFileName);
+              if (source.has(dest)) {
+                edges.add(dest); refs.get(dest).add(p);
+              } else if (source.has(p) && !mod && !/\.(?:svg|woff2?|png|css|webp|jpg|md|json|ico|ttf|avif)$|\?/.test(x)) gaps.push(p);
+            }
+            deps.set(p,edges);
+            if (!focus.includes(p) && /(?:\/(?:separator|toggle|use-count-up)(?:\.[jt]sx?)?["'\x60]|\buseCountUp\b)/.test(raw)) other.add(p);
+          }
+          const isTest=p=>/\/(?:__tests__|test|tests|fixtures|__fixtures__|__mocks__)\//.test(p)||/\.(?:spec|test|stories)\./.test(p);
+          const roots = src.filter(p=>/^src\/(?:(?:router|client|server|start|routeTree\.gen)\.[jt]sx?$|routes\/)/.test(p)&&!isTest(p));
+          const walk=starts=>{const seen=new Set(starts);for(const p of seen) for(const q of deps.get(p)||[]) seen.add(q);return seen;};
+          const live=walk(roots), test=walk(modules.filter(isTest)), ext=walk(modules.filter(p=>!source.has(p)&&!isTest(p)));
+          const orphans=src.filter(p=>!live.has(p)&&!isTest(p)&&!p.endsWith(".d.ts"));
+          for(const p of files.filter(p=>!rawText.has(p)&&/(?:\.css|^package.json|\.py|\.mjs|\.cjs|\.sh|\.sql|\.html|\.ya?ml|\.json)$/.test(p)&&p!==".github/workflows/ci.yml")) {
+            rawText.set(p,readFileSync(p,"utf8"));
+          }
+          assert.equal(modules.filter(p=>rawText.has(p)).length,modules.length);
+          assert(live.has("src/components/ui/button.tsx") && live.has("src/routes/index.tsx"));
+          console.log("CHECK217 controls",rawText.size,modules.length,"button-home",live.has("src/components/ui/button.tsx"));
+          const mentions=new Map();
+          for(const p of orphans) {
+            const f=p.replace(/\.[mc]?[jt]sx?$/,""), hint=f.slice(f.lastIndexOf("/")+1);
+            const seen=[];
+            for(const [q,body] of rawText) {
+              if(q===p||refs.get(p).has(q)||!body.includes(hint)) continue;
+              if(body.includes(f.slice(4))||body.includes(hint+extname(p))) seen.push(q);
+            }
+            if(seen.length) { mentions.set(p,seen);console.log("CHECK217 mention",p,seen.length,seen.slice(0,3).join(",")); }
+          }
+          const describe=p=>[p,!source.has(p)?"absent":live.has(p)?"reachable":"outside",test.has(p)?"tests":"-",ext.has(p)?"tools":"-",[...refs.get(p)||[]].slice(0,2).join(",")||"-"].join(" ");
+          console.log("CHECK217 counts", JSON.stringify({tracked:files.length,modules:modules.length,src:src.length,roots:roots.length,live:live.size,unreached:orphans.length,gaps:gaps.length}));
+          for(const p of allNamed) console.log("CHECK217 named",describe(p));
+          for(const p of orphans) console.log("CHECK217 outside",describe(p));
+          for(const p of dynamic) console.log("CHECK217 dynamic",p);
+          for(const p of new Set(gaps)) console.log("CHECK217 gap",p);
+          for(const p of other) console.log("CHECK217 text",p);
+          for(const p of focus) { assert(orphans.includes(p)); assert.equal(refs.get(p).size,0); }
+          const postcss = createRequire(import.meta.resolve("vite"))("postcss");
+          const tw = createRequire(import.meta.resolve("@tailwindcss/vite"));
+          const {Scanner} = tw("@tailwindcss/oxide");
+          const {compile} = tw("@tailwindcss/node");
+          const styles=readFileSync("src/styles.css","utf8");
+          const options = {base:resolve("src"),onDependency:()=>{}};
+          const sourceRules = (await compile(styles,options)).sources;
+          assert(sourceRules.length > 0);
+          const scanner = new Scanner({sources:sourceRules});
+          const fullScan=new Set(scanner.scan());
+          const inputs=scanner.files.map(p=>relative(process.cwd(),p)).sort();
+          for(const p of focus) assert(inputs.includes(p));
+          const scan=paths=>new Set(new Scanner({sources:[]}).scanFiles(paths.map(p=>({content:readFileSync(p,"utf8"),extension:extname(p).slice(1)}))));
+          const complete=scan(inputs);
+          const rest=scan(inputs.filter(p=>!focus.includes(p)));
+          assert(rest.size>500);
+          const disappeared=[...complete].filter(c=>!rest.has(c)).sort();
+          assert(complete.size>500);
+          const generate=async candidates=>(await compile(styles,{base:resolve("src"),onDependency:()=>{}})).build([...candidates].sort());
+          const before=await generate(complete), after=await generate(rest);
+          const actual=await generate(fullScan);
+          const matched=expected.filter(x=>disappeared.includes(x));
+          const rebuilt=await generate(new Set([...rest,...matched]));
+          const digest=css=>createHash("sha256").update(css).digest("hex");
+          console.log("CHECK217 css_inputs",inputs.length,complete.size,rest.size,"missingExpected",matched.join(" "));
+          console.log("CHECK217 css_sha",digest(before),digest(after),digest(rebuilt));
+          assert(before.length>5000 && after.length>5000);
+          assert.equal(digest(before),digest(actual));
+          const parsed=postcss.parse(before);
+          const found=[];
+          parsed.walkRules(rule=>{
+            const name=rule.selector.replace(/\\/g,"").slice(1);
+            if (rule.selector.startsWith(".") && expected.includes(name)) {
+              found.push(name);rule.remove();
+            }
+          });
+          console.log("CHECK217 css_removed",found.sort().join(" "));
+          const norm=s=>s.replace(/[ \t]*\n(?:[ \t]*\n)*/g,"\n").trim();
+          console.log("CHECK217 equal_rules",norm(parsed.toString())===norm(after),"clean",git("status","--porcelain","--untracked-files=no").trim().length===0);
+          assert.equal(git("status","--porcelain","--untracked-files=no").trim().length,0);
+          assert.equal(digest(before),digest(rebuilt));
+          assert.equal(found.sort().join(","),expected.sort().join(","));
+          assert.equal(digest(norm(parsed.toString())),digest(norm(after)));
+          console.log("CHECK217 pass",before.length,after.length,before.length-after.length);
+          JS
+
       - name: Dependency advisory gate
         run: bun audit
 
