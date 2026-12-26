@@ -15,6 +15,12 @@ Outputs: /mnt/documents/persona-sim-report.md
 """
 from __future__ import annotations
 
+# This legacy rehearsal could contact real services. Stop before loading any settings.
+if __name__ == "__main__":
+    raise SystemExit("Retired rehearsal. Run test_provider_diagnostics.py for offline checks.")
+raise ImportError("The legacy rehearsal is retired.")
+
+
 import json
 import os
 import random

@@ -22,6 +22,21 @@ jobs:
         with:
           fetch-depth: 2
 
+      - name: Local-only files stay ignored (synthetic paths)
+        run: |
+          check_path() {
+            local status=0
+            git -c core.excludesFile=/dev/null check-ignore --no-index -q -- "$1" || status=$?
+            if [[ "$status" != "$2" ]]; then
+              echo "::error::Unexpected ignore status $status for $1 (expected $2)"
+              exit 1
+            fi
+          }
+          for path in .env .env.local demo/example.key demo/example.pem supabase/.temp/example .claude/example; do
+            check_path "$path" 0
+          done
+          check_path .env.example 1
+
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
