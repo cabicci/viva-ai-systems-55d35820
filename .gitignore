@@ -78,3 +78,9 @@ src/assets/lesson-visuals/controlled-v1/
 # Local test runner reports for the approved commercial-policy branch.
 /artifacts/assistant-*.json
 /artifacts/billing-lint.json
+
+# Local keys, service state and private workspace notes.
+*.pem
+*.key
+/supabase/.temp/
+.claude/

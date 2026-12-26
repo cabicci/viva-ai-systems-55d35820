@@ -1,9 +1,9 @@
 import { purchasePolicies } from "@/lib/purchase-policies";
 import { useLocaleLinkSearch } from "@/lib/locale/use-locale-link-search";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AddedCurricula } from "@/components/course-intake/AddedCurricula";
 import { CommercialPurchases } from "@/components/billing/CommercialPurchases";
-import { createFileRoute, Link, redirect } from "@tanstack/react-router";
+import { createFileRoute, Link, redirect, useNavigate } from "@tanstack/react-router";
 import { Check } from "lucide-react";
 import { Navbar } from "@/components/site/Navbar";
 import { Footer } from "@/components/site/Footer";
@@ -109,6 +109,17 @@ function PricingPage() {
   const { dir, locale } = useLocale();
   const localeSearch = useLocaleLinkSearch();
   const { user } = useAuth();
+
+  // Fragments aren't sent with the initial HTTP request. Check once after
+  // hydration for external links, including returns from a canceled checkout.
+  const navigate = useNavigate();
+  const checkedKidsHash = useRef(false);
+  useEffect(() => {
+    if (checkedKidsHash.current) return;
+    checkedKidsHash.current = true;
+    if (window.location.pathname !== "/pricing" || window.location.hash !== "#kids") return;
+    void navigate({ to: "/kids/pricing", search: { locale }, replace: true });
+  }, [locale, navigate]);
 
   return (
     <div className="min-h-dvh flex flex-col" dir={dir}>
