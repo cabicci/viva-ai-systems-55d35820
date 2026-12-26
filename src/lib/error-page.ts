@@ -37,13 +37,13 @@ export function brandedErrorResponse(request: Request): Response {
   // The standalone page cannot persist a URL selection before the user follows Home.
   const keepDefault =
     locale === DEFAULT_LOCALE && resolveRequestLocale(request, false) !== DEFAULT_LOCALE;
-  return new Response(renderErrorPage(locale, keepDefault), {
+  return new Response(renderErrorPage(locale, keepDefault, request.method === "GET"), {
     status: 500,
     headers: { "content-type": "text/html; charset=utf-8", "cache-control": "private, no-store" },
   });
 }
 
-export function renderErrorPage(locale: SupportedLocale, keepDefault = false): string {
+export function renderErrorPage(locale: SupportedLocale, keepDefault = false, canRetry = false): string {
   const { lang, dir } = LOCALE_META[locale];
   const copy = BOUNDARY_COPY[locale];
   const home = locale === DEFAULT_LOCALE && !keepDefault ? "/" : `/?locale=${locale}`;
@@ -104,7 +104,7 @@ export function renderErrorPage(locale: SupportedLocale, keepDefault = false): s
         text-wrap: balance;
       }
       .actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.75rem; }
-      a, button {
+      a {
         flex: 1 1 7em;
         min-width: 0;
         min-height: 3.25rem;
@@ -131,8 +131,8 @@ export function renderErrorPage(locale: SupportedLocale, keepDefault = false): s
         .secondary:hover { background: #e5f7ef; }
       }
       .primary:active, .secondary:active { background: #a2dfc4; }
-      a:focus, button:focus { outline: 3px solid #02425c; outline-offset: 2px; }
-      @media (max-width: 22rem) { .actions { flex-direction: column; } a, button { flex: auto; } }
+      a:focus { outline: 3px solid #02425c; outline-offset: 2px; }
+      @media (max-width: 22rem) { .actions { flex-direction: column; } a { flex: auto; } }
       @media (max-height: 36rem) {
         .card { padding-block: 1rem; }
         .brand, p { margin-bottom: 0.875rem; }
@@ -143,9 +143,9 @@ export function renderErrorPage(locale: SupportedLocale, keepDefault = false): s
     <div class="card">
       <img class="brand" src="/brand/masaarat-logo-lockup.png" width="574" height="172" alt="${lang === "en" ? "Masaarat" : "مسارات"}" />
       <h1>${copy.errorTitle}</h1>
-      <p>${copy.errorBody}</p>
+      <p>${canRetry ? copy.errorBody : copy.unconfirmedBody}</p>
       <div class="actions">
-        <button class="primary" onclick="location.reload()">${copy.retry}</button>
+        ${canRetry ? `<a class="primary" href="">${copy.retry}</a>` : ""}
         <a class="secondary" href="${home}">${copy.home}</a>
       </div>
     </div>
