@@ -19,6 +19,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 2
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
@@ -48,6 +50,34 @@ jobs:
           python -m pip install --disable-pip-version-check -r scripts/requirements-action-pins.txt
           python -m unittest discover -s scripts -p test_verify_action_pins.py
           python scripts/verify_action_pins.py
+
+      - name: Check the project guide and historical entry points
+        run: |
+          python - <<'PY'
+          import re
+          from pathlib import Path
+
+          root = Path.cwd()
+          guide = root / "README.md"
+          content = guide.read_text(encoding="utf-8")
+          if not content.strip() or len(content.splitlines()) > 150:
+              raise SystemExit("Keep the project guide between 1 and 150 lines.")
+          links = re.findall(r"\]\(([^)\s]+)\)", content)
+          if "AGENTS.md" not in links:
+              raise SystemExit("Link the active architecture rules from the guide.")
+          for link in links:
+              if "://" in link or link.startswith("#"):
+                  continue
+              target = (root / link.partition("#")[0]).resolve()
+              if not target.is_relative_to(root) or not target.is_file():
+                  raise SystemExit(f"Invalid local guide link: {link!r}")
+          for name in ("HANDOFF.md", "START_HERE.md", "docs/ARCHITECTURE.md", "docs/CURRENT_STATUS.md"):
+              page = root / name
+              pointer = "(README.md)" if page.parent == root else "(../README.md)"
+              if pointer not in page.read_text(encoding="utf-8")[:1000]:
+                  raise SystemExit(f"Missing guide pointer near the start of {name}.")
+          print(f"Checked {len(links)} guide links and four historical entry points.")
+          PY
 
       - name: Roadmap binding (disposable local Git repositories)
         run: bun test scripts/__tests__/roadmap-guard.test.ts
@@ -381,3 +411,45 @@ jobs:
           src/lib/__tests__/locale-public-pages.test.ts
           src/lib/__tests__/public-commercial-ui-contract.test.ts
           src/lib/__tests__/locale-route-meta.test.ts
+
+      - name: Run reviewed platform tests without external network access
+        run: |
+          set -euo pipefail
+          mapfile -t files < scripts/ci/platform-tests.txt
+          report="$RUNNER_TEMP/platform-tests.json"
+          # Create a job-local network namespace and drop privileges before running Node.
+          # No GitHub credentials, application settings or environment files are needed.
+          sudo -n /usr/bin/unshare --net --setgid="$(id -g)" --setuid="$(id -u)" -- \
+            /usr/bin/env -i PATH="$PATH" HOME="$HOME" CI=true GITHUB_ACTIONS=true \
+            node node_modules/vitest/vitest.mjs run --reporter=default --reporter=github-actions \
+            --reporter=json --outputFile.json="$report" "${files[@]}"
+          node - "$report" <<'JS'
+          const fs = require("node:fs");
+          const path = require("node:path");
+          const names = fs.readFileSync("scripts/ci/platform-tests.txt", "utf8").trim().split(/\r?\n/);
+          const expected = new Set(names);
+          const { testResults } = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+          if (names.length !== 70 || expected.size !== names.length) throw new Error("Invalid platform test inventory");
+          let passed = 0;
+          for (const file of testResults) {
+            const name = path.relative(process.cwd(), file.name);
+            if (!expected.delete(name)) throw new Error("Unexpected or repeated file: " + name);
+            const tests = file.assertionResults;
+            if (!tests.length || tests.some((item) => item.status !== "passed")) {
+              throw new Error("Incomplete platform suite: " + name);
+            }
+            passed += tests.length;
+          }
+          if (expected.size) throw new Error("Missing platform tests: " + [...expected].join(", "));
+          console.log("Platform files:", names.length, "passed tests:", passed, "skipped: 0");
+          JS
+
+      - name: Check for additional TypeScript lint diagnostics
+        env:
+          LINT_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          [[ "$LINT_BASE" =~ ^[0-9a-f]{40}$ ]]
+          if ! git cat-file -e "$LINT_BASE^{commit}" 2>/dev/null; then
+            git fetch --no-tags --depth=1 origin "$LINT_BASE"
+          fi
+          node scripts/ci/check-changed-lint.mjs

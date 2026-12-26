@@ -28,13 +28,37 @@ jobs:
         options: >-
           --health-cmd pg_isready --health-interval 5s
           --health-timeout 5s --health-retries 10
+      coupons:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: coupon-${{ github.run_id }}-${{ github.run_attempt }}
+          POSTGRES_DB: coupon_rail_test
+        ports: ["127.0.0.1:5433:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 5s
+          --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
           bun-version: "1.4.4"
       - run: bun install --frozen-lockfile
-      - run: bun run test:run -- src/lib/commerce src/components/commerce src/components/kids/KidsConsentControl.test.tsx
+      - name: Run commerce suites and require the native two-session case
+        run: |
+          bun run test:run --reporter=default --reporter=github-actions --reporter=json --outputFile.json="$RUNNER_TEMP/commerce.json" \
+            src/lib/commerce src/components/commerce src/components/kids/KidsConsentControl.test.tsx
+          node <<'JS'
+          const { testResults } = require(process.env.RUNNER_TEMP + "/commerce.json");
+          const files = testResults.filter((f) => f.name.endsWith("/src/lib/commerce/cross-rail-coupons.integration.test.ts"));
+          const tests = files.flatMap((f) => f.assertionResults);
+          const race = tests.filter((t) => t.title === "native two-session races never double-reserve a shared global cap or attempt key");
+          const passed = tests.filter((t) => t.status === "passed").length;
+          console.log("Coupon rail:", passed, "passed of", tests.length, "and", race.length, "native race case(s)");
+          // Update the count in the same review as any new coupon case.
+          if (files.length !== 1 || tests.length !== 43 || passed !== 43 || race.length !== 1 || race[0].status !== "passed") {
+            throw new Error("Expected the complete coupon suite, including one successful two-session race.");
+          }
+          JS
         env:
           COMMERCE_NATIVE_DATABASE_URL: postgresql://postgres:disposable@127.0.0.1:5432/commerce_test
-
+          COUPON_RAIL_NATIVE_DATABASE_URL: postgresql://postgres:coupon-${{ github.run_id }}-${{ github.run_attempt }}@127.0.0.1:5433/coupon_rail_test

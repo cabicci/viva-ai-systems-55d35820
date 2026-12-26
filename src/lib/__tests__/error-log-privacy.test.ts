@@ -23,6 +23,7 @@ let producer: any;
 beforeEach(async () => {
   vi.resetModules(); vi.clearAllMocks();
   vi.stubEnv("NODE_ENV", "production");
+  vi.stubEnv("DEV", false);
   vi.stubEnv("SUPABASE_URL", "https://synthetic.invalid");
   vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", "synthetic-service-key");
   vi.stubEnv("SUPABASE_PUBLISHABLE_KEY", "synthetic-public-key");

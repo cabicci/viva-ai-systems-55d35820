@@ -4,8 +4,9 @@ import { brandedErrorResponse } from "./lib/error-page";
 import { attachSupabaseAuth } from "@/integrations/supabase/auth-attacher";
 
 const errorMiddleware = createMiddleware().server(async ({ request, next }) => {
-  // /lovable/* server routes (email webhooks, previews) authenticate themselves;
-  // they must bypass app middleware redirects/guards.
+  // Requests under /lovable/ go straight to next(), outside the try/catch below.
+  // For other requests, errors with statusCode are rethrown. Other errors are logged
+  // and replaced with the branded error page.
   if (new URL(request.url).pathname.startsWith("/lovable/")) {
     return next();
   }

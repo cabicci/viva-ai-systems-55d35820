@@ -2,7 +2,7 @@
 
 > **Product:** مسارات (masaarat.ai). References to Lovable below describe hosting/tooling, not the public product brand.
 
-> الملف ده بيجاوب على سؤال واحد: "أنا عايز أعدّل X، أروح فين؟"
+> **مرجع تاريخي** · ابدأ من [دليل العمل الحالي](../README.md). راجع المسارات والسلوك في النسخة الحالية قبل استخدام أي تعليمات قديمة.
 
 ---
 

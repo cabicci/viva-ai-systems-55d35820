@@ -1,3 +1,5 @@
+> **مرجع تاريخي** · ابدأ من [دليل العمل الحالي](../README.md). راجع المسارات والسلوك في النسخة الحالية قبل استخدام أي تعليمات قديمة.
+
 ## 2026-10-06 — Owner-approved path names, introductions and growth narrative candidate
 
 Implemented on `integration/path-story-20261006`, based on main `e8946bbfe2743f5f1d018d87f8b136908a22f270`. The four contextual locales use Masaarat → line paths → path → optional stations → steps. One catalogue per line, dedicated path introductions, canonical returns and legacy redirects; shared admin/learner pages. About includes the step-to-path intellectual and knowledge growth story, vision, mission and values. See `docs/learning-path-story-2026-10-06.md` for scope and evidence.
