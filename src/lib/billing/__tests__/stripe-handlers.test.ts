@@ -1,222 +1,62 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { handleLiveCheckout } from "../live/endpoints.server";
+import { createLiveCheckout, handleLiveWebhookEvent, type LiveDeps } from "../live/stripe-live";
 
-// Runtime-loaded Deno entrypoints are tested with a captured Deno.serve boundary.
-// Keep Deno globals out of the frontend TypeScript program.
-const checkoutModule = "../../../../supabase/functions/billing-stripe-checkout/index.ts";
-const webhookModule = "../../../../supabase/functions/billing-stripe-webhook/index.ts";
-const kidsCheckoutModule = "../../../../supabase/functions/kids-stripe-checkout/index.ts";
+const runtime = vi.hoisted(() => ({
+  authenticateBearer: vi.fn(async () => null),
+  liveRuntime: vi.fn(() => { throw new Error("UNEXPECTED_RUNTIME"); }),
+  trustedLiveOriginFor: () => "https://masaarat.ai",
+}));
+vi.mock("../live/runtime.server", () => runtime);
 
-afterEach(() => {
-  vi.unstubAllGlobals();
-  vi.resetModules();
-});
+function harness() {
+  const settings: Record<string, string> = {
+    STRIPE_BILLING_MODE: "live",
+    STRIPE_LIVE_SECRET_KEY: "rk_live_fixture",
+    STRIPE_LIVE_WEBHOOK_SECRET: "whsec_synthetic",
+    STRIPE_LIVE_ENABLED: "true",
+  };
+  const deps: LiveDeps = {
+    getEnv: (name) => settings[name],
+    databaseLiveEnabled: async () => true,
+    rpc: vi.fn(async (name: string) => {
+      if (name !== "get_stripe_checkout_context") throw new Error("UNEXPECTED_RPC");
+      return { access_state: "paid_active" };
+    }) as LiveDeps["rpc"],
+    stripe: vi.fn(async () => { throw new Error("UNEXPECTED_PROVIDER_CALL"); }),
+  };
+  return deps;
+}
 
-describe("Stripe deployed handler boundaries", () => {
-  it("rejects missing Checkout auth without contacting the provider", async () => {
-    let handler!: (request: Request) => Promise<Response>;
-    const fetchMock = vi.fn();
-    vi.stubGlobal("fetch", fetchMock);
-    vi.stubGlobal("Deno", {
-      serve: (fn: typeof handler) => {
-        handler = fn;
-      },
-      env: { get: () => "test" },
-    });
-    await import(checkoutModule);
-    const response = await handler(new Request("https://test.local/checkout", { method: "POST" }));
+describe("card handler boundaries", () => {
+  it.each(["core", "kids"])("rejects anonymous %s before creating a runtime", async (product) => {
+    const response = await handleLiveCheckout(new Request("https://masaarat.ai/api/stripe-live/checkout", {
+      method: "POST",
+      body: JSON.stringify({ product, marketCode: "EG", billingInterval: "month" }),
+    }));
     expect(response.status).toBe(401);
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(runtime.liveRuntime).not.toHaveBeenCalled();
   });
 
-  it("rejects anonymous Kids checkout without contacting Stripe or Supabase", async () => {
-    let handler!: (request: Request) => Promise<Response>;
-    const fetchMock = vi.fn();
-    vi.stubGlobal("fetch", fetchMock);
-    vi.stubGlobal("Deno", {
-      serve: (fn: typeof handler) => {
-        handler = fn;
-      },
-      env: { get: () => "test" },
-    });
-    await import(kidsCheckoutModule);
-    const response = await handler(
-      new Request("https://test.local/kids-checkout", { method: "POST" }),
+  it("blocks duplicate active subscriptions before contacting the provider", async () => {
+    const deps = harness();
+    const result = await createLiveCheckout(
+      { id: "synthetic", email: "synthetic@example.invalid" },
+      { product: "core", planKey: "pro", marketCode: "EG", billingInterval: "month" },
+      "https://masaarat.ai", deps,
     );
-    expect(response.status).toBe(401);
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(result).toEqual({ status: 409, body: { error: "SUBSCRIPTION_ALREADY_MANAGED" } });
+    expect(deps.rpc).toHaveBeenCalledTimes(1);
+    expect(deps.stripe).not.toHaveBeenCalled();
   });
 
-  it("blocks a new Checkout while a Stripe subscription is active", async () => {
-    let handler!: (request: Request) => Promise<Response>;
-    const calls: string[] = [];
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (url: string) => {
-        calls.push(String(url));
-        const data = String(url).endsWith("/auth/v1/user")
-          ? { id: "owner", email: "owner@example.test" }
-          : String(url).includes("get_stripe_checkout_context")
-            ? {
-                access_state: "free_active",
-                gateway_price_id: "price_pro",
-                gateway_product_id: "prod_pro",
-                gateway_customer_id: "cus_owner",
-              }
-            : String(url).includes("/subscriptions?")
-              ? {
-                  data: [
-                    { id: "sub_existing", status: "active", metadata: { environment: "test" } },
-                  ],
-                }
-              : null;
-        if (!data) throw new Error("Unexpected network call: " + url);
-        return new Response(JSON.stringify(data));
-      }),
-    );
-    vi.stubGlobal("Deno", {
-      serve: (fn: typeof handler) => {
-        handler = fn;
-      },
-      env: {
-        get: (key: string) =>
-          key === "STRIPE_BILLING_MODE"
-            ? undefined // Test mode: setting unset
-            : key === "STRIPE_SECRET_KEY"
-              ? "sk_test_fixture_only"
-              : "https://db.example.test",
-      },
-    });
-    await import(checkoutModule);
-    const response = await handler(
-      new Request("https://test.local/checkout", {
-        method: "POST",
-        headers: { Authorization: "Bearer fixture" },
-        body: JSON.stringify({ planKey: "pro", billingInterval: "month", marketCode: "EG" }),
-      }),
-    );
-    expect(response.status).toBe(409);
-    expect(await response.json()).toEqual({ error: "SUBSCRIPTION_ALREADY_MANAGED" });
-    expect(
-      calls.some(
-        (url) => url.includes("/checkout/sessions") || url.includes("prepare_stripe_checkout"),
-      ),
-    ).toBe(false);
-  });
-
-  it("rejects an unsigned webhook before any RPC or Stripe request", async () => {
-    let handler!: (request: Request) => Promise<Response>;
-    const fetchMock = vi.fn();
-    vi.stubGlobal("fetch", fetchMock);
-    vi.stubGlobal("Deno", {
-      serve: (fn: typeof handler) => {
-        handler = fn;
-      },
-      env: { get: () => "whsec_fixture_only" },
-    });
-    await import(webhookModule);
-    const response = await handler(
-      new Request("https://test.local/webhook", { method: "POST", body: "{}" }),
-    );
-    expect(response.status).toBe(400);
-    expect(await response.json()).toEqual({ error: "INVALID_SIGNATURE" });
-    expect(fetchMock).not.toHaveBeenCalled();
-  });
-
-  it("routes a signed, paid Kids invoice to Kids entitlements, away from adult billing", async () => {
-    let handler!: (request: Request) => Promise<Response>;
-    const periodStart = Math.floor(Date.now() / 1000) - 60;
-    const periodEnd = periodStart + 30 * 86400;
-    const event = {
-      id: "evt_kids_paid",
-      type: "invoice.paid",
-      created: periodStart,
-      livemode: false,
-      data: {
-        object: {
-          id: "in_kids",
-          status: "paid",
-          amount_remaining: 0,
-          subscription: "sub_kids",
-          customer: "cus_parent",
-          lines: {
-            data: [{ amount: 799, price: "price_kids", subscription: "sub_kids" }],
-            has_more: false,
-          },
-        },
-      },
-    };
-    const calls: string[] = [];
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (url: string, init?: RequestInit) => {
-        calls.push(String(url));
-        if (String(url).includes("/subscriptions/sub_kids"))
-          return new Response(
-            JSON.stringify({
-              id: "sub_kids",
-              livemode: false,
-              status: "active",
-              latest_invoice: "in_kids",
-              customer: "cus_parent",
-              metadata: { product_scope: "kids", environment: "test", user_id: "parent-1" },
-              items: {
-                data: [
-                  {
-                    price: "price_kids",
-                    current_period_start: periodStart,
-                    current_period_end: periodEnd,
-                  },
-                ],
-              },
-            }),
-          );
-        if (String(url).includes("apply_kids_stripe_event")) {
-          const body = JSON.parse(String(init?.body));
-          expect(body.p_paid).toBe(true);
-          expect(body.p_price_id).toBe("price_kids");
-          return new Response("true");
-        }
-        throw new Error(`Unexpected fetch: ${url}`);
-      }),
-    );
-    vi.stubGlobal("Deno", {
-      serve: (fn: typeof handler) => {
-        handler = fn;
-      },
-      env: {
-        get: (key: string) =>
-          key === "STRIPE_WEBHOOK_SECRET"
-            ? "whsec_fixture_only"
-            : key === "STRIPE_SECRET_KEY"
-              ? "sk_test_fixture_only"
-              : "https://db.example.test",
-      },
-    });
-    await import(webhookModule);
-    const payload = JSON.stringify(event);
-    const timestamp = Math.floor(Date.now() / 1000);
-    const key = await crypto.subtle.importKey(
-      "raw",
-      new TextEncoder().encode("whsec_fixture_only"),
-      { name: "HMAC", hash: "SHA-256" },
-      false,
-      ["sign"],
-    );
-    const signature = [
-      ...new Uint8Array(
-        await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(`${timestamp}.${payload}`)),
-      ),
-    ]
-      .map((value) => value.toString(16).padStart(2, "0"))
-      .join("");
-    const response = await handler(
-      new Request("https://test.local/webhook", {
-        method: "POST",
-        headers: { "Stripe-Signature": `t=${timestamp},v1=${signature}` },
-        body: payload,
-      }),
-    );
-    expect(response.status).toBe(200);
-    expect(calls.some((value) => value.includes("apply_stripe_webhook_event"))).toBe(false);
+  it.each([null, "v1=invalid"])("rejects untrusted kids invoice signature %s", async (signature) => {
+    const deps = harness();
+    const body = JSON.stringify({ livemode: true, type: "invoice.paid", data: { object: {
+      metadata: { product_scope: "kids" },
+    } } });
+    expect((await handleLiveWebhookEvent(body, signature, deps)).status).toBe(400);
+    expect(deps.rpc).not.toHaveBeenCalled();
+    expect(deps.stripe).not.toHaveBeenCalled();
   });
 });

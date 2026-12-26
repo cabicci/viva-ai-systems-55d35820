@@ -305,8 +305,8 @@ describe("Leaving card checkout", () => {
       if (status === 0) throw new TypeError("Synthetic offline");
       return new Response(body, { status });
     });
-    live.checkout.mockImplementation((selection, test) =>
-      resolveCheckoutUrl(selection, test, {
+    live.checkout.mockImplementation((selection) =>
+      resolveCheckoutUrl(selection, {
         fetch: transport,
         accessToken: async () => "synthetic-session",
       }),

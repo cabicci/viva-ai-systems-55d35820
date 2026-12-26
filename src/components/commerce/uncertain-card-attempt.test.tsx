@@ -198,16 +198,13 @@ describe("What each purchase reply settles", () => {
     requestId,
     marketCode: "EG",
   };
-  const noTest = async () => {
-    throw new Error("Unexpected test checkout");
-  };
   async function checkReply(
     purchase: LiveCheckoutRequest,
     reply: Reply,
     expected: "refused" | "unknown",
   ) {
     respond([reply]);
-    const failure = await resolveCheckoutUrl(purchase, noTest).catch((error: unknown) => error);
+    const failure = await resolveCheckoutUrl(purchase).catch((error: unknown) => error);
     expect(posts()).toBe(1);
     expect(failure).toMatchObject({ outcome: expected });
   }
@@ -274,17 +271,43 @@ describe("What each purchase reply settles", () => {
   it.each<[string, Reply]>([
     ["is lost", lost],
     ["says live is unavailable", () => json(200, { mode: "live_unavailable" })],
+    ["advertises an obsolete environment", () => json(200, { mode: "test" })],
     ["fails", () => json(503, {})],
   ])("was not sent when the mode check %s before any purchase request", async (_name, mode) => {
     respond([], mode);
-    const failure = await resolveCheckoutUrl(subscription, noTest).catch((error: unknown) => error);
+    const failure = await resolveCheckoutUrl(subscription).catch((error: unknown) => error);
     expect(posts()).toBe(0);
     expect(failure).toMatchObject({ outcome: "not_sent" });
   });
 
+  it.each<LiveCheckoutRequest>([curriculum, topup])(
+    "refuses a stale environment before sending $product or fetching a payment token",
+    async (purchase) => {
+      const accessToken = vi.fn(async () => "synthetic-session");
+      const transport = vi.fn(async () => json(200, { mode: "test" }));
+      await expect(
+        resolveCheckoutUrl(purchase, { accessToken, fetch: transport }),
+      ).rejects.toMatchObject({ code: "MODE_UNKNOWN", outcome: "not_sent" });
+      expect(transport).toHaveBeenCalledTimes(1);
+      expect(transport).toHaveBeenCalledWith("/api/billing/mode?intent=checkout", {
+        cache: "no-store",
+      });
+      expect(accessToken).not.toHaveBeenCalled();
+    },
+  );
+
+  it("rejects a stale portal mode without calling the billing provider", async () => {
+    respond([], () => json(200, { mode: "test" }));
+    await expect(resolvePortalUrl("core")).rejects.toMatchObject({
+      code: "MODE_UNKNOWN",
+      outcome: "not_sent",
+    });
+    expect(posts()).toBe(0);
+  });
+
   it("never marks the subscription management request", async () => {
     respond([lost]);
-    const failure = await resolvePortalUrl("core", noTest).catch((error: unknown) => error);
+    const failure = await resolvePortalUrl("core").catch((error: unknown) => error);
     expect(posts()).toBe(1);
     expect(failure).toMatchObject({ outcome: "not_sent" });
   });

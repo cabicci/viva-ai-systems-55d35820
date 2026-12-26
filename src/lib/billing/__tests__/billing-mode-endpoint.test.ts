@@ -6,7 +6,7 @@ afterEach(() => vi.unstubAllEnvs());
 
 describe("published Worker billing mode dispatch", () => {
   it.each(["checkout", "portal"])(
-    "serves GET %s as Test JSON when mode is unset",
+    "serves GET %s as unavailable when mode is unset",
     async (intent) => {
       vi.stubEnv("STRIPE_BILLING_MODE", undefined);
       vi.stubEnv("STRIPE_LIVE_ENABLED", undefined);
@@ -18,7 +18,7 @@ describe("published Worker billing mode dispatch", () => {
       expect(response.status).toBe(200);
       expect(response.headers.get("content-type")).toContain("application/json");
       expect(response.headers.get("cache-control")).toBe("no-store");
-      expect(await response.json()).toEqual({ mode: "test" });
+      expect(await response.json()).toEqual({ mode: "live_unavailable" });
     },
   );
   it.each(["invalid", ""])("rejects invalid/missing intent %s with 400 JSON", async (intent) => {

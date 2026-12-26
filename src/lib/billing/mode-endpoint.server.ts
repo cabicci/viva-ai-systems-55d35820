@@ -21,13 +21,8 @@ export async function handleBillingMode(request: Request): Promise<Response> {
         p_user_id: user.id,
         p_scope: scope,
       });
-      const { isTestStripeLocked } =
-        await import("../../../supabase/functions/_shared/billing-mode");
       const { portalModeForExistingSubscription } = await import("./portal-continuity");
-      const mode = portalModeForExistingSubscription(
-        environment,
-        isTestStripeLocked((name) => process.env[name]),
-      );
+      const mode = portalModeForExistingSubscription(environment);
       return Response.json({ mode }, { headers });
     } catch {
       return Response.json({ error: "PORTAL_UNAVAILABLE" }, { status: 503, headers });

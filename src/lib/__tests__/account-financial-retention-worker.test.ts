@@ -1,103 +1,77 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
-import {
-  eraseStripeCustomer,
-  purgeFinancialAccount,
-  type FinancialPurgeDependencies,
-  type StripeTransport,
-} from "../../../supabase/functions/account-deletion-job/handler";
+import { purgeLiveFinancialAccount } from "../../../supabase/functions/_shared/account-lifecycle-live";
+import { harness, user, lease } from "./account-lifecycle-fixture";
 import { financialDeliveryExpired } from "../../../supabase/functions/_shared/account-financial-gate";
-const user = "11111111-1111-4111-8111-111111111111";
-const deps = (): FinancialPurgeDependencies => ({
-  claim: vi.fn<FinancialPurgeDependencies["claim"]>(async () => ({
-    stage: "financial_due",
-    user_id: user,
-    lease_token: "lease",
-    customers: [{ id: "cus_synthetic", gateway: "stripe_us", mode: "test" }],
-  })),
-  complete: vi.fn(async () => undefined),
-  eraseCustomer: vi.fn(async () => undefined),
-});
 
 describe("financial purge worker and late delivery boundary", () => {
-  it("erases the owned provider customer before atomically completing local erasure", async () => {
-    const d = deps();
-    expect(await purgeFinancialAccount(user, d)).toEqual({ stage: "financial_purged" });
-    expect(d.eraseCustomer).toHaveBeenCalledWith("cus_synthetic", user);
-    expect(d.complete).toHaveBeenNthCalledWith(1, user, "lease");
-    expect(d.complete).toHaveBeenNthCalledWith(2, user, "lease", true);
-    expect(vi.mocked(d.eraseCustomer).mock.invocationCallOrder[0]).toBeLessThan(
-      vi.mocked(d.complete).mock.invocationCallOrder[0],
-    );
-  });
-  it("keeps a failed provider operation retryable and does not claim local completion", async () => {
-    const d = deps();
-    vi.mocked(d.eraseCustomer).mockRejectedValue(new Error("unavailable"));
-    await expect(purgeFinancialAccount(user, d)).rejects.toThrow("unavailable");
-    expect(d.complete).toHaveBeenCalledExactlyOnceWith(user, "lease", true);
-  });
-  it("does no work on a completed account, and rejects live/foreign/unleased claims", async () => {
-    const d = deps();
-    vi.mocked(d.claim).mockResolvedValue({ stage: "financial_purged" });
-    await purgeFinancialAccount(user, d);
-    expect(d.eraseCustomer).not.toHaveBeenCalled();
-    vi.mocked(d.claim).mockResolvedValue({
-      stage: "financial_due",
-      user_id: "other",
-      lease_token: "lease",
-    });
-    await expect(purgeFinancialAccount(user, d)).rejects.toThrow(/INVALID_FINANCIAL_CLAIM/);
-    vi.mocked(d.claim).mockResolvedValue({
-      stage: "financial_due",
-      user_id: user,
-      lease_token: "lease",
-      customers: [{ id: "cus_synthetic", gateway: "stripe_us", mode: "live" }],
-    });
-    await expect(purgeFinancialAccount(user, d)).rejects.toThrow(/PROVIDER_REVIEW_REQUIRED/);
-    expect(d.eraseCustomer).not.toHaveBeenCalled();
-  });
-  it("checks customer ownership, deletes in TEST only, and verifies the deletion", async () => {
-    const transport = vi
-      .fn<StripeTransport>()
-      .mockResolvedValueOnce({
-        id: "cus_synthetic",
-        livemode: false,
-        metadata: { environment: "test", user_id: user },
-      })
-      .mockResolvedValueOnce({ id: "cus_synthetic", deleted: true })
-      .mockResolvedValueOnce({ id: "cus_synthetic", deleted: true });
-    await eraseStripeCustomer(transport, "cus_synthetic", user);
-    expect(transport.mock.calls).toEqual([
-      ["/customers/cus_synthetic"],
-      ["/customers/cus_synthetic", { method: "DELETE" }],
-      ["/customers/cus_synthetic"],
+  it("verifies deletion before completing local erasure, then releases the lease", async () => {
+    const h = harness("financial");
+    expect(await purgeLiveFinancialAccount(user, h.deps)).toEqual({ stage: "financial_purged" });
+    const provider = h.events.filter(e => e.type === "stripe");
+    expect(provider.slice(-2)).toMatchObject([
+      { path: "/customers/cus_owned", method: "DELETE" },
+      { path: "/customers/cus_owned", method: "GET" },
     ]);
+    const completions = h.events.filter(e => e.name === "lc09_complete_financial_purge");
+    expect(completions.map(e => e.args)).toEqual([
+      { p_user_id: user, p_lease_token: lease, p_release: false },
+      { p_user_id: user, p_lease_token: lease, p_release: true },
+    ]);
+    expect(h.events.indexOf(provider.at(-1))).toBeLessThan(h.events.indexOf(completions[0]));
   });
-  it("resumes after provider success with a lost response, and rejects unverifiable deletion", async () => {
-    const transport = vi
-      .fn<StripeTransport>()
-      .mockResolvedValue({ id: "cus_synthetic", deleted: true });
-    await eraseStripeCustomer(transport, "cus_synthetic", user);
-    expect(transport).toHaveBeenCalledTimes(1);
-    transport.mockReset().mockResolvedValue({
-      id: "cus_synthetic",
-      livemode: false,
-      metadata: { environment: "test", user_id: user },
-    });
-    await expect(eraseStripeCustomer(transport, "cus_synthetic", user)).rejects.toThrow(
-      /REMOVAL_UNVERIFIED/,
-    );
+  it("keeps a failed provider operation retryable without local completion", async () => {
+    const h = harness("financial");
+    h.control.failProviderOnce = true;
+    await expect(purgeLiveFinancialAccount(user, h.deps)).rejects.toThrow("TIMEOUT");
+    h.noErasure();
+    expect(h.events.filter(e => e.name === "lc09_complete_financial_purge").map(e => e.args.p_release))
+      .toEqual([true]);
   });
-  it("never deletes a live or differently owned customer", async () => {
-    const transport = vi.fn<StripeTransport>().mockResolvedValue({
-      id: "cus_synthetic",
-      livemode: true,
-      metadata: { environment: "live", user_id: user },
-    });
-    await expect(eraseStripeCustomer(transport, "cus_synthetic", user)).rejects.toThrow(
-      /OWNERSHIP_MISMATCH/,
-    );
-    expect(transport).toHaveBeenCalledTimes(1);
+  it("does no work on a completed account", async () => {
+    const h = harness("financial");
+    h.claim.stage = "financial_purged";
+    await purgeLiveFinancialAccount(user, h.deps);
+    expect(h.events.map(e => e.name)).toEqual(["lc09_claim_live_financial_purge"]);
+  });
+  it.each([{ user_id: "other" }, { lease_token: "" }, { lease_until: "2000-01-01T00:00:00Z" }])(
+    "rejects invalid claims before contacting the provider %o", async override => {
+      const h = harness("financial");
+      Object.assign(h.claim, override);
+      await expect(purgeLiveFinancialAccount(user, h.deps)).rejects.toThrow("LIVE_CLAIM_INVALID");
+      expect(h.events.some(e => e.type === "stripe")).toBe(false);
+      h.noErasure();
+    },
+  );
+  it.each(["test", null])("does not promote historical %s claims", async mode => {
+    const h = harness("financial");
+    h.claim.customers![0].mode = mode;
+    await expect(purgeLiveFinancialAccount(user, h.deps)).rejects.toThrow("MODE_REVIEW_REQUIRED");
+    expect(h.events.some(e => e.type === "stripe")).toBe(false);
+    h.noErasure();
+  });
+  it.each([{ livemode: false }, { metadata: { environment: "live", user_id: "other" } }])(
+    "does not erase a mismatched provider record %o", async override => {
+      const h = harness("financial");
+      Object.assign(h.objects["/customers/cus_owned"], override);
+      await expect(purgeLiveFinancialAccount(user, h.deps)).rejects.toThrow(/MISMATCH/);
+      h.noErasure();
+    },
+  );
+  it("accepts an already deleted customer after a lost response", async () => {
+    const h = harness("financial");
+    h.objects["/customers/cus_owned"] = { id: "cus_owned", deleted: true };
+    await purgeLiveFinancialAccount(user, h.deps);
+    const calls = h.events.filter(e => e.type === "stripe");
+    expect(calls).toMatchObject([{ path: "/customers/cus_owned", method: "GET" }]);
+  });
+  it("rejects provider deletion without matching readback", async () => {
+    const h = harness("financial");
+    h.control.providerHook = (_, options) =>
+      options.method === "DELETE" ? { id: "cus_owned", deleted: true } : undefined;
+    await expect(purgeLiveFinancialAccount(user, h.deps)).rejects.toThrow("REMOVAL_UNVERIFIED");
+    expect(h.events.filter(e => e.name === "lc09_complete_financial_purge").map(e => e.args.p_release))
+      .toEqual([true]);
   });
   it("uses only a valid resolved UUID and a boolean database decision for late deliveries", async () => {
     const rpc = vi.fn(async () => true) as unknown as Parameters<

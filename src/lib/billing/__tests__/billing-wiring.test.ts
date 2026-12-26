@@ -18,12 +18,12 @@ vi.mock("@/integrations/supabase/client", () => ({
 const env = (values: Record<string, string>) => (n: string) => values[n];
 
 describe("server-owned billing mode", () => {
-  it("defaults to Test when no mode is set, without touching the database", async () => {
+  it("refuses checkout and portal when no mode is set, without touching the database", async () => {
     const db = vi.fn(async () => true);
     expect(await decideBillingMode("checkout", env({ STRIPE_LIVE_ENABLED: "true" }), db)).toBe(
-      "test",
+      "live_unavailable",
     );
-    expect(await decideBillingMode("portal", env({}), db)).toBe("test");
+    expect(await decideBillingMode("portal", env({}), db)).toBe("live_unavailable");
     expect(db).not.toHaveBeenCalled();
   });
   it("Live mode with either checkout switch OFF is unavailable, never Test", async () => {
@@ -33,14 +33,14 @@ describe("server-owned billing mode", () => {
     expect(
       await decideBillingMode(
         "checkout",
-        env({ STRIPE_BILLING_MODE: "live", STRIPE_LIVE_ENABLED: "true" }),
+        env({ STRIPE_BILLING_MODE: "live", STRIPE_LIVE_SECRET_KEY: "rk_live_fixture", STRIPE_LIVE_ENABLED: "true" }),
         async () => false,
       ),
     ).toBe("live_unavailable");
     expect(
       await decideBillingMode(
         "checkout",
-        env({ STRIPE_BILLING_MODE: "live", STRIPE_LIVE_ENABLED: "true" }),
+        env({ STRIPE_BILLING_MODE: "live", STRIPE_LIVE_SECRET_KEY: "rk_live_fixture", STRIPE_LIVE_ENABLED: "true" }),
         async () => {
           throw new Error("db");
         },
@@ -49,7 +49,7 @@ describe("server-owned billing mode", () => {
     expect(
       await decideBillingMode(
         "checkout",
-        env({ STRIPE_BILLING_MODE: "live", STRIPE_LIVE_ENABLED: "true" }),
+        env({ STRIPE_BILLING_MODE: "live", STRIPE_LIVE_SECRET_KEY: "rk_live_fixture", STRIPE_LIVE_ENABLED: "true" }),
         async () => true,
       ),
     ).toBe("live");
@@ -122,18 +122,15 @@ describe("purchase buttons", () => {
 
   for (const v of VARIANTS) {
     const label = JSON.stringify(v);
-    it(`Test mode keeps the existing Test call: ${label}`, async () => {
+    it(`refuses stale Test mode before POST: ${label}`, async () => {
       const { deps, calls } = client("test");
-      const test = vi.fn(async () => "https://checkout.stripe.com/c/test");
-      expect(await resolveCheckoutUrl(v, test, deps)).toBe("https://checkout.stripe.com/c/test");
-      expect(test).toHaveBeenCalledTimes(1);
+      await expect(resolveCheckoutUrl(v, deps)).rejects.toMatchObject({ code: "MODE_UNKNOWN" });
+      expect(calls).toHaveLength(1);
       expect(calls.some((c) => c.url.startsWith("/api/stripe-live"))).toBe(false);
     });
     it(`Live mode posts the exact selection to the Live route: ${label}`, async () => {
       const { deps, calls } = client("live");
-      const test = vi.fn(async () => "x");
-      expect(await resolveCheckoutUrl(v, test, deps)).toBe("https://checkout.stripe.com/c/live");
-      expect(test).not.toHaveBeenCalled();
+      expect(await resolveCheckoutUrl(v, deps)).toBe("https://checkout.stripe.com/c/live");
       const post = calls.find((c) => c.url === "/api/stripe-live/checkout")!;
       expect(JSON.parse(String(post.init!.body))).toEqual(v);
       expect((post.init!.headers as any).Authorization).toBe("Bearer jwt");
@@ -147,51 +144,38 @@ describe("purchase buttons", () => {
     ["non-Stripe URL", { status: 200, body: { url: "https://evil.example/checkout" } }],
   ] as const) {
     it(`a failed Live request (${label}) never falls back to Test`, async () => {
-      const { deps } = client("live", live);
-      const test = vi.fn(async () => "https://checkout.stripe.com/c/test");
-      await expect(resolveCheckoutUrl(VARIANTS[0], test, deps)).rejects.toBeInstanceOf(
+      const { deps, calls } = client("live", live);
+      await expect(resolveCheckoutUrl(VARIANTS[0], deps)).rejects.toBeInstanceOf(
         BillingUnavailableError,
       );
-      expect(test).not.toHaveBeenCalled();
+      expect(calls).toHaveLength(2);
     });
   }
 
   it("Live unavailable at the mode check calls neither Live nor Test", async () => {
     const { deps, calls } = client("live_unavailable");
-    const test = vi.fn(async () => "x");
-    await expect(resolveCheckoutUrl(VARIANTS[2], test, deps)).rejects.toMatchObject({
+    await expect(resolveCheckoutUrl(VARIANTS[2], deps)).rejects.toMatchObject({
       code: "LIVE_UNAVAILABLE",
     });
-    expect(test).not.toHaveBeenCalled();
     expect(calls).toHaveLength(1);
   });
 
   it("an unreachable mode check fails closed instead of guessing Test", async () => {
-    const test = vi.fn(async () => "x");
     const deps = {
       accessToken: async () => "jwt",
       fetch: (async () => {
         throw new Error("offline");
       }) as any,
     };
-    await expect(resolveCheckoutUrl(VARIANTS[0], test, deps)).rejects.toBeInstanceOf(
+    await expect(resolveCheckoutUrl(VARIANTS[0], deps)).rejects.toBeInstanceOf(
       BillingUnavailableError,
     );
-    expect(test).not.toHaveBeenCalled();
   });
 
-  it("a failed Test request is never retried on Live", async () => {
+  it("never retries a stale portal reply as a live purchase", async () => {
     const { deps, calls } = client("test");
-    await expect(
-      resolveCheckoutUrl(
-        VARIANTS[0],
-        async () => {
-          throw new Error("test down");
-        },
-        deps,
-      ),
-    ).rejects.toThrow("test down");
-    expect(calls.some((c) => c.url.startsWith("/api/stripe-live"))).toBe(false);
+    await expect(resolvePortalUrl("core", deps)).rejects.toMatchObject({ code: "MODE_UNKNOWN" });
+    expect(calls).toHaveLength(1);
   });
 });
 
@@ -199,16 +183,14 @@ describe("manage-subscription buttons", () => {
   for (const scope of ["core", "kids", "academic", "technical"] as const) {
     it(`Live portal for ${scope} requires a billing.stripe.com URL and never falls back`, async () => {
       const ok = client("live", { status: 200, body: { url: "https://billing.stripe.com/p/x" } });
-      const test = vi.fn(async () => "x");
-      expect(await resolvePortalUrl(scope, test, ok.deps)).toBe("https://billing.stripe.com/p/x");
+      expect(await resolvePortalUrl(scope, ok.deps)).toBe("https://billing.stripe.com/p/x");
       expect(
         JSON.parse(String(ok.calls.find((c) => c.url === "/api/stripe-live/portal")!.init!.body)),
       ).toEqual({ scope });
       const bad = client("live", { status: 503, body: { error: "LIVE_PORTAL_UNAVAILABLE" } });
-      await expect(resolvePortalUrl(scope, test, bad.deps)).rejects.toBeInstanceOf(
+      await expect(resolvePortalUrl(scope, bad.deps)).rejects.toBeInstanceOf(
         BillingUnavailableError,
       );
-      expect(test).not.toHaveBeenCalled();
     });
   }
 });
@@ -217,7 +199,7 @@ describe("Live route with the real checkout logic", () => {
   const deps = (o: Partial<LiveDeps> = {}): LiveDeps & { stripeCalls: string[] } => {
     const stripeCalls: string[] = [];
     return {
-      getEnv: (n: string) => (({ STRIPE_LIVE_ENABLED: "true" }) as Record<string, string>)[n],
+      getEnv: (n: string) => (({ STRIPE_BILLING_MODE: "live", STRIPE_LIVE_SECRET_KEY: "rk_live_fixture", STRIPE_LIVE_ENABLED: "true" }) as Record<string, string>)[n],
       databaseLiveEnabled: async () => true,
       rpc: async (name: string) => {
         if (name === "get_technical_stripe_checkout_context")
@@ -272,21 +254,18 @@ describe("site wiring", () => {
   const files = {
     "src/components/billing/StripeCheckoutButtons.tsx": [
       "resolveCheckoutUrl",
-      "billing-stripe-checkout",
     ],
-    "src/components/kids/KidsCheckoutButtons.tsx": ["resolveCheckoutUrl", "kids-stripe-checkout"],
-    "src/components/billing/StripePortalButton.tsx": ["resolvePortalUrl", "billing-stripe-portal"],
+    "src/components/kids/KidsCheckoutButtons.tsx": ["resolveCheckoutUrl"],
+    "src/components/billing/StripePortalButton.tsx": ["resolvePortalUrl"],
     "src/routes/academic.pricing.tsx": [
       "resolveCheckoutUrl",
       "resolvePortalUrl",
-      "academic-stripe-checkout",
       'product: "academic"',
       "academicAssistant: false",
     ],
     "src/routes/technical.pricing.tsx": [
       "resolveCheckoutUrl",
       "resolvePortalUrl",
-      "technical-stripe-checkout",
       'product: "technical"',
     ],
   };
@@ -295,13 +274,11 @@ describe("site wiring", () => {
     "src/components/kids/KidsCheckoutButtons.tsx",
   ]);
   for (const [file, needles] of Object.entries(files)) {
-    it(`${file} routes its Test call through the server-owned mode`, () => {
+    it(`${file} only routes billing through the server-owned Live resolver`, () => {
       const src = readFileSync(file, "utf8");
       for (const n of needles) expect(src).toContain(n);
-      // The Test edge-function call only appears inside the resolver's test callback.
-      const invokes = src.match(/functions\.invoke\(/g)?.length ?? 0;
-      const resolvers = (src.match(/resolve(Checkout|Portal)Url\(/g) ?? []).length;
-      expect(invokes).toBe(resolvers);
+      expect(src).not.toMatch(/(?:billing|technical|academic|kids)-stripe-(?:checkout|portal)/);
+      expect(src).not.toMatch(/functions\.invoke\(/);
       if (neutralFailure.has(file)) {
         // Every failure goes through the shared attempt and shows only the neutral message.
         expect(src).toMatch(/if \(!attempt\.fail\(e\)\)\s*setCheckoutError\(/);

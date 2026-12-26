@@ -12,7 +12,6 @@ import { parseLocaleSearchParam } from "@/lib/locale/locale-search";
 import { resolveRouteHeadLocale } from "@/lib/locale/resolve-route-head-locale";
 import { useState } from "react";
 import { useAuth } from "@/lib/auth-context";
-import { supabase } from "@/integrations/supabase/client";
 import { PaymentMethods } from "@/components/commerce/PaymentMethods";
 import { uncertainCardCopy, useCardOutcome } from "@/lib/commerce/card-outcome";
 import {
@@ -60,18 +59,7 @@ function TechnicalPricing() {
     setBusy(true);
     setError(false);
     try {
-      const url = await resolvePortalUrl("technical", async () => {
-        const { data, error } = await supabase.functions.invoke("billing-stripe-portal", {
-          body: { scope: "technical" },
-        });
-        if (
-          error ||
-          typeof data?.url !== "string" ||
-          new URL(data.url).origin !== "https://billing.stripe.com"
-        )
-          throw new Error("Unavailable");
-        return data.url;
-      });
+      const url = await resolvePortalUrl("technical");
       window.location.assign(url);
     } catch (e) {
       if (e instanceof BillingUnavailableError) toast.error(billingUnavailableMessage(locale));
@@ -86,16 +74,6 @@ function TechnicalPricing() {
     try {
       const url = await resolveCheckoutUrl(
         { product: "technical", billingInterval: interval, marketCode: market, locale },
-        async (headers) => {
-          const { data, error } = await supabase.functions.invoke("technical-stripe-checkout", {
-            headers,
-            body: { marketCode: market, billingInterval: interval, locale },
-          });
-          if (error || typeof data?.url !== "string") throw new Error("Unavailable");
-          const testUrl = new URL(data.url);
-          if (testUrl.origin !== "https://checkout.stripe.com") throw new Error("Invalid checkout");
-          return testUrl.href;
-        },
         undefined,
         attempt.check,
       );

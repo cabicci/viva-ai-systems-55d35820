@@ -11,7 +11,6 @@ import {
   clearCardFailure,
   type CheckoutFailure,
 } from "@/lib/commerce/payment-methods";
-import { supabase } from "@/integrations/supabase/client";
 import { resolveCheckoutUrl } from "@/lib/billing/checkout-client";
 import { stripeSelection } from "@/lib/commerce/stripe-selection";
 export function RedeemOffer() {
@@ -34,12 +33,7 @@ export function RedeemOffer() {
     setError(undefined);
     try {
       const selected = stripeSelection(pack, market, interval, locale);
-      const url = await resolveCheckoutUrl(selected.live, async (headers) => {
-        const { data, error } = await supabase.functions.invoke(selected.functionName, { headers, body: selected.body });
-        if (error || typeof data?.url !== "string" || new URL(data.url).origin !== "https://checkout.stripe.com")
-          throw new Error("CHECKOUT_UNAVAILABLE");
-        return data.url as string;
-      }, undefined, attempt.check);
+      const url = await resolveCheckoutUrl(selected, undefined, attempt.check);
       attempt.open(url);
     } catch (err) {
       if (!attempt.fail(err))

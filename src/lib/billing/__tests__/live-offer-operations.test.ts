@@ -140,15 +140,15 @@ describe("Operational Live offer proof", () => {
 });
 describe("Non-destructive portal continuity", () => {
   it("keeps Live lifecycle on Live even if checkout mode is Test", () => {
-    expect(portalModeForExistingSubscription("live", false)).toBe("live");
+    expect(portalModeForExistingSubscription("live")).toBe("live");
   });
   it("does not send Test subscription to Live portal", () => {
-    expect(portalModeForExistingSubscription("test", true)).toBe("unavailable");
+    expect(portalModeForExistingSubscription("test")).toBe("unavailable");
   });
-  it("preserves existing Test portal before switch", () => {
-    expect(portalModeForExistingSubscription("test", false)).toBe("test");
+  it("rejects an unknown account environment", () => {
+    expect(portalModeForExistingSubscription(null)).toBe("unavailable");
   });
   it("fails closed with no or ambiguous subscription", () => {
-    expect(portalModeForExistingSubscription("unavailable", false)).toBe("unavailable");
+    expect(portalModeForExistingSubscription("unavailable")).toBe("unavailable");
   });
 });

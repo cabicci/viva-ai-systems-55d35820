@@ -2,7 +2,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createLiveAccountLifecycleWorker, lifecycleMode } from "../../../supabase/functions/_shared/account-lifecycle-live-worker";
-import { createAccountLifecycleWorker } from "../../../supabase/functions/_shared/account-lifecycle-worker";
 const user = "a1111111-1111-4111-8111-111111111111", lease = "b2222222-2222-4222-8222-222222222222";
 function database() {
   const events: any[] = [];
@@ -23,11 +22,17 @@ function database() {
 }
 afterEach(() => vi.unstubAllGlobals());
 describe("M17 explicit Live worker boundary", () => {
-  it.each([undefined, ""])("retains Test default for missing mode %s", input => expect(lifecycleMode(input)).toBe("test"));
-  it("accepts explicit Live and rejects unknown modes", () => { expect(lifecycleMode("live")).toBe("live"); expect(() => lifecycleMode("production")).toThrow(); expect(() => lifecycleMode(" ")).toThrow(); });
-  it("separates Live and existing Test key factories", () => {
-    const { db } = database(); expect(() => createLiveAccountLifecycleWorker(db, "sk_test_synthetic")).toThrow("LIVE_KEY_REQUIRED");
-    expect(() => createAccountLifecycleWorker(db, "sk_live_synthetic")).toThrow("LC09_TEST_ONLY");
+  it.each([undefined, "", " ", "test", " Test ", "production"])("rejects %s before erasure", input => {
+    expect(() => lifecycleMode(input)).toThrow("LC09_BILLING_MODE_INVALID");
+  });
+  it("accepts explicit Live only", () => {
+    expect(lifecycleMode("live")).toBe("live");
+    expect(lifecycleMode(" LIVE ")).toBe("live");
+  });
+  it.each(["sk_test_synthetic", "rk_test_synthetic", ""])("rejects non-live keys before any work", key => {
+    const { db, events } = database();
+    expect(() => createLiveAccountLifecycleWorker(db, key)).toThrow("LIVE_KEY_REQUIRED");
+    expect(events).toEqual([]);
   });
   it("calls real composition with native leases before storage and auth", async () => {
     const h = database(); const transport = vi.fn(); await createLiveAccountLifecycleWorker(h.db, "sk_live_synthetic", transport).finalize(user);

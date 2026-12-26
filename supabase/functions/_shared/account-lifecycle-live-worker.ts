@@ -1,12 +1,23 @@
 import { finalizeLiveAccount, purgeLiveFinancialAccount, type LiveLifecycleDependencies } from "./account-lifecycle-live.ts";
-import type { LifecycleDatabase } from "./account-lifecycle-worker.ts";
 import { assertKeyMatchesEnvironment } from "./stripe-environment.ts";
 
-export function lifecycleMode(value: string | undefined): "test" | "live" {
-  if (value === undefined || value === "") return "test";
-  const mode = value.trim().toLowerCase();
-  if (mode !== "test" && mode !== "live") throw new Error("LC09_BILLING_MODE_INVALID");
-  return mode;
+export type LifecycleDatabase = {
+  rpc(name: string, args: Record<string, unknown>): PromiseLike<{ data: unknown; error: unknown }>;
+  storage: { from(bucket: string): { remove(names: string[]): PromiseLike<{ error: unknown }> } };
+  auth: {
+    admin: {
+      getUserById(
+        id: string,
+      ): PromiseLike<{ data: { user: unknown }; error: { status?: number } | null }>;
+      deleteUser(id: string, soft: boolean): PromiseLike<{ error: unknown }>;
+    };
+  };
+};
+
+// An absent or legacy setting must never authorize a Live erasure.
+export function lifecycleMode(value: string | undefined): "live" {
+  if (value?.trim().toLowerCase() !== "live") throw new Error("LC09_BILLING_MODE_INVALID");
+  return "live";
 }
 
 /** Explicit Live composition; no new-checkout switch, customer creation or refund transport. */

@@ -1,124 +1,179 @@
 // @vitest-environment node
-import { readFileSync } from "node:fs";
-import ts from "typescript";
 import { beforeEach, expect, it, vi } from "vitest";
-import { coordinateKidsCheckout } from "../../../supabase/functions/_shared/checkout-coordinator";
-import * as billingMode from "../../../supabase/functions/_shared/billing-mode";
-let endpoint: (request: Request) => Promise<Response>;
-let calls: { url: string; body: unknown }[];
+import { handleLiveCheckout } from "@/lib/billing/live/endpoints.server";
+import type { LiveDeps } from "@/lib/billing/live/stripe-live";
+
+const runtime = vi.hoisted(() => ({
+  authenticateBearer: vi.fn(),
+  trustedLiveOriginFor: () => "https://masaarat.ai",
+  liveRuntime: vi.fn(),
+}));
+const scoped = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/billing/live/runtime.server", () => runtime);
+vi.mock("@/lib/billing/live/scoped-checkout-intent", () => ({ createScopedCheckout: scoped }));
+
+const actor = { id: "fixture-user", email: "member@example.test" };
+const context = "get_academic_stripe_checkout_context";
+let calls: string[];
 let released: boolean;
 let stripeKey: string;
-const response = (value: unknown, status = 200) =>
-  new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json" } });
+let providerAmount: number;
+
 beforeEach(() => {
   calls = [];
   released = true;
-  stripeKey = "sk_test_fixture_only";
-  const compiled = ts.transpileModule(
-    readFileSync("supabase/functions/academic-stripe-checkout/index.ts", "utf8"),
-    { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } },
-  ).outputText;
-  new Function("require", "Deno", "exports", "fetch", compiled)(
-    (path: string) => (path.includes("billing-mode") ? billingMode : { coordinateKidsCheckout }),
-    {
-      env: {
-        get: (name: string) =>
-          ({
-            SUPABASE_URL: "https://db.test",
-            SUPABASE_SERVICE_ROLE_KEY: "fixture-service",
-            SUPABASE_ANON_KEY: "fixture-public",
-            STRIPE_SECRET_KEY: stripeKey,
-          })[name],
-      },
-      serve: (fn: typeof endpoint) => (endpoint = fn),
+  stripeKey = "sk_live_fixture_only";
+  providerAmount = 35900;
+  const deps: LiveDeps = {
+    getEnv(name) {
+      const settings: Record<string, string> = {
+        STRIPE_BILLING_MODE: "live",
+        STRIPE_LIVE_ENABLED: "true",
+        STRIPE_LIVE_SECRET_KEY: stripeKey,
+      };
+      return settings[name];
     },
-    {},
-    vi.fn(async (input: string, init?: RequestInit) => {
-      const body = init?.body ? String(init.body) : "";
-      calls.push({ url: input, body });
-      if (input.endsWith("/auth/v1/user"))
-        return response({ id: "fixture-user", email: "member@example.test" });
-      if (input.endsWith("/get_academic_stripe_checkout_context") || input.endsWith("/get_academic_assistant_stripe_checkout_context"))
-        return released
-          ? response({
-              email: "member@example.test",
-              amount_minor: input.endsWith("/get_academic_assistant_stripe_checkout_context") ? 35900 : 30900,
-              includes_assistant: input.endsWith("/get_academic_assistant_stripe_checkout_context"),
-              currency_code: "egp",
-              market_code: "EG",
-              billing_interval: "month",
-              discounted: false,
-              gateway_customer_id: "cus_existing",
-              gateway_price_id: "price_academic",
-            })
-          : response({ message: "ACADEMIC_UNAVAILABLE" }, 400);
-      if (input.includes("/subscriptions?")) return response({ data: [], has_more: false });
-      if (input.endsWith("/lc09_begin_kids_checkout"))
-        return response({
-          attempt_id: "fixture-attempt",
-          status: "creating",
-          idempotency_key: "fixture-key",
-          session_id: null,
-          session_url: null,
-        });
-      if (input.endsWith("/checkout/sessions"))
-        return response({
-          id: "cs_academic",
-          status: "open",
-          url: "https://checkout.stripe.com/c/pay/cs_academic",
-        });
-      if (input.endsWith("/lc09_record_kids_checkout")) return response(true);
-      throw Error("Unexpected external request: " + input);
-    }),
+    databaseLiveEnabled: async () => true,
+    async rpc<T>(name: string, body: Record<string, unknown>): Promise<T> {
+      calls.push(name);
+      if (name !== context || !released) throw new Error("ACADEMIC_UNAVAILABLE");
+      expect(body).toEqual({
+        p_user_id: actor.id,
+        p_market_code: "EG",
+        p_billing_interval: "month",
+      });
+      return {
+        email: actor.email,
+        amount_minor: 35900,
+        includes_assistant: true,
+        currency_code: "egp",
+        market_code: "EG",
+        billing_interval: "month",
+        discounted: false,
+        gateway_customer_id: "cus_existing",
+        gateway_product_id: "prod_academic",
+        gateway_price_id: "price_academic",
+      } as T;
+    },
+    async stripe<T>(path: string): Promise<T> {
+      calls.push(path);
+      if (path.startsWith("/prices/price_academic?")) {
+        return {
+          id: "price_academic",
+          object: "price",
+          livemode: true,
+          active: true,
+          type: "recurring",
+          currency: "egp",
+          unit_amount: providerAmount,
+          recurring: { interval: "month" },
+          tax_behavior: "exclusive",
+          metadata: { environment: "live" },
+          product: {
+            id: "prod_academic",
+            livemode: true,
+            active: true,
+            metadata: { environment: "live" },
+          },
+        } as T;
+      }
+      if (path === "/customers/cus_existing") {
+        return {
+          object: "customer",
+          id: "cus_existing",
+          livemode: true,
+          metadata: { user_id: actor.id, environment: "live" },
+        } as T;
+      }
+      if (path.startsWith("/subscriptions?"))
+        return { object: "list", data: [], has_more: false } as T;
+      throw new Error("Unexpected provider request");
+    },
+  };
+  runtime.liveRuntime.mockReset().mockReturnValue(deps);
+  runtime.authenticateBearer.mockReset().mockImplementation(async (request: Request) =>
+    request.headers.get("authorization") === "Bearer fixture" ? actor : null,
   );
+  scoped.mockReset().mockResolvedValue({
+    id: "cs_academic",
+    url: "https://checkout.stripe.com/c/pay/cs_academic",
+    status: "open",
+  });
 });
+
 const checkout = (auth = true, academicAssistant = false) =>
-  endpoint(
-    new Request("https://edge.test", {
+  handleLiveCheckout(
+    new Request("https://masaarat.ai/api/stripe-live/checkout", {
       method: "POST",
       headers: {
         ...(auth ? { Authorization: "Bearer fixture" } : {}),
         Origin: "https://masaarat.ai",
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({ marketCode: "EG", billingInterval: "month", locale: "ar-Gulf", academicAssistant }),
+      body: JSON.stringify({
+        product: "academic",
+        marketCode: "EG",
+        billingInterval: "month",
+        locale: "ar-Gulf",
+        academicAssistant,
+      }),
     }),
   );
+
 it("rejects anonymous callers before database/provider calls", async () => {
   expect((await checkout(false)).status).toBe(401);
+  expect(runtime.liveRuntime).not.toHaveBeenCalled();
   expect(calls).toEqual([]);
+  expect(scoped).not.toHaveBeenCalled();
 });
+
 it("does not create a Stripe product or checkout when written release is closed", async () => {
   released = false;
   expect((await checkout()).status).toBe(503);
-  expect(calls.some((c) => c.url.startsWith("https://api.stripe.com"))).toBe(false);
+  expect(calls).toEqual([context]);
+  expect(scoped).not.toHaveBeenCalled();
 });
-it("rejects LIVE credentials in the Academic checkout", async () => {
-  stripeKey = "sk_live_fixture_only";
-  expect((await checkout()).status).toBe(503);
-  expect(calls.some((c) => c.url.startsWith("https://api.stripe.com"))).toBe(false);
+
+it("rejects test credentials in the live Academic checkout", async () => {
+  stripeKey = "sk_test_fixture_only";
+  const result = await checkout();
+  expect(result.status).toBe(503);
+  expect(await result.json()).toEqual({ error: "STRIPE_LIVE_CHECKOUT_DISABLED" });
+  expect(calls).toEqual([]);
+  expect(scoped).not.toHaveBeenCalled();
 });
+
 it("uses the existing account/customer and independent Academic scope with locale preservation", async () => {
   const result = await checkout();
   expect(result.status).toBe(200);
-  const call = calls.find((c) => c.url.endsWith("/checkout/sessions"))!;
-  const params = new URLSearchParams(call.body as string);
+  expect(await result.json()).toMatchObject({ sessionId: "cs_academic" });
+  expect(scoped).toHaveBeenCalledTimes(1);
+  const input = scoped.mock.calls[0][0];
+  expect(input).toMatchObject({ userId: actor.id, scope: "academic", offer: false });
+  const params: URLSearchParams = input.parameters;
   expect(params.get("customer")).toBe("cus_existing");
   expect(params.get("subscription_data[metadata][product_scope]")).toBe("academic");
-  expect(params.get("subscription_data[metadata][environment]")).toBe("test");
+  expect(params.get("subscription_data[metadata][environment]")).toBe("live");
   expect(params.get("success_url")).toBe(
     "https://masaarat.ai/academic?payment=success&locale=ar-Gulf",
   );
   expect(params.get("line_items[0][price]")).toBe("price_academic");
 });
 
-it("uses the server-priced optional assistant bundle in the same Academic checkout", async () => {
+it("uses the server-priced assistant bundle in the same Academic checkout", async () => {
   expect((await checkout(true, true)).status).toBe(200);
-  expect(calls.some(c=>c.url.endsWith("/get_academic_assistant_stripe_checkout_context"))).toBe(true);
-  const params = new URLSearchParams(calls.find(c=>c.url.endsWith("/checkout/sessions"))!.body as string);
+  expect(calls[0]).toBe(context);
+  expect(calls[1]).toMatch(/^\/prices\/price_academic\?/);
+  const params: URLSearchParams = scoped.mock.calls[0][0].parameters;
   expect(params.get("subscription_data[metadata][academic_assistant]")).toBe("true");
   expect(params.get("subscription_data[metadata][course_id]")).toBe("AC-BUS");
-  const begin = JSON.parse(calls.find(c=>c.url.endsWith("/lc09_begin_kids_checkout"))!.body as string);
-  expect(begin.p_key).toContain("35900-assistant");
+  expect(params.get("line_items[0][price]")).toBe("price_academic");
 });
 
+it("rejects mismatched bundle pricing before creating a checkout session", async () => {
+  providerAmount = 30900;
+  const result = await checkout(true, true);
+  expect(result.status).toBe(503);
+  expect(await result.json()).toEqual({ error: "LIVE_PRICE_MISMATCH" });
+  expect(scoped).not.toHaveBeenCalled();
+});

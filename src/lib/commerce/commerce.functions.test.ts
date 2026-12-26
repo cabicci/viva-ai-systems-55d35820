@@ -6,6 +6,7 @@ const state = vi.hoisted(() => ({
   filters: [] as unknown[],
   enabled: true,
   mode: "live",
+  key: "rk_live_fixture",
   flag: "true",
   gateFailure: false,
 }));
@@ -29,7 +30,7 @@ vi.mock("@/integrations/supabase/auth-middleware", () => ({
 }));
 vi.mock("@/lib/billing/live/runtime.server", () => ({
   liveRuntime: () => ({
-    getEnv: (key: string) => (key === "STRIPE_BILLING_MODE" ? state.mode : state.flag),
+    getEnv: (key: string) => (key === "STRIPE_BILLING_MODE" ? state.mode : key === "STRIPE_LIVE_SECRET_KEY" ? state.key : state.flag),
     databaseLiveEnabled: async () => {
       if (state.gateFailure) throw new Error("Synthetic gate failure");
       return state.enabled;
@@ -95,6 +96,7 @@ beforeEach(() => {
   state.error = null;
   state.enabled = true;
   state.mode = "live";
+  state.key = "rk_live_fixture";
   state.flag = "true";
   state.filters = [];
   state.gateFailure = false;
@@ -293,3 +295,8 @@ it.each(["invitation", "accept"])(
     });
   },
 );
+
+it("does not advertise a new card purchase when the credential is not live", async () => {
+  state.key = "sk_test_fixture";
+  expect((await run()).live_stripe_available).toBe(false);
+});

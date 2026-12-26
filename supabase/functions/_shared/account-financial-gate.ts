@@ -1,6 +1,6 @@
 type FinancialGateRpc = <T>(name: string, args: Record<string, unknown>) => Promise<T>;
 
-// Only call after signature/TEST verification and authoritative provider
+// Only call after signature and Live environment verification and authoritative provider
 // metadata resolution. Never use a client-supplied user_id for this decision.
 export async function financialDeliveryExpired(userId: unknown, rpc: FinancialGateRpc) {
   if (typeof userId !== "string" || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(userId))

@@ -17,10 +17,10 @@ export function hasMasaaratMetadata(metadata: unknown): boolean {
 export async function resolveStripeRefund(
   refundId: string,
   get: StripeGet,
-  environment: "test" | "live" = "test",
+  environment: "live",
 ) {
-  const live = environment === "live";
-  const envError = live ? "REFUND_LIVE_REQUIRED" : "REFUND_TEST_REQUIRED";
+  const envError = "REFUND_LIVE_REQUIRED";
+  if (environment !== "live") throw new Error(envError);
   if (!/^re_[A-Za-z0-9_]+$/.test(refundId)) throw new Error("REFUND_ID_INVALID");
   const refund = await get(`/refunds/${encodeURIComponent(refundId)}`);
   if (refund.id !== refundId) throw new Error(envError);
@@ -29,7 +29,7 @@ export async function resolveStripeRefund(
   // "true" are rejected). Stripe's Refund shape may omit livemode; then the
   // PaymentIntent below must attest it strictly before anything is returned.
   const refundAttests = Object.prototype.hasOwnProperty.call(refund, "livemode");
-  if (refundAttests && refund.livemode !== live) throw new Error(envError);
+  if (refundAttests && refund.livemode !== true) throw new Error(envError);
   if (!["pending", "requires_action", "succeeded", "failed", "canceled"].includes(refund.status)) {
     throw new Error("REFUND_STATUS_INVALID");
   }
@@ -38,12 +38,12 @@ export async function resolveStripeRefund(
   let paymentIntent = id(refund.payment_intent);
   if (!paymentIntent && id(refund.charge)) {
     const charge = await get(`/charges/${encodeURIComponent(id(refund.charge)!)}`);
-    if (charge.livemode !== live) throw new Error(envError);
+    if (charge.livemode !== true) throw new Error(envError);
     paymentIntent = id(charge.payment_intent);
   }
   if (!paymentIntent) throw new Error("REFUND_PAYMENT_INTENT_MISSING");
   const intent = await get(`/payment_intents/${encodeURIComponent(paymentIntent)}`);
-  if (intent.livemode !== live || intent.id !== paymentIntent) throw new Error(envError);
+  if (intent.livemode !== true || intent.id !== paymentIntent) throw new Error(envError);
   const query = new URLSearchParams({
     "payment[type]": "payment_intent",
     "payment[payment_intent]": paymentIntent,
@@ -57,14 +57,14 @@ export async function resolveStripeRefund(
     // Non-invoice payment (e.g. a one-time payment of another product on the
     // same account) is outside this bridge. In Live, a payment that belongs to
     // a Masaarat customer but lacks invoice evidence must fail loudly instead.
-    if (live && (hasMasaaratMetadata(intent.metadata) || (await masaaratCustomer(id(intent.customer), get, live))))
+    if ((hasMasaaratMetadata(intent.metadata) || (await masaaratCustomer(id(intent.customer), get))))
       throw new Error("REFUND_INVOICE_EVIDENCE_MISSING");
     return null;
   }
   if (payments.data.length !== 1) throw new Error("REFUND_INVOICE_AMBIGUOUS");
   const payment = payments.data[0];
   if (
-    payment.livemode !== live ||
+    payment.livemode !== true ||
     payment.status !== "paid" ||
     payment.payment?.type !== "payment_intent" ||
     id(payment.payment?.payment_intent) !== paymentIntent
@@ -77,22 +77,18 @@ export async function resolveStripeRefund(
   const subscriptionId =
     id(invoice.parent?.subscription_details?.subscription) ?? id(invoice.subscription);
   if (!subscriptionId) {
-    if (live && (hasMasaaratMetadata(invoice.metadata) || (await masaaratCustomer(id(invoice.customer), get, live))))
+    if ((hasMasaaratMetadata(invoice.metadata) || (await masaaratCustomer(id(invoice.customer), get))))
       throw new Error("REFUND_SUBSCRIPTION_EVIDENCE_MISSING");
     return null;
   }
   const subscription = await get(`/subscriptions/${encodeURIComponent(subscriptionId)}`);
   const meta = subscription.metadata ?? {};
-  if (live) {
-    // Unrelated product: acknowledge upstream. Masaarat with incomplete identity: fail.
-    if (!hasMasaaratMetadata(meta)) return null;
-    if (!meta.user_id) throw new Error("REFUND_SUBSCRIPTION_METADATA_INCOMPLETE");
-  } else if ((!meta.internal_subscription_id && meta.product_scope !== "kids") || !meta.user_id) {
-    return null;
-  }
+  // Ignore an unrelated product, but reject incomplete Masaarat identity.
+  if (!hasMasaaratMetadata(meta)) return null;
+  if (!meta.user_id) throw new Error("REFUND_SUBSCRIPTION_METADATA_INCOMPLETE");
   const customerId = id(subscription.customer);
   if (
-    [invoice, subscription, intent].some((o) => o.livemode !== live) ||
+    [invoice, subscription, intent].some((o) => o.livemode !== true) ||
     invoice.id !== invoiceId ||
     subscription.id !== subscriptionId ||
     intent.id !== paymentIntent ||
@@ -128,9 +124,9 @@ export async function resolveStripeRefund(
   };
 }
 
-async function masaaratCustomer(customerId: string | null, get: StripeGet, live: boolean): Promise<boolean> {
+async function masaaratCustomer(customerId: string | null, get: StripeGet): Promise<boolean> {
   if (!customerId) return false;
   const customer = await get(`/customers/${encodeURIComponent(customerId)}`);
-  if (customer.livemode !== live) throw new Error(live ? "REFUND_LIVE_REQUIRED" : "REFUND_TEST_REQUIRED");
+  if (customer.livemode !== true) throw new Error("REFUND_LIVE_REQUIRED");
   return hasMasaaratMetadata(customer.metadata);
 }

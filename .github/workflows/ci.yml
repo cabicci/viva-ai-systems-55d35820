@@ -193,7 +193,6 @@ jobs:
       - name: Academic written integration (no generation, payments or email sends)
         run: |
           bunx vitest run src/lib/academic-education src/components/academic-education --exclude 'src/lib/academic-education/assistant-*.test.{ts,tsx}'
-          bunx tsc --noEmit --strict --target ES2022 --module ESNext --moduleResolution bundler --lib ES2022,DOM --skipLibCheck --allowImportingTsExtensions scripts/billing/account-edge-runtime.d.ts supabase/functions/academic-stripe-checkout/index.ts
           node scripts/academic-integration/check-audit-revision.mjs --check
           node scripts/academic-integration/check-completion-revision.mjs --check
           node scripts/academic-integration/check-academic-audit-chain.mjs --check
@@ -222,6 +221,19 @@ jobs:
           src/lib/__tests__/platform-mail-copy.test.tsx
           src/lib/__tests__/platform-auth-routing.test.tsx
           src/lib/__tests__/recovery-email.test.tsx
+
+      - name: Verify card selection and purchase flow using synthetic sessions
+        run: >-
+          bunx vitest run
+          src/components/commerce/PaymentMethods.checkout.test.tsx
+          src/components/commerce/checkout-parent-integration.test.tsx
+          src/components/commerce/uncertain-card-attempt.test.tsx
+          src/components/commerce/uncertain-card-session.test.tsx
+          src/components/commerce/RedeemOffer.test.tsx
+          src/lib/commerce/stripe-selection.test.ts
+          src/lib/commerce/commerce.functions.test.ts
+          src/lib/commerce/invitation-worker.test.ts
+          src/lib/__tests__/stripe-prorated-upgrade.test.ts
 
       - name: Stripe billing behavior (isolated PostgreSQL, no network payments)
         run: bunx vitest run --config vitest.billing.config.ts
@@ -278,7 +290,6 @@ jobs:
           --moduleResolution bundler --lib ES2022,DOM --skipLibCheck
           --allowImportingTsExtensions scripts/billing/account-edge-runtime.d.ts
           supabase/functions/account-deletion-job/index.ts
-          supabase/functions/billing-stripe-webhook/index.ts
 
       - name: Kids country release and parent access (isolated, no child data)
         run: |
@@ -326,22 +337,19 @@ jobs:
         run: |
           bun run scripts/technical-education/import.ts --prepare
           bunx vitest run src/lib/technical-education src/components/technical-education src/components/furniture-pilot
-          bunx tsc --noEmit --strict --target ES2022 --module ESNext --moduleResolution bundler --lib ES2022,DOM --skipLibCheck --allowImportingTsExtensions scripts/billing/account-edge-runtime.d.ts supabase/functions/technical-stripe-checkout/index.ts supabase/functions/billing-stripe-portal/index.ts
 
       # Type compatibility via Edge declarations, the installed SDK and Node/DOM types.
       # This cannot detect use of Node-only globals in Deno.
-      - name: Type-check entitlements, invitations, retention and checkout functions
+      - name: Type-check entitlements, invitations and retention functions
         run: >-
           node node_modules/typescript/bin/tsc --noEmit --strict --target ES2022 --module ESNext
           --moduleResolution bundler --lib ES2022,DOM --types node --allowImportingTsExtensions
           scripts/billing/account-edge-runtime.d.ts
           scripts/billing/edge-sdk-contract.ts
           supabase/functions/billing-entitlement/index.ts
-          supabase/functions/billing-stripe-checkout/index.ts
           supabase/functions/commerce-invitations/index.ts
           supabase/functions/kids-retention-job/index.ts
           supabase/functions/kids-retention-webhook/index.ts
-          supabase/functions/kids-stripe-checkout/index.ts
 
       - name: Check Edge entrypoint coverage
         run: |

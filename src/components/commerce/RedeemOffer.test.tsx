@@ -17,7 +17,7 @@ describe("offer-page checkout handoff", () => {
     fireEvent.change(controls[2], { target: { value: "year" } });
     fireEvent.click(screen.getByRole("button", { name: "Verify selection" }));
     await waitFor(() => expect(mock.resolve).toHaveBeenCalledWith(
-      { product: "kids", marketCode: "INTL", billingInterval: "year", locale: "en" }, expect.any(Function),
+      { product: "kids", marketCode: "INTL", billingInterval: "year", locale: "en" },
       // The default transport, then the check that runs just before sending.
       undefined, expect.any(Function)));
     await screen.findByRole("alert");

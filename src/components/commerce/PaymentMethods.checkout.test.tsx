@@ -337,17 +337,14 @@ describe("Checkout failure source", () => {
     [503, "{}", "card"],
   ] as const) {
     it(`classifies ${status} ${body} from the checkout client`, async () => {
-      const test = vi.fn();
+      const transport = vi.fn(async (url: RequestInfo | URL) =>
+        url === "/api/billing/mode?intent=checkout"
+          ? new Response(JSON.stringify({ mode: "live" }))
+          : new Response(body, { status }),
+      );
       const failure: unknown = await resolveCheckoutUrl(
         { product: "core", planKey: "pro", billingInterval: "month", marketCode: "EG" },
-        test,
-        {
-          accessToken: async () => "synthetic-session",
-          fetch: async (url) =>
-            url === "/api/billing/mode?intent=checkout"
-              ? new Response(JSON.stringify({ mode: "live" }))
-              : new Response(body, { status }),
-        },
+        { accessToken: async () => "synthetic-session", fetch: transport },
       ).catch((error: unknown) => error);
       expect(failure).toBeInstanceOf(BillingUnavailableError);
       expect(failure).toMatchObject({ status });
@@ -356,25 +353,27 @@ describe("Checkout failure source", () => {
       expect(cardFailureSource(failure)).toBe(source);
       expect(String(failure)).not.toContain("synthetic response text");
       expect(JSON.stringify(failure)).not.toContain("synthetic response text");
-      expect(test).not.toHaveBeenCalled();
+      expect(transport.mock.calls.map(([url]) => url)).toEqual([
+        "/api/billing/mode?intent=checkout",
+        "/api/stripe-live/checkout",
+      ]);
     });
   }
 
   it("preserves a rejected mode check without attempting checkout", async () => {
-    const test = vi.fn();
+    const transport = vi.fn(async () => new Response("", { status: 403 }));
     const token = vi.fn();
     const failure: unknown = await resolveCheckoutUrl(
       { product: "core", planKey: "pro", billingInterval: "month", marketCode: "EG" },
-      test,
-      { accessToken: token, fetch: async () => new Response("", { status: 403 }) },
+      { accessToken: token, fetch: transport },
     ).catch((error: unknown) => error);
     expect(failure).toMatchObject({ status: 403, code: "MODE_UNKNOWN" });
     expect(cardFailureSource(failure)).toBe("general");
-    expect(test).not.toHaveBeenCalled();
+    expect(transport).toHaveBeenCalledTimes(1);
     expect(token).not.toHaveBeenCalled();
   });
 
-  it("retains unlabelled client errors from the test provider, except server outages", () => {
+  it("retains unlabelled client errors from the card provider, except server outages", () => {
     for (const status of [400, 401, 403, 409, 422, 429]) {
       expect(cardFailureSource({ context: { status } })).toBe("general");
       expect(cardFailureSource({ status })).toBe("general");

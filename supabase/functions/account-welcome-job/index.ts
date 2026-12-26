@@ -2,7 +2,6 @@ import { createClient } from "npm:@supabase/supabase-js@2.105.4";
 import { sendTransactionalEmail } from "../_shared/resend.ts";
 import { runContactAutomationJob } from "../_shared/contact-automation-worker.ts";
 import { contactMailEnabled } from "../_shared/contact-mail-enabled.ts";
-import { createAccountLifecycleWorker } from "../_shared/account-lifecycle-worker.ts";
 import { runMailStreams } from "./streams.ts";
 import { authorizedWelcomeJob, runWelcomeJob, runSubscriptionMailJob } from "./handler.ts";
 import { readImmediateMailTarget } from "../_shared/immediate-mail-request.ts";
@@ -36,8 +35,6 @@ Deno.serve(async (request) => {
   const welcomeEnabled = Deno.env.get("ACCOUNT_WELCOME_ENABLED") === "true";
   const subscriptionEnabled = Deno.env.get("SUBSCRIPTION_MAIL_ENABLED") === "true";
   const contactEnabled = contactMailEnabled(Deno.env.get("CONTACT_MAIL_DIRECT_ENABLED"));
-  const deletionEnabled = Deno.env.get("ACCOUNT_DELETION_ENABLED") === "true";
-  const financialEnabled = Deno.env.get("ACCOUNT_FINANCIAL_PURGE_ENABLED") === "true";
   const accessNoticeEnabled = Deno.env.get("ACCESS_NOTICE_MAIL_ENABLED") === "true";
   const manualCampaignTimeEnabled = Deno.env.get("CAMPAIGN_MANUAL_TIME_ENABLED") === "true";
   const stripeCampaignTimeEnabled =
@@ -47,8 +44,6 @@ Deno.serve(async (request) => {
     !welcomeEnabled &&
     !subscriptionEnabled &&
     !contactEnabled &&
-    !deletionEnabled &&
-    !financialEnabled &&
     !accessNoticeEnabled &&
     !manualCampaignTimeEnabled &&
     !stripeCampaignTimeEnabled &&
@@ -94,8 +89,8 @@ Deno.serve(async (request) => {
         message,
       );
     };
-    // An immediate request can only attempt its stored message. It never runs
-    // batch subscription, contact, deletion or financial operations.
+    // Account erasure belongs only to the separately authorized deletion job.
+    // Immediate requests may only attempt the specific stored message.
     if (immediate) {
       const active =
         immediate.stream === "welcome"
@@ -190,18 +185,6 @@ Deno.serve(async (request) => {
             );
           }
         : null,
-      lifecycle:
-        deletionEnabled || financialEnabled
-          ? () => {
-              const stripeKey = Deno.env.get("STRIPE_SECRET_KEY");
-              if (!stripeKey || !/^(sk|rk)_test_/.test(stripeKey))
-                throw new Error("LC09_TEST_ONLY");
-              return createAccountLifecycleWorker(db, stripeKey).runBatch({
-                deletionEnabled,
-                financialEnabled,
-              });
-            }
-          : null,
     });
     return Response.json(result.body, { status: result.status });
   } catch {

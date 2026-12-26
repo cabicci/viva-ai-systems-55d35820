@@ -67,16 +67,6 @@ export function KidsCheckoutButtons({ market }: { market: "EG" | "INTL" }) {
       handingOff = true;
       const url = await resolveCheckoutUrl(
         { product: "kids", billingInterval, marketCode: market, locale },
-        async (headers) => {
-          const { data, error } = await supabase.functions.invoke("kids-stripe-checkout", {
-            headers,
-            body: { marketCode: market, billingInterval },
-          });
-          if (error || !data?.url) throw error ?? new Error("Checkout URL missing");
-          if (!data.url.startsWith("https://checkout.stripe.com/"))
-            throw new Error("Invalid checkout URL");
-          return data.url as string;
-        },
         undefined,
         attempt.check,
       );

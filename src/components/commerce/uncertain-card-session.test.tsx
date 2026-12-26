@@ -203,7 +203,7 @@ async function answer(reply: Reply, older = 0) {
 
 const waits = ["the mode check", "the session read"] as const;
 /** Hold the next click at one of the waits before it can send anything. */
-function holdBeforeSending(wait: (typeof waits)[number], mode: "live" | "test" = "live") {
+function holdBeforeSending(wait: (typeof waits)[number], mode = "live") {
   let release!: () => void;
   const held = new Promise<void>((resolve) => {
     release = resolve;
@@ -360,14 +360,12 @@ describe.each(screens)("Before a card request is sent on the %s screen", (_name,
     ["another account and back", [UID_B, UID_A]],
   ] as const;
   const cases = waits.flatMap((wait) =>
-    (["live", "test"] as const).flatMap((mode) =>
-      changes.map(([change, users]) => [mode, change, wait, users] as const),
-    ),
+    changes.map(([change, users]) => [change, wait, users] as const),
   );
-  it.each(cases)("stops the %s path after %s during %s", async (mode, _change, wait, users) => {
+  it.each(cases)("stops after %s during %s", async (_change, wait, users) => {
     await openApp(checkout.page());
     const pay = await checkout.open();
-    const step = holdBeforeSending(wait, mode);
+    const step = holdBeforeSending(wait);
     fireEvent.click(pay);
     await step.reached();
     for (const user of users) emit("SIGNED_IN", user);
@@ -375,59 +373,61 @@ describe.each(screens)("Before a card request is sent on the %s screen", (_name,
     expectNothingSentOrOpened();
     expect(alerts()).toEqual([]);
   });
+  it.each(["test", "", "unknown", "live_unavailable"])(
+    "blocks a non-live response (%s) before opening or posting to Stripe",
+    async (mode) => {
+      await openApp(checkout.page());
+      const pay = await checkout.open();
+      const step = holdBeforeSending("the mode check", mode);
+      fireEvent.click(pay);
+      await step.reached();
+      const reads = live.readSession.mock.calls.length;
+      await step.release();
+      expectNothingSentOrOpened();
+      expect(live.readSession).toHaveBeenCalledTimes(reads);
+      expect(alerts()).toEqual([failed]);
+      expect(pay.disabled).toBe(false);
+    },
+  );
 });
 
 describe("Before a card request is sent", () => {
-  it("still makes the Test call once when nothing has changed", async () => {
-    live.invoke.mockResolvedValue({ data: { url: destination }, error: null });
+  it("sends exactly once with the checked session after the last wait", async () => {
     await openApp(adult.page());
     const pay = await adult.open();
-    const step = holdBeforeSending("the session read", "test");
+    const step = holdBeforeSending("the session read");
     fireEvent.click(pay);
     await step.reached();
+    expectNothingSentOrOpened();
     await step.release();
-    expect(live.invoke).toHaveBeenCalledTimes(1);
+    await answer(link);
+    expect(posts()).toHaveLength(1);
+    expect(posts()[0][1].headers.Authorization).toBe(`Bearer ${sessionOf(UID_A).access_token}`);
+    expect(live.invoke).not.toHaveBeenCalled();
     expect(live.assign.mock.calls).toEqual([[destination]]);
-    expect(posts()).toEqual([]);
   });
 
-  it("keeps the checked sign-in when the account changes inside the Test library", async () => {
-    let release!: () => void;
-    const held = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const sent: string[] = [];
-    // Like the installed library: read the session again, but keep a header that is already set.
-    live.invoke.mockImplementation(async (_name, { headers }) => {
-      await held;
-      sent.push(headers?.Authorization ?? `Bearer ${live.session?.access_token}`);
-      return { data: { url: destination }, error: null };
-    });
+  it("keeps the checked sign-in when the account changes during the request", async () => {
     await openApp(adult.page());
-    const pay = await adult.open();
-    const step = holdBeforeSending("the mode check", "test");
-    fireEvent.click(pay);
-    await step.reached();
-    await step.release();
-    expect(live.invoke).toHaveBeenCalledTimes(1);
+    fireEvent.click(await adult.open());
+    await waitFor(() => expect(waiting).toHaveLength(1));
     emit("SIGNED_IN", UID_B);
-    await finish(release);
-    expect(sent).toEqual([`Bearer ${sessionOf(UID_A).access_token}`]);
-    expect(live.invoke).toHaveBeenCalledTimes(1);
+    await answer(link);
+    expect(posts()).toHaveLength(1);
+    expect(posts()[0][1].headers.Authorization).toBe(`Bearer ${sessionOf(UID_A).access_token}`);
+    expect(live.invoke).not.toHaveBeenCalled();
     expect(live.assign).not.toHaveBeenCalled();
     expect(alerts()).toEqual([]);
   });
 
-  it("does not call a failed Test request unsent", async () => {
-    live.invoke.mockResolvedValue({ data: null, error: new Error("Synthetic Test failure") });
+  it("reports a lost request as uncertain without trying another provider", async () => {
     await openApp(adult.page());
-    const pay = await adult.open();
-    const step = holdBeforeSending("the mode check", "test");
-    fireEvent.click(pay);
-    await step.reached();
-    await step.release();
-    expect(live.invoke).toHaveBeenCalledTimes(1);
-    expect(alerts()).toEqual([failed]);
+    fireEvent.click(await adult.open());
+    await answer("lost");
+    expect(posts()).toHaveLength(1);
+    expect(live.invoke).not.toHaveBeenCalled();
+    expect(live.assign).not.toHaveBeenCalled();
+    expect(alerts()).toEqual([uncertain]);
     expect(screen.queryByText(notSent)).toBeNull();
   });
 
@@ -713,9 +713,6 @@ describe("The active attempt", () => {
     // Handled from the start, so a rejection is never left without a handler.
     const settled = resolveCheckoutUrl(
       { product: "core", planKey: "pro", billingInterval: "month", marketCode: "EG" },
-      async () => {
-        throw new Error("Unexpected Test call");
-      },
       undefined,
       older.check,
     ).then(
@@ -783,7 +780,7 @@ describe("The active attempt", () => {
     const lost = begin("order-one");
     act(() => void lost.fail({ outcome: "unknown" }));
     const sentAndFailed = begin("order-two");
-    act(() => void sentAndFailed.fail(new Error("Synthetic Test failure")));
+    act(() => void sentAndFailed.fail(new Error("Synthetic provider failure")));
     expect(card).toMatchObject({ earlier: true, topupNotSent: false, laterRefused: false });
     const unsent = begin("order-two");
     act(() => void unsent.fail({ outcome: "not_sent" }));
