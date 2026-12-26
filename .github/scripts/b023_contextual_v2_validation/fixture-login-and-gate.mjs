@@ -11,6 +11,7 @@ import {
   requireValue,
   sha256File,
 } from "./local-guards.mjs";
+import { authorityFailureMessage, authorityLabel } from "./learner-authority.mjs";
 
 const GATE_SHA =
   process.env.B023_GATE_SHA256 ||
@@ -65,6 +66,7 @@ let cleanupError;
 let journeyPage;
 const journeyResponses = [];
 const loginResponses = [];
+let authorityVerified = false;
 const blocked = new Set();
 const redact = (value) =>
   typeof value === "string"
@@ -262,12 +264,13 @@ try {
           Authorization: "Bearer " + session.access_token, "Content-Type": "application/json" },
         body: JSON.stringify(data),
       });
-      if (!response.ok) throw new Error("Local learner authority check failed: " + name);
+      if (!response.ok) throw new Error(authorityFailureMessage(name, response));
       return response.json();
     };
     if ((await rpc("has_role", { _user_id: userId, _role: "admin" })) !== false ||
         (await rpc("get_my_billing_access_tier", {})) !== "pro_plus")
       throw new Error("Expected a non-admin learner with Pro Plus access");
+    authorityVerified = true;
   }
   await page.waitForURL((url) => url.origin === base && url.pathname === "/my-learning");
   await page.getByRole("heading", { name: "My Masaarat journey", exact: true }).waitFor({ state: "visible" });
@@ -334,7 +337,7 @@ const receipt = {
   baseOrigin: base,
   fixtureId,
   authMethod: "normal login form → password token endpoint → stored has_role → My journey",
-  authority: "Verified non-admin learner with disposable Pro Plus and technical grants",
+  authority: authorityLabel(authorityVerified),
   fixtureDeleted: Boolean(userId) && !cleanupError,
   credentialFileRemoved: true,
   blockedExternalOrigins: [...blocked].sort(),
