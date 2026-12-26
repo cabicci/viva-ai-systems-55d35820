@@ -48,7 +48,7 @@ P0 exists to learn from real learners, not to prove internal readiness in isolat
 | **Assistant usefulness** | AI support helps or surfaces clear failure modes |
 | **Real friction discovery** | We learn what actually blocks users — not what we assume |
 
-Internal persona sim, audits, and QA inform launch readiness but **do not override** live user evidence during P0.
+Use internal audits and QA to support launch decisions. Give priority to evidence from real users during P0.
 
 ---
 

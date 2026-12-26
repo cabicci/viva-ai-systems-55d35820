@@ -65,7 +65,7 @@ A lesson, path, or feature is not ready for real users if it creates:
 - Intimidating lesson flow
 - Hidden assumptions about tools, skill, or prior lessons
 
-Internal AI and persona review comes before real user exposure. Content stability comes before video regeneration. We ship when the learning experience is clear, winnable, and trustworthy—not when every visual or edge case is perfect.
+Complete the internal AI review before sharing content with learners. Stabilize content before regenerating videos. Check that learners can follow the instructions, complete the task, and trust the result.
 
 Launch means learners can progress with confidence. Polish can follow; trust cannot be repaired easily after it is lost.
 
@@ -151,11 +151,9 @@ Each visible block should ask for one main kind of attention: read, compare, wat
 
 When in doubt, split content into another block or shorten the screen.
 
-### No persona overreaction
+### Weigh feedback by its impact
 
-Persona feedback should guide decisions, not trigger panic edits.
-
-A single isolated complaint does not automatically mean the lesson is broken. Look for patterns, severity, and repetition thresholds before rewriting content. Persona review exists to improve judgment—not to create endless reactive churn.
+Consider the severity and frequency of a problem before rewriting a lesson. An isolated preference rarely justifies a rewrite.
 
 Fix real blockers. Ignore noise. Document the decision.
 
@@ -163,7 +161,7 @@ Fix real blockers. Ignore noise. Document the decision.
 
 Do not keep revising the same lesson forever.
 
-When evidence is strong enough—persona review, audit findings, build stability, and beginner clarity—freeze the decision and move on. Perfection loops delay launch, burn review energy, and often improve wording while breaking lesson rhythm.
+Use the review findings, build stability, and beginner clarity to decide when to freeze the content.
 
 Good enough, verified, and stable beats endlessly polished and still moving.
 
@@ -179,18 +177,18 @@ The project moves in order. Do not skip phases to chase polish, video, or launch
 - **Exit criteria:** Each path has been reviewed against beginner clarity, mission quality, and cognitive load.
 - **Blockers:** Unresolved lesson contradictions, unclear missions, assistant gaps that prevent lesson completion.
 
-### Phase 2 — Persona Diagnostic Review
+### Phase 2 — Review findings
 
-- **Goal:** Run structured AI/persona diagnostics after content is stable—not before.
-- **Inputs:** Stabilized lessons, persona framework, scoring model.
+- **Goal:** Group repeated issues in the reviewed lessons.
+- **Inputs:** Stabilized lessons and review notes.
 - **Outputs:** Repeated patterns, severity-ranked issues, path-level findings.
 - **Exit criteria:** Issues are grouped by severity and repetition, not treated as random comments.
-- **Blockers:** Unstable content, unclear scoring, overreacting to isolated feedback.
+- **Blockers:** Unstable content or incomplete review notes.
 
 ### Phase 3 — Full Content Revision
 
 - **Goal:** Apply diagnostic findings across Intro, Business, Creator, Analyst, Automator, and Builder.
-- **Inputs:** Persona findings, content review system, severity model.
+- **Inputs:** Review findings, content review system, severity model.
 - **Outputs:** Revised lessons, improved missions, reduced intimidation, cleaner flow.
 - **Exit criteria:** High and critical content issues are resolved or explicitly accepted with documented rationale.
 - **Blockers:** Unresolved curriculum structure decisions.
@@ -607,127 +605,12 @@ Test the uncomfortable paths:
 
 Edge-case failure is still launch failure if it blocks trust or completion.
 
-## 8. Persona Diagnostic Framework
-
-Personas are diagnostic tools—not final truth.
-
-They simulate how different Arabic-speaking beginners may experience the product. Their purpose is to produce decisions, not endless comments.
-
-### Persona philosophy
-
-Use personas to stress-test clarity, trust, and flow—not to win arguments or force rewrites from one imagined opinion.
-
-Rules:
-
-- Look for repeated patterns, not isolated complaints
-- Score consistently using the same dimensions
-- Separate product defects from preference
-- End every diagnostic cycle with a decision: continue, revise, pause, or freeze
-
-### Egypt segmentation
-
-Represent learners who prefer direct Egyptian Arabic, practical examples, mobile-first usage, and low tolerance for academic or English-heavy friction.
-
-Test for:
-
-- Natural tone
-- Tool instructions that feel realistic locally
-- Missions that do not assume business sophistication
-
-### Gulf segmentation
-
-Represent learners who may have stronger formal exposure, higher service expectations, and comfort with business-oriented examples.
-
-Test for:
-
-- Clarity without oversimplification that feels childish
-- Professional trust signals
-- Respectful tone and clean progression
-
-### Levant segmentation
-
-Represent learners sensitive to dialect naturalness, social tone, and explanation style.
-
-Test for:
-
-- Whether Arabic feels human rather than translated
-- Whether examples feel culturally plausible
-- Whether emotional pacing stays encouraging
-
-### North Africa segmentation
-
-Represent learners who may face mixed French/English exposure, varied tool access, and strong mobile dependence.
-
-Test for:
-
-- Terminology load
-- Tool availability assumptions
-- Mission feasibility without premium infrastructure
-
-### Arab diaspora segmentation
-
-Represent learners who may be more comfortable with English product language but still need Arabic-first learning and beginner-safe pacing.
-
-Test for:
-
-- Whether English terms help or alienate
-- Whether the product still feels built for Arab learners, not imported Western courseware
-- Whether mobile and mission clarity remain strong
-
-### Persona scoring model
-
-Score each lesson or flow from 1–5 on:
-
-- **Clarity:** Does the learner understand what this screen or lesson is saying?
-- **Flow:** Can they move forward without guessing the next step?
-- **Fatigue:** Does the experience feel too long, dense, or draining?
-- **Motivation:** Do they want to continue after this section?
-- **Mission understanding:** Do they understand what the mission requires before submitting?
-- **UI understanding:** Do buttons, locks, progress, and navigation make sense?
-- **Trust:** Does the product feel safe, honest, and reliable?
-- **Mobile readability:** Is the experience viable on phone?
-
-Low scores across multiple personas matter more than one dramatic quote from a single persona.
-
-### Severity model
-
-Persona findings inherit the project severity model.
-
-- Repeated low scores or trust breaks become High or Critical
-- One-off tone preferences stay Low or Ignore
-- Mission misunderstanding is usually High
-- Completion blockers are Critical
-
-### Repetition thresholds
-
-Do not rewrite based on a single isolated reaction.
-
-Default thresholds:
-
-- **Critical:** one reproducible trust/completion break is enough
-- **High:** same issue appears in 2+ personas or 2+ lessons in the same pattern
-- **Medium:** repeated friction in one path but not universal
-- **Low:** one persona, one lesson, no completion impact
-- **Ignore:** preference, unsupported opinion, or non-reproducible noise
-
-### Diagnostic rules
-
-Run persona diagnostics only on stabilized content.
-
-Process:
-
-1. Define the lesson or flow under test
-2. Run all relevant segments
-3. Score with the model
-4. Group findings by pattern and severity
-5. Recommend a gate: continue, revise, pause, or freeze
-6. Document the decision
-
-Persona output without a decision is incomplete.
+## 8. Review evidence
+Group findings by how often the issue recurs and how it affects learners. Document the evidence and decision.
 
 ## 9. Scoring & Severity Model
 
-All reviews—content, UX, technical, and persona—use the same severity language.
+Content, UX, and technical reviews use the same severity language.
 
 ### Critical
 
@@ -788,7 +671,7 @@ Isolated noise, preference, or unsupported opinion.
 
 Examples:
 
-- One persona dislikes a valid example style
+- One reviewer dislikes a valid example style
 - Taste disagreement without learning impact
 - Non-reproducible complaint
 - Suggestion that violates blueprint rules
@@ -824,7 +707,7 @@ Use **Pause** when:
 
 Use **Revise** when:
 
-- Persona, content, UX, or technical review found actionable High or Critical issues
+- Content, UX, or technical review found actionable High or Critical issues
 - Lesson promises, missions, or flow need targeted correction
 - The issue is clear, scoped, and worth fixing before moving forward
 

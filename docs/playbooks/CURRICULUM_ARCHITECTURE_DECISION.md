@@ -165,7 +165,7 @@ Add these 5 lessons later during implementation (not in this documentation step)
 
 **Reason:**
 
-Intro is the gate into all paths. It must become beginner-safe, confidence-building, and structurally aligned before large-scale persona testing.
+Intro is the gate into all paths. It must become beginner-safe, confidence-building, and structurally aligned.
 
 ---
 
