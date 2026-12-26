@@ -1,7 +1,4 @@
-import arEGUi from "@/locales/ar-EG/ui.json";
-import arMSAUi from "@/locales/ar-MSA/ui.json";
-import arGulfUi from "@/locales/ar-Gulf/ui.json";
-import enUi from "@/locales/en/ui.json";
+import { arEGUi, arMSAUi, arGulfUi, enUi } from "./ui-catalogs";
 import { DEFAULT_LOCALE, type SupportedLocale } from "./types";
 
 type UiStringMap = Record<string, string>;
