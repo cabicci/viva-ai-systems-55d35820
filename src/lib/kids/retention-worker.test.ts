@@ -1,4 +1,9 @@
-import { describe, expect, it, vi } from "vitest";
+import { createHmac, randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
+import ts from "typescript";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as resend from "../../../supabase/functions/_shared/resend";
+import * as webhookHandler from "../../../supabase/functions/kids-retention-webhook/handler";
 import {
   authorizedRetentionJob,
   retentionNotice,
@@ -129,5 +134,115 @@ describe("Kids retention worker", () => {
         "short",
       ),
     ).toBe(false);
+  });
+});
+
+describe("signed delivery notice through the Kids retention entrypoint", () => {
+  // Execute the actual authored entrypoint. Only the npm/Deno host bindings are
+  // replaced; the switch, body limit, signature check and recording are real.
+  const entrypoint = ts.transpileModule(
+    readFileSync("supabase/functions/kids-retention-webhook/index.ts", "utf8"),
+    { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } },
+  ).outputText;
+  const key = randomBytes(32);
+  const serviceKey = randomBytes(32).toString("hex");
+  const sentAt = Math.floor(Date.now() / 1000);
+  const occurredAt = new Date(sentAt * 1000).toISOString();
+  const environment: Record<string, string> = {
+    KIDS_RETENTION_WEBHOOK_ENABLED: "true",
+    RESEND_WEBHOOK_SECRET: `whsec_${key.toString("base64")}`,
+    SUPABASE_URL: "https://database.example.test",
+    SUPABASE_SERVICE_ROLE_KEY: serviceKey,
+  };
+  const notice = {
+    type: "email.delivered",
+    created_at: occurredAt,
+    data: { email_id: "provider-1", to: [claim.recipient_email] },
+  };
+  const unexpected: string[] = [];
+  const rpc = vi.fn(async (_name: string, _args?: Record<string, unknown>) => ({
+    data: true,
+    error: null,
+  }));
+  const createClient = vi.fn((_url: string, _key: string, _options?: unknown) => ({ rpc }));
+  const network = vi.fn(async (input: string | URL | Request) => {
+    const url = input instanceof Request ? input.url : String(input);
+    unexpected.push(url);
+    throw new Error("Unexpected network request: " + url);
+  });
+  let endpoint: (request: Request) => Promise<Response>;
+
+  /** Signs `signedBody` by the published Svix scheme, then delivers `body`. */
+  const deliver = (signedBody: string, body = signedBody) => {
+    const id = "msg_synthetic_1";
+    const signature = createHmac("sha256", key)
+      .update(`${id}.${sentAt}.${signedBody}`)
+      .digest("base64");
+    return endpoint(
+      new Request("https://functions.example.test/kids-retention-webhook", {
+        method: "POST",
+        headers: {
+          "svix-id": id,
+          "svix-timestamp": String(sentAt),
+          "svix-signature": `v1,${signature}`,
+        },
+        body,
+      }),
+    );
+  };
+
+  beforeEach(() => {
+    unexpected.length = 0;
+    rpc.mockClear();
+    createClient.mockClear();
+    network.mockClear();
+    vi.stubGlobal("fetch", network);
+    new Function("require", "Deno", "exports", entrypoint)(
+      (name: string) => {
+        if (name === "npm:@supabase/supabase-js@2.105.4") return { createClient };
+        if (name === "../_shared/resend.ts") return resend;
+        if (name === "./handler.ts") return webhookHandler;
+        unexpected.push(name);
+        throw new Error("Unexpected entrypoint import: " + name);
+      },
+      {
+        env: { get: (name: string) => environment[name] },
+        serve: (handler: typeof endpoint) => {
+          endpoint = handler;
+        },
+      },
+      {},
+    );
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    // Counted separately: the entrypoint catches a thrown error and answers 503.
+    expect(unexpected).toEqual([]);
+    expect(network).not.toHaveBeenCalled();
+  });
+
+  it("records one delivery for a correctly signed notice", async () => {
+    const response = await deliver(JSON.stringify(notice));
+    expect(response.status).toBe(204);
+    expect(createClient).toHaveBeenCalledExactlyOnceWith(
+      environment.SUPABASE_URL,
+      serviceKey,
+      expect.anything(),
+    );
+    expect(rpc).toHaveBeenCalledExactlyOnceWith("kids_record_retention_delivery", {
+      p_event_id: "msg_synthetic_1",
+      p_email_id: "provider-1",
+      p_recipient: claim.recipient_email,
+      p_kind: "email.delivered",
+      p_occurred_at: occurredAt,
+    });
+  });
+
+  it("rejects a body changed after signing, with the same key and time, before any database access", async () => {
+    const changed = { ...notice, data: { ...notice.data, email_id: "provider-2" } };
+    const response = await deliver(JSON.stringify(notice), JSON.stringify(changed));
+    expect(response.status).toBe(401);
+    expect(createClient).not.toHaveBeenCalled();
+    expect(rpc).not.toHaveBeenCalled();
   });
 });
