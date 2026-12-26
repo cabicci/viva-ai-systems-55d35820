@@ -16,7 +16,7 @@ if (typeof globalThis.addEventListener === "function") {
 /* ---------------------------------------------------------------- */
 
 const IS_DEV =
-  (typeof import.meta !== "undefined" && (import.meta as { env?: { DEV?: boolean } }).env?.DEV) ??
+  (typeof import.meta !== "undefined" && import.meta.env?.DEV) ??
   (typeof process !== "undefined" && process.env?.NODE_ENV !== "production");
 
 /* ---------------------------------------------------------------- */
