@@ -9,7 +9,7 @@ on:
       - main
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.event_name == 'push' && github.run_id || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -21,6 +21,13 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           fetch-depth: 2
+
+      - name: Verify each revision and the net change for new credentials
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          TIP_SHA: ${{ github.event.pull_request.head.sha || github.event.after }}
+          PR_COUNT: ${{ github.event.pull_request.commits }}
+        run: python3 -I -B scripts/ci/verify-new-credentials.py
 
       - name: Local-only files stay ignored (synthetic paths)
         run: |
