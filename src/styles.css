@@ -154,7 +154,7 @@
   }
 
   ::selection {
-    background: color-mix(in oklab, var(--color-primary) 35%, transparent);
+    background: oklch(0.53 0.08 235);
     color: var(--color-primary-foreground);
   }
 
