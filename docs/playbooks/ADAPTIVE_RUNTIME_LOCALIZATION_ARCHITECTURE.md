@@ -501,7 +501,7 @@ MSA canonical scripts are **locked and API-reviewed** (`2026-06-18.1-polished`, 
 
 ### 11.8 No-regression checks for `ar-EG`
 
-- Persona-100 or subset smoke on **`ar-EG` only** after every phase
+- Run this smoke check on **`ar-EG` only** after every phase.
 - Bunny playback 100/100 unchanged
 - P0.2 assistant thresholds unchanged for Egyptian path
 - **Zero** diff in `src/components/intro/lessons/*.ts` during Phase 0–2

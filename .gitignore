@@ -39,18 +39,12 @@ public/**/*.mp4
 .env.*
 !.env.example
 
-# Persona-sim â€” internal QA only; never deploy to public/
-public/persona-sim/
+# Exclude retired QA tools and generated reports from future commits.
+/public/persona-sim/
 public/lesson-audit/
-scripts/persona-sim/output/
+/scripts/persona-sim/
 # Generated lesson-audit outputs (regenerate via scripts/cross-path-audit.ts)
 scripts/lesson-audit/output/
-# Local-only P100 persona-sim runners (keep on disk; exclude from git + roadmap:guard)
-scripts/persona-sim/run_p100_*.ts
-scripts/persona-sim/**/persona-sim-p100-*
-scripts/persona-sim/**/*-raw.json
-scripts/persona-sim/**/*checkpoint*.json
-scripts/persona-sim/**/*.heatmap.csv
 
 # Canonical API audit local reports (regenerate locally; gate recorded in ADAPTIVE_LESSON_ENGINE.md Â§9fâ€“Â§9g)
 docs/playbooks/adaptive-canonical/reports/*.md

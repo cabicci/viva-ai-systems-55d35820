@@ -1,13 +1,13 @@
 ---
 name: Auto-trigger lesson video on content change
-description: After ANY edit to a lesson file under src/components/intro/lessons/, immediately trigger the GitHub Action to rebuild the video with the new content
+description: Legacy lesson video builds remain frozen. Editing a lesson never authorizes a rebuild.
 type: preference
 ---
 
-# ⛔ FROZEN — Content-freeze mode (post-v12)
+# ⛔ FROZEN — Content-freeze mode
 
-**Status (2026-06-03 → until v13 sim is green):**
-كل توليد فيديو على Bunny و rendering عبر Remotion **متوقف**. السبب: تقرير v12 كشف إن المحتوى محتاج إعادة هيكلة كاملة (إعادة ترتيب المسارات + إعادة كتابة Builder m5+/Automator m3-4). أي rebuild دلوقتي = إهدار credits + فيديوهات هتتعمل تاني بعد أسابيع.
+**Status: Frozen since 2026-06-03**
+كل توليد فيديو على Bunny و rendering عبر Remotion **متوقف**. السبب: المحتوى محتاج إعادة هيكلة كاملة (إعادة ترتيب المسارات + إعادة كتابة Builder m5+/Automator m3-4). أي rebuild دلوقتي = إهدار credits + فيديوهات هتتعمل تاني بعد أسابيع.
 
 ## القواعد خلال الـ freeze
 - ❌ ممنوع تشغيل `bash scripts/trigger-lesson.sh` لأي سبب.
@@ -17,7 +17,7 @@ type: preference
 - ✅ rename للملفات/الـ GUIDs مسموح بس بدون re-render.
 
 ## شرط رفع الـ freeze
-بعد ما `run_v13_full.py` يطلع completion ≥ 80% و Builder confusion < 3 → نشيل البانر ده ونعمل bulk trigger لكل الدروس المعدّلة.
+يستمر وقف التوليد التلقائي حتى اكتمال المحتوى وترتيب المسارات وموافقة المالك صراحةً على الاستئناف. تغيير أدوات الاختبار لا يرفع التجميد.
 
 ---
 

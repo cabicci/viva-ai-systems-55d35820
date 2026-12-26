@@ -10,7 +10,7 @@
 | **Keep** | `assistant-runtime` edge fn, `platform-retrieval.ts`, `knowledge_chunks` schema/RPC, `assistant-seed.functions.ts`, assistant UI, locale-lessons packages, AG4 manifest |
 | **Refactor** | Dual seed pipelines (Python + TS) → consolidate on locale-package indexer |
 | **Replace** | `docs/ARCHITECTURE.md`, `docs/RUNBOOK.md` stale RAG references |
-| **Archive** | Phase13b reports, persona-sim old versions, `ASSISTANT_REALITY_AUDIT.md` |
+| **Archive** | Phase13b reports, `ASSISTANT_REALITY_AUDIT.md` |
 | **Delete** | Doc refs to non-existent `ingest-curriculum-knowledge`, `semantic-search`, `AssistantFab` |
 | **Missing** | Conversation DB persistence, assistant token logging, locale-aware vector corpus |
 

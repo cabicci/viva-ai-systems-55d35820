@@ -100,8 +100,14 @@ jobs:
       - name: Backup key text conversion (synthetic keys only)
         run: python -m unittest discover -s scripts/recovery -p 'test_*.py'
 
-      - name: Persona provider diagnostics (synthetic requests)
-        run: python -B scripts/persona-sim/test_provider_diagnostics.py
+      - name: Keep retired rehearsal files out of the repository
+        run: |
+          for path in scripts/persona-sim public/persona-sim; do
+            if [ -e "$path" ] || [ -L "$path" ]; then
+              echo "::error::Remove the retired rehearsal path $path"
+              exit 1
+            fi
+          done
 
       - name: Unified card registration and assistant integration
         run: bun run assistant:verify
