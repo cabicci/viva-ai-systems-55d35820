@@ -49,7 +49,8 @@ export const BOUNDARY_COPY: Record<SupportedLocale, BoundaryCopy> = {
     notFoundHome: "Back to home",
     errorTitle: "This page didn't load",
     errorBody: "Something went wrong on our end. Try again or go back to the home page.",
-    unconfirmedBody: "We couldn’t confirm whether your request went through. Check the result before sending it again.",
+    unconfirmedBody:
+      "We couldn’t confirm whether your request went through. Check the result before sending it again.",
     retry: "Try again",
     home: "Home",
   },

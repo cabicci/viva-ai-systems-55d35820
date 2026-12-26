@@ -43,7 +43,11 @@ export function brandedErrorResponse(request: Request): Response {
   });
 }
 
-export function renderErrorPage(locale: SupportedLocale, keepDefault = false, canRetry = false): string {
+export function renderErrorPage(
+  locale: SupportedLocale,
+  keepDefault = false,
+  canRetry = false,
+): string {
   const { lang, dir } = LOCALE_META[locale];
   const copy = BOUNDARY_COPY[locale];
   const home = locale === DEFAULT_LOCALE && !keepDefault ? "/" : `/?locale=${locale}`;
