@@ -48,7 +48,9 @@ export async function completeNativeLessonForUser(
   const result = await supabaseAdmin.rpc("complete_native_lesson", {
     p_user: user.userId,
     p_lesson: input.lessonId,
-    p_mission: missionId,
+    // SQL accepts NULL for missionless/admin completion; the regenerated types
+    // currently narrow this parameter to string, so preserve the runtime contract.
+    p_mission: missionId as string,
   });
   if (result.error) throw new Error(result.error.message);
   const receipt = result.data as { userId?: string; lessonId?: string; status?: string } | null;
