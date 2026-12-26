@@ -21,10 +21,13 @@ const { indexerBuild: assistantIndexerBuild, deploymentFingerprint: assistantDep
 
 export default function configure(env: ConfigEnv) {
   const settings = loadEnv(env.mode, process.cwd(), "");
-  const fallback = env.command === "build" ? {
-    VITE_SUPABASE_URL: SUPABASE_URL_FALLBACK,
-    VITE_SUPABASE_PUBLISHABLE_KEY: SUPABASE_PUBLISHABLE_KEY_FALLBACK,
-  } : undefined;
+  const fallback =
+    env.command === "build"
+      ? {
+          VITE_SUPABASE_URL: SUPABASE_URL_FALLBACK,
+          VITE_SUPABASE_PUBLISHABLE_KEY: SUPABASE_PUBLISHABLE_KEY_FALLBACK,
+        }
+      : undefined;
   const backend = publicBuildSettings(env.mode, process.env, settings, undefined, fallback);
   // Do not turn a file's client settings into process overrides for a later build.
   Object.assign(process.env, backend.server);
@@ -34,22 +37,27 @@ export default function configure(env: ConfigEnv) {
   // @cloudflare/vite-plugin builds from this — wrangler.jsonc main alone is insufficient.
   return defineConfig({
     vite: {
-      plugins: [packedUiCatalogs(__dirname), {
-        name: "keep-lesson-packages-server-only",
-        apply: "build",
-        generateBundle(_options, bundle) {
-          if (this.environment.config.consumer !== "client") return;
-          for (const entry of Object.values(bundle)) {
-            if (entry.type !== "chunk") continue;
-            for (const moduleId of entry.moduleIds) {
-              const id = moduleId.replaceAll("\\", "/").split("?")[0];
-              const isLocalizedBody = /\/locale-lessons\/[^/]+\/lessons\/[^/]+\.json$/.test(id);
-              const isNativeBody = /\/components\/intro\/lessons\/(?!index\.ts$|lesson-registry\.ts$)[^/]+\.ts$/.test(id);
-              if (isLocalizedBody || isNativeBody) this.error("Learner lesson packages must only be bundled on the server.");
+      plugins: [
+        packedUiCatalogs(__dirname),
+        {
+          name: "keep-lesson-packages-server-only",
+          apply: "build",
+          generateBundle(_options, bundle) {
+            if (this.environment.config.consumer !== "client") return;
+            for (const entry of Object.values(bundle)) {
+              if (entry.type !== "chunk") continue;
+              for (const moduleId of entry.moduleIds) {
+                const id = moduleId.replaceAll("\\", "/").split("?")[0];
+                const isLocalizedBody = /\/locale-lessons\/[^/]+\/lessons\/[^/]+\.json$/.test(id);
+                const isNativeBody =
+                  /\/components\/intro\/lessons\/(?!index\.ts$|lesson-registry\.ts$)[^/]+\.ts$/.test(id);
+                if (isLocalizedBody || isNativeBody)
+                  this.error("Learner lesson packages must only be bundled on the server.");
+              }
             }
-          }
+          },
         },
-      }],
+      ],
       resolve: {
         alias: [
           { find: "entities/lib/decode.js", replacement: path.resolve(__dirname, "node_modules/entities/lib/decode.js") },
