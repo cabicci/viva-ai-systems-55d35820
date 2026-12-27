@@ -24,7 +24,6 @@ export const AUTH_UI_KEYS = [
   "auth.login.error.credentials",
   "auth.login.error.connection",
   "auth.login.error.rateLimit",
-  "auth.login.error.unconfirmed",
   "auth.login.footerNew",
   "auth.login.toast.success",
   "auth.signup.title",
