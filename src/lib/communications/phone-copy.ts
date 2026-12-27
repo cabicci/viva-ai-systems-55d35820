@@ -67,7 +67,8 @@ const copy = {
     off: "تأكيد الجوال غير متاح حاليًا.",
     confirmedEmail: "تأكّد رقم جوالك. أكّد بريدك الإلكتروني أول عشان تشوف حالة الرقم.",
     loadFailed: "ما قدرنا نعرض حالة رقمك. حاول مرة ثانية.",
-    confirmedRefresh: "تأكّد رقمك، لكن ما قدرنا نحدّث الشاشة. اضغط «حاول مرة ثانية» عشان تشوف الحالة.",
+    confirmedRefresh:
+      "تأكّد رقمك، لكن ما قدرنا نحدّث الشاشة. اضغط «حاول مرة ثانية» عشان تشوف الحالة.",
     retry: "حاول مرة ثانية",
     invalid: "الرمز غير صحيح. راجعه وحاول مرة ثانية.",
     disabled: "تأكيد الجوال غير متاح حاليًا.",
@@ -94,7 +95,8 @@ const copy = {
     off: "Phone verification is currently unavailable.",
     confirmedEmail: "Your number is verified. Confirm your email first to see the current status.",
     loadFailed: "We couldn’t load your phone status. Try again.",
-    confirmedRefresh: "Your number is verified, but we couldn’t refresh this page. Select “Try again” to see the current status.",
+    confirmedRefresh:
+      "Your number is verified, but we couldn’t refresh this page. Select “Try again” to see the current status.",
     retry: "Try again",
     invalid: "Incorrect code. Check it and try again.",
     disabled: "Phone verification is currently unavailable.",
