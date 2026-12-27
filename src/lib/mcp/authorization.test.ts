@@ -3,7 +3,8 @@ import { describe, it, expect, vi } from "vitest";
 import { Authorization } from "./oauth.server";
 import { MemoryStore } from "./test-store";
 import { hash, encrypt, decrypt, randomToken } from "./crypto.server";
-import { readConfig, type Config, type NativeIdentity } from "./contracts";
+import { emptyInput, readConfig, type Config, type NativeIdentity } from "./contracts";
+import { authorizeOperation } from "./operations.server";
 
 export const config: Config = {
   origin: "https://masaarat.ai",
@@ -199,4 +200,110 @@ it("expires pending pairings and relays a refusal without issuing a redeemable c
   now += 300_001;
   await expect(auth.startPairing(expired)).rejects.toThrow("MCP_AUTHORIZATION_UNAVAILABLE");
   await expect(auth.pollPairing(expired)).rejects.toThrow("MCP_AUTHORIZATION_UNAVAILABLE");
+});
+
+it("requires fresh consent after a temporary connection expires", async () => {
+  let now = Date.now();
+  const student: NativeIdentity = {
+    ...user,
+    admin: false,
+    expires: Math.floor(now / 1000) + 10_800,
+  };
+  const store = new MemoryStore(() => now);
+  const auth = new Authorization(
+    config,
+    store,
+    async () => student,
+    () => now,
+  );
+  const client_id = "codex";
+  const redirect_uri = config.clients.codex.redirectUris[0];
+  const resource = config.resource;
+
+  async function begin() {
+    const verifier = randomToken();
+    const state = randomToken();
+    const url = await auth.begin({
+      response_type: "code",
+      client_id,
+      redirect_uri,
+      resource,
+      code_challenge: await hash(verifier),
+      code_challenge_method: "S256",
+      state,
+      scope: "platform:read",
+    });
+    const request = new URL(url).searchParams.get("request");
+    if (!request) throw new Error("Missing request");
+    return { request, verifier, state };
+  }
+
+  async function complete({ request, verifier, state }: Awaited<ReturnType<typeof begin>>) {
+    const callback = new URL(await auth.approve(request, student, true));
+    expect(callback.searchParams.get("state")).toBe(state);
+    const code = callback.searchParams.get("code");
+    if (!code) throw new Error("Missing code");
+    const token = await auth.exchange({
+      grant_type: "authorization_code",
+      client_id,
+      redirect_uri,
+      resource,
+      code_verifier: verifier,
+      code,
+    });
+    expect(token).not.toHaveProperty("refresh_token");
+    return token.access_token;
+  }
+
+  const authenticate = (token: string) =>
+    auth.authenticate(new Request(resource, { headers: { Authorization: `Bearer ${token}` } }));
+
+  const first = await begin();
+  const oldToken = await complete(first);
+  const original = await authenticate(oldToken);
+  expect(original.userId).toBe(student.userId);
+  expect(original.scopes).toEqual(["platform:read"]);
+
+  expect(await store.grants(student.userId)).toHaveLength(1);
+  now += 3_600_001;
+  expect(student.expires).toBeGreaterThan(Math.floor(now / 1000));
+  await expect(authenticate(oldToken)).rejects.toThrow("invalid_token");
+
+  const declined = await begin();
+  const refusal = new URL(await auth.approve(declined.request, student, false));
+  expect(refusal.searchParams.get("state")).toBe(declined.state);
+  expect(refusal.searchParams.get("error")).toBe("access_denied");
+  expect(refusal.searchParams.has("code")).toBe(false);
+  expect(await store.grants(student.userId)).toEqual([]);
+
+  const next = await begin();
+  expect(next.request).not.toBe(declined.request);
+  expect(next.request).not.toBe(first.request);
+  expect(next.state).not.toBe(first.state);
+  expect(next.verifier).not.toBe(first.verifier);
+  expect((await auth.request(next.request)).scopes).toEqual(["platform:read"]);
+  expect(await store.grants(student.userId)).toEqual([]);
+
+  const current = await authenticate(await complete(next));
+  expect(current.userId).toBe(student.userId);
+  expect(current.scopes).toEqual(["platform:read"]);
+  expect(current.grantId).not.toBe(original.grantId);
+  await expect(authenticate(oldToken)).rejects.toThrow("invalid_token");
+
+  const run = vi.fn(async () => ({}));
+  expect(() =>
+    authorizeOperation(
+      {
+        id: "synthetic_learning_read",
+        title: "Synthetic learning read",
+        description: "Synthetic scope check",
+        scope: "learning:read",
+        write: false,
+        input: emptyInput,
+        run,
+      },
+      current,
+    ),
+  ).toThrow("insufficient_scope");
+  expect(run).not.toHaveBeenCalled();
 });
