@@ -1,0 +1,12 @@
+import React from 'react';
+import {createRoot} from 'react-dom/client';
+import {Toaster} from 'sonner';
+import '../src/styles.css';
+import {Route as Signup} from '../src/routes/signup';
+import {Route as Forgot} from '../src/routes/forgot-password';
+import {Route as Reset} from '../src/routes/reset-password';
+const q = new URLSearchParams(location.search);
+document.documentElement.lang=q.get('lang');
+document.documentElement.dir=q.get('lang')==='en'?'ltr':'rtl';
+const Page = ({signup:Signup,forgot:Forgot,reset:Reset}[q.get('view')]).options.component;
+createRoot(document.getElementById('stage')).render(<><Page/><Toaster duration={60000} dir={document.dir}/></>);

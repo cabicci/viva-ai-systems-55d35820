@@ -1,0 +1,54 @@
+name: Compare signup and recovery in an offline fixture
+on:
+  push:
+    branches: [lab/feedback-119-1003]
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: "1.5.0"
+      - name: Install locked dependencies only
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "27ce3bb66efa3684ff4f2830c603eb4be67c1028"
+          test "$(sha256sum .github/feedback.patch | cut -d' ' -f1)" = "181b6062d9c4bba61299b37ae6c8ac0f4db3abb1e6e018fb21e6fd02e4f31f99"
+          bun install --frozen-lockfile --ignore-scripts >"$RUNNER_TEMP/deps.log"
+          mkdir fixture119 "$RUNNER_TEMP/outputs"
+          cp .github/feedback/*.jsx fixture119/
+          cp .github/feedback/*.mjs .
+      - name: Compare inside isolated runner
+        run: |
+          set -euo pipefail
+          cat >"$RUNNER_TEMP/test.sh" <<'SH'
+          set -euo pipefail
+          test "$(ip -o link show | cut -d: -f2 | xargs)" = lo
+          test -z "$(ip route show default)"
+          checks() {
+            node node_modules/vitest/vitest.mjs run --maxWorkers=2 src/lib/__tests__/{signup-recovery,recovery-return-context,invitation-auth-forms}.test.tsx src/lib/__tests__/locale-auth.test.ts
+          }
+          checks
+          node bundle.mjs before
+          git apply --check .github/feedback.patch
+          git apply .github/feedback.patch
+          sha256sum --check .github/feedback/digests.txt
+          checks
+          node bundle.mjs after
+          node browser.mjs "$RUNNER_TEMP/outputs"
+          SH
+          sudo unshare -n -- bash -ec 'ip link set lo up; exec runuser -u "$1" -- env -i PATH="$2" HOME="$3" RUNNER_TEMP="$4" CI=true GITHUB_ACTIONS=true bash "$4/test.sh"' bash "$(id -un)" "$PATH" "$HOME" "$RUNNER_TEMP"
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: synthetic-feedback-119
+          path: ${{ runner.temp }}/outputs/
+          if-no-files-found: warn
+          retention-days: 1

@@ -1,0 +1,658 @@
+diff --git a/src/lib/__tests__/recovery-return-context.test.tsx b/src/lib/__tests__/recovery-return-context.test.tsx
+index f3b5e8f1..1394f710 100644
+--- a/src/lib/__tests__/recovery-return-context.test.tsx
++++ b/src/lib/__tests__/recovery-return-context.test.tsx
+@@ -1,5 +1,6 @@
+ import type { ComponentType, ReactNode } from "react";
+ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
++import { toast } from "sonner";
+ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+ import {
+   authReturnNavigation,
+@@ -163,7 +164,10 @@ it("does not navigate when the mocked password update fails", async () => {
+   for (const field of container.querySelectorAll('input[type="password"]'))
+     fireEvent.change(field, { target: { value: "synthetic-only" } });
+   fireEvent.submit(screen.getByRole("button", { name: "auth.reset.submit" }).closest("form")!);
+-  await waitFor(() => expect(state.update).toHaveBeenCalledTimes(1));
++  await waitFor(() => expect(toast.error).toHaveBeenCalledWith("auth.reset.error.failed"));
++  expect(state.update).toHaveBeenCalledTimes(1);
++  expect(screen.getByRole("button", { name: "auth.reset.submit" })).toBeEnabled();
++  expect(document.body).not.toHaveTextContent("Synthetic failure");
+   expect(state.navigate).not.toHaveBeenCalled();
+ });
+
+@@ -415,3 +419,122 @@ describe("announcement and focus", () => {
+     expect(document.activeElement).not.toBe(heading());
+   });
+ });
++
++describe("safe account recovery feedback", () => {
++  async function recoveryForm(flow: "reset" | "forgot") {
++    const { container } = page(flow === "reset" ? "/reset-password" : "/forgot-password");
++    const label = "auth." + flow + ".submit";
++    const button = await screen.findByRole("button", { name: label });
++    const form = button.closest("form")!;
++    const fields = container.querySelectorAll<HTMLInputElement>("input");
++    const value = flow === "reset" ? "synthetic-only" : "synthetic@example.test";
++    for (const field of fields) fireEvent.change(field, { target: { value } });
++    return { fields, value, button, form };
++  }
++
++  it.each([
++    null,
++    { code: "over_email_send_rate_limit", status: 429 },
++    { status: 429 },
++    { code: "user_not_found" },
++  ])("keeps the same conditional inbox guidance for %j", async (detail) => {
++    const { form } = await recoveryForm("forgot");
++    const error = detail && { ...detail, message: "private diagnostic" };
++    state.reset.mockResolvedValueOnce({ error });
++    fireEvent.submit(form);
++    expect(await screen.findByRole("status")).toHaveTextContent("auth.forgot.sentMessage");
++    expect(document.body).not.toHaveTextContent("private diagnostic");
++    expect(screen.queryByRole("button", { name: "auth.forgot.submit" })).toBeNull();
++    expect(toast.success).not.toHaveBeenCalled();
++    expect(toast.error).not.toHaveBeenCalled();
++    expect(state.reset).toHaveBeenCalledTimes(1);
++    expect(state.navigate).not.toHaveBeenCalled();
++  });
++
++  it.each([
++    ["forgot", { code: "over_request_rate_limit", status: 429 }, "auth.error.rateLimit"],
++    ["forgot", { status: 500 }, "auth.forgot.error.failed"],
++    ["forgot", { name: "AuthRetryableFetchError" }, "auth.error.connection"],
++    ["reset", { code: "same_password" }, "auth.reset.error.same"],
++    ["reset", { code: "weak_password" }, "auth.error.weak"],
++    ["reset", { status: 429 }, "auth.error.rateLimit"],
++    ["reset", { status: 0 }, "auth.error.connection"],
++  ] as ["forgot" | "reset", Record<string, unknown>, string][])("handles %s %j without leaking the message", async (flow, detail, key) => {
++    const { form, button, fields, value } = await recoveryForm(flow);
++    const api = flow === "forgot" ? state.reset : state.update;
++    api.mockResolvedValueOnce({ error: { ...detail, message: "private diagnostic" } });
++    fireEvent.submit(form);
++    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(key));
++    expect(toast.error).toHaveBeenCalledTimes(1);
++    expect(document.body).not.toHaveTextContent("private diagnostic");
++    expect(button).toBeEnabled();
++    for (const field of fields) expect(field).toHaveValue(value);
++    expect(toast.success).not.toHaveBeenCalled();
++    expect(state.navigate).not.toHaveBeenCalled();
++    expect(api).toHaveBeenCalledTimes(1);
++  });
++
++  it.each(["forgot", "reset"] as ("forgot" | "reset")[])("unlocks %s only for a manual retry", async (flow) => {
++    const { form, button, fields, value } = await recoveryForm(flow);
++    const api = flow === "forgot" ? state.reset : state.update;
++    api.mockRejectedValueOnce(new TypeError("private diagnostic"));
++    fireEvent.submit(form);
++    fireEvent.submit(form);
++    expect(api).toHaveBeenCalledTimes(1);
++    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("auth.error.connection"));
++    expect(toast.error).toHaveBeenCalledTimes(1);
++    expect(document.body).not.toHaveTextContent("private diagnostic");
++    expect(button).toBeEnabled();
++    for (const field of fields) expect(field).toHaveValue(value);
++    expect(state.navigate).not.toHaveBeenCalled();
++    expect(toast.success).not.toHaveBeenCalled();
++    expect(api).toHaveBeenCalledTimes(1);
++    fireEvent.submit(form);
++    if (flow === "forgot") {
++      expect(await screen.findByRole("status")).toHaveTextContent("auth.forgot.sentMessage");
++      expect(api).toHaveBeenLastCalledWith(value, {
++        redirectTo: recoveryRedirectUrl(window.location.origin, state.search),
++      });
++    } else {
++      await waitFor(() =>
++        expect(state.navigate).toHaveBeenCalledWith(authReturnNavigation(state.search)),
++      );
++    }
++    expect(api).toHaveBeenCalledTimes(2);
++    expect(api.mock.calls[0]).toEqual(api.mock.calls[1]);
++  });
++
++  it("allows for a lost confirmation only while retrying the same password", async () => {
++    const { fields, form } = await recoveryForm("reset");
++    state.update
++      .mockRejectedValueOnce(new TypeError("disconnected"))
++      .mockResolvedValue({ error: { code: "same_password" } });
++    fireEvent.submit(form);
++    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("auth.error.connection"));
++    fireEvent.submit(form);
++    await waitFor(() =>
++      expect(toast.error).toHaveBeenLastCalledWith("auth.reset.error.possibleSuccess"),
++    );
++    for (const field of fields) fireEvent.change(field, { target: { value: "another-test" } });
++    fireEvent.submit(form);
++    await waitFor(() => expect(toast.error).toHaveBeenLastCalledWith("auth.reset.error.same"));
++    expect(state.navigate).not.toHaveBeenCalled();
++    expect(toast.success).not.toHaveBeenCalled();
++  });
++
++  it.each(["session_expired", "session_not_found", "otp_expired", "refresh_token_not_found", "bad_jwt"])(
++    "offers the contextual recovery link for %s on submit",
++    async (code) => {
++      const { form } = await recoveryForm("reset");
++      state.update.mockResolvedValueOnce({ error: { code } });
++      fireEvent.submit(form);
++      expect(await screen.findByRole("alert")).toHaveTextContent("auth.reset.linkFailed");
++      const link = screen.getByRole("link", { name: "auth.reset.requestNewLink" });
++      const url = new URL(link.getAttribute("href")!, window.location.origin);
++      expect(url.pathname).toBe("/forgot-password");
++      expect(Object.fromEntries(url.searchParams)).toEqual({ locale: "en", returnTo: lesson });
++      expect(state.navigate).not.toHaveBeenCalled();
++      expect(toast.success).not.toHaveBeenCalled();
++    },
++  );
++});
+diff --git a/src/lib/__tests__/signup-recovery.test.tsx b/src/lib/__tests__/signup-recovery.test.tsx
+index 7ca0e56a..e7467233 100644
+--- a/src/lib/__tests__/signup-recovery.test.tsx
++++ b/src/lib/__tests__/signup-recovery.test.tsx
+@@ -1,6 +1,7 @@
+ import type { ReactNode } from "react";
+ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
++import { toast } from "sonner";
+
+ const state = vi.hoisted(() => ({ signup: vi.fn(), navigate: vi.fn() }));
+ vi.mock("@tanstack/react-router", () => ({
+@@ -48,6 +49,8 @@ describe("mobile signup recovery and continuation", () => {
+     expect(screen.getByRole("button", { name: "auth.signup.submit" })).toBeEnabled();
+     fireEvent.submit(form);
+     expect(await screen.findByRole("status")).toHaveTextContent("auth.signup.toast.success");
++    expect(screen.queryByRole("alert")).toBeNull();
++    expect(toast.error).toHaveBeenCalledWith("auth.signup.error.connection");
+     expect(state.signup).toHaveBeenCalledTimes(2);
+     expect(state.navigate).not.toHaveBeenCalled();
+   });
+@@ -66,12 +69,44 @@ describe("mobile signup recovery and continuation", () => {
+     resolve({ data: { user: null, session: null }, error: null });
+     await screen.findByRole("status");
+   });
+-  it("keeps returned registration errors visible and the form usable", async () => {
+-    state.signup.mockResolvedValueOnce({ data: null, error: { message: "Rate limit" } });
++  it.each([
++    [{}, "auth.signup.error.failed"],
++    [{ code: "unknown" }, "auth.signup.error.failed"],
++    [{ code: "weak_password" }, "auth.error.weak"],
++    [{ name: "AuthRetryableFetchError", status: 0 }, "auth.signup.error.connection"],
++    [{ status: 429 }, "auth.error.rateLimit"],
++    [{ code: "over_email_send_rate_limit" }, "auth.error.rateLimit"],
++  ] as [Record<string, unknown>, string][])("keeps signup usable on %j and shows only %s", async (detail, key) => {
++    const error = { message: "Rate limit", ...detail };
++    state.signup.mockResolvedValueOnce({ data: null, error });
+     fireEvent.submit(fill());
+-    expect(await screen.findByRole("alert")).toHaveTextContent("Rate limit");
++    expect(await screen.findByRole("alert")).toHaveTextContent(key);
++    expect(toast.error).toHaveBeenCalledTimes(1);
++    expect(toast.error).toHaveBeenCalledWith(key);
++    expect(document.body).not.toHaveTextContent(error.message);
+     expect(screen.getByRole("button", { name: "auth.signup.submit" })).toBeEnabled();
++    expect(screen.getByLabelText("auth.field.email")).toHaveValue("learner@example.test");
++    expect(state.signup).toHaveBeenCalledTimes(1);
++    expect(state.navigate).not.toHaveBeenCalled();
++    expect(toast.success).not.toHaveBeenCalled();
+   });
++
++  it.each(["new", "no identities", "user_already_exists", "email_exists"])(
++    "shows the same neutral confirmation for %s",
++    async (kind) => {
++      const user = { id: "synthetic", identities: kind === "new" ? [{}] : [] };
++      const error = kind.endsWith("_exists") ? { code: kind, message: "private diagnostic" } : null;
++      state.signup.mockResolvedValueOnce({ data: error ? null : { user, session: null }, error });
++      fireEvent.submit(fill());
++      expect(await screen.findByRole("status")).toHaveTextContent("auth.signup.toast.success");
++      expect(document.body).not.toHaveTextContent("private diagnostic");
++      expect(screen.getByRole("link", { name: "auth.link.login" })).toHaveAttribute("href", "/login");
++      expect(screen.queryByRole("alert")).toBeNull();
++      expect(toast.success).not.toHaveBeenCalled();
++      expect(toast.error).not.toHaveBeenCalled();
++      expect(state.navigate).not.toHaveBeenCalled();
++    },
++  );
+   it("continues an immediately authenticated signup through the validated return", async () => {
+     state.signup.mockResolvedValueOnce({
+       data: { user: { id: "synthetic" }, session: { user: { id: "synthetic" } } },
+diff --git a/src/lib/auth-failure-key.ts b/src/lib/auth-failure-key.ts
+new file mode 100644
+index 00000000..b0ccfb0c
+--- /dev/null
++++ b/src/lib/auth-failure-key.ts
+@@ -0,0 +1,58 @@
++import type { UiStringKey } from "@/lib/locale/ui-strings";
++
++/** null selects neutral inbox guidance without confirming an account exists. */
++export function authFailureKey(
++  flow: "signup" | "forgot" | "reset",
++  error: unknown,
++  uncertain = false,
++): UiStringKey | null {
++  const { code, status, name } =
++    error !== null && typeof error === "object" ? (error as Record<string, unknown>) : {};
++
++  if (flow === "signup" && (code === "email_exists" || code === "user_already_exists")) {
++    return null;
++  }
++  if (
++    flow === "forgot" &&
++    (code === "over_email_send_rate_limit" ||
++      code === "user_not_found" ||
++      (status === 429 && code !== "over_request_rate_limit"))
++  ) {
++    return null;
++  }
++
++  if (
++    status === 429 ||
++    code === "over_request_rate_limit" ||
++    (flow === "signup" && code === "over_email_send_rate_limit")
++  ) {
++    return "auth.error.rateLimit";
++  }
++
++  if (name === "AuthRetryableFetchError" || error instanceof TypeError || status === 0) {
++    return flow === "signup" ? "auth.signup.error.connection" : "auth.error.connection";
++  }
++
++  if (flow !== "forgot" && code === "weak_password") {
++    return "auth.error.weak";
++  }
++
++  if (flow === "reset") {
++    if (code === "same_password") {
++      return uncertain ? "auth.reset.error.possibleSuccess" : "auth.reset.error.same";
++    }
++    if (
++      code === "session_expired" ||
++      code === "session_not_found" ||
++      code === "otp_expired" ||
++      code === "refresh_token_not_found" ||
++      code === "bad_jwt" ||
++      name === "AuthSessionMissingError"
++    ) {
++      return "auth.reset.linkFailed";
++    }
++    return "auth.reset.error.failed";
++  }
++
++  return flow === "signup" ? "auth.signup.error.failed" : "auth.forgot.error.failed";
++}
+diff --git a/src/lib/locale/auth-ui-keys.ts b/src/lib/locale/auth-ui-keys.ts
+index e442aaf2..c9e61924 100644
+--- a/src/lib/locale/auth-ui-keys.ts
++++ b/src/lib/locale/auth-ui-keys.ts
+@@ -35,6 +35,14 @@ export const AUTH_UI_KEYS = [
+   "auth.signup.toast.success",
+   "auth.signup.nameRequired",
+   "auth.signup.error.connection",
++  "auth.error.rateLimit",
++  "auth.error.connection",
++  "auth.error.weak",
++  "auth.signup.error.failed",
++  "auth.forgot.error.failed",
++  "auth.reset.error.failed",
++  "auth.reset.error.same",
++  "auth.reset.error.possibleSuccess",
+   "auth.signup.offerEmails",
+   "auth.signup.offerEmailsHint",
+   "auth.forgot.title",
+diff --git a/src/locales/ar-EG/ui.json b/src/locales/ar-EG/ui.json
+index 329d39a6..484a5961 100644
+--- a/src/locales/ar-EG/ui.json
++++ b/src/locales/ar-EG/ui.json
+@@ -454,7 +454,15 @@
+   "auth.field.email": "البريد",
+   "auth.field.fullName": "اسمك",
+   "auth.signup.nameRequired": "اكتب اسمك الصحيح علشان نقدر نخاطبك بيه.",
+-  "auth.signup.error.connection": "ما قدرناش نكمل التسجيل. راجع اتصالك وجرّب تاني.",
++  "auth.error.rateLimit": "محاولات كتير في وقت قصير. استنى شوية وجرّب تاني.",
++  "auth.error.connection": "ما قدرناش نتأكد إن الطلب تم. راجع اتصالك وجرّب تاني.",
++  "auth.error.weak": "اختار كلمة مرور أقوى وجرّب تاني.",
++  "auth.signup.error.failed": "راجع بياناتك وجرّب تاني. لو عندك حساب، سجّل الدخول أو استرجع كلمة المرور.",
++  "auth.forgot.error.failed": "ما قدرناش نكمّل طلب الاسترجاع. راجع عنوان الإيميل اللي كتبته وجرّب بعد شوية.",
++  "auth.reset.error.failed": "ما قدرناش نتأكد من تغيير كلمة المرور. جرّب تاني بعد شوية.",
++  "auth.reset.error.same": "اختار كلمة مرور مختلفة عن الحالية.",
++  "auth.reset.error.possibleSuccess": "ممكن كلمة المرور تكون اتغيّرت فعلًا. جرّب تسجّل الدخول بالكلمة الجديدة.",
++  "auth.signup.error.connection": "ما قدرناش نتأكد إن التسجيل تم. راجع اتصالك وبريدك قبل ما تجرّب تاني.",
+   "auth.signup.offerEmails": "أوافق على استقبال عروض مسارات بالبريد",
+   "auth.signup.offerEmailsHint": "اختياري. تقدر توقف رسائل العروض من حسابك في أي وقت.",
+   "campaign.popup.title": "مسارات مجانًا لفترة محدودة",
+@@ -492,12 +500,12 @@
+   "auth.signup.submit": "إنشاء حساب",
+   "auth.signup.submitting": "جارٍ الإنشاء...",
+   "auth.signup.footerHasAccount": "عندك حساب؟",
+-  "auth.signup.toast.success": "تم إنشاء الحساب! افحص بريدك لتأكيد الحساب.",
++  "auth.signup.toast.success": "لو وصلك إيميل تأكيد، افتح الرابط اللي فيه. لو عندك حساب، سجّل الدخول أو استرجع كلمة المرور.",
+   "auth.forgot.title": "نسيت كلمة المرور؟",
+   "auth.forgot.subtitle": "أدخل بريدك وسنرسل لك رابط إعادة التعيين.",
+   "auth.forgot.submit": "إرسال رابط الإعادة",
+   "auth.forgot.submitting": "جارٍ الإرسال...",
+-  "auth.forgot.sentMessage": "تحقق من بريدك الإلكتروني واتبع الرابط لإعادة تعيين كلمة المرور.",
++  "auth.forgot.sentMessage": "لو عندك حساب بالإيميل ده، راجع بريدك واستخدم أحدث رابط. لو ما وصلكش، استنى شوية وجرّب تاني.",
+   "auth.forgot.toast.success": "تم إرسال رابط إعادة التعيين إلى بريدك.",
+   "auth.reset.title": "تعيين كلمة مرور جديدة",
+   "auth.reset.subtitle": "اختر كلمة مرور قوية لحمايتك.",
+diff --git a/src/locales/ar-Gulf/ui.json b/src/locales/ar-Gulf/ui.json
+index f3795d3e..1fc5f598 100644
+--- a/src/locales/ar-Gulf/ui.json
++++ b/src/locales/ar-Gulf/ui.json
+@@ -454,7 +454,15 @@
+   "auth.field.email": "الإيميل",
+   "auth.field.fullName": "اسمك الكامل",
+   "auth.signup.nameRequired": "اكتب اسمك عشان نقدر نخاطبك فيه.",
+-  "auth.signup.error.connection": "ما قدرنا نكمّل التسجيل. تأكد من اتصالك وحاول مرة ثانية.",
++  "auth.error.rateLimit": "المحاولات كثيرة في وقت قصير. انتظر شوي وجرّب مرة ثانية.",
++  "auth.error.connection": "ما قدرنا نتأكد إن الطلب تم. تأكد من اتصالك وجرّب مرة ثانية.",
++  "auth.error.weak": "اختر كلمة مرور أقوى وجرّب مرة ثانية.",
++  "auth.signup.error.failed": "راجع بياناتك وجرّب مرة ثانية. إذا عندك حساب، سجّل الدخول أو استرجع كلمة المرور.",
++  "auth.forgot.error.failed": "ما قدرنا نكمّل طلب الاسترجاع. تأكّد من عنوان البريد اللي كتبته وجرّب بعد شوي.",
++  "auth.reset.error.failed": "ما قدرنا نتأكد من تغيير كلمة المرور. جرّب بعد شوي.",
++  "auth.reset.error.same": "اختر كلمة مرور غير الحالية.",
++  "auth.reset.error.possibleSuccess": "يمكن كلمة المرور تغيّرت بالفعل. جرّب تسجّل الدخول بالكلمة الجديدة.",
++  "auth.signup.error.connection": "ما قدرنا نتأكد إن التسجيل تم. تأكد من اتصالك وبريدك قبل ما تجرّب مرة ثانية.",
+   "auth.signup.offerEmails": "أوافق على استقبال عروض مسارات على بريدي الإلكتروني",
+   "auth.signup.offerEmailsHint": "اختياري. تقدر توقف رسائل العروض من حسابك في أي وقت.",
+   "campaign.popup.title": "مسارات مجانًا لفترة محدودة",
+@@ -492,12 +500,12 @@
+   "auth.signup.submit": "إنشاء حساب",
+   "auth.signup.submitting": "جارٍ الإنشاء...",
+   "auth.signup.footerHasAccount": "عندك حساب؟",
+-  "auth.signup.toast.success": "تم إنشاء الحساب! تفقّد إيميلك لتأكيد الحساب.",
++  "auth.signup.toast.success": "إذا وصلك إيميل تأكيد، افتح الرابط اللي فيه. إذا عندك حساب، سجّل الدخول أو استرجع كلمة المرور.",
+   "auth.forgot.title": "نسيت كلمة المرور؟",
+   "auth.forgot.subtitle": "حط إيميلك وبنرسل لك رابط إعادة التعيين.",
+   "auth.forgot.submit": "إرسال رابط الإعادة",
+   "auth.forgot.submitting": "جارٍ الإرسال...",
+-  "auth.forgot.sentMessage": "تفقّد إيميلك واتبع الرابط لإعادة تعيين كلمة المرور.",
++  "auth.forgot.sentMessage": "إذا عندك حساب بهذا البريد، راجع بريدك واستخدم آخر رابط. إذا ما وصلك، انتظر شوي وجرّب مرة ثانية.",
+   "auth.forgot.toast.success": "تم إرسال رابط إعادة التعيين لإيميلك.",
+   "auth.reset.title": "تعيين كلمة مرور جديدة",
+   "auth.reset.subtitle": "اختر كلمة مرور قوية تحميك.",
+diff --git a/src/locales/ar-MSA/ui.json b/src/locales/ar-MSA/ui.json
+index ab977ce6..f85467ab 100644
+--- a/src/locales/ar-MSA/ui.json
++++ b/src/locales/ar-MSA/ui.json
+@@ -454,7 +454,15 @@
+   "auth.field.email": "البريد الإلكتروني",
+   "auth.field.fullName": "الاسم الكامل",
+   "auth.signup.nameRequired": "أدخل اسمك لنتمكن من مخاطبتك به.",
+-  "auth.signup.error.connection": "تعذر إكمال التسجيل. تحقق من اتصالك وحاول مجددًا.",
++  "auth.error.rateLimit": "تكررت المحاولات خلال وقت قصير. انتظر قليلًا ثم أعد المحاولة.",
++  "auth.error.connection": "تعذّر تأكيد نتيجة الطلب. تحقّق من اتصالك ثم أعد المحاولة.",
++  "auth.error.weak": "اختر كلمة مرور أقوى ثم أعد المحاولة.",
++  "auth.signup.error.failed": "راجع بياناتك وأعد المحاولة. إذا كان لديك حساب، فسجّل الدخول أو استعد كلمة المرور.",
++  "auth.forgot.error.failed": "تعذّر إتمام طلب الاستعادة. تحقّق من عنوان البريد الإلكتروني الذي أدخلته وأعد المحاولة لاحقًا.",
++  "auth.reset.error.failed": "تعذّر تأكيد تغيير كلمة المرور. أعد المحاولة لاحقًا.",
++  "auth.reset.error.same": "اختر كلمة مرور مختلفة عن الحالية.",
++  "auth.reset.error.possibleSuccess": "ربما تغيّرت كلمة المرور بالفعل. جرّب تسجيل الدخول بالكلمة الجديدة.",
++  "auth.signup.error.connection": "تعذّر تأكيد نتيجة التسجيل. تحقّق من اتصالك وبريدك قبل إعادة المحاولة.",
+   "auth.signup.offerEmails": "أوافق على تلقي عروض مسارات عبر البريد الإلكتروني",
+   "auth.signup.offerEmailsHint": "اختياري. يمكنك إيقاف رسائل العروض من حسابك في أي وقت.",
+   "campaign.popup.title": "مسارات مجانًا لفترة محدودة",
+@@ -492,12 +500,12 @@
+   "auth.signup.submit": "إنشاء حساب",
+   "auth.signup.submitting": "جارٍ الإنشاء...",
+   "auth.signup.footerHasAccount": "لديك حساب بالفعل؟",
+-  "auth.signup.toast.success": "تم إنشاء الحساب! تحقق من بريدك لتأكيد الحساب.",
++  "auth.signup.toast.success": "إذا وصلتك رسالة تأكيد بالبريد الإلكتروني، فافتح الرابط فيها. إذا كان لديك حساب، فسجّل الدخول أو استعد كلمة المرور.",
+   "auth.forgot.title": "هل نسيت كلمة المرور؟",
+   "auth.forgot.subtitle": "أدخل بريدك الإلكتروني وسنرسل لك رابط إعادة التعيين.",
+   "auth.forgot.submit": "إرسال رابط الإعادة",
+   "auth.forgot.submitting": "جارٍ الإرسال...",
+-  "auth.forgot.sentMessage": "تحقق من بريدك الإلكتروني واتبع الرابط لإعادة تعيين كلمة المرور.",
++  "auth.forgot.sentMessage": "إذا كان لديك حساب بهذا البريد، فتحقّق من بريدك واستخدم أحدث رابط. إن لم يصلك، فانتظر قليلًا وأعد المحاولة.",
+   "auth.forgot.toast.success": "تم إرسال رابط إعادة التعيين إلى بريدك.",
+   "auth.reset.title": "تعيين كلمة مرور جديدة",
+   "auth.reset.subtitle": "اختر كلمة مرور قوية لحماية حسابك.",
+diff --git a/src/locales/en/ui.json b/src/locales/en/ui.json
+index 99481fa7..0d6e0237 100644
+--- a/src/locales/en/ui.json
++++ b/src/locales/en/ui.json
+@@ -454,7 +454,15 @@
+   "auth.field.email": "Email",
+   "auth.field.fullName": "Full name",
+   "auth.signup.nameRequired": "Enter your name so we can address you personally.",
+-  "auth.signup.error.connection": "We couldn't complete registration. Check your connection and try again.",
++  "auth.error.rateLimit": "Too many attempts in a short time. Wait a little and try again.",
++  "auth.error.connection": "We couldn’t confirm the result. Check your connection and try again.",
++  "auth.error.weak": "Choose a stronger password and try again.",
++  "auth.signup.error.failed": "Check your details and try again. If you have an account, sign in or reset your password.",
++  "auth.forgot.error.failed": "We couldn’t complete the reset request. Check the email address and try again later.",
++  "auth.reset.error.failed": "We couldn’t confirm the password change. Try again later.",
++  "auth.reset.error.same": "Choose a password different from your current one.",
++  "auth.reset.error.possibleSuccess": "Your password may already have changed. Try signing in with the new password.",
++  "auth.signup.error.connection": "We couldn’t confirm your registration. Check your connection and inbox before trying again.",
+   "auth.signup.offerEmails": "Email me about Masaarat offers",
+   "auth.signup.offerEmailsHint": "Optional. You can turn off offer emails in your account at any time.",
+   "campaign.popup.title": "Masaarat is free for a limited time",
+@@ -492,12 +500,12 @@
+   "auth.signup.submit": "Create account",
+   "auth.signup.submitting": "Creating...",
+   "auth.signup.footerHasAccount": "Already have an account?",
+-  "auth.signup.toast.success": "Account created! Check your email to confirm.",
++  "auth.signup.toast.success": "If you receive a confirmation email, open the link in it. If you have an account, sign in or reset your password.",
+   "auth.forgot.title": "Forgot your password?",
+   "auth.forgot.subtitle": "Enter your email and we'll send a reset link.",
+   "auth.forgot.submit": "Send reset link",
+   "auth.forgot.submitting": "Sending...",
+-  "auth.forgot.sentMessage": "Check your email and follow the link to reset your password.",
++  "auth.forgot.sentMessage": "If you have an account with this email, check your inbox and use the latest link. If none arrives, wait a little and try again.",
+   "auth.forgot.toast.success": "Reset link sent to your email.",
+   "auth.reset.title": "Set a new password",
+   "auth.reset.subtitle": "Choose a strong password to protect your account.",
+diff --git a/src/routes/forgot-password.tsx b/src/routes/forgot-password.tsx
+index ad6bb13e..bc61bc7b 100644
+--- a/src/routes/forgot-password.tsx
++++ b/src/routes/forgot-password.tsx
+@@ -5,6 +5,7 @@ import { Input } from "@/components/ui/input";
+ import { Label } from "@/components/ui/label";
+ import { supabase } from "@/integrations/supabase/client";
+ import { toast } from "sonner";
++import { authFailureKey } from "@/lib/auth-failure-key";
+ import { AuthShell } from "@/components/auth/AuthShell";
+ import { useUiString } from "@/lib/locale/use-ui-strings";
+ import { useLocale } from "@/lib/locale/locale-context";
+@@ -33,6 +34,7 @@ function ForgotPasswordPage() {
+   const rawSearch = Route.useSearch();
+   const search = parseRecoveryIntentSearch({ ...rawSearch, locale: rawSearch.locale ?? locale });
+   const [email, setEmail] = useState("");
++  const submitting = useRef(false);
+   const [loading, setLoading] = useState(false);
+   const [sent, setSent] = useState(false);
+   const heading = useRef<HTMLHeadingElement>(null);
+@@ -45,14 +47,25 @@ function ForgotPasswordPage() {
+
+   async function onSubmit(e: React.FormEvent) {
+     e.preventDefault();
++    if (submitting.current) return;
++    const redirectTo = recoveryRedirectUrl(window.location.origin, search);
++    submitting.current = true;
+     setLoading(true);
+-    const { error } = await supabase.auth.resetPasswordForEmail(email, {
+-      redirectTo: recoveryRedirectUrl(window.location.origin, search),
+-    });
+-    setLoading(false);
+-    if (error) return toast.error(error.message);
++    let failure = null;
++    try {
++      const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo });
++      if (error) failure = authFailureKey("forgot", error);
++    } catch (error) {
++      failure = authFailureKey("forgot", error);
++    } finally {
++      submitting.current = false;
++      setLoading(false);
++    }
++    if (failure) {
++      toast.error(t(failure));
++      return;
++    }
+     setSent(true);
+-    toast.success(t("auth.forgot.toast.success"));
+   }
+
+   return (
+@@ -63,7 +76,9 @@ function ForgotPasswordPage() {
+     >
+       {sent ? (
+         <div className="text-center space-y-4">
+-          <p className="text-sm text-muted-foreground">{t("auth.forgot.sentMessage")}</p>
++          <p role="status" className="text-sm text-muted-foreground">
++            {t("auth.forgot.sentMessage")}
++          </p>
+           <Link to="/login" search={search} className="text-primary hover:underline">
+             {t("auth.link.backToLogin")}
+           </Link>
+diff --git a/src/routes/reset-password.tsx b/src/routes/reset-password.tsx
+index ab7000cf..76fac6a3 100644
+--- a/src/routes/reset-password.tsx
++++ b/src/routes/reset-password.tsx
+@@ -1,11 +1,12 @@
+ import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+-import { useEffect, useState } from "react";
++import { useEffect, useRef, useState } from "react";
+ import { Button } from "@/components/ui/button";
+ import { PasswordInput } from "@/components/auth/PasswordInput";
+ import { passwordCopy } from "@/components/auth/password-copy";
+ import { Label } from "@/components/ui/label";
+ import { supabase } from "@/integrations/supabase/client";
+ import { toast } from "sonner";
++import { authFailureKey } from "@/lib/auth-failure-key";
+ import { AuthShell } from "@/components/auth/AuthShell";
+ import { useUiString } from "@/lib/locale/use-ui-strings";
+ import { useLocale } from "@/lib/locale/locale-context";
+@@ -40,6 +41,8 @@ function ResetPasswordPage() {
+   const [password, setPassword] = useState("");
+   const [confirm, setConfirm] = useState("");
+   const [mismatch, setMismatch] = useState(false);
++  const submitting = useRef(false);
++  const uncertain = useRef(false);
+   const [loading, setLoading] = useState(false);
+   const [link, setLink] = useState<"checking" | "ready" | "failed">("checking");
+
+@@ -66,15 +69,33 @@ function ResetPasswordPage() {
+
+   async function onSubmit(e: React.FormEvent) {
+     e.preventDefault();
++    if (submitting.current) return;
+     if (password.length < 6) return toast.error(t("auth.reset.toast.passwordShort"));
+     if (password !== confirm) {
+       setMismatch(true);
+       return;
+     }
++    submitting.current = true;
+     setLoading(true);
+-    const { error } = await supabase.auth.updateUser({ password });
+-    setLoading(false);
+-    if (error) return toast.error(error.message);
++    let failure = null;
++    try {
++      const { error } = await supabase.auth.updateUser({ password });
++      if (error) failure = authFailureKey("reset", error, uncertain.current);
++    } catch (error) {
++      failure = authFailureKey("reset", error, uncertain.current);
++    } finally {
++      submitting.current = false;
++      setLoading(false);
++    }
++    if (failure === "auth.reset.linkFailed") {
++      setLink("failed");
++      return;
++    }
++    if (failure) {
++      if (failure === "auth.error.connection") uncertain.current = true;
++      toast.error(t(failure));
++      return;
++    }
+     toast.success(t("auth.reset.toast.success"));
+     navigate(authReturnNavigation(search));
+   }
+@@ -117,6 +138,7 @@ function ResetPasswordPage() {
+               hideLabel={labels.hideNew}
+               value={password}
+               onChange={(e) => {
++                uncertain.current = false;
+                 setPassword(e.target.value);
+                 setMismatch(false);
+               }}
+diff --git a/src/routes/signup.tsx b/src/routes/signup.tsx
+index 00458bf7..0c75a6b5 100644
+--- a/src/routes/signup.tsx
++++ b/src/routes/signup.tsx
+@@ -7,6 +7,7 @@ import { passwordCopy } from "@/components/auth/password-copy";
+ import { Label } from "@/components/ui/label";
+ import { supabase } from "@/integrations/supabase/client";
+ import { toast } from "sonner";
++import { authFailureKey } from "@/lib/auth-failure-key";
+ import { ArrowLeft } from "lucide-react";
+ import { AuthShell } from "@/components/auth/AuthShell";
+ import { useUiString } from "@/lib/locale/use-ui-strings";
+@@ -41,6 +42,18 @@ function SignupPage() {
+   const [submittedEmail, setSubmittedEmail] = useState<string | null>(null);
+   const [failure, setFailure] = useState<string | null>(null);
+
++  function showFailure(error: unknown, signupEmail: string) {
++    const key = authFailureKey("signup", error);
++    if (!key) {
++      setPassword("");
++      setSubmittedEmail(signupEmail);
++      return;
++    }
++    const message = t(key);
++    setFailure(message);
++    toast.error(message);
++  }
++
+   async function onSubmit(e: React.FormEvent) {
+     e.preventDefault();
+     if (submitting.current) return;
+@@ -49,8 +62,9 @@ function SignupPage() {
+     setFailure(null);
+     setLoading(true);
+     const signupEmail = email.trim();
++    let result;
+     try {
+-      const { data, error } = await supabase.auth.signUp({
++      result = await supabase.auth.signUp({
+         email: signupEmail,
+         password,
+         options: {
+@@ -62,27 +76,21 @@ function SignupPage() {
+           },
+         },
+       });
+-      if (error) {
+-        setFailure(error.message);
+-        toast.error(error.message);
+-        return;
+-      }
+-      if (search.intent !== "kids") rememberPendingRegistration(data?.user);
+-      setPassword("");
+-      if (data?.session) {
+-        navigate(authReturnNavigation({ ...search, locale: search.locale ?? locale }));
+-      } else {
+-        setSubmittedEmail(signupEmail);
+-        toast.success(t("auth.signup.toast.success"));
+-      }
+-    } catch {
+-      const message = t("auth.signup.error.connection");
+-      setFailure(message);
+-      toast.error(message);
++    } catch (error) {
++      return showFailure(error, signupEmail);
+     } finally {
+       submitting.current = false;
+       setLoading(false);
+     }
++    const { data, error } = result;
++    if (error) return showFailure(error, signupEmail);
++    if (search.intent !== "kids") rememberPendingRegistration(data?.user);
++    setPassword("");
++    if (data?.session) {
++      navigate(authReturnNavigation({ ...search, locale: search.locale ?? locale }));
++    } else {
++      setSubmittedEmail(signupEmail);
++    }
+   }
+
+   return (
