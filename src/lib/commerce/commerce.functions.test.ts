@@ -1,6 +1,12 @@
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
+import { webcrypto } from "node:crypto";
+import { offerCopy, offerError } from "./offer-copy";
 const state = vi.hoisted(() => ({
   rpc: vi.fn(),
+  receipt: vi.fn(),
+  upload: vi.fn(),
+  remove: vi.fn(),
+  mail: vi.fn(),
   rows: [] as Record<string, unknown>[],
   error: null as unknown,
   filters: [] as unknown[],
@@ -44,6 +50,8 @@ vi.mock("@/lib/billing/live/runtime.server", () => ({
 }));
 vi.mock("@/integrations/supabase/client.server", () => ({
   supabaseAdmin: {
+    rpc: state.receipt,
+    storage: { from: () => ({ upload: state.upload, remove: state.remove }) },
     from: (table: string) => {
       expect(table).toBe("stripe_live_offer_mappings");
       let selected = state.rows;
@@ -66,7 +74,8 @@ vi.mock("@/integrations/supabase/client.server", () => ({
     },
   },
 }));
-import { commerceCommand } from "./commerce.functions";
+vi.mock("@/lib/mail-dispatch.server", () => ({ dispatchImmediateMail: state.mail }));
+import { commerceCommand, uploadCommerceReceipt } from "./commerce.functions";
 const quote = {
   original_minor: 19900,
   final_minor: 15920,
@@ -96,6 +105,11 @@ function run(data: Record<string, unknown> = selection, action = "quote") {
   });
 }
 beforeEach(() => {
+  vi.stubGlobal("crypto", webcrypto);
+  state.receipt.mockReset().mockResolvedValue({ data: { id: "stored" }, error: null });
+  state.upload.mockReset().mockResolvedValue({ error: null });
+  state.remove.mockReset().mockResolvedValue({ error: null });
+  state.mail.mockReset().mockResolvedValue({ accepted: 1 });
   state.rpc.mockReset().mockResolvedValue({ data: { ...quote }, error: null });
   state.rows = [mapping()];
   state.error = null;
@@ -304,4 +318,191 @@ it.each(["invitation", "accept"])(
 it("does not advertise a new card purchase when the credential is not live", async () => {
   state.key = "sk_test_fixture";
   expect((await run()).live_stripe_available).toBe(false);
+});
+
+const known = {
+  COMMERCE_PHONE_REQUIRED: "phoneError",
+  COMMERCE_OFFER_ALREADY_USED: "usedError",
+  COMMERCE_OFFER_LIMIT: "usedError",
+  COMMERCE_PRICE_CHANGED: "priceChanged",
+  COMMERCE_METHOD_UNAVAILABLE: "methodError",
+  COMMERCE_RETRY_CONFLICT: "retryError",
+  COMMERCE_OFFER_INELIGIBLE: "invalidOffer",
+  COMMERCE_INVITATION_EXPIRED: "invalidOffer",
+} as const;
+const locales = ["ar-EG", "ar-MSA", "ar-Gulf", "en"] as const;
+const marker = "private_test_42@example.invalid";
+const orderId = "ae6ceab5-8def-4b22-ad0d-90485e88bac0";
+const privateFailure = Object.assign(new Error(marker), { hint: marker, details: marker });
+async function failsWith(operation: Promise<unknown>, code: string) {
+  const error = await operation.then(
+    () => null,
+    (reason: unknown) => reason,
+  );
+  expect(error).toBeInstanceOf(Error);
+  expect((error as Error).message).toBe(code);
+  expect((error as Error).cause).toBeUndefined();
+  expect(JSON.stringify(error)).not.toContain(marker);
+  return error as Error;
+}
+it.each([...Object.keys(known), "COMMERCE_ADMIN_REQUIRED"])(
+  "retains only the exact refusal %s",
+  async (message) => {
+    state.rpc.mockResolvedValueOnce({
+      data: null,
+      error: { message, details: marker, hint: marker },
+    });
+    const out = await failsWith(run(), message);
+    if (message in known)
+      for (const locale of locales) {
+        expect(offerError(out, locale, "fallback")).toBe(
+          offerCopy(locale)[known[message as keyof typeof known]],
+        );
+      }
+    expect(state.rpc).toHaveBeenCalledTimes(1);
+  },
+);
+it.each([
+  marker,
+  "COMMERCE_UNKNOWN",
+  "COMMERCE_PRICE_CHANGED\n",
+  marker + " COMMERCE_OFFER_LIMIT",
+  "COMMERCE_ADMIN_REQUIRED " + marker,
+])("hides unexpected response %s", async (message) => {
+  state.rpc.mockResolvedValueOnce({
+    data: null,
+    error: { message, details: "COMMERCE_PRICE_CHANGED" },
+  });
+  const out = await failsWith(run(), "COMMERCE_UNAVAILABLE");
+  for (const locale of locales) {
+    expect(offerError(out, locale, "fallback")).toBe(offerCopy(locale).unknownResult);
+  }
+  expect(state.rpc).toHaveBeenCalledTimes(1);
+});
+it.each(["throw", "reject"])("contains %s without repeating the command", async (mode) => {
+  state.rpc.mockImplementation(() => {
+    if (mode === "throw") throw privateFailure;
+    return Promise.reject(new Error("COMMERCE_PRICE_CHANGED"));
+  });
+  await failsWith(run(), "COMMERCE_UNAVAILABLE");
+  await failsWith(run({ id: orderId }, "email_confirmation"), "COMMERCE_CONFIRMATION_UNAVAILABLE");
+  expect(state.rpc).toHaveBeenCalledTimes(2);
+  expect(state.mail).not.toHaveBeenCalled();
+});
+it("keeps a saved payment even when immediate notification fails", async () => {
+  state.mail.mockImplementation(() => {
+    throw privateFailure;
+  });
+  const saved = { id: "saved" };
+  state.rpc.mockResolvedValueOnce({ data: saved, error: null });
+  expect(
+    await run(
+      {
+        payment_id: orderId,
+        key: "sample-key",
+        allocations: [{ order_id: orderId, amount_minor: 100 }],
+      },
+      "allocate",
+    ),
+  ).toEqual(saved);
+  expect(state.rpc).toHaveBeenCalledTimes(1);
+  expect(state.mail).toHaveBeenCalledTimes(1);
+});
+
+const uploadReceipt = () =>
+  (uploadCommerceReceipt as any)({
+    data: { orderId, mime: "image/png", base64: "iVBORw0KGgo=" },
+    context: { userId: "synthetic-verified-user" },
+  });
+const receiptError = "COMMERCE_RECEIPT_UNAVAILABLE";
+it.each(["authorize", "attach", "forbidden", "rejected"])(
+  "keeps receipt ownership on %s",
+  async (mode) => {
+    if (mode === "attach") state.receipt.mockResolvedValueOnce({ data: null, error: null });
+    if (mode === "rejected") state.receipt.mockRejectedValueOnce(privateFailure);
+    else
+      state.receipt.mockResolvedValueOnce({
+        data: null,
+        error: { message: mode === "forbidden" ? "COMMERCE_RECEIPT_FORBIDDEN" : marker },
+      });
+    await failsWith(
+      uploadReceipt(),
+      mode === "forbidden" ? "COMMERCE_RECEIPT_FORBIDDEN" : receiptError,
+    );
+    expect(state.receipt.mock.calls.map(([, p]) => p.p_action)).toEqual(
+      mode === "attach" ? ["authorize", "attach"] : ["authorize"],
+    );
+    expect(state.upload).not.toHaveBeenCalled();
+    expect(state.remove).not.toHaveBeenCalled();
+  },
+);
+it.each([
+  "removed",
+  "empty",
+  "missing",
+  "mismatch",
+  "removeError",
+  "removeThrow",
+  "removeReject",
+  "discardError",
+  "discardReject",
+])("contains storage failure with %s", async (mode) => {
+  if (mode === "removed") state.upload.mockResolvedValueOnce({ error: privateFailure });
+  else state.upload.mockRejectedValueOnce(privateFailure);
+  state.remove.mockImplementation(async ([path]: string[]) => ({
+    data: [{ name: path }],
+    error: null,
+  }));
+  if (mode === "empty") state.remove.mockResolvedValueOnce({ data: [], error: null });
+  if (mode === "missing") state.remove.mockResolvedValueOnce({ error: null });
+  if (mode === "mismatch")
+    state.remove.mockResolvedValueOnce({ data: [{ name: "different" }], error: null });
+  if (mode === "removeThrow")
+    state.remove.mockImplementationOnce(() => {
+      throw privateFailure;
+    });
+  if (mode === "removeReject") state.remove.mockRejectedValueOnce(privateFailure);
+  if (mode === "removeError") state.remove.mockResolvedValueOnce({ error: privateFailure });
+  if (mode.startsWith("discard")) {
+    state.receipt.mockResolvedValueOnce({ error: null }).mockResolvedValueOnce({ error: null });
+    if (mode === "discardError") state.receipt.mockResolvedValueOnce({ error: privateFailure });
+    else state.receipt.mockRejectedValueOnce(privateFailure);
+  }
+  await failsWith(uploadReceipt(), receiptError);
+  const discarded = mode === "removed" || mode.startsWith("discard");
+  expect(state.receipt.mock.calls.map(([, p]) => p.p_action)).toEqual(
+    discarded ? ["authorize", "attach", "discard"] : ["authorize", "attach"],
+  );
+  const attached = state.receipt.mock.calls[1][1];
+  expect(attached).toMatchObject({
+    p_actor: "synthetic-verified-user",
+    p_data: { order_id: orderId },
+  });
+  expect(state.upload).toHaveBeenCalledTimes(1);
+  expect(state.upload.mock.calls[0][0]).toBe(attached.p_data.storage_path);
+  expect(state.remove).toHaveBeenCalledTimes(1);
+  expect(state.remove).toHaveBeenCalledWith([attached.p_data.storage_path]);
+  expect(state.receipt.mock.invocationCallOrder[1]).toBeLessThan(
+    state.upload.mock.invocationCallOrder[0],
+  );
+  expect(state.upload.mock.invocationCallOrder[0]).toBeLessThan(
+    state.remove.mock.invocationCallOrder[0],
+  );
+  if (discarded) {
+    expect(state.receipt.mock.invocationCallOrder[2]).toBeGreaterThan(
+      state.remove.mock.invocationCallOrder[0],
+    );
+    expect(state.receipt.mock.calls[2][1].p_data).toEqual({
+      id: attached.p_data.id,
+      order_id: orderId,
+    });
+  }
+  expect(state.mail).not.toHaveBeenCalled();
+});
+it("does not remove a stored receipt when mail is unavailable", async () => {
+  state.mail.mockRejectedValueOnce(privateFailure);
+  expect(await uploadReceipt()).toEqual({ id: "stored" });
+  expect(state.mail).toHaveBeenCalledTimes(1);
+  expect(state.remove).not.toHaveBeenCalled();
+  expect(state.receipt.mock.calls.map(([, p]) => p.p_action)).toEqual(["authorize", "attach"]);
 });

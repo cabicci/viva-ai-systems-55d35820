@@ -4,6 +4,19 @@ import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { parseCommand } from "./contracts";
 import { validateReceipt } from "./receipts";
 
+// Untrusted transport exceptions can include request details, even for a synchronous throw.
+async function guarded<T>(
+  run: () => PromiseLike<T>,
+  fallback = "COMMERCE_UNAVAILABLE",
+): Promise<T> {
+  try {
+    return await run();
+  } catch {
+    throw new Error(fallback);
+  }
+}
+const receiptFailure = "COMMERCE_RECEIPT_UNAVAILABLE";
+
 export const commerceCommand = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator(parseCommand)
@@ -17,17 +30,21 @@ export const commerceCommand = createServerFn({ method: "POST" })
     }
     if (data.action === "email_confirmation") {
       const orderId = (data.data as { id: string }).id;
-      const queued = (await context.supabase.rpc(
-        "queue_commerce_payment_confirmation" as never,
-        { p_order: orderId } as never,
+      const queued = (await guarded(
+        () =>
+          context.supabase.rpc(
+            "queue_commerce_payment_confirmation" as never,
+            { p_order: orderId } as never,
+          ),
+        "COMMERCE_CONFIRMATION_UNAVAILABLE",
       )) as unknown as { data: { id: string; status: string } | null; error: unknown };
       if (queued.error || !queued.data) throw new Error("COMMERCE_CONFIRMATION_UNAVAILABLE");
       const mail = queued.data as { status: string };
       if (mail.status === "sent") return { mail_status: "accepted" };
       if (!["pending", "sending"].includes(mail.status))
         throw new Error("COMMERCE_CONFIRMATION_UNAVAILABLE");
-      const { dispatchImmediateMail } = await import("@/lib/mail-dispatch.server");
       try {
+        const { dispatchImmediateMail } = await import("@/lib/mail-dispatch.server");
         const sent = await dispatchImmediateMail({ stream: "commerce", id: orderId });
         return { mail_status: sent.accepted ? "accepted" : "queued" };
       } catch {
@@ -36,11 +53,27 @@ export const commerceCommand = createServerFn({ method: "POST" })
     }
     // Keep the user's verified JWT all the way through the SQL authorization
     // boundary. No service role is used for orders/grants/admin commands.
-    const { data: result, error } = await context.supabase.rpc(
-      "commerce_command" as never,
-      { p_action: data.action, p_data: data.data } as never,
+    const { data: result, error } = await guarded(() =>
+      context.supabase.rpc(
+        "commerce_command" as never,
+        { p_action: data.action, p_data: data.data } as never,
+      ),
     );
-    if (error) throw new Error(error.message);
+    if (error) {
+      const allowed = [
+        "COMMERCE_PHONE_REQUIRED",
+        "COMMERCE_OFFER_ALREADY_USED",
+        "COMMERCE_OFFER_LIMIT",
+        "COMMERCE_PRICE_CHANGED",
+        "COMMERCE_METHOD_UNAVAILABLE",
+        "COMMERCE_RETRY_CONFLICT",
+        "COMMERCE_OFFER_INELIGIBLE",
+        "COMMERCE_INVITATION_EXPIRED",
+        "COMMERCE_ADMIN_REQUIRED",
+      ];
+      const code = allowed.find((value) => value === error.message);
+      throw new Error(code ?? "COMMERCE_UNAVAILABLE");
+    }
     if (
       (data.action === "quote" || data.action === "one_time_quote") &&
       result &&
@@ -140,15 +173,19 @@ export const commerceCommand = createServerFn({ method: "POST" })
       // Payment is already committed. A mail failure must never roll it back or
       // prompt the administrator to create another payment. Batch retries use
       // the same stored outbox and provider idempotency key.
-      const { dispatchImmediateMail } = await import("@/lib/mail-dispatch.server");
-      const allocations = (data.data as { allocations: { order_id: string }[] }).allocations;
-      await Promise.allSettled(
-        allocations
-          .slice(0, 5)
-          .map((allocation) =>
-            dispatchImmediateMail({ stream: "commerce", id: allocation.order_id }),
-          ),
-      );
+      try {
+        const { dispatchImmediateMail } = await import("@/lib/mail-dispatch.server");
+        const allocations = (data.data as { allocations: { order_id: string }[] }).allocations;
+        await Promise.allSettled(
+          allocations
+            .slice(0, 5)
+            .map(async (allocation) =>
+              dispatchImmediateMail({ stream: "commerce", id: allocation.order_id }),
+            ),
+        );
+      } catch {
+        // Payment committed. The existing outbox retries delivery.
+      }
     }
     return result;
   });
@@ -164,13 +201,24 @@ export const uploadCommerceReceipt = createServerFn({ method: "POST" })
       .parse(input),
   )
   .handler(async ({ data, context }) => {
-    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const { supabaseAdmin } = await guarded(
+      () => import("@/integrations/supabase/client.server"),
+      receiptFailure,
+    );
     const rpc = async (action: string, parameters: unknown) => {
-      const result = await supabaseAdmin.rpc(
-        "commerce_receipt" as never,
-        { p_actor: context.userId, p_action: action, p_data: parameters } as never,
+      const result = await guarded(
+        () =>
+          supabaseAdmin.rpc(
+            "commerce_receipt" as never,
+            { p_actor: context.userId, p_action: action, p_data: parameters } as never,
+          ),
+        receiptFailure,
       );
-      if (result.error) throw new Error(result.error.message);
+      if (result.error) {
+        if (action === "authorize" && result.error.message === "COMMERCE_RECEIPT_FORBIDDEN")
+          throw new Error("COMMERCE_RECEIPT_FORBIDDEN");
+        throw new Error(receiptFailure);
+      }
       return result.data;
     };
     await rpc("authorize", { order_id: data.orderId });
@@ -197,17 +245,27 @@ export const uploadCommerceReceipt = createServerFn({ method: "POST" })
         .from("commerce-receipts")
         .upload(path, bytes, { contentType: data.mime, upsert: false });
       if (stored.error) throw new Error("Receipt could not be stored");
-    } catch (error) {
-      const cleanup = await supabaseAdmin.storage.from("commerce-receipts").remove([path]);
-      // Keep the manifest if removal was uncertain; the account's existing
-      // financial retention worker will erase it at the authoritative deadline.
-      if (!cleanup.error) await rpc("discard", { id, order_id: data.orderId });
-      throw error;
+    } catch {
+      // Only release the manifest after confirmed removal. Leave uncertain
+      // state to the financial retention worker, including failed discard.
+      try {
+        const cleanup = await supabaseAdmin.storage.from("commerce-receipts").remove([path]);
+        if (
+          cleanup.error === null &&
+          cleanup.data?.length === 1 &&
+          cleanup.data[0]?.name === path
+        ) {
+          await rpc("discard", { id, order_id: data.orderId });
+        }
+      } catch {
+        // Do not expose storage or cleanup details to the caller.
+      }
+      throw new Error(receiptFailure);
     }
     // The manifest transaction already queued a durable sales notification.
     // Dispatch only after storage succeeds; mail failure never deletes a receipt.
-    const { dispatchImmediateMail } = await import("@/lib/mail-dispatch.server");
     try {
+      const { dispatchImmediateMail } = await import("@/lib/mail-dispatch.server");
       await dispatchImmediateMail({ stream: "commerce_receipt", id });
     } catch {
       // The existing scheduled worker retries the same outbox message.
