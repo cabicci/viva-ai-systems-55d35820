@@ -101,6 +101,51 @@ describe("actual AuthProvider observation/incarnation fences", () => {
     expect(mocks.from).not.toHaveBeenCalled(); expect(mocks.welcome).toHaveBeenCalledTimes(1);
     await settle(claims[0], { error: null }); expect(queries).toHaveLength(1); expect(queries[0].userId).toBe(UID_A);
   });
+  it.each([
+    ["same learner", UID_A, false],
+    ["same learner during an outage", UID_A, true],
+    ["different returning learner", UID_B, false],
+  ] as const)("restores the correct actor on remount: %s", async (_, returningId, offline) => {
+    const key = "lovable.device_id";
+    window.localStorage.removeItem(key);
+    const first = mount();
+    await settle(boots[0], { data: { session: session(UID_A) }, error: null });
+    await jobs();
+    const id = window.localStorage.getItem(key);
+    if (!id) throw new Error("Missing device identifier after initial load");
+    expect(actor()).toBe(UID_A);
+    expect(claims).toHaveLength(1);
+    expect(queries).toHaveLength(0);
+    expect(mocks.rpc).toHaveBeenCalledExactlyOnceWith("claim_active_device", { p_device_id: id });
+    await settle(claims[0], { error: null });
+    expect(queries[0].userId).toBe(UID_A);
+    await settle(queries[0].result, { data: { device_id: id }, error: null });
+    first.unmount();
+
+    mount();
+    expect(actor()).toBe("anonymous");
+    expect(latest.loading).toBe(true);
+    expect(boots).toHaveLength(2);
+    const value = session(returningId);
+    await settle(boots[1], { data: { session: value }, error: null });
+    await jobs();
+    expect(actor()).toBe(returningId);
+    expect(latest.loading).toBe(false);
+    expect(claims).toHaveLength(2);
+    expect(queries).toHaveLength(1);
+    expect(mocks.rpc).toHaveBeenCalledTimes(2);
+    expect(mocks.rpc).toHaveBeenLastCalledWith("claim_active_device", { p_device_id: id });
+    if (offline) await fail(claims[1]);
+    else await settle(claims[1], { error: null });
+    expect(queries).toHaveLength(2);
+    expect(queries[1].userId).toBe(returningId);
+    if (offline) await fail(queries[1].result);
+    else await settle(queries[1].result, { data: { device_id: id }, error: null });
+    expect(window.localStorage.getItem(key)).toBe(id);
+    expect(actor()).toBe(returningId);
+    expect(latest.session).toBe(value);
+    expect(mocks.signOut).not.toHaveBeenCalled();
+  });
   it("anonymous startup finishes loading without claims, welcome or signout", async () => {
     mount(); await settle(boots[0], { data: { session: null }, error: null }); await jobs();
     expect(actor()).toBe("anonymous"); expect(latest.loading).toBe(false); expect(latest.authError).toBeNull();
