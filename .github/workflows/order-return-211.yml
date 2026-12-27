@@ -1,0 +1,51 @@
+name: Offline order return 211
+on:
+  push:
+    branches: [lab/order-return-211-a]
+permissions:
+  contents: read
+jobs:
+  isolated:
+    if: github.repository == 'cabicci/viva-ai-systems-55d35820' && github.event.created && !github.event.deleted && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /package.json
+            /tsconfig.json
+            /vitest.config.ts
+            /bun.lock
+            /patches/
+            /.qa211/
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: "1.5.0"
+      - name: Verify isolated preview inputs
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 02db85d3c1f55601f728c6563739028d5c9e52bc
+          test "$(git diff --name-only HEAD^ HEAD | LC_ALL=C sort | paste -sd, -)" = '.github/workflows/order-return-211.yml,.qa211/order-recovery.html,.qa211/return.mjs'
+          test ! -e .env && test ! -e .env.local
+          sha256sum -c <<'SUMS'
+          8b04d57a7bf669aa4846bf3bc6b85b5342b3a2657d76534667e7c743e43fe226  .qa211/order-recovery.html
+          8fde0a912eea436eb26e82d247e708d5e09b63e8b4ef2c3f5155682e76e82097  .qa211/return.mjs
+          SUMS
+          bun install --frozen-lockfile --ignore-scripts
+      - name: Reopen experiment in protected Chrome - require both sizes
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/isolated-home"
+          tool="$(find "$RUNNER_TOOL_CACHE/node" -type f -path '*/x64/bin/node' | sort -V | tail -n 1)"
+          test -x "$tool"
+          export PATH="$(dirname "$tool"):$PATH"
+          node -e 'if (Number(process.versions.node.split(".")[0]) < 22) process.exit(1)'
+          test -x /opt/google/chrome/chrome
+          sudo -n /usr/bin/unshare --net --setgid="$(id -g)" --setuid="$(id -u)" -- \
+            /usr/bin/env -i PATH="$PATH" HOME="$RUNNER_TEMP/isolated-home" CI=true GITHUB_ACTIONS=true \
+            node .qa211/return.mjs | tee "$RUNNER_TEMP/result.txt"
+          test "$(grep -c '^::notice::PASS211 sandboxed Chrome 375 and 1280' "$RUNNER_TEMP/result.txt")" = 1
