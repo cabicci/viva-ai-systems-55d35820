@@ -141,7 +141,7 @@ export async function handleCommerceInvitations(
       if (result.ok) accepted++;
       else pending++;
     }
-    return Response.json({ accepted, pending, claimed: rows.length });
+    return Response.json({ accepted, pending, claimed: rows.length, revision: "iv-f8c27b" });
   } catch {
     return unavailable();
   }

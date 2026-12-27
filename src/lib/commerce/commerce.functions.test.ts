@@ -333,6 +333,22 @@ it.each([
   },
 );
 
+it("passes the invitation worker revision through unchanged", async () => {
+  const invoke = vi.fn().mockResolvedValue({
+    data: { accepted: 0, pending: 0, claimed: 0, revision: "fixture-other" },
+    error: null,
+  });
+  const context = { supabase: { functions: { invoke } } };
+  const result = await dispatchBatch({ data: { groupId: invitationGroupId }, context });
+  expect(result).toStrictEqual({
+    accepted: 0,
+    pending: 0,
+    claimed: 0,
+    revision: "fixture-other",
+  });
+  expect(invoke).toHaveBeenCalledTimes(1);
+});
+
 it("uses the current session and preserves a successful response after verification", async () => {
   const first = vi.fn().mockResolvedValue({
     error: { context: Response.json({ error: "INVITATION_MFA_REQUIRED" }, { status: 403 }) },
@@ -345,7 +361,8 @@ it("uses the current session and preserves a successful response after verificat
   const second = vi.fn().mockResolvedValue({ data: counts, error: null });
   await expect(
     dispatchBatch({ data, context: { supabase: { functions: { invoke: second } } } }),
-  ).resolves.toEqual(counts);
+  ).resolves.toStrictEqual(counts);
+  expect(counts).not.toHaveProperty("revision");
   expect(first).toHaveBeenCalledTimes(1);
   expect(second).toHaveBeenCalledTimes(1);
   expect(second).toHaveBeenCalledWith("commerce-invitations", {

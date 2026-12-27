@@ -284,5 +284,10 @@ export const dispatchCommerceInvitations = createServerFn({ method: "POST" })
       }
       throw new Error("Invitation batch unavailable");
     }
-    return response.data as { accepted: number; pending: number; claimed: number };
+    return response.data as {
+      accepted: number;
+      pending: number;
+      claimed: number;
+      revision?: string;
+    };
   });

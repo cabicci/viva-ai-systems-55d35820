@@ -1514,79 +1514,149 @@ it("an emergency stop of new commerce preserves already issued paid access", asy
   }
 });
 
-it("allocates confirmed group balances without new revenue and caps unallocated refunds", async () => {
-  await db.exec("BEGIN; UPDATE billing.commerce_control SET enabled=true");
-  try {
-    await caller(admin);
-    await command("configure_method", {
-      code: "instapay",
-      enabled: true,
-      instructions: "Synthetic",
-      destination: "Synthetic",
-      currencies: ["EGP"],
-    });
-    const group = await command("create_group", { name: "Balance" });
-    const recipient = (email: string) => ({
-      email,
-      name: "Synthetic",
-      locale: "en",
-      package: "pro",
-      access_kind: "external",
-      duration_days: 30,
-      start_rule: "acceptance",
-      deadline: new Date(Date.now() + 86400000).toISOString(),
-      market: "EG",
-      billing_interval: "month",
-      currency: "EGP",
-      method: "instapay",
-    });
-    const rows = await command("import", {
-      group_id: group.id,
-      rows: [recipient("member@example.test"), recipient("other@example.test")],
-    });
-    const p = await command("confirm", {
-      key: randomUUID(),
-      method: "instapay",
-      currency: "EGP",
-      group_id: group.id,
-      amount_minor: 40000,
-      transaction_reference: randomUUID(),
-      received_at: new Date().toISOString(),
-      funds_verified: true,
-      allocations: [{ order_id: rows[0].order_id, amount_minor: 16900 }],
-    });
-    const allocation = {
-      payment_id: p.id,
-      key: randomUUID(),
-      allocations: [{ order_id: rows[1].order_id, amount_minor: 16900 }],
-    };
-    await command("allocate", allocation);
-    await command("allocate", allocation);
-    expect(
-      await value("SELECT sum(amount_minor)::int AS value FROM billing.commerce_payments"),
-    ).toBe(40000);
-    expect(
-      await value("SELECT sum(amount_minor)::int AS value FROM billing.commerce_allocations"),
-    ).toBe(33800);
-    const refund = {
-      payment_id: p.id,
-      amount_minor: 6200,
-      reference: randomUUID(),
-      reason: "Synthetic surplus returned",
-      revoke_access: false,
-      funds_verified: true,
-      key: randomUUID(),
-    };
-    await command("refund", refund);
-    await command("refund", refund);
-    expect(
-      await value("SELECT sum(amount_minor)::int AS value FROM billing.commerce_refunds"),
-    ).toBe(6200);
-    await denied("refund", { ...refund, key: randomUUID(), amount_minor: 1 }, /AMOUNT_MISMATCH/);
-  } finally {
-    await db.exec("ROLLBACK");
-  }
-});
+it.each([false, true])(
+  "allocates confirmed group balances without new revenue and caps unallocated refunds (accepted: %s)",
+  async (accepted) => {
+    await db.exec("BEGIN; UPDATE billing.commerce_control SET enabled=true");
+    try {
+      await caller(admin);
+      await command("configure_method", {
+        code: "instapay",
+        enabled: true,
+        instructions: "Synthetic",
+        destination: "Synthetic",
+        currencies: ["EGP"],
+      });
+      const group = await command("create_group", { name: "Balance" });
+      const recipient = (email: string) => ({
+        email,
+        name: "Synthetic",
+        locale: "en",
+        package: "pro",
+        access_kind: "external",
+        duration_days: 30,
+        start_rule: "acceptance",
+        deadline: new Date(Date.now() + 86400000).toISOString(),
+        market: "EG",
+        billing_interval: "month",
+        currency: "EGP",
+        method: "instapay",
+      });
+      const rows = await command("import", {
+        group_id: group.id,
+        rows: [recipient("member@example.test"), recipient("other@example.test")],
+      });
+      // Keep the original pending invitations as well as the accepted case.
+      if (accepted) {
+        await caller(user);
+        await command("accept", { id: rows[0].id });
+        await caller(other);
+        await command("accept", { id: rows[1].id });
+        await caller(admin);
+      }
+      const beforePayment = await db.query(
+        "SELECT id FROM billing.commerce_entitlements WHERE order_id IN ($1::uuid,$2::uuid)",
+        [rows[0].order_id, rows[1].order_id],
+      );
+      expect(beforePayment.rows).toEqual([]);
+      const p = await command("confirm", {
+        key: randomUUID(),
+        method: "instapay",
+        currency: "EGP",
+        group_id: group.id,
+        amount_minor: 40000,
+        transaction_reference: randomUUID(),
+        received_at: new Date().toISOString(),
+        funds_verified: true,
+        allocations: [{ order_id: rows[0].order_id, amount_minor: 16900 }],
+      });
+      const checkPayment = async (second: 0 | 16900, unallocated: number, returned: number) => {
+        // Aggregate each table separately so two allocations cannot duplicate a refund.
+        const payment = await db.query(
+          `SELECT p.amount_minor::int AS paid, a.total AS allocated, r.total AS refunded,
+                (p.amount_minor-a.total-r.total)::int AS unallocated
+         FROM billing.commerce_payments p
+         CROSS JOIN LATERAL (
+           SELECT coalesce(sum(amount_minor),0)::int AS total
+           FROM billing.commerce_allocations WHERE payment_id=p.id
+         ) a
+         CROSS JOIN LATERAL (
+           SELECT coalesce(sum(amount_minor),0)::int AS total
+           FROM billing.commerce_refunds WHERE payment_id=p.id AND order_id IS NULL
+         ) r
+         WHERE p.id=$1 AND p.group_id=$2`,
+          [p.id, group.id],
+        );
+        expect(payment.rows).toEqual([
+          { paid: 40000, allocated: 16900 + second, refunded: returned, unallocated },
+        ]);
+        const orders = await db.query(
+          `SELECT o.id, o.user_id, coalesce(a.amount_minor,0)::int AS allocated,
+                e.user_id AS beneficiary,
+                (e.id IS NOT NULL AND e.package='pro' AND e.revoked_at IS NULL
+                  AND e.starts_at<=now() AND e.ends_at>now()) AS active
+         FROM billing.commerce_orders o
+         LEFT JOIN billing.commerce_allocations a ON a.order_id=o.id AND a.payment_id=$1
+         LEFT JOIN billing.commerce_entitlements e ON e.order_id=o.id
+         WHERE o.id IN ($2::uuid,$3::uuid)
+         ORDER BY (o.id=$2::uuid) DESC`,
+          [p.id, rows[0].order_id, rows[1].order_id],
+        );
+        expect(orders.rows).toEqual([
+          {
+            id: rows[0].order_id,
+            user_id: accepted ? user : null,
+            allocated: 16900,
+            beneficiary: accepted ? user : null,
+            active: accepted,
+          },
+          {
+            id: rows[1].order_id,
+            user_id: accepted ? other : null,
+            allocated: second,
+            beneficiary: accepted && second !== 0 ? other : null,
+            active: accepted && second !== 0,
+          },
+        ]);
+      };
+      await checkPayment(0, 23100, 0);
+      const allocation = {
+        payment_id: p.id,
+        key: randomUUID(),
+        allocations: [{ order_id: rows[1].order_id, amount_minor: 16900 }],
+      };
+      await command("allocate", allocation);
+      await checkPayment(16900, 6200, 0);
+      await command("allocate", allocation);
+      await checkPayment(16900, 6200, 0);
+      expect(
+        await value("SELECT sum(amount_minor)::int AS value FROM billing.commerce_payments"),
+      ).toBe(40000);
+      expect(
+        await value("SELECT sum(amount_minor)::int AS value FROM billing.commerce_allocations"),
+      ).toBe(33800);
+      const refund = {
+        payment_id: p.id,
+        amount_minor: 6200,
+        reference: randomUUID(),
+        reason: "Synthetic surplus returned",
+        revoke_access: false,
+        funds_verified: true,
+        key: randomUUID(),
+      };
+      await command("refund", refund);
+      await checkPayment(16900, 0, 6200);
+      await command("refund", refund);
+      await checkPayment(16900, 0, 6200);
+      expect(
+        await value("SELECT sum(amount_minor)::int AS value FROM billing.commerce_refunds"),
+      ).toBe(6200);
+      await denied("refund", { ...refund, key: randomUUID(), amount_minor: 1 }, /AMOUNT_MISMATCH/);
+    } finally {
+      await db.exec("ROLLBACK");
+    }
+  },
+);
 
 it.skipIf(!nativeUrl)(
   "serializes new coupons by phone and final available use under simultaneous redemption",

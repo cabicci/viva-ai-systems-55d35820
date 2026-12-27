@@ -53,6 +53,7 @@ describe("explicit invitation dispatch and receipt custody", () => {
     expect(getUser).toHaveBeenCalledTimes(1);
     expect(role).not.toHaveBeenCalled();
     expect(response.status).toBe(401);
+    expect(await response.text()).toBe("");
     expect(rpc).not.toHaveBeenCalled();
     expect(send).not.toHaveBeenCalled();
   });
@@ -84,7 +85,13 @@ describe("explicit invitation dispatch and receipt custody", () => {
             : { ok: true },
     }));
     const response = await handleCommerceInvitations(request(), fixture(rpc).clients, send);
-    expect(await response.json()).toEqual({ accepted: 1, pending: 0, claimed: 1 });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      accepted: 1,
+      pending: 0,
+      claimed: 1,
+      revision: "iv-f8c27b",
+    });
     expect(send.mock.calls[0][0]).toMatchObject({
       to: "member@example.test",
       idempotencyKey: "commerce-invitation/outbox1",
@@ -199,7 +206,12 @@ describe("request-bound invitation authorization", () => {
     const input = request(token, { actor: group, aal: "aal1", role: "admin" });
     const response = await handleCommerceInvitations(input, clients, send);
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ accepted: 0, pending: 0, claimed: 0 });
+    expect(await response.json()).toEqual({
+      accepted: 0,
+      pending: 0,
+      claimed: 0,
+      revision: "iv-f8c27b",
+    });
     const auth = { persistSession: false, autoRefreshToken: false };
     expect(create.mock.calls).toEqual([
       [
@@ -252,6 +264,7 @@ describe("request-bound invitation authorization", () => {
       if (kind === "duplicate") input.headers.append("Authorization", "Bearer another");
       const response = await handleCommerceInvitations(input, clients, send);
       expect(response.status).toBe(401);
+      expect(await response.text()).toBe("");
       expect(create).not.toHaveBeenCalled();
       expect(getUser).not.toHaveBeenCalled();
       expect(role).not.toHaveBeenCalled();
@@ -260,6 +273,20 @@ describe("request-bound invitation authorization", () => {
     },
   );
 
+  it.each([405, 413])("returns no revision on HTTP %i", async (status) => {
+    const mail = vi.fn(),
+      send = vi.fn();
+    const { clients, role } = fixture(mail);
+    const input = status === 405 ? new Request("https://synthetic.test") : request();
+    if (status === 413) input.headers.set("content-length", "2001");
+    const response = await handleCommerceInvitations(input, clients, send);
+    expect(response.status).toBe(status);
+    expect(await response.text()).toBe("");
+    expect(role).not.toHaveBeenCalled();
+    expect(mail).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+  });
+
   it("rejects malformed group input without consulting the role or the service", async () => {
     const mail = vi.fn(),
       send = vi.fn();
@@ -267,6 +294,7 @@ describe("request-bound invitation authorization", () => {
     const input = request(tokenFor("aal2"), { group_id: null, actor, aal: "aal2" });
     const response = await handleCommerceInvitations(input, clients, send);
     expect(response.status).toBe(400);
+    expect(await response.text()).toBe("");
     expect(getUser).toHaveBeenCalledTimes(1);
     expect(create).toHaveBeenCalledTimes(1);
     expect(role).not.toHaveBeenCalled();
@@ -282,6 +310,7 @@ describe("request-bound invitation authorization", () => {
       const { clients, create } = fixture(mail, key);
       const response = await handleCommerceInvitations(request(), clients, send);
       expect(response.status).toBe(503);
+      expect(await response.json()).toEqual({ error: "commerce_mail_unavailable" });
       expect(create).not.toHaveBeenCalled();
       expect(mail).not.toHaveBeenCalled();
       expect(send).not.toHaveBeenCalled();
@@ -317,6 +346,7 @@ describe("request-bound invitation authorization", () => {
     const response = await handleCommerceInvitations(request(tokenFor("aal2")), clients, send);
     expect(response.status).toBe(code);
     if (code === 503) expect(await response.json()).toEqual({ error: "commerce_mail_unavailable" });
+    else expect(await response.text()).toBe("");
     expect(create).toHaveBeenCalledTimes(1);
     expect(getUser).toHaveBeenCalledTimes(1);
     expect(role).not.toHaveBeenCalled();
