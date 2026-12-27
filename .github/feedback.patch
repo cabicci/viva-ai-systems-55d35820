@@ -145,7 +145,7 @@ index f3b5e8f1..1394f710 100644
 +  );
 +});
 diff --git a/src/lib/__tests__/signup-recovery.test.tsx b/src/lib/__tests__/signup-recovery.test.tsx
-index 7ca0e56a..e7467233 100644
+index 7ca0e56a..83bda923 100644
 --- a/src/lib/__tests__/signup-recovery.test.tsx
 +++ b/src/lib/__tests__/signup-recovery.test.tsx
 @@ -1,6 +1,7 @@
@@ -165,7 +165,7 @@ index 7ca0e56a..e7467233 100644
      expect(state.signup).toHaveBeenCalledTimes(2);
      expect(state.navigate).not.toHaveBeenCalled();
    });
-@@ -66,12 +69,44 @@ describe("mobile signup recovery and continuation", () => {
+@@ -66,12 +69,47 @@ describe("mobile signup recovery and continuation", () => {
      resolve({ data: { user: null, session: null }, error: null });
      await screen.findByRole("status");
    });
@@ -203,7 +203,10 @@ index 7ca0e56a..e7467233 100644
 +      fireEvent.submit(fill());
 +      expect(await screen.findByRole("status")).toHaveTextContent("auth.signup.toast.success");
 +      expect(document.body).not.toHaveTextContent("private diagnostic");
-+      expect(screen.getByRole("link", { name: "auth.link.login" })).toHaveAttribute("href", "/login");
++      // Both the confirmation action and the existing footer point to sign-in.
++      const links = screen.getAllByRole("link", { name: "auth.link.login" });
++      expect(links).toHaveLength(2);
++      for (const link of links) expect(link).toHaveAttribute("href", "/login");
 +      expect(screen.queryByRole("alert")).toBeNull();
 +      expect(toast.success).not.toHaveBeenCalled();
 +      expect(toast.error).not.toHaveBeenCalled();

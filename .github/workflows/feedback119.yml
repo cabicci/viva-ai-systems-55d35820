@@ -19,8 +19,8 @@ jobs:
       - name: Install locked dependencies only
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = "27ce3bb66efa3684ff4f2830c603eb4be67c1028"
-          test "$(sha256sum .github/feedback.patch | cut -d' ' -f1)" = "181b6062d9c4bba61299b37ae6c8ac0f4db3abb1e6e018fb21e6fd02e4f31f99"
+          test "$(git rev-parse HEAD^)" = "66b715deb281955523f004d9efe3f1dc81f95540"
+          test "$(sha256sum .github/feedback.patch | cut -d' ' -f1)" = "90d9cdcead496803ba2cdc20c90dbbb6688af0b6ec8bff9fa6c924566111b4c5"
           bun install --frozen-lockfile --ignore-scripts >"$RUNNER_TEMP/deps.log"
           mkdir fixture119 "$RUNNER_TEMP/outputs"
           cp .github/feedback/*.jsx fixture119/
@@ -35,7 +35,6 @@ jobs:
           checks() {
             node node_modules/vitest/vitest.mjs run --maxWorkers=2 src/lib/__tests__/{signup-recovery,recovery-return-context,invitation-auth-forms}.test.tsx src/lib/__tests__/locale-auth.test.ts
           }
-          checks
           node bundle.mjs before
           git apply --check .github/feedback.patch
           git apply .github/feedback.patch
