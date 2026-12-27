@@ -1,3 +1,4 @@
+import { markInvitationTime } from "@/lib/commerce/invitation-refresh";
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
@@ -12,6 +13,8 @@ export type CommercialInvitation = {
   catalogue_details?: { id: string; title: string; titles?: Record<string, string> }[];
   duration_days: number | null;
   accepted_at: string | null;
+  accept_before?: string | null;
+  acceptance_expired?: boolean;
   ends_at: string | null;
 };
 export const getCommercialInvitations = createServerFn({ method: "POST" })
@@ -19,9 +22,12 @@ export const getCommercialInvitations = createServerFn({ method: "POST" })
   .validator((v: unknown) => owner.parse(v))
   .handler(async ({ context, data }): Promise<CommercialInvitation[]> => {
     if (data.expectedAccountId !== context.userId) throw new Error("ACCOUNT_CHANGED");
+    const checkedAt = Date.now();
     const result = await context.supabase.rpc("get_my_commercial_invitations" as never);
     if (result.error || !Array.isArray(result.data)) throw new Error("INVITATIONS_UNAVAILABLE");
-    return result.data as unknown as CommercialInvitation[];
+    return (result.data as unknown as CommercialInvitation[]).map((row) =>
+      markInvitationTime(row, checkedAt),
+    );
   });
 export const acceptCommercialInvitation = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])

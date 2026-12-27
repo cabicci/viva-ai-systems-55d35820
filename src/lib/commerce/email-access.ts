@@ -49,10 +49,18 @@ export const emailAccessInput = z.discriminatedUnion("action", [
   }),
 ]);
 export type EmailAccessInput = z.infer<typeof emailAccessInput>;
-// Optional envelope binding preserves existing callers; canonical mutation data stays strict.
-export const emailAccessCommandInput = emailAccessInput.and(
-  z.object({ expectedAccountId: z.string().uuid().optional() }),
-);
+// Keep the shared import and connector schema unchanged. Only the web command
+// accepts a replacement, bound to the current administrator and the source ID.
+export const emailAccessCommandInput = z.union([
+  emailAccessInput.and(z.object({ expectedAccountId: z.string().uuid().optional() })),
+  z
+    .object({
+      action: z.literal("reissue"),
+      data: z.object({ id: z.string().uuid() }).strict(),
+      expectedAccountId: z.string().uuid(),
+    })
+    .strict(),
+]);
 export type EmailAccessCommandInput = z.infer<typeof emailAccessCommandInput>;
 export type EmailAccessGrant = {
   id: string;
@@ -69,6 +77,9 @@ export type EmailAccessGrant = {
   created_at: string;
   status: "pending_registration" | "active" | "expired" | "revoked";
   invitation_status: string | null;
+  accept_before?: string | null;
+  acceptance_expired?: boolean;
+  has_reissue?: boolean;
   audit: {
     id: string;
     actor: string | null;
@@ -103,6 +114,11 @@ export function emailAccessCopy(locale: string) {
         create: "Grant access",
         saved: "Grant saved",
         pending_registration: "Pending acceptance or registration",
+        invitationExpired: "Acceptance deadline passed",
+        acceptBefore: "Accept before",
+        reissue: "Issue a new invitation with the same terms",
+        reissueSaved: "A replacement invitation has been issued.",
+        reissueError: "Could not confirm a replacement. Check the original invitation and its scope.",
         active: "Active",
         expired: "Expired",
         revoked: "Revoked",
@@ -144,6 +160,11 @@ export function emailAccessCopy(locale: string) {
         create: "منح الوصول",
         saved: "تم حفظ المنحة",
         pending_registration: "بانتظار القبول أو التسجيل",
+        invitationExpired: "انتهت مهلة القبول",
+        acceptBefore: "القبول قبل",
+        reissue: "إصدار دعوة جديدة بنفس الشروط",
+        reissueSaved: "صدرت دعوة بديلة.",
+        reissueError: "تعذّر تأكيد إصدار البديل. راجع حالة الدعوة الأصلية والمناهج المشمولة.",
         active: "نشط",
         expired: "منتهي",
         revoked: "ملغى",

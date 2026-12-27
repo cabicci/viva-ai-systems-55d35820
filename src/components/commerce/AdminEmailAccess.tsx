@@ -18,14 +18,29 @@ import {
   isWholeCurriculumCatalogue,
   type EmailAccessData,
   type EmailAccessInput,
+  type EmailAccessGrant,
   type EmailAccessCommandInput,
 } from "@/lib/commerce/email-access";
 import { useLocale } from "@/lib/locale/locale-context";
+import { timeInvitationRead, nextInvitationCheck } from "@/lib/commerce/invitation-refresh";
+import { useInvitationRefresh } from "@/lib/commerce/use-invitation-refresh";
 import { Button } from "@/components/ui/button";
 import { Select } from "./AdminShared";
 import { RegisteredEmailPicker } from "./RegisteredEmailPicker";
 import { AccessNoticeStatus } from "./AccessNoticeStatus";
 import { SUPPORTED_LOCALES, LOCALE_META } from "@/lib/locale/types";
+import { invitationDeadlineTime } from "../../../supabase/functions/_shared/invitation-deadline";
+
+function accessStatus(g: EmailAccessGrant) {
+  if (
+    g.status === "pending_registration" &&
+    !g.revoked_at &&
+    !g.activated_at &&
+    g.accept_before &&
+    g.acceptance_expired
+  ) return "invitationExpired" as const;
+  return g.status;
+}
 
 export function AdminEmailAccess() {
   const { user, loading, authGeneration, isAuthGenerationCurrent } = useAuth();
@@ -68,14 +83,18 @@ function OwnedAdminEmailAccess({
   const queryKey = ["email-access-admin", expectedAccountId, generationValue];
   const result = useQuery({
     queryKey,
-    queryFn: async ({ signal }) => {
+    queryFn: ({ signal }) => timeInvitationRead(async () => {
       const current = captureOwner();
       if (!current() || signal.aborted) throw new Error("EMAIL_ACCESS_ACCOUNT_CHANGED");
       const value = await command({ data: { action: "list", data: {}, expectedAccountId } });
       if (!current() || signal.aborted) throw new Error("EMAIL_ACCESS_ACCOUNT_CHANGED");
       return value as unknown as EmailAccessData;
-    },
+    }),
+    refetchOnWindowFocus: (q) =>
+      !Number.isFinite(nextInvitationCheck(q.state.data?.value.grants, q.state.data)),
   });
+  const list = result.data?.value;
+  useInvitationRefresh(list?.grants, result.data, result.refetch);
   const [email, setEmail] = useState(""),
     [scope, setScope] = useState<"all_published" | "selected">("all_published");
   const [grantKind, setGrantKind] = useState<"comprehensive" | "single_curriculum">(
@@ -95,7 +114,9 @@ function OwnedAdminEmailAccess({
   // Preserve the operation key after an uncertain response. Changed parameters
   // get a new key; retries of the same action cannot create duplicate grants.
   const retry = useRef<{ fingerprint: string; key: string } | null>(null);
-  async function run(input: EmailAccessInput) {
+  async function run(
+    input: EmailAccessInput | { action: "reissue"; data: { id: string } },
+  ) {
     const current = captureOwner();
     if (!current() || running.current) return;
     running.current = true;
@@ -105,13 +126,16 @@ function OwnedAdminEmailAccess({
     try {
       await command({ data: { ...input, expectedAccountId } });
       if (!current()) return;
-      retry.current = null;
+      if (input.action !== "reissue") retry.current = null;
       await qc.invalidateQueries({ queryKey, exact: true });
       if (!current()) return;
       await qc.invalidateQueries({ queryKey: ["user-subscription"] });
-      if (current()) setNotice(w.saved);
+      if (current()) setNotice(input.action === "reissue" ? w.reissueSaved : w.saved);
     } catch {
-      if (current()) setError(w.error);
+      if (current()) {
+        setError(input.action === "reissue" ? w.reissueError : w.error);
+        if (input.action === "reissue") await qc.invalidateQueries({ queryKey, exact: true });
+      }
     } finally {
       if (current()) {
         running.current = false;
@@ -126,10 +150,10 @@ function OwnedAdminEmailAccess({
     return retry.current.key;
   }
   const rows =
-    result.data?.grants.filter(
+    list?.grants.filter(
       (g) =>
         g.recipient_email.includes(search.trim().toLowerCase()) &&
-        (filter === "all" || g.status === filter),
+        (filter === "all" || accessStatus(g) === filter),
     ) ?? [];
   const date = (value: string | null) =>
     value ? new Date(value).toLocaleString(locale === "en" ? "en-GB" : "ar-EG") : "—";
@@ -162,11 +186,11 @@ function OwnedAdminEmailAccess({
         }}
         className="space-y-3 rounded border p-4"
       >
-        <fieldset disabled={busy || !result.data} className="space-y-3">
+        <fieldset disabled={busy || !list} className="space-y-3">
           <RegisteredEmailPicker
             onSelect={setEmail}
             selected={[email]}
-            disabled={busy || !result.data}
+            disabled={busy || !list}
           />
           <label className="block">
             {w.email}
@@ -210,7 +234,7 @@ function OwnedAdminEmailAccess({
               onChange={(value) => setCatalogues(value ? [value] : [])}
               options={[
                 ["", w.choose],
-                ...(result.data?.catalogues
+                ...(list?.catalogues
                   .filter((c) => isWholeCurriculumCatalogue(c.id))
                   .map(
                     (c) =>
@@ -225,7 +249,7 @@ function OwnedAdminEmailAccess({
           {grantKind === "comprehensive" && scope === "selected" && (
             <fieldset className="space-y-2">
               <legend>{w.selected}</legend>
-              {result.data?.catalogues.map((c) => (
+              {list?.catalogues.map((c) => (
                 <label key={c.id} className="flex gap-2">
                   <input
                     type="checkbox"
@@ -286,7 +310,7 @@ function OwnedAdminEmailAccess({
         </fieldset>
       </form>
       <CanonicalInvitationImport
-        catalogues={result.data?.catalogues}
+        catalogues={list?.catalogues}
         disabled={busy}
         command={command}
         expectedAccountId={expectedAccountId}
@@ -327,7 +351,7 @@ function OwnedAdminEmailAccess({
           onChange={setFilter}
           options={[
             ["all", w.any],
-            ...(["pending_registration", "active", "expired", "revoked"] as const).map(
+            ...(["pending_registration", "invitationExpired", "active", "expired", "revoked"] as const).map(
               (s) => [s, w[s]] as const,
             ),
           ]}
@@ -336,11 +360,11 @@ function OwnedAdminEmailAccess({
           {w.refresh}
         </Button>
       </div>
-      {result.data && rows.length === 0 && <p>{w.empty}</p>}
+      {list && rows.length === 0 && <p>{w.empty}</p>}
       {rows.map((g) => (
         <article key={g.id} className="space-y-2 rounded border p-4">
           <h3 className="font-bold">
-            <bdi>{g.recipient_email}</bdi> · {w[g.status]}
+            <bdi>{g.recipient_email}</bdi> · {w[accessStatus(g)]}
           </h3>
           <p>{g.grant_kind === "single_curriculum" ? w.single : w.comprehensive}</p>
           <p>
@@ -348,7 +372,7 @@ function OwnedAdminEmailAccess({
               ? w.all
               : g.catalogues
                   .map((id) => {
-                    const c = result.data?.catalogues.find((x) => x.id === id);
+                    const c = list?.catalogues.find((x) => x.id === id);
                     if (g.grant_kind === "single_curriculum" && id === "ai:pro_plus")
                       return w.wholeAi;
                     return c?.titles?.[locale] ?? c?.title ?? id;
@@ -363,6 +387,21 @@ function OwnedAdminEmailAccess({
           <p>
             {w.mail}: {g.invitation_status ?? w.none}
           </p>
+          {g.accept_before && g.status === "pending_registration" && !g.activated_at && !g.revoked_at && (
+            <p>
+              {w.acceptBefore} <bdi>{invitationDeadlineTime(g.accept_before, locale)}</bdi>
+            </p>
+          )}
+          {accessStatus(g) === "invitationExpired" && g.has_reissue && <p>{w.reissueSaved}</p>}
+          {accessStatus(g) === "invitationExpired" && !g.user_id && g.has_reissue === false && (
+            <Button
+              variant="outline"
+              disabled={busy}
+              onClick={() => void run({ action: "reissue", data: { id: g.id } })}
+            >
+              {w.reissue}
+            </Button>
+          )}
           {!g.invitation_status && <AccessNoticeStatus id={g.id} />}
           {g.status !== "revoked" && (
             <Button

@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
-import { emailAccessInput, emailAccessCopy } from "./email-access";
+import { emailAccessInput, emailAccessCopy, emailAccessCommandInput } from "./email-access";
+import { runAccessNoticeMailJob } from "../../../supabase/functions/_shared/access-notice-mail-worker";
 import { runEmailAccessMailJob } from "../../../supabase/functions/_shared/email-access-mail-worker";
-import { emailAccessInvitationContent } from "../../../supabase/functions/_shared/masaarat-mail";
+import { emailAccessInvitationContent, accessNoticeContent } from "../../../supabase/functions/_shared/masaarat-mail";
 import { isImmediateMailTarget } from "../../../supabase/functions/_shared/immediate-mail-request";
 const id = "00000000-0000-4000-8000-000000000001";
 describe("email access contracts and isolated invitation delivery", () => {
@@ -220,4 +221,81 @@ describe("email access contracts and isolated invitation delivery", () => {
       }),
     );
   });
+});
+
+it("requires account binding for reissue and keeps the shared schema unchanged", () => {
+  const input = { action: "reissue", data: { id }, expectedAccountId: id };
+  expect(emailAccessCommandInput.parse(input)).toEqual(input);
+  expect(emailAccessInput.safeParse(input).success).toBe(false);
+  expect(emailAccessCommandInput.safeParse({ ...input, expectedAccountId: undefined }).success).toBe(false);
+  for (const extra of [{ duration_days: 100 }, { email: "other@example.invalid" }, { key: id }]) {
+    expect(emailAccessCommandInput.safeParse({ ...input, data: { id, ...extra } }).success).toBe(false);
+  }
+});
+
+it("passes the same deadline through both workers without sending real mail", async () => {
+  const payload = {
+    kind: "grant",
+    locale: "en",
+    scope_mode: "all_published",
+    catalogues: [],
+    catalogue_keys: [],
+    duration_days: 14,
+    ends_at: null,
+    active: false,
+    acceptance_required: true,
+    accept_before: "2026-01-04T22:30:05Z",
+  };
+  const row = { id, claim_token: id, lease: id, recipient: "reader@example.invalid", locale: "en", payload };
+  const rpc = vi.fn(async (_name: string, input: Record<string, unknown>) => ({
+    error: null,
+    data: input.p_action === "claim" ? [row] : true,
+  }));
+  const send = vi.fn(async (_message: { text: string; html?: string }) => ({
+    ok: true as const, emailId: "fixture",
+  }));
+  await runEmailAccessMailJob({ rpc }, send, id);
+  await runAccessNoticeMailJob({ rpc }, send);
+  expect(send).toHaveBeenCalledTimes(2);
+  for (const [message] of send.mock.calls) {
+    expect(message.text).toMatch(/Accept before.*5 January 2026.*00:30:05.*Cairo time/);
+    expect(message.text).not.toContain("You have been granted access");
+    expect(message.html).toContain("14 days");
+  }
+});
+
+describe("invitation and access notice dates", () => {
+  for (const locale of ["ar-EG", "ar-MSA", "ar-Gulf", "en"] as const) {
+    it("distinguishes the Cairo acceptance deadline from study duration in " + locale, () => {
+      const grant = {
+        kind: "grant" as const,
+        locale,
+        catalogues: [],
+        catalogue_keys: [],
+        scope_mode: "all_published" as const,
+        duration_days: 14,
+        active: false,
+        ends_at: null,
+        acceptance_required: true,
+        accept_before: "2026-01-04T22:30:05.123456+00:00",
+      };
+      const when = locale === "en"
+        ? /5 January 2026.*00:30:05.*Cairo time/
+        : /٥ يناير ٢٠٢٦.*٠٠:٣٠:٠٥.*القاهرة/;
+      for (const message of [emailAccessInvitationContent(grant), accessNoticeContent(grant, locale)]) {
+        expect(message.text).toMatch(when);
+        expect(message.html).toMatch(when);
+      }
+      for (const value of [null, undefined, "invalid", "2026-02-30T20:00:01Z"]) {
+        const prior = { ...grant, accept_before: value };
+        expect(emailAccessInvitationContent(prior).text).toBe(
+          emailAccessInvitationContent({ ...grant, accept_before: undefined }).text,
+        );
+        expect(accessNoticeContent(prior, locale).text).toBe(
+          accessNoticeContent({ ...grant, accept_before: undefined }, locale).text,
+        );
+      }
+      expect(accessNoticeContent({ ...grant, active: true }, locale).text).not.toMatch(when);
+    });
+  }
 });

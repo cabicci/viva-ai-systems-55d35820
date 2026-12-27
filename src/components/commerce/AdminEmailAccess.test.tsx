@@ -541,3 +541,93 @@ describe("M01-F1 bulk owner continuity", () => {
     expect(mock.command.mock.calls.filter((c) => c[0].data.action === "create")).toHaveLength(0);
   });
 });
+
+it("offers one admin replacement only for an expired unclaimed invitation without a successor", async () => {
+  const grant = {
+    id: "expired",
+    recipient_email: "invited@example.invalid",
+    scope_mode: "all_published",
+    catalogues: [],
+    duration_days: 14,
+    user_id: null,
+    activated_at: null,
+    revoked_at: null,
+    ends_at: null,
+    status: "pending_registration",
+    invitation_status: "sent",
+    accept_before: "2026-01-04T22:30:05Z",
+    acceptance_expired: true,
+    has_reissue: false,
+    audit: [],
+  };
+  let issued = false;
+  mock.command.mockImplementation(async ({ data: input }) => {
+    if (input.action === "list") {
+      return {
+        ...data,
+        grants: [
+          { ...grant, has_reissue: issued },
+          { ...grant, id: "revoked", status: "revoked", revoked_at: "2026-01-01" },
+          { ...grant, id: "replaced", has_reissue: true },
+          { ...grant, id: "current", acceptance_expired: false },
+          { ...grant, id: "old", accept_before: null, acceptance_expired: false },
+        ],
+      };
+    }
+    issued = true;
+    return { id: "replacement" };
+  });
+  setup();
+  const name = /Issue a new invitation/;
+  const button = await screen.findByRole("button", { name });
+  fireEvent.click(button);
+  fireEvent.click(button);
+  await waitFor(() => expect(screen.queryByRole("button", { name })).toBeNull());
+  expect(mock.command.mock.calls.filter(([input]) => input.data.action === "reissue")).toEqual([
+    [{ data: { action: "reissue", expectedAccountId: mock.auth.user?.id, data: { id: grant.id } } }],
+  ]);
+});
+
+it.each(["delay", "offline", "focus"])("refreshes the pending admin row on %s without issuing a grant", async (reason) => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+  const deadline = "2026-01-04T22:30:05Z";
+  let reads = 0;
+  mock.command.mockImplementation(async ({ data: input }) => {
+    if (input.action !== "list") throw new Error("unexpected mutation");
+    if (++reads === 1) await new Promise((resolve) => setTimeout(resolve, 1200));
+    if (reason === "offline" && reads === 2) throw new Error("disconnected");
+    return {
+      ...data,
+      grants: [{
+        id: "pending", recipient_email: "waiting@example.invalid",
+        scope_mode: "all_published", catalogues: [], duration_days: 14,
+        user_id: null, activated_at: null, revoked_at: null, ends_at: null,
+        status: "pending_registration", invitation_status: "sent",
+        accept_before: deadline, checked_at_ms: Date.parse(deadline) - 3000,
+        acceptance_expired: reads > 1, has_reissue: false, audit: [],
+      }],
+    };
+  });
+  const view = setup();
+  try {
+    await act(async () => { await vi.advanceTimersByTimeAsync(1300); });
+    expect(screen.getByText("waiting@example.invalid")).toBeVisible();
+    expect(screen.queryByRole("button", { name: /Issue a new invitation/ })).toBeNull();
+    if (reason === "focus") {
+      act(() => { window.dispatchEvent(new Event("focus")); });
+    }
+    await act(async () => { await vi.advanceTimersByTimeAsync(reason === "focus" ? 100 : 1800); });
+    if (reason === "offline") {
+      expect(reads).toBe(2);
+      await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    }
+    expect(screen.getByRole("heading", { name: /Acceptance deadline passed/ })).toBeVisible();
+    expect(screen.getByRole("button", { name: /Issue a new invitation/ })).toBeEnabled();
+    expect(mock.command.mock.calls.map(([args]) => args.data.action)).toEqual(
+      reason === "offline" ? ["list", "list", "list"] : ["list", "list"],
+    );
+  } finally {
+    view.unmount();
+    vi.useRealTimers();
+  }
+});

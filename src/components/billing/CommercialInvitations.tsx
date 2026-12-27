@@ -1,14 +1,18 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { timeInvitationRead, nextInvitationCheck } from "@/lib/commerce/invitation-refresh";
+import { useInvitationRefresh } from "@/lib/commerce/use-invitation-refresh";
 import { Button } from "@/components/ui/button";
 import {
   getCommercialInvitations,
   acceptCommercialInvitation,
 } from "@/lib/billing/commercial-invitations.functions";
+import { invitationDeadlineText } from "../../../supabase/functions/_shared/invitation-deadline";
 import type { SupportedLocale } from "@/lib/locale/types";
 
 const copy = {
   "ar-EG": {
+    expired: "مهلة القبول خلصت. لو محتاج دعوة جديدة، تواصل مع إدارة مسارات.",
     title: "دعوات المناهج",
     all: "كل المناهج المنشورة",
     selected: "المناهج المحددة في الدعوة",
@@ -22,6 +26,7 @@ const copy = {
     retry: "إعادة المحاولة",
   },
   "ar-MSA": {
+    expired: "انتهت مهلة القبول. تواصل مع إدارة مسارات إذا احتجت إلى دعوة جديدة.",
     title: "دعوات المناهج",
     all: "جميع المناهج المنشورة",
     selected: "المناهج المحددة في الدعوة",
@@ -35,6 +40,7 @@ const copy = {
     retry: "إعادة المحاولة",
   },
   "ar-Gulf": {
+    expired: "انتهت مهلة القبول. إذا تحتاج دعوة جديدة، تواصل مع إدارة مسارات.",
     title: "دعوات المناهج",
     all: "كل المناهج المنشورة",
     selected: "المناهج المحددة في الدعوة",
@@ -48,6 +54,7 @@ const copy = {
     retry: "إعادة المحاولة",
   },
   en: {
+    expired: "The acceptance deadline has passed. Contact Masaarat if you need a new invitation.",
     title: "Curriculum invitations",
     all: "All published curricula",
     selected: "The curricula selected in this invitation",
@@ -85,11 +92,15 @@ function AccountInvitations({ userId, locale }: CommercialInvitationsProps) {
   const key = ["commercial-invitations", userId];
   const query = useQuery({
     queryKey: key,
-    queryFn: () => getCommercialInvitations({ data: { expectedAccountId: userId } }),
+    queryFn: () =>
+      timeInvitationRead(() => getCommercialInvitations({ data: { expectedAccountId: userId } })),
+    refetchOnWindowFocus: (q) =>
+      !Number.isFinite(nextInvitationCheck(q.state.data?.value, q.state.data)),
   });
+  useInvitationRefresh(query.data?.value, query.data, query.refetch);
   const [busy, setBusy] = useState<string | null>(null),
     [error, setError] = useState(false);
-  const pending = query.data?.filter((row) => !row.accepted_at) ?? [];
+  const pending = query.data?.value.filter((row) => !row.accepted_at) ?? [];
   if (query.isError)
     return (
       <div className="text-sm text-muted-foreground" role="status">
@@ -100,23 +111,35 @@ function AccountInvitations({ userId, locale }: CommercialInvitationsProps) {
       </div>
     );
   if (!pending.length) return null;
+  async function refreshAccess() {
+    const refetchType = active.current ? "active" : "none";
+    await Promise.all(
+      [
+        ["account-subscription-display", userId],
+        ["user-subscription", userId],
+        ["commercial-content-access", userId],
+        ["scheduled-free-access", userId],
+      ].map((queryKey) => client.invalidateQueries({ queryKey, exact: true, refetchType })),
+    );
+  }
   async function accept(id: string) {
     setBusy(id);
     setError(false);
     try {
       await acceptCommercialInvitation({ data: { expectedAccountId: userId, invitationId: id } });
-      const refetchType = active.current ? "active" : "none";
-      await Promise.all(
-        [
-          key,
-          ["account-subscription-display", userId],
-          ["user-subscription", userId],
-          ["commercial-content-access", userId],
-          ["scheduled-free-access", userId],
-        ].map((queryKey) => client.invalidateQueries({ queryKey, exact: true, refetchType })),
-      );
+      await Promise.all([
+        client.invalidateQueries({ queryKey: key, exact: true, refetchType: active.current ? "active" : "none" }),
+        refreshAccess(),
+      ]);
     } catch {
-      if (active.current) setError(true);
+      if (!active.current) return;
+      // The deadline may have passed since the page opened. The server clock
+      // decides. Never re-submit a failed acceptance automatically.
+      const latest = await query.refetch({ cancelRefetch: true });
+      if (!active.current) return;
+      const row = latest.data?.value.find((item) => item.id === id);
+      setError(latest.isError || !(row?.acceptance_expired || row?.accepted_at));
+      if (!latest.isError && row?.accepted_at) await refreshAccess();
     } finally {
       if (active.current) setBusy(null);
     }
@@ -137,20 +160,29 @@ function AccountInvitations({ userId, locale }: CommercialInvitationsProps) {
               ))}
             </ul>
           ) : null}
-          <p className="text-sm text-muted-foreground">
-            {c.quota.replace(
-              "{questions}",
-              new Intl.NumberFormat(locale === "en" ? "en" : "ar-EG").format(
-                row.monthly_questions ?? 300,
-              ),
-            )}
-          </p>
-          <p className="text-sm">
-            {row.duration_days === null ? c.forever : `${row.duration_days} ${c.days}`}
-          </p>
-          <Button onClick={() => void accept(row.id)} disabled={busy !== null}>
-            {busy === row.id ? c.busy : c.accept}
-          </Button>
+          {row.acceptance_expired ? (
+            <p role="status">{c.expired}</p>
+          ) : (
+            <>
+              {row.accept_before && (
+                <p>{invitationDeadlineText(row.accept_before, locale)}</p>
+              )}
+              <p className="text-sm text-muted-foreground">
+                {c.quota.replace(
+                  "{questions}",
+                  new Intl.NumberFormat(locale === "en" ? "en" : "ar-EG").format(
+                    row.monthly_questions ?? 300,
+                  ),
+                )}
+              </p>
+              <p className="text-sm">
+                {row.duration_days === null ? c.forever : `${row.duration_days} ${c.days}`}
+              </p>
+              <Button onClick={() => void accept(row.id)} disabled={busy !== null}>
+                {busy === row.id ? c.busy : c.accept}
+              </Button>
+            </>
+          )}
         </div>
       ))}
       {error && <p role="alert">{c.error}</p>}

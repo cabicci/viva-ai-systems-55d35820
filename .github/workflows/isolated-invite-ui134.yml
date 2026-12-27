@@ -1,0 +1,66 @@
+name: Check invitation expiry without network or delivery
+on:
+  push:
+    branches: [lab/invitations-134-ui-a]
+permissions:
+  contents: read
+jobs:
+  invitation-ui:
+    if: github.repository == 'cabicci/viva-ai-systems-55d35820' && github.event.created && !github.event.deleted && github.run_attempt == 1
+    timeout-minutes: 10
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Require the reviewed scope
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "d1fa5ea31c0a3bfaa2aba94c093a7f2eba0d0a3a"
+          test "$(git diff --name-only HEAD^ HEAD | LC_ALL=C sort | paste -sd, -)" = ".github/workflows/isolated-invite-ui134.yml,src/components/billing/CommercialInvitations.test.tsx,src/components/billing/CommercialInvitations.tsx,src/components/commerce/AdminEmailAccess.test.tsx,src/components/commerce/AdminEmailAccess.tsx,src/lib/billing/commercial-invitations.functions.ts,src/lib/commerce/email-access.functions.test.ts,src/lib/commerce/email-access.functions.ts,src/lib/commerce/email-access.test.ts,src/lib/commerce/email-access.ts,src/lib/commerce/invitation-refresh.test.ts,src/lib/commerce/invitation-refresh.ts,src/lib/commerce/use-invitation-refresh.ts,supabase/functions/_shared/invitation-deadline.ts,supabase/functions/_shared/masaarat-mail.ts"
+          git diff --check HEAD^ HEAD
+          test ! -e .env && test ! -e .env.local
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: "1.5.0"
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - name: Check types and synthetic UI tests in isolated network namespaces
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/isolated-home"
+          isolated() {
+            sudo -n /usr/bin/unshare --net --setgid="$(id -g)" --setuid="$(id -u)" -- \
+              /usr/bin/env -i PATH="$PATH" HOME="$RUNNER_TEMP/isolated-home" CI=true \
+              node "$@"
+          }
+          types=0
+          isolated node_modules/typescript/bin/tsc --noEmit --pretty false || types=$?
+          files=(src/components/billing/CommercialInvitations.test.tsx src/components/commerce/AdminEmailAccess.test.tsx src/lib/commerce/email-access.functions.test.ts src/lib/commerce/email-access.test.ts src/lib/commerce/invitation-refresh.test.ts)
+          report="$RUNNER_TEMP/invitation-ui.json"
+          tests=0
+          isolated node_modules/vitest/vitest.mjs run --reporter=default --reporter=json \
+            --outputFile.json="$report" "${files[@]}" || tests=$?
+          isolated - "$report" "${files[@]}" <<'JS'
+          const fs = require('node:fs');
+          const path = require('node:path');
+          const expected = new Set(process.argv.slice(3));
+          const {testResults} = JSON.parse(fs.readFileSync(process.argv[2],'utf8'));
+          if (expected.size !== 5) throw Error('Unexpected file inventory');
+          let count=0;
+          for(const f of testResults){
+            const name=path.relative(process.cwd(),f.name);
+            if (!expected.delete(name)) throw Error('Unexpected or repeated test file');
+            const all=f.assertionResults;
+            if (!all.length || !all.every(x=>x.status==='passed')) throw Error('Incomplete '+name);
+            count+=all.length;
+            console.log('UI-SUITE',name,all.length);
+          }
+          if (expected.size) throw Error('Missing test files');
+          console.log('UI-TESTS',count);
+          JS
+          test "$tests" = 0
+          test "$types" = 0
+          echo INVITATION-UI-134-PASS
