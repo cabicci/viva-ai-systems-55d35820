@@ -5,6 +5,7 @@ import { Link } from "@tanstack/react-router";
 import { useLocale } from "@/lib/locale/locale-context";
 import { getUiString } from "@/lib/locale/ui-strings";
 import { commerceCommand } from "@/lib/commerce/commerce.functions";
+import { quoteDecision } from "@/lib/commerce/quote-decision";
 import { commerceCopy, formatAmount, paymentInstructions } from "@/lib/commerce/copy";
 import type {
   Order,
@@ -147,7 +148,19 @@ export function PaymentMethods({
   }, [retireFailure, packageKey, market, interval, academicAssistant, oneTimeKey, code, phone]);
   const activeSelection = useRef(selection);
   activeSelection.current = selection;
-  const quote = quoteValue?.selection === selection ? quoteValue.quote : undefined;
+  const reviewNumber = useRef(0);
+  useLayoutEffect(() => {
+    return () => {
+      // A → B → A is a new selection even when the same offer code comes back.
+      reviewNumber.current += 1;
+    };
+  }, [selection, inventoryEnabled]);
+  const reviewed = quoteValue?.selection === selection ? quoteValue : undefined;
+  const decision = reviewed
+    ? quoteDecision(reviewed.quote, oneTime ? "one_time" : "subscription", market)
+    : "unquoted";
+  const quote = decision === "invalid" ? undefined : reviewed?.quote;
+  const free = decision === "activate";
   const hasOfferCode = !!code.trim();
   const automaticDiscount =
     hasOfferCode &&
@@ -157,11 +170,13 @@ export function PaymentMethods({
   const codedCardUnavailable =
     hasOfferCode &&
     method === "stripe" &&
-    (oneTime || quote?.offer_kind !== "complimentary") &&
-    !quote?.live_stripe_available;
+    decision === "collect" &&
+    quote?.live_stripe_available !== true;
+  // An uncoded card goes directly to its server checkout. Other routes need a current quote.
   const confirmationBlocked =
+    decision === "invalid" ||
     manualInventoryUnavailable ||
-    ((method !== "stripe" || hasOfferCode) && !quote) ||
+    ((method !== "stripe" || hasOfferCode) && decision === "unquoted") ||
     codedCardUnavailable ||
     (!!quote?.phone_required && !normalizeOfferPhone(phone));
   const actionInFlight = useRef(false);
@@ -219,6 +234,8 @@ export function PaymentMethods({
     };
   }, [command, inventoryRevision, inventoryEnabled]);
   async function review() {
+    const number = ++reviewNumber.current;
+    setQuote(undefined);
     onActionStart?.();
     const captured = selection;
     try {
@@ -237,14 +254,12 @@ export function PaymentMethods({
               },
         },
       })) as unknown as Quote;
-      if (activeSelection.current === captured) setQuote({ selection: captured, quote: result });
+      if (number === reviewNumber.current) setQuote({ selection: captured, quote: result });
     } catch (err) {
-      if (activeSelection.current === captured)
-        setError(offerError(err, locale, w.error));
+      if (number === reviewNumber.current) setError(offerError(err, locale, w.error));
     }
   }
   async function proceed() {
-    const free = quote?.offer_kind === "complimentary";
     if (confirmationBlocked) return;
     if (quote?.phone_required && !normalizeOfferPhone(phone)) {
       setError(s.phoneError);
@@ -446,8 +461,13 @@ export function PaymentMethods({
             <option disabled>{w.paymob}</option>
           </select>
         </label>
-        {checkout && method !== "stripe" && quote?.offer_kind !== "complimentary" && (
+        {checkout && method !== "stripe" && !free && decision !== "invalid" && (
           <p className="text-sm text-muted-foreground">{w.receiptNote}</p>
+        )}
+        {decision === "invalid" && (
+          <p role="alert" className="text-destructive">
+            {w.error}
+          </p>
         )}
         {oneTime?.kind !== "lifetime_course" && (
           <>
@@ -532,7 +552,7 @@ export function PaymentMethods({
         >
           {children}
         </Button>
-        {method === "stripe" && quote?.offer_kind !== "complimentary" && (
+        {method === "stripe" && !free && decision !== "invalid" && (
           <StripeCheckoutTrust showLinkHelp />
         )}
       </fieldset>
