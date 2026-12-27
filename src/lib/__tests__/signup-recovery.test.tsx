@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { toast } from "sonner";
 
 const state = vi.hoisted(() => ({ signup: vi.fn(), navigate: vi.fn() }));
 vi.mock("@tanstack/react-router", () => ({
@@ -48,6 +49,8 @@ describe("mobile signup recovery and continuation", () => {
     expect(screen.getByRole("button", { name: "auth.signup.submit" })).toBeEnabled();
     fireEvent.submit(form);
     expect(await screen.findByRole("status")).toHaveTextContent("auth.signup.toast.success");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(toast.error).toHaveBeenCalledWith("auth.signup.error.connection");
     expect(state.signup).toHaveBeenCalledTimes(2);
     expect(state.navigate).not.toHaveBeenCalled();
   });
@@ -66,12 +69,50 @@ describe("mobile signup recovery and continuation", () => {
     resolve({ data: { user: null, session: null }, error: null });
     await screen.findByRole("status");
   });
-  it("keeps returned registration errors visible and the form usable", async () => {
-    state.signup.mockResolvedValueOnce({ data: null, error: { message: "Rate limit" } });
-    fireEvent.submit(fill());
-    expect(await screen.findByRole("alert")).toHaveTextContent("Rate limit");
-    expect(screen.getByRole("button", { name: "auth.signup.submit" })).toBeEnabled();
-  });
+  it.each([
+    [{}, "auth.signup.error.failed"],
+    [{ code: "unknown" }, "auth.signup.error.failed"],
+    [{ code: "weak_password" }, "auth.error.weak"],
+    [{ name: "AuthRetryableFetchError", status: 0 }, "auth.signup.error.connection"],
+    [{ status: 429 }, "auth.error.rateLimit"],
+    [{ code: "over_email_send_rate_limit" }, "auth.error.rateLimit"],
+  ] as [Record<string, unknown>, string][])(
+    "keeps signup usable on %j and shows only %s",
+    async (detail, key) => {
+      const error = { message: "Rate limit", ...detail };
+      state.signup.mockResolvedValueOnce({ data: null, error });
+      fireEvent.submit(fill());
+      expect(await screen.findByRole("alert")).toHaveTextContent(key);
+      expect(toast.error).toHaveBeenCalledTimes(1);
+      expect(toast.error).toHaveBeenCalledWith(key);
+      expect(document.body).not.toHaveTextContent(error.message);
+      expect(screen.getByRole("button", { name: "auth.signup.submit" })).toBeEnabled();
+      expect(screen.getByLabelText("auth.field.email")).toHaveValue("learner@example.test");
+      expect(state.signup).toHaveBeenCalledTimes(1);
+      expect(state.navigate).not.toHaveBeenCalled();
+      expect(toast.success).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["new", "no identities", "user_already_exists", "email_exists"])(
+    "shows the same neutral confirmation for %s",
+    async (kind) => {
+      const user = { id: "synthetic", identities: kind === "new" ? [{}] : [] };
+      const error = kind.endsWith("_exists") ? { code: kind, message: "private diagnostic" } : null;
+      state.signup.mockResolvedValueOnce({ data: error ? null : { user, session: null }, error });
+      fireEvent.submit(fill());
+      expect(await screen.findByRole("status")).toHaveTextContent("auth.signup.toast.success");
+      expect(document.body).not.toHaveTextContent("private diagnostic");
+      // Both the confirmation action and the existing footer point to sign-in.
+      const links = screen.getAllByRole("link", { name: "auth.link.login" });
+      expect(links).toHaveLength(2);
+      for (const link of links) expect(link).toHaveAttribute("href", "/login");
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(toast.success).not.toHaveBeenCalled();
+      expect(toast.error).not.toHaveBeenCalled();
+      expect(state.navigate).not.toHaveBeenCalled();
+    },
+  );
   it("continues an immediately authenticated signup through the validated return", async () => {
     state.signup.mockResolvedValueOnce({
       data: { user: { id: "synthetic" }, session: { user: { id: "synthetic" } } },

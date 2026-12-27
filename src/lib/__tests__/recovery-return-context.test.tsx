@@ -1,5 +1,6 @@
 import type { ComponentType, ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { toast } from "sonner";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import {
   authReturnNavigation,
@@ -163,7 +164,10 @@ it("does not navigate when the mocked password update fails", async () => {
   for (const field of container.querySelectorAll('input[type="password"]'))
     fireEvent.change(field, { target: { value: "synthetic-only" } });
   fireEvent.submit(screen.getByRole("button", { name: "auth.reset.submit" }).closest("form")!);
-  await waitFor(() => expect(state.update).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(toast.error).toHaveBeenCalledWith("auth.reset.error.failed"));
+  expect(state.update).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole("button", { name: "auth.reset.submit" })).toBeEnabled();
+  expect(document.body).not.toHaveTextContent("Synthetic failure");
   expect(state.navigate).not.toHaveBeenCalled();
 });
 
@@ -413,5 +417,133 @@ describe("announcement and focus", () => {
     await waitFor(() => expect(router.state.location.pathname).toBe("/forgot-password"));
     await screen.findByLabelText("Email");
     expect(document.activeElement).not.toBe(heading());
+  });
+});
+
+describe("safe account recovery feedback", () => {
+  async function recoveryForm(flow: "reset" | "forgot") {
+    const { container } = page(flow === "reset" ? "/reset-password" : "/forgot-password");
+    const label = "auth." + flow + ".submit";
+    const button = await screen.findByRole("button", { name: label });
+    const form = button.closest("form")!;
+    const fields = container.querySelectorAll<HTMLInputElement>("input");
+    const value = flow === "reset" ? "synthetic-only" : "synthetic@example.test";
+    for (const field of fields) fireEvent.change(field, { target: { value } });
+    return { fields, value, button, form };
+  }
+
+  it.each([
+    null,
+    { code: "over_email_send_rate_limit", status: 429 },
+    { status: 429 },
+    { code: "user_not_found" },
+  ])("keeps the same conditional inbox guidance for %j", async (detail) => {
+    const { form } = await recoveryForm("forgot");
+    const error = detail && { ...detail, message: "private diagnostic" };
+    state.reset.mockResolvedValueOnce({ error });
+    fireEvent.submit(form);
+    expect(await screen.findByRole("status")).toHaveTextContent("auth.forgot.sentMessage");
+    expect(document.body).not.toHaveTextContent("private diagnostic");
+    expect(screen.queryByRole("button", { name: "auth.forgot.submit" })).toBeNull();
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(toast.error).not.toHaveBeenCalled();
+    expect(state.reset).toHaveBeenCalledTimes(1);
+    expect(state.navigate).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["forgot", { code: "over_request_rate_limit", status: 429 }, "auth.error.rateLimit"],
+    ["forgot", { status: 500 }, "auth.forgot.error.failed"],
+    ["forgot", { name: "AuthRetryableFetchError" }, "auth.error.connection"],
+    ["reset", { code: "same_password" }, "auth.reset.error.same"],
+    ["reset", { code: "weak_password" }, "auth.error.weak"],
+    ["reset", { status: 429 }, "auth.error.rateLimit"],
+    ["reset", { status: 0 }, "auth.error.connection"],
+  ] as ["forgot" | "reset", Record<string, unknown>, string][])(
+    "handles %s %j without leaking the message",
+    async (flow, detail, key) => {
+      const { form, button, fields, value } = await recoveryForm(flow);
+      const api = flow === "forgot" ? state.reset : state.update;
+      api.mockResolvedValueOnce({ error: { ...detail, message: "private diagnostic" } });
+      fireEvent.submit(form);
+      await waitFor(() => expect(toast.error).toHaveBeenCalledWith(key));
+      expect(toast.error).toHaveBeenCalledTimes(1);
+      expect(document.body).not.toHaveTextContent("private diagnostic");
+      expect(button).toBeEnabled();
+      for (const field of fields) expect(field).toHaveValue(value);
+      expect(toast.success).not.toHaveBeenCalled();
+      expect(state.navigate).not.toHaveBeenCalled();
+      expect(api).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it.each(["forgot", "reset"] as ("forgot" | "reset")[])(
+    "unlocks %s only for a manual retry",
+    async (flow) => {
+      const { form, button, fields, value } = await recoveryForm(flow);
+      const api = flow === "forgot" ? state.reset : state.update;
+      api.mockRejectedValueOnce(new TypeError("private diagnostic"));
+      fireEvent.submit(form);
+      fireEvent.submit(form);
+      expect(api).toHaveBeenCalledTimes(1);
+      await waitFor(() => expect(toast.error).toHaveBeenCalledWith("auth.error.connection"));
+      expect(toast.error).toHaveBeenCalledTimes(1);
+      expect(document.body).not.toHaveTextContent("private diagnostic");
+      expect(button).toBeEnabled();
+      for (const field of fields) expect(field).toHaveValue(value);
+      expect(state.navigate).not.toHaveBeenCalled();
+      expect(toast.success).not.toHaveBeenCalled();
+      expect(api).toHaveBeenCalledTimes(1);
+      fireEvent.submit(form);
+      if (flow === "forgot") {
+        expect(await screen.findByRole("status")).toHaveTextContent("auth.forgot.sentMessage");
+        expect(api).toHaveBeenLastCalledWith(value, {
+          redirectTo: recoveryRedirectUrl(window.location.origin, state.search),
+        });
+      } else {
+        await waitFor(() =>
+          expect(state.navigate).toHaveBeenCalledWith(authReturnNavigation(state.search)),
+        );
+      }
+      expect(api).toHaveBeenCalledTimes(2);
+      expect(api.mock.calls[0]).toEqual(api.mock.calls[1]);
+    },
+  );
+
+  it("allows for a lost confirmation only while retrying the same password", async () => {
+    const { fields, form } = await recoveryForm("reset");
+    state.update
+      .mockRejectedValueOnce(new TypeError("disconnected"))
+      .mockResolvedValue({ error: { code: "same_password" } });
+    fireEvent.submit(form);
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("auth.error.connection"));
+    fireEvent.submit(form);
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenLastCalledWith("auth.reset.error.possibleSuccess"),
+    );
+    for (const field of fields) fireEvent.change(field, { target: { value: "another-test" } });
+    fireEvent.submit(form);
+    await waitFor(() => expect(toast.error).toHaveBeenLastCalledWith("auth.reset.error.same"));
+    expect(state.navigate).not.toHaveBeenCalled();
+    expect(toast.success).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    "session_expired",
+    "session_not_found",
+    "otp_expired",
+    "refresh_token_not_found",
+    "bad_jwt",
+  ])("offers the contextual recovery link for %s on submit", async (code) => {
+    const { form } = await recoveryForm("reset");
+    state.update.mockResolvedValueOnce({ error: { code } });
+    fireEvent.submit(form);
+    expect(await screen.findByRole("alert")).toHaveTextContent("auth.reset.linkFailed");
+    const link = screen.getByRole("link", { name: "auth.reset.requestNewLink" });
+    const url = new URL(link.getAttribute("href")!, window.location.origin);
+    expect(url.pathname).toBe("/forgot-password");
+    expect(Object.fromEntries(url.searchParams)).toEqual({ locale: "en", returnTo: lesson });
+    expect(state.navigate).not.toHaveBeenCalled();
+    expect(toast.success).not.toHaveBeenCalled();
   });
 });
