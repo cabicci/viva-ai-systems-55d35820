@@ -76,20 +76,23 @@ describe("mobile signup recovery and continuation", () => {
     [{ name: "AuthRetryableFetchError", status: 0 }, "auth.signup.error.connection"],
     [{ status: 429 }, "auth.error.rateLimit"],
     [{ code: "over_email_send_rate_limit" }, "auth.error.rateLimit"],
-  ] as [Record<string, unknown>, string][])("keeps signup usable on %j and shows only %s", async (detail, key) => {
-    const error = { message: "Rate limit", ...detail };
-    state.signup.mockResolvedValueOnce({ data: null, error });
-    fireEvent.submit(fill());
-    expect(await screen.findByRole("alert")).toHaveTextContent(key);
-    expect(toast.error).toHaveBeenCalledTimes(1);
-    expect(toast.error).toHaveBeenCalledWith(key);
-    expect(document.body).not.toHaveTextContent(error.message);
-    expect(screen.getByRole("button", { name: "auth.signup.submit" })).toBeEnabled();
-    expect(screen.getByLabelText("auth.field.email")).toHaveValue("learner@example.test");
-    expect(state.signup).toHaveBeenCalledTimes(1);
-    expect(state.navigate).not.toHaveBeenCalled();
-    expect(toast.success).not.toHaveBeenCalled();
-  });
+  ] as [Record<string, unknown>, string][])(
+    "keeps signup usable on %j and shows only %s",
+    async (detail, key) => {
+      const error = { message: "Rate limit", ...detail };
+      state.signup.mockResolvedValueOnce({ data: null, error });
+      fireEvent.submit(fill());
+      expect(await screen.findByRole("alert")).toHaveTextContent(key);
+      expect(toast.error).toHaveBeenCalledTimes(1);
+      expect(toast.error).toHaveBeenCalledWith(key);
+      expect(document.body).not.toHaveTextContent(error.message);
+      expect(screen.getByRole("button", { name: "auth.signup.submit" })).toBeEnabled();
+      expect(screen.getByLabelText("auth.field.email")).toHaveValue("learner@example.test");
+      expect(state.signup).toHaveBeenCalledTimes(1);
+      expect(state.navigate).not.toHaveBeenCalled();
+      expect(toast.success).not.toHaveBeenCalled();
+    },
+  );
 
   it.each(["new", "no identities", "user_already_exists", "email_exists"])(
     "shows the same neutral confirmation for %s",
