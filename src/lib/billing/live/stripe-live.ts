@@ -13,6 +13,7 @@ import {
   coordinateCheckout,
   type CheckoutIntent,
 } from "../../../../supabase/functions/_shared/stripe-checkout-intent";
+import { readPaymentErrorMessage, safePaymentLogCode } from "./payment-log-code";
 import { createScopedCheckout } from "./scoped-checkout-intent";
 import {
   campaignStripeMarker,
@@ -295,8 +296,8 @@ export async function createLiveCheckout(
       ? await coreCheckout(user, body, appOrigin, deps)
       : await scopedCheckout(user, body, appOrigin, deps);
   } catch (error) {
-    const message = error instanceof Error ? error.message : "UNKNOWN";
-    console.error("stripe-live-checkout", message);
+    const message = readPaymentErrorMessage(error);
+    console.error("stripe-live-checkout", safePaymentLogCode(message));
     if (
       [
         "CHECKOUT_INTENT_SUPERSEDED",
@@ -667,7 +668,7 @@ export async function createLivePortal(
     if (!session.url) throw new Error("STRIPE_PORTAL_URL_MISSING");
     return { status: 200, body: { url: session.url } };
   } catch (error) {
-    console.error("stripe-live-portal", error instanceof Error ? error.message : "UNKNOWN");
+    console.error("stripe-live-portal", safePaymentLogCode(readPaymentErrorMessage(error)));
     return { status: 503, body: { error: "LIVE_PORTAL_UNAVAILABLE" } };
   }
 }
@@ -1008,7 +1009,7 @@ export async function handleLiveWebhookEvent(
     return { status: 200, body: { received: true, result } };
   } catch (error) {
     // Non-2xx: Stripe retries; nothing is acknowledged before it is recorded.
-    console.error("stripe-live-webhook", error instanceof Error ? error.message : "UNKNOWN");
+    console.error("stripe-live-webhook", safePaymentLogCode(readPaymentErrorMessage(error)));
     return { status: 500, body: { error: "WEBHOOK_PROCESSING_FAILED" } };
   }
 }

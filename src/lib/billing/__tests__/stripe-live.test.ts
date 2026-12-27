@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createHmac } from "node:crypto";
 import {
   createLiveCheckout,
@@ -248,7 +248,9 @@ describe("Live checkout when both switches are ON", () => {
 
   it("uses the verified registered price and never creates products or prices", async () => {
     const h = kidsHarness();
-    const res = await createLiveCheckout(USER, kidsBody, "https://masaarat.ai", h.deps);
+    const res = await withPaymentLog(() =>
+      createLiveCheckout(USER, kidsBody, "https://masaarat.ai", h.deps),
+    );
     expect(res.status).toBe(200);
     expect(
       h.stripeCalls.some(
@@ -573,7 +575,7 @@ describe("Live webhook", () => {
       livemode: true,
       data: { object: liveKidsSub({ status: "canceled" }) },
     });
-    const res = await handleLiveWebhookEvent(e.body, e.signature, h.deps);
+    const res = await withPaymentLog(() => handleLiveWebhookEvent(e.body, e.signature, h.deps));
     expect(res.status).toBe(200);
     expect(h.rpcCalls.find((c) => c.name === "apply_kids_stripe_event")!.body).toMatchObject({
       p_status: "canceled",
@@ -735,7 +737,9 @@ describe("Live portal", () => {
 
   it("opens with the dedicated Masaarat configuration while checkout is OFF", async () => {
     const h = portalHarness(PORTAL_ENV);
-    const res = await createLivePortal(USER, "academic", "https://masaarat.ai", h.deps);
+    const res = await withPaymentLog(() =>
+      createLivePortal(USER, "academic", "https://masaarat.ai", h.deps),
+    );
     expect(res).toEqual({ status: 200, body: { url: "https://billing.stripe.com/p/x" } });
     const call = h.stripeCalls.find((c) => c.path === "/billing_portal/sessions")!;
     expect(call.params!.get("configuration")).toBe("bpc_live_masaarat");
@@ -1148,5 +1152,173 @@ describe("Live refunds on a shared Stripe account", () => {
     const e = refundEvent("academic");
     expect((await handleLiveWebhookEvent(e.body, e.signature, h.deps)).status).toBe(500);
     expect(h.rpcCalls.find((c) => c.name === "apply_academic_stripe_refund")).toBeUndefined();
+  });
+});
+
+const logFallback = "PAYMENT_DIAGNOSTIC_REDACTED";
+const diagnostic = "customer@example.invalid synthetic order 0000";
+function privateError(message: string) {
+  const error = new Error(message, { cause: diagnostic });
+  error.stack = diagnostic;
+  return error;
+}
+
+async function withPaymentLog<T>(run: () => Promise<T>, expected: string[][] = []) {
+  const recorder = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const result = await run();
+    expect(recorder.mock.calls).toEqual(expected);
+    return result;
+  } finally {
+    recorder.mockRestore();
+  }
+}
+
+describe("Payment diagnostics", () => {
+  const unreadable = Object.defineProperty(new Error(), "message", {
+    get() {
+      throw new Error(diagnostic);
+    },
+  });
+  it("reads a checkout failure once and preserves the refusal", async () => {
+    const getter = vi.fn(() => "CHECKOUT_IN_PROGRESS");
+    const h = harness({
+      db: true,
+      env: { STRIPE_LIVE_ENABLED: "true" },
+      rpc: {
+        get_stripe_checkout_context: () => {
+          throw Object.defineProperty(new Error(), "message", { get: getter });
+        },
+      },
+    });
+    const response = await withPaymentLog(
+      () =>
+        createLiveCheckout(
+          USER,
+          { product: "core", planKey: "pro", billingInterval: "month", marketCode: "EG" },
+          "https://masaarat.ai",
+          h.deps,
+        ),
+      [["stripe-live-checkout", "CHECKOUT_IN_PROGRESS"]],
+    );
+    expect(response).toEqual({ status: 409, body: { error: "CHECKOUT_IN_PROGRESS" } });
+    expect(getter).toHaveBeenCalledTimes(1);
+    expect(h.stripeCalls).toEqual([]);
+  });
+  const failures = [
+    "CHECKOUT_INTENT_SUPERSEDED",
+    "CHECKOUT_IN_PROGRESS",
+    "SUBSCRIPTION_ALREADY_MANAGED",
+    "COMMERCIAL_REQUEST_EXPIRED",
+  ].map((code) => ({ code, status: 409 }));
+  const refusals = [
+    ...failures,
+    ...["LIVE_PRICE_NOT_REGISTERED", "LIVE_PRICE_MISMATCH", "LIVE_CUSTOMER_MISMATCH"].map(
+      (code) => ({ code, status: 503 }),
+    ),
+    { code: "PARENT_CONSENT_REQUIRED", status: 403 },
+  ];
+  const hidden = [
+    unreadable,
+    privateError(diagnostic),
+    privateError("CHECKOUT_IN_PROGRESS " + diagnostic),
+    privateError("RPC_get_stripe_checkout_context_FAILED\n" + diagnostic),
+    privateError("RPC_synthetic_account_0000_FAILED"),
+    { message: diagnostic },
+  ];
+  it.each([
+    ...refusals.map(({ code, status }) => ({
+      failure: privateError(code),
+      status,
+      body: code,
+      log: code,
+    })),
+    ...hidden.map((failure) => ({
+      failure,
+      status: 503,
+      body: "LIVE_CHECKOUT_UNAVAILABLE",
+      log: logFallback,
+    })),
+  ])(
+    "keeps checkout response $status/$body without exposing details %#",
+    async ({ failure, status, body, log }) => {
+      const h = harness({
+        db: true,
+        env: { STRIPE_LIVE_ENABLED: "true" },
+        rpc: {
+          get_stripe_checkout_context: () => {
+            throw failure;
+          },
+        },
+      });
+      const result = await withPaymentLog(
+        () =>
+          createLiveCheckout(
+            USER,
+            { product: "core", planKey: "pro", billingInterval: "month", marketCode: "EG" },
+            "https://masaarat.ai",
+            h.deps,
+          ),
+        [["stripe-live-checkout", log]],
+      );
+      expect(result).toEqual({ status, body: { error: body } });
+      expect(h.dbChecks()).toBe(1);
+      expect(h.rpcCalls.map((c) => c.name)).toEqual(["get_stripe_checkout_context"]);
+      expect(h.stripeCalls).toEqual([]);
+    },
+  );
+
+  it.each([
+    "STRIPE_PORTAL_CONTEXT_INCOMPLETE",
+    "RPC_get_stripe_portal_context_FAILED",
+    diagnostic,
+    "STRIPE_PORTAL_CONTEXT_INCOMPLETE " + diagnostic,
+  ])("keeps portal failure private %#", async (message) => {
+    const h = harness({
+      rpc: {
+        get_stripe_portal_context: () => {
+          throw privateError(message);
+        },
+      },
+    });
+    const expected = message.includes(diagnostic) ? logFallback : message;
+    const result = await withPaymentLog(
+      () => createLivePortal(USER, "core", "https://masaarat.ai", h.deps),
+      [["stripe-live-portal", expected]],
+    );
+    expect(result).toEqual({ status: 503, body: { error: "LIVE_PORTAL_UNAVAILABLE" } });
+    expect(h.rpcCalls.map((c) => c.name)).toEqual(["get_stripe_portal_context"]);
+    expect(h.stripeCalls).toEqual([]);
+  });
+  it.each([
+    "RPC_apply_kids_stripe_event_FAILED",
+    diagnostic,
+    "RPC_apply_kids_stripe_event_FAILED " + diagnostic,
+  ])("keeps a failed event retryable %#", async (message) => {
+    const h = harness({
+      rpc: {
+        apply_kids_stripe_event: () => {
+          throw privateError(message);
+        },
+      },
+    });
+    const e = signedEvent({
+      id: "evt_recording_failure",
+      type: "customer.subscription.updated",
+      created: NOW,
+      livemode: true,
+      data: { object: liveKidsSub() },
+    });
+    const result = await withPaymentLog(
+      () => handleLiveWebhookEvent(e.body, e.signature, h.deps),
+      [["stripe-live-webhook", message.includes(diagnostic) ? logFallback : message]],
+    );
+    expect(result).toEqual({ status: 500, body: { error: "WEBHOOK_PROCESSING_FAILED" } });
+    expect(h.rpcCalls.map((c) => c.name)).toEqual([
+      "lc09_financial_expired",
+      "get_stripe_live_risk_hold",
+      "apply_kids_stripe_event",
+    ]);
+    expect(h.stripeCalls).toEqual([]);
   });
 });
