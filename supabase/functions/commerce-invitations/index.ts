@@ -4,7 +4,7 @@ import { handleCommerceInvitations, invitationClients } from "./handler.ts";
 Deno.serve(async (request) => {
   // Reuse the project's already configured mail transport and Supabase secrets.
   const url = Deno.env.get("SUPABASE_URL"),
-    anonKey = Deno.env.get("SUPABASE_ANON_KEY"),
+    anonKey = Deno.env.get("SUPABASE_ANON_KEY") ?? Deno.env.get("SUPABASE_PUBLISHABLE_KEY"),
     serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY"),
     apiKey = Deno.env.get("RESEND_API_KEY"),
     from = Deno.env.get("RESEND_FROM_EMAIL");
