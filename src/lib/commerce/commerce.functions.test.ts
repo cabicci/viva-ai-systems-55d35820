@@ -410,7 +410,7 @@ it("keeps a saved payment even when immediate notification fails", async () => {
 });
 
 const uploadReceipt = () =>
-  (uploadCommerceReceipt as any)({
+  (uploadCommerceReceipt as unknown as (input: unknown) => Promise<unknown>)({
     data: { orderId, mime: "image/png", base64: "iVBORw0KGgo=" },
     context: { userId: "synthetic-verified-user" },
   });
