@@ -1,8 +1,8 @@
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
-import { cleanup, render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { LocaleProvider } from "@/lib/locale/locale-context";
 import { getUiString } from "@/lib/locale/ui-strings";
-import { commerceCopy } from "@/lib/commerce/copy";
+import { commerceCopy, formatAmount } from "@/lib/commerce/copy";
 import type { SupportedLocale } from "@/lib/locale/types";
 import { PaymentMethods } from "./PaymentMethods";
 const state = vi.hoisted(() => ({
@@ -261,3 +261,182 @@ it("keeps complimentary activation on its existing admin order path", async () =
   expect(state.stripe).not.toHaveBeenCalled();
   expect(state.checkout).not.toHaveBeenCalled();
 });
+
+const confirmPurchase = () => screen.getByRole("button", { name: "Continue" });
+const quoteAgain = () => screen.getByRole("button", { name: commerceCopy("en").quote });
+const createdOrders = () =>
+  state.command.mock.calls.filter(([input]) =>
+    ["create_order", "create_one_time_order"].includes(input.data.action),
+  );
+
+it.each(["en", "ar-EG", "ar-MSA", "ar-Gulf"] as const)(
+  "blocks a conflicting price before either checkout and permits a fresh review in %s",
+  async (locale) => {
+    const w = commerceCopy(locale);
+    const paid = state.quote;
+    state.quote = { ...paid, final_minor: 0 };
+    render(page(locale));
+    fireEvent.change(screen.getByLabelText(w.code), { target: { value: "SYNTHETIC" } });
+    const refresh = screen.getByRole("button", { name: w.quote });
+    fireEvent.click(refresh);
+    expect(await screen.findByRole("alert")).toHaveTextContent(w.error);
+    expect(confirmPurchase()).toBeDisabled();
+    fireEvent.click(confirmPurchase());
+    expect(createdOrders()).toHaveLength(0);
+    expect(state.checkout).not.toHaveBeenCalled();
+    expect(state.stripe).not.toHaveBeenCalled();
+    state.quote = paid;
+    fireEvent.click(refresh);
+    await waitFor(() => expect(confirmPurchase()).toBeEnabled());
+    expect(screen.queryByRole("alert")).toBeNull();
+  },
+);
+
+it.each([false, true])("blocks a contradictory manual quote (topup %s)", async (topup) => {
+  state.quote = { ...state.quote, offer_kind: "complimentary", final_minor: topup ? 0 : 500 };
+  render(
+    page(
+      "en",
+      topup
+        ? {
+            packageKey: undefined,
+            interval: undefined,
+            oneTime: { kind: "question_topup", wallet_scope: "account" },
+          }
+        : {},
+    ),
+  );
+  await waitFor(() => expect(screen.getByRole("option", { name: "InstaPay" })).toBeEnabled());
+  fireEvent.change(screen.getByRole("combobox"), { target: { value: "instapay" } });
+  fireEvent.change(screen.getByLabelText(commerceCopy("en").code), {
+    target: { value: "SYNTHETIC" },
+  });
+  fireEvent.click(quoteAgain());
+  await screen.findByRole("alert");
+  expect(confirmPurchase()).toBeDisabled();
+  fireEvent.click(confirmPurchase());
+  expect(createdOrders()).toHaveLength(0);
+});
+
+it("retires a successful review if the same price cannot be verified again", async () => {
+  render(page());
+  await review();
+  await waitFor(() => expect(confirmPurchase()).toBeEnabled());
+  state.command.mockRejectedValueOnce(new Error("SYNTHETIC_QUOTE_FAILURE"));
+  fireEvent.click(quoteAgain());
+  await screen.findByRole("alert");
+  expect(screen.queryByText(new RegExp(commerceCopy("en").original))).toBeNull();
+  expect(confirmPurchase()).toBeDisabled();
+  fireEvent.click(confirmPurchase());
+  expect(createdOrders()).toHaveLength(0);
+  expect(state.checkout).not.toHaveBeenCalled();
+  expect(state.stripe).not.toHaveBeenCalled();
+});
+
+it("ignores a late review even after returning to the exact same selection", async () => {
+  const { rerender } = render(page());
+  const w = commerceCopy("en");
+  await waitFor(() => expect(screen.getByRole("option", { name: "InstaPay" })).toBeEnabled());
+  fireEvent.change(screen.getByLabelText(w.code), { target: { value: "SYNTHETIC" } });
+  let finish!: (quote: unknown) => void;
+  state.command.mockReturnValueOnce(
+    new Promise((resolve) => {
+      finish = resolve;
+    }),
+  );
+  fireEvent.click(quoteAgain());
+  expect(quoteAgain()).toBeDisabled();
+  rerender(page("en", { interval: "year" }));
+  rerender(page());
+  await act(async () => {
+    finish({ ...state.quote, final_minor: 0, offer_kind: "complimentary" });
+  });
+  await waitFor(() => expect(quoteAgain()).toBeEnabled());
+  expect(confirmPurchase()).toBeDisabled();
+  expect(screen.queryByText(new RegExp(w.original))).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it(
+  "invalidates a complimentary quote on a code change and only submits the replacement once",
+  async () => {
+    state.quote = {
+      ...state.quote,
+      final_minor: 0,
+      offer_kind: "complimentary",
+      live_stripe_available: false,
+    };
+    render(page());
+    await review();
+    await waitFor(() => expect(confirmPurchase()).toBeEnabled());
+    fireEvent.change(screen.getByLabelText(commerceCopy("en").code), {
+      target: { value: "REPLACEMENT" },
+    });
+    expect(confirmPurchase()).toBeDisabled();
+    expect(screen.queryByText(new RegExp(commerceCopy("en").original))).toBeNull();
+    fireEvent.click(quoteAgain());
+    const button = confirmPurchase();
+    await waitFor(() => expect(button).toBeEnabled());
+    fireEvent.click(button);
+    fireEvent.click(button);
+    await screen.findByText("Synthetic receipt");
+    expect(createdOrders()).toHaveLength(1);
+    expect(createdOrders()[0][0].data.data).toMatchObject({
+      method: "admin",
+      code: "REPLACEMENT",
+      key: expect.stringMatching(/^[0-9a-f-]{36}$/i),
+    });
+    expect(state.checkout).not.toHaveBeenCalled();
+    expect(state.stripe).not.toHaveBeenCalled();
+  },
+);
+
+it("uses ordinary card checkout after reviewing a manual price without a code", async () => {
+  state.quote = { original_minor: 19900, final_minor: 19900, currency: "EGP" };
+  render(page());
+  await waitFor(() => expect(screen.getByRole("option", { name: "InstaPay" })).toBeEnabled());
+  const method = screen.getByRole("combobox");
+  fireEvent.change(method, { target: { value: "instapay" } });
+  fireEvent.click(quoteAgain());
+  await screen.findByText(new RegExp(commerceCopy("en").original));
+  fireEvent.change(method, { target: { value: "stripe" } });
+  expect(screen.queryByText(new RegExp(commerceCopy("en").original))).toBeNull();
+  await waitFor(() => expect(confirmPurchase()).toBeEnabled());
+  fireEvent.click(confirmPurchase());
+  await waitFor(() => expect(state.stripe).toHaveBeenCalledTimes(1));
+  expect(state.stripe).toHaveBeenCalledWith();
+  expect(state.checkout).not.toHaveBeenCalled();
+  expect(createdOrders()).toHaveLength(0);
+});
+
+it(
+  "shows the returned manual order amount ahead of its instructions if the price changed",
+  async () => {
+    render(page());
+    await waitFor(() => expect(screen.getByRole("option", { name: "InstaPay" })).toBeEnabled());
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "instapay" } });
+    await review();
+    await waitFor(() => expect(confirmPurchase()).toBeEnabled());
+    state.command.mockResolvedValueOnce({
+      id: "synthetic-manual-order",
+      reference: "Synthetic manual order",
+      final_minor: 17910,
+      currency: "EGP",
+      review_status: "awaiting_receipt",
+      expires_at: "2030-01-01T00:00:00Z",
+      instructions_snapshot: { instructions: "Transfer instructions", destination: "Synthetic" },
+    });
+    fireEvent.click(confirmPurchase());
+    const instructions = await screen.findByText("Transfer instructions");
+    const amount = screen.getByText(
+      commerceCopy("en").amount + ": " + formatAmount(17910, "EGP", "en"),
+      { normalizer: (text: string) => text.trim() },
+    );
+    expect(amount).toBeVisible();
+    expect(
+      amount.compareDocumentPosition(instructions) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(createdOrders()).toHaveLength(1);
+    expect(state.stripe).not.toHaveBeenCalled();
+  },
+);

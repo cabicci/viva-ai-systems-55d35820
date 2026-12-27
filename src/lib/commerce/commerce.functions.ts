@@ -1,6 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
+import { quoteDecision } from "./quote-decision";
 import { parseCommand } from "./contracts";
 import { validateReceipt } from "./receipts";
 
@@ -70,24 +71,20 @@ export const commerceCommand = createServerFn({ method: "POST" })
         !!selection.code?.trim() &&
         quote.automatic_discount === true &&
         quote.offer_id == null;
-      const offerId =
-        typeof quote.offer_id === "string" && quote.offer_kind !== "complimentary"
-          ? quote.offer_id
-          : null;
+      const decision = quoteDecision(
+        quote,
+        data.action === "one_time_quote" ? "one_time" : "subscription",
+        selection.market,
+      );
+      if (decision === "invalid") return { ...quote, live_stripe_available: false };
+      if (decision === "activate") return quote;
+      const offerId = typeof quote.offer_id === "string" ? quote.offer_id : null;
 
       if (packageKey && (offerId || automaticKids)) {
         let available = false;
         // Manual renewals stay on the established manual term. The automatic
         // Kids decision is rechecked in the coded Live checkout on confirmation.
-        if (
-          !selection.academicAssistant &&
-          quote.term_renewal !== true &&
-          currency &&
-          quote.currency === currency &&
-          typeof quote.final_minor === "number" &&
-          Number.isSafeInteger(quote.final_minor) &&
-          quote.final_minor > 0
-        ) {
+        if (!selection.academicAssistant && quote.term_renewal !== true && currency) {
           try {
             const { liveRuntime } = await import("@/lib/billing/live/runtime.server");
             const { hasLiveCheckoutConfig } =
