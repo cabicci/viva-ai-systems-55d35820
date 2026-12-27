@@ -21,12 +21,12 @@ async function databaseForActor(context: {
       }>;
     };
   };
-}): Promise<{ db: PhoneDatabase; locale?: SupportedLocale }> {
+}): Promise<{ db: PhoneDatabase; locale?: SupportedLocale } | null> {
   // getUser checks the current Auth account, not stale/user-editable JWT metadata.
   const current = await context.supabase.auth.getUser();
   if (current.error || !current.data.user || current.data.user.id !== context.userId)
     throw new Error("PHONE_ACCOUNT_UNAVAILABLE");
-  if (!current.data.user.email_confirmed_at) throw new Error("EMAIL_CONFIRMATION_REQUIRED");
+  if (!current.data.user.email_confirmed_at) return null;
   const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
   const db: PhoneDatabase = async (action: PhoneAction, data: object = {}) => {
     const r = await supabaseAdmin.rpc(
@@ -51,7 +51,9 @@ export const getAccountPhone = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
     const { loadAccountPhone } = await import("./phone.server");
-    const { db } = await databaseForActor(context);
+    const actor = await databaseForActor(context);
+    if (!actor) return { ok: false, error: "email" } as const;
+    const { db } = actor;
     return loadAccountPhone(db);
   });
 export const sendAccountPhoneCode = createServerFn({ method: "POST" })
@@ -59,7 +61,9 @@ export const sendAccountPhoneCode = createServerFn({ method: "POST" })
   .inputValidator((input: unknown) => accountPhoneStart.parse(input))
   .handler(async ({ context, data }) => {
     const { beginAccountPhone } = await import("./phone.server");
-    const { db, locale } = await databaseForActor(context);
+    const actor = await databaseForActor(context);
+    if (!actor) return { ok: false, error: "email" } as const;
+    const { db, locale } = actor;
     // Signup's saved language wins over the current page or telephone country.
     // Legacy accounts without a valid preference use the explicit page choice.
     return beginAccountPhone({ ...data, locale: locale ?? data.locale }, db, process.env);
@@ -69,6 +73,8 @@ export const verifyAccountPhoneCode = createServerFn({ method: "POST" })
   .inputValidator((input: unknown) => accountPhoneCheck.parse(input))
   .handler(async ({ context, data }) => {
     const { confirmAccountPhone } = await import("./phone.server");
-    const { db } = await databaseForActor(context);
+    const actor = await databaseForActor(context);
+    if (!actor) return { ok: false, error: "email" } as const;
+    const { db } = actor;
     return confirmAccountPhone(data, db, process.env);
   });

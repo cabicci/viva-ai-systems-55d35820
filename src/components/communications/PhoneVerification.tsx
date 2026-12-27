@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { phoneVerificationCopy } from "@/lib/communications/phone-copy";
 import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
@@ -51,7 +51,54 @@ export function PhoneVerification({ standalone = false }: { standalone?: boolean
     unavailable: t.unavailable,
     invalid: t.invalid,
   };
-  const value = status.data?.ok ? status.data.value : undefined;
+  const reading = useRef(false);
+  const [refreshing, setRefreshing] = useState<"verified" | "retry" | null>(null);
+  const [confirmedPending, setConfirmedPending] = useState(false);
+  const [failedAt, setFailedAt] = useState<number | null>(null);
+
+  const loadingStatus =
+    status.isPending || refreshing !== null || (confirmedPending && status.isFetching);
+  const trusted = status.isSuccess && status.data?.ok && status.dataUpdatedAt !== failedAt;
+  const value = !loadingStatus && trusted && status.data?.ok ? status.data.value : undefined;
+  const statusMessage =
+    status.isSuccess && status.data && !status.data.ok && status.data.error === "email"
+      ? confirmedPending
+        ? t.confirmedEmail
+        : messages.email
+      : confirmedPending
+        ? t.confirmedRefresh
+        : status.isSuccess && !status.data.ok && status.data.error !== "unavailable"
+          ? messages[status.data.error]
+          : t.loadFailed;
+
+  useEffect(() => {
+    if (!loadingStatus && trusted) {
+      setConfirmedPending(false);
+      setFailedAt(null);
+    }
+  }, [loadingStatus, trusted]);
+
+  async function readStatus(verified: boolean) {
+    if (reading.current || (!verified && (busy || status.isFetching))) return;
+    reading.current = true;
+    setRefreshing(verified ? "verified" : "retry");
+    if (verified) setConfirmedPending(true);
+    try {
+      const result = await status.refetch();
+      if (result.isSuccess && result.data?.ok) {
+        setFailedAt(null);
+        setConfirmedPending(false);
+      } else {
+        setFailedAt(result.dataUpdatedAt);
+      }
+    } catch {
+      setFailedAt(status.dataUpdatedAt);
+    } finally {
+      reading.current = false;
+      setRefreshing(null);
+    }
+  }
+
   const channel =
     selectedChannel && value?.channels.includes(selectedChannel)
       ? selectedChannel
@@ -82,7 +129,7 @@ export function PhoneVerification({ standalone = false }: { standalone?: boolean
       if (result.ok && result.value.verified) {
         setChallenge(null);
         setPhone("");
-        await status.refetch();
+        await readStatus(true);
       } else if (result.ok) setError("invalid");
       else {
         setError(result.error);
@@ -100,7 +147,7 @@ export function PhoneVerification({ standalone = false }: { standalone?: boolean
       id="phone-verification"
       className="glass rounded-2xl p-6 border border-border/50 mb-5"
       dir={dir}
-      aria-busy={busy || status.isFetching}
+      aria-busy={busy || loadingStatus || status.isFetching}
     >
       <Heading className="text-lg font-bold">{t.title}</Heading>
       <p className="text-sm text-muted-foreground mt-2">{t.intro}</p>
@@ -109,14 +156,23 @@ export function PhoneVerification({ standalone = false }: { standalone?: boolean
           {t.verified}: <bdi dir="ltr">{value.phone}</bdi>
         </p>
       )}
-      {status.isPending ? (
-        <p role="status">{t.wait}</p>
+      {loadingStatus ? (
+        <div>
+          <p role="status">{t.wait}</p>
+          {refreshing === "retry" && (
+            <Button variant="outline" disabled>
+              {t.retry}
+            </Button>
+          )}
+        </div>
       ) : !value ? (
         <div>
-          <p role="alert">
-            {status.data && !status.data.ok ? messages[status.data.error] : t.unavailable}
-          </p>
-          <Button variant="outline" onClick={() => void status.refetch()}>
+          <p role="alert">{statusMessage}</p>
+          <Button
+            variant="outline"
+            disabled={busy || status.isFetching}
+            onClick={() => void readStatus(false)}
+          >
             {t.retry}
           </Button>
         </div>
@@ -198,7 +254,7 @@ export function PhoneVerification({ standalone = false }: { standalone?: boolean
           )}
         </div>
       )}
-      {error && (
+      {value && error && (
         <p role="alert" className="mt-3 text-sm text-destructive">
           {messages[error]}
         </p>
