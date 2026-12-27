@@ -1,0 +1,270 @@
+{
+  "owned": {
+    "academic_stripe_events": [
+      "user_id"
+    ],
+    "academic_stripe_subscriptions": [
+      "user_id"
+    ],
+    "account_checkout_attempts": [
+      "user_id"
+    ],
+    "account_deletion_lifecycle": [
+      "user_id"
+    ],
+    "account_deletion_requests": [
+      "user_id"
+    ],
+    "admin_access_coupons": [
+      "intended_user_id"
+    ],
+    "admin_access_grants": [
+      "user_id"
+    ],
+    "admin_user_grant_state": [
+      "user_id"
+    ],
+    "ai_credit_ledger": [
+      "user_id"
+    ],
+    "ai_topup_purchases": [
+      "user_id"
+    ],
+    "ai_usage_ledger": [
+      "user_id"
+    ],
+    "assistant_allowance_periods": [
+      "user_id"
+    ],
+    "assistant_legacy_usage": [
+      "user_id"
+    ],
+    "assistant_outside_days": [
+      "user_id"
+    ],
+    "assistant_requests": [
+      "user_id"
+    ],
+    "campaign_manual_time_awards": [
+      "user_id"
+    ],
+    "campaign_stripe_renewals": [
+      "user_id"
+    ],
+    "commerce_audit": [
+      "user_id"
+    ],
+    "commerce_discount_terms": [
+      "user_id"
+    ],
+    "commerce_entitlements": [
+      "user_id"
+    ],
+    "commerce_grants": [
+      "user_id"
+    ],
+    "commerce_orders": [
+      "user_id"
+    ],
+    "commerce_payments": [
+      "user_id"
+    ],
+    "commerce_receipts": [
+      "user_id"
+    ],
+    "commercial_legacy_terms": [
+      "user_id"
+    ],
+    "commercial_purchases": [
+      "user_id"
+    ],
+    "coupon_assignments": [
+      "user_id"
+    ],
+    "email_access_grants": [
+      "user_id"
+    ],
+    "entitlement_usage": [
+      "user_id"
+    ],
+    "gateway_customers": [
+      "user_id"
+    ],
+    "legacy_subscription_import_audit": [
+      "legacy_user_id"
+    ],
+    "monetary_credit_allocations": [
+      "user_id"
+    ],
+    "monetary_credit_ledger": [
+      "user_id"
+    ],
+    "payment_transactions": [
+      "user_id"
+    ],
+    "purchase_coupon_reservations": [
+      "user_id"
+    ],
+    "subscriptions": [
+      "user_id"
+    ],
+    "technical_stripe_events": [
+      "user_id"
+    ],
+    "technical_stripe_subscriptions": [
+      "user_id"
+    ],
+    "user_entitlement_snapshots": [
+      "user_id"
+    ]
+  },
+  "classified": [
+    "academic_stripe_events",
+    "academic_stripe_subscriptions",
+    "account_checkout_attempts",
+    "account_deletion_lifecycle",
+    "account_deletion_requests",
+    "admin_access_coupons",
+    "admin_access_grants",
+    "admin_user_grant_state",
+    "ai_credit_ledger",
+    "ai_topup_purchases",
+    "ai_usage_ledger",
+    "assistant_allowance_periods",
+    "assistant_legacy_usage",
+    "assistant_outside_days",
+    "assistant_requests",
+    "billing_audit_log",
+    "commerce_audit",
+    "commerce_discount_terms",
+    "commerce_entitlements",
+    "commerce_grants",
+    "commerce_orders",
+    "commerce_payments",
+    "commerce_receipts",
+    "commercial_legacy_terms",
+    "commercial_purchases",
+    "coupon_assignments",
+    "dead_letter_events",
+    "email_access_grants",
+    "entitlement_usage",
+    "gateway_customers",
+    "gateway_subscriptions",
+    "job_executions",
+    "legacy_subscription_import_audit",
+    "monetary_credit_allocations",
+    "monetary_credit_ledger",
+    "outbox_events",
+    "payment_transactions",
+    "purchase_coupon_reservations",
+    "reconciliation_findings",
+    "refunds",
+    "subscription_events",
+    "subscriptions",
+    "tax_records",
+    "technical_stripe_events",
+    "technical_stripe_subscriptions",
+    "user_entitlement_snapshots",
+    "webhook_events"
+  ],
+  "fn": {
+    "billing.academic_previous_financial_purge": {
+      "hash": "c91f8ab1af79b2a588ab310881d28fef85405243422cfe51c5077f19e84ebb4f",
+      "svc": false,
+      "settings": [
+        "search_path=\"\""
+      ]
+    },
+    "billing.commercial_previous_financial_purge": {
+      "hash": "89bf1ea84314f0d0d540eb0c5927109313222f77941c186b964911e352350ffd",
+      "svc": false,
+      "settings": [
+        "search_path=\"\""
+      ]
+    },
+    "billing.technical_previous_financial_purge": {
+      "hash": "d348c2dd25bf703d799e1ee04157cabbf47902e247178eb97438261795434278",
+      "svc": false,
+      "settings": [
+        "search_path=billing, public, pg_temp"
+      ]
+    },
+    "public.commerce_previous_lc09_claim_financial_purge": {
+      "hash": "1ea553e55e307e407cdc502a46ab5362886f9b4130af1897dc28e67cefeedd45",
+      "svc": false,
+      "settings": [
+        "search_path=billing, public, pg_temp"
+      ]
+    },
+    "public.commerce_previous_lc09_complete_financial_purge": {
+      "hash": "b5cbee273ef48969587f78ce3f57854d1f73a59d67de50b7c918d4ee44ba47f8",
+      "svc": false,
+      "settings": [
+        "search_path=billing, public, pg_temp"
+      ]
+    },
+    "public.lc09_claim_financial_purge": {
+      "hash": "6d94c9153baa227e5ef352b3235d9ce9115104d11ff478bba28ab507d5dc6dc1",
+      "svc": true,
+      "settings": [
+        "search_path=\"\""
+      ]
+    },
+    "public.lc09_claim_live_deletion": {
+      "hash": "95412d319a786fcae65d7f667d32ce614d3534521ba2e058ea07b2e401b0a95d",
+      "svc": true,
+      "settings": [
+        "search_path=\"\""
+      ]
+    },
+    "public.lc09_claim_live_financial_purge": {
+      "hash": "de54d78220afbd5528f98aaa005db177029579f75cc0977ed9fb28b6c2888719",
+      "svc": true,
+      "settings": [
+        "search_path=\"\""
+      ]
+    },
+    "public.lc09_complete_financial_purge": {
+      "hash": "55f464abe78f34d4b6e65644573868a0dc8f16395b7984ee2b81fd49cd9e2782",
+      "svc": true,
+      "settings": [
+        "search_path=\"\""
+      ]
+    },
+    "public.lc09_financial_purge_candidates": {
+      "hash": "9ca66a02b184fb605d9b2b04cdac878d8a90a8739f53ba6379f94b5ae966d595",
+      "svc": true,
+      "settings": [
+        "search_path=billing, public, pg_temp"
+      ]
+    },
+    "public.lc09_renew_live_lifecycle_lease": {
+      "hash": "b095102f00c8a7e518d655772a060106b55af67eadba85b395f64c219f3b3358",
+      "svc": true,
+      "settings": [
+        "search_path=\"\""
+      ]
+    },
+    "public.m17_previous_claim_financial_purge": {
+      "hash": "135485e12e38d1299b92fb89f478e73150e0f9e0aa2c9a8ecf7123beafd3a835",
+      "svc": false,
+      "settings": [
+        "search_path=billing, public, pg_temp"
+      ]
+    },
+    "public.m17_previous_complete_financial_purge": {
+      "hash": "955bb71c04e96973cdf19fda8920ce5031e10d53c209bda7a4192fc130336c6b",
+      "svc": false,
+      "settings": [
+        "search_path=\"\""
+      ]
+    }
+  },
+  "source": [
+    "supabase/migrations/20261004010000_commerce_foundation.sql",
+    "supabase/migrations/20261004011000_commerce_commands.sql",
+    "supabase/migrations/20261004012000_commerce_access.sql",
+    "supabase/migrations/20261004013000_commerce_receipts_mail.sql",
+    "supabase/migrations/20261004014000_commerce_account_retention.sql"
+  ]
+}

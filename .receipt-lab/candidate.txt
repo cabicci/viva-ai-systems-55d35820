@@ -1,0 +1,103 @@
+-- The table lists come from the installed completion function. None is copied here, and an unknown
+-- table is still refused: the two campaign gift tables stop every financial purge until a separate
+-- reviewed decision classifies them.
+-- One block: any refused check leaves the database as it was, under any runner.
+DO $classify$
+DECLARE
+  nl constant text := chr(10);
+  completion constant oid := to_regprocedure('public.commerce_previous_lc09_complete_financial_purge(uuid,uuid,boolean)');
+  claim constant oid := to_regprocedure('public.commerce_previous_lc09_claim_financial_purge(uuid)');
+  renewal constant oid := to_regprocedure('public.lc09_renew_live_lifecycle_lease(uuid,uuid,text)');
+  -- The installed text of each function, without the later additions to the third list.
+  completion_hash constant text := '7da7067e64af14046147ba8a12a1dd3a218d44d79c818974e01ae007857b96f9';
+  claim_hash constant text := '1ea553e55e307e407cdc502a46ab5362886f9b4130af1897dc28e67cefeedd45';
+  renewal_hash constant text := 'b095102f00c8a7e518d655772a060106b55af67eadba85b395f64c219f3b3358';
+  owned_open constant text := 'v_owned constant text[]:=ARRAY[';
+  linked_open constant text := 'v_linked constant text[]:=ARRAY[';
+  others_open constant text := $q$ARRAY['account_deletion_requests','account_deletion_lifecycle'$q$;
+  loop_open constant text := $q$  -- The inventory is closed: new ownership tables need a reviewed erasure rule.$q$;
+  loop_close constant text := '])'||nl||$q$  LOOP RAISE EXCEPTION 'LC09_UNCLASSIFIED_FINANCIAL_TABLE: %',r.table_name; END LOOP;$q$;
+  lease_grant constant text := nl||'  UPDATE billing.account_deletion_lifecycle SET financial_lease_token=gen_random_uuid(),';
+  lease_extend constant text := nl||'  UPDATE billing.account_deletion_lifecycle SET financial_lease_until=expiry WHERE user_id=p_user_id;';
+  run_check constant text := nl||'  PERFORM public.lc09_assert_financial_tables_classified();';
+  read_lists constant text := '  SELECT c.v_owned,c.v_linked INTO STRICT v_owned,v_linked FROM public.lc09_assert_financial_tables_classified() c;';
+  completion_body text; claim_body text; renewal_body text; definition text;
+  owned text; linked text; later text; check_loop text;
+  new_completion text; new_claim text; new_renewal text;
+BEGIN
+  PERFORM set_config('lock_timeout','5s',true);
+
+  -- 1. The installed definitions are the reviewed ones, and the check lives in exactly one place.
+  IF completion IS NULL OR claim IS NULL OR renewal IS NULL THEN RAISE EXCEPTION 'LC09_CLASSIFICATION_FUNCTION_MISSING'; END IF;
+  IF to_regprocedure('public.lc09_assert_financial_tables_classified()') IS NOT NULL THEN RAISE EXCEPTION 'LC09_CLASSIFICATION_ALREADY_INSTALLED'; END IF;
+  IF (SELECT array_agg(p.oid) FROM pg_proc p WHERE p.prosrc LIKE '%LC09_UNCLASSIFIED_FINANCIAL_TABLE%')
+    IS DISTINCT FROM ARRAY[completion] THEN RAISE EXCEPTION 'LC09_CLASSIFICATION_PLACE_AMBIGUOUS'; END IF;
+  IF (SELECT count(*) FROM pg_proc p JOIN pg_language l ON l.oid=p.prolang
+    WHERE p.oid IN (completion,claim,renewal) AND l.lanname='plpgsql' AND p.prosecdef
+      AND p.prorettype='jsonb'::regtype AND NOT p.proretset AND pg_get_userbyid(p.proowner)=current_user)<>3
+    THEN RAISE EXCEPTION 'LC09_CLASSIFICATION_FUNCTION_CHANGED'; END IF;
+  SELECT replace(prosrc,chr(13)||nl,nl) INTO STRICT completion_body FROM pg_proc WHERE oid=completion;
+  SELECT replace(prosrc,chr(13)||nl,nl) INTO STRICT claim_body FROM pg_proc WHERE oid=claim;
+  SELECT replace(prosrc,chr(13)||nl,nl) INTO STRICT renewal_body FROM pg_proc WHERE oid=renewal;
+
+  -- 2. Split the lists out of the installed text. The third may have grown, by plain table names only.
+  IF (length(completion_body)-length(replace(completion_body,others_open,'')))<>length(others_open)
+    OR (length(completion_body)-length(replace(completion_body,loop_close,'')))<>length(loop_close)
+    THEN RAISE EXCEPTION 'LC09_CLASSIFICATION_LIST_AMBIGUOUS'; END IF;
+  later := split_part(split_part(completion_body,others_open,2),loop_close,1);
+  IF later !~ '^(,''[a-z][a-z0-9_]*'')*$' THEN RAISE EXCEPTION 'LC09_CLASSIFICATION_LIST_CHANGED'; END IF;
+  IF encode(sha256(convert_to(replace(completion_body,others_open||later||loop_close,others_open||loop_close),'UTF8')),'hex')<>completion_hash
+    OR encode(sha256(convert_to(claim_body,'UTF8')),'hex')<>claim_hash
+    OR encode(sha256(convert_to(renewal_body,'UTF8')),'hex')<>renewal_hash
+    THEN RAISE EXCEPTION 'LC09_CLASSIFICATION_DEFINITION_CHANGED'; END IF;
+  owned := 'ARRAY['||split_part(split_part(completion_body,owned_open,2),'];',1)||']';
+  linked := 'ARRAY['||split_part(split_part(completion_body,linked_open,2),'];',1)||']';
+  check_loop := substr(completion_body,strpos(completion_body,loop_open),
+    strpos(completion_body,loop_close)+length(loop_close)-strpos(completion_body,loop_open));
+
+  -- 3. The check: the installed loop, word for word, over the installed lists, returned in their order.
+  -- It runs as the owner, like its callers, so it sees the same tables. Nobody else may call it.
+  EXECUTE 'CREATE FUNCTION public.lc09_assert_financial_tables_classified(OUT v_owned text[],OUT v_linked text[])'
+    ||nl||'LANGUAGE plpgsql SECURITY DEFINER SET search_path='''' AS $body$'
+    ||nl||'DECLARE r record;'
+    ||nl||'BEGIN'
+    ||nl||'  v_owned:='||owned||';'
+    ||nl||'  v_linked:='||linked||';'
+    ||nl||check_loop
+    ||nl||'END $body$';
+  REVOKE ALL ON FUNCTION public.lc09_assert_financial_tables_classified() FROM PUBLIC,anon,authenticated,service_role;
+
+  -- 4. Completion: same place as before, after the switch, the lease owner and the release exit.
+  -- Both later uses of the two lists now read what the check returned.
+  new_completion := replace(completion_body,owned_open||substr(owned,7)||';','v_owned text[];');
+  new_completion := replace(new_completion,linked_open||substr(linked,7)||';','v_linked text[];');
+  new_completion := replace(new_completion,check_loop,read_lists);
+  definition := replace(pg_get_functiondef(completion),chr(13)||nl,nl);
+  EXECUTE replace(definition,completion_body,new_completion);
+
+  -- 5. Claim: inside the innermost function, after every existing refusal and right before the grant.
+  -- An outer place would answer before LC09_FINANCIAL_PURGE_DISABLED and hide it.
+  new_claim := replace(claim_body,lease_grant,run_check||lease_grant);
+  definition := replace(pg_get_functiondef(claim),chr(13)||nl,nl);
+  EXECUTE replace(definition,claim_body,new_claim);
+
+  -- 6. Renewal: financial branch only, after the switch and the lease owner, before the extension.
+  new_renewal := replace(renewal_body,lease_extend,run_check||lease_extend);
+  definition := replace(pg_get_functiondef(renewal),chr(13)||nl,nl);
+  EXECUTE replace(definition,renewal_body,new_renewal);
+
+  -- 7. Prove the result before it commits.
+  IF new_claim=claim_body OR new_renewal=renewal_body
+    OR (SELECT prosrc FROM pg_proc WHERE oid=completion) IS DISTINCT FROM new_completion
+    OR (SELECT prosrc FROM pg_proc WHERE oid=claim) IS DISTINCT FROM new_claim
+    OR (SELECT prosrc FROM pg_proc WHERE oid=renewal) IS DISTINCT FROM new_renewal
+    OR strpos(new_completion,read_lists)=0 OR strpos(new_completion,'constant text[]')>0
+    OR (SELECT array_agg(p.oid) FROM pg_proc p WHERE p.prosrc LIKE '%LC09_UNCLASSIFIED_FINANCIAL_TABLE%')
+      IS DISTINCT FROM ARRAY['public.lc09_assert_financial_tables_classified()'::regprocedure::oid]
+    OR EXISTS(SELECT 1 FROM pg_proc p CROSS JOIN LATERAL aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a
+      WHERE p.oid='public.lc09_assert_financial_tables_classified()'::regprocedure AND a.grantee<>p.proowner)
+    THEN RAISE EXCEPTION 'LC09_CLASSIFICATION_RESULT_CHANGED'; END IF;
+  RAISE NOTICE 'LC09 classification: owned %, linked %, others %',
+    (length(owned)-length(replace(owned,'''','')))/2,(length(linked)-length(replace(linked,'''','')))/2,
+    (length(later)-length(replace(later,'''','')))/2+2;
+END $classify$;

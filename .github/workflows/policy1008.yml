@@ -1,0 +1,58 @@
+name: Isolated policy check
+on:
+  push:
+    branches: [lab/policy-check-1008]
+permissions:
+  contents: read
+jobs:
+  one:
+    if: github.repository == 'cabicci/viva-ai-systems-55d35820' && github.event.created && !github.event.deleted && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 32
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /package.json
+            /bun.lock
+            /patches/
+            /.receipt-lab/
+            /src/lib/__tests__/fixtures/account-deletion-db.ts
+            /docs/billing/20260918_stripe_resubscription_generation_guard.sql
+            /supabase/functions/_shared/
+            /supabase/migrations/
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          no-cache: true
+          bun-version: '1.5.0'
+      - name: Prepare checked sources and locked dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "beaf2f886224f20ee50f6c9a9fc8e9bf131dc410"
+          test -z "$(git diff --name-only HEAD^ HEAD | grep -Ev '^([.]receipt-lab/|[.]github/workflows/policy1008.yml$)' || true)"
+          mkdir "$RUNNER_TEMP/case" "$RUNNER_TEMP/socket"
+          chmod 777 "$RUNNER_TEMP/socket"
+          cp -r package.json bun.lock patches .receipt-lab src docs supabase "$RUNNER_TEMP/case/"
+          cd "$RUNNER_TEMP/case"
+          test -z "$(find . \( -name .env -o -name '.env.*' \) -print -quit)"
+          bun install --frozen-lockfile --ignore-scripts > "$RUNNER_TEMP/dependencies.log" 2>&1
+          cmp bun.lock "$GITHUB_WORKSPACE/bun.lock"
+          docker pull -q postgres:17-bookworm
+          docker pull -q node:24-bookworm-slim
+      - name: Single comparison without network
+        shell: bash
+        run: |
+          set -euo pipefail
+          trap 'docker rm -fv local-only >/dev/null 2>&1 || true' EXIT
+          opts=(--pull never --network none --read-only --cap-drop ALL --security-opt no-new-privileges --tmpfs /tmp:rw,nosuid,nodev,mode=1777,size=1700m --mount "type=bind,src=$RUNNER_TEMP/socket,dst=/sock")
+          docker run -d --name local-only "${opts[@]}" --user postgres --entrypoint sh postgres:17-bookworm -ec '
+            initdb --auth-local=trust --auth-host=reject --no-locale --encoding=UTF8 --username=labroot -D /tmp/data >/dev/null
+            exec postgres -D /tmp/data -k /sock -c listen_addresses= -c unix_socket_permissions=0777 -c log_statement=none
+          '
+          timeout 50 bash -c 'until docker exec -u postgres local-only pg_isready -h /sock -U labroot -d postgres -q; do sleep 1; done'
+          docker exec -u postgres local-only createdb -h /sock -U labroot sample
+          docker run --rm "${opts[@]}" --user "$(id -u):$(id -g)" --mount "type=bind,src=$RUNNER_TEMP/case,dst=/work,readonly" --env HOME=/tmp --workdir /work node:24-bookworm-slim node --experimental-strip-types .receipt-lab/run.mjs
