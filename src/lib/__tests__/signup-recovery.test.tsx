@@ -3,26 +3,43 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { toast } from "sonner";
 
-const state = vi.hoisted(() => ({ signup: vi.fn(), navigate: vi.fn() }));
+const state = vi.hoisted(() => ({
+  signup: vi.fn(),
+  navigate: vi.fn(),
+  search: {} as Record<string, string>,
+}));
 vi.mock("@tanstack/react-router", () => ({
   createFileRoute: () => (options: unknown) => ({
     options,
-    useSearch: () => ({ locale: "ar-EG", returnTo: "/my-learning" }),
+    useSearch: () => state.search,
   }),
   useNavigate: () => state.navigate,
-  Link: ({ to, children }: { to: string; children: ReactNode }) => <a href={to}>{children}</a>,
+  Link: ({
+    children,
+    to,
+    search,
+  }: {
+    children: ReactNode;
+    to: string;
+    search?: Record<string, string>;
+  }) => <a href={search ? `${to}?${new URLSearchParams(search)}` : to}>{children}</a>,
 }));
 vi.mock("@/components/auth/AuthShell", () => ({
   AuthShell: ({ children }: { children: ReactNode }) => <main>{children}</main>,
 }));
 vi.mock("@/lib/locale/use-ui-strings", () => ({ useUiString: () => (key: string) => key }));
-vi.mock("@/lib/locale/locale-context", () => ({ useLocale: () => ({ locale: "ar-EG" }) }));
+vi.mock("@/lib/locale/locale-context", () => ({
+  useLocale: () => ({ locale: state.search.locale }),
+}));
 vi.mock("@/integrations/supabase/client", () => ({ supabase: { auth: { signUp: state.signup } } }));
 vi.mock("@/lib/registration-analytics", () => ({ rememberPendingRegistration: vi.fn() }));
 vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
 import { Route } from "@/routes/signup";
 afterEach(cleanup);
-beforeEach(() => vi.clearAllMocks());
+beforeEach(() => {
+  vi.clearAllMocks();
+  state.search = { locale: "ar-EG", returnTo: "/my-learning" };
+});
 
 function fill() {
   const Page = Route.options.component!;
@@ -106,13 +123,31 @@ describe("mobile signup recovery and continuation", () => {
       // Both the confirmation action and the existing footer point to sign-in.
       const links = screen.getAllByRole("link", { name: "auth.link.login" });
       expect(links).toHaveLength(2);
-      for (const link of links) expect(link).toHaveAttribute("href", "/login");
+      for (const link of links) {
+        expect(link).toHaveAttribute("href", "/login?locale=ar-EG&returnTo=%2Fmy-learning");
+      }
       expect(screen.queryByRole("alert")).toBeNull();
       expect(toast.success).not.toHaveBeenCalled();
       expect(toast.error).not.toHaveBeenCalled();
       expect(state.navigate).not.toHaveBeenCalled();
     },
   );
+  it.each<Record<string, string>>([
+    { locale: "ar-EG", intent: "kids" },
+    { locale: "en", returnTo: "/invitations/11111111-1111-4111-8111-111111111111" },
+    { locale: "ar-MSA", intakeArea: "ai", intakeCourse: "intro", intakeView: "contents" },
+    { locale: "ar-Gulf", intakeArea: "ai", intakeCourse: "intro", intakeLesson: "step-2" },
+  ])("keeps the validated destination without the email in $locale", (destination) => {
+    state.search = { ...destination, email: "invited+one@example.test" };
+    fill();
+    const link = screen.getByRole("link", { name: "auth.link.login" });
+    const url = new URL((link as HTMLAnchorElement).href);
+    expect(url.pathname).toBe("/login");
+    expect(Object.fromEntries(url.searchParams)).toEqual(destination);
+    expect(url.hash).toBe("");
+    expect(state.signup).not.toHaveBeenCalled();
+  });
+
   it("continues an immediately authenticated signup through the validated return", async () => {
     state.signup.mockResolvedValueOnce({
       data: { user: { id: "synthetic" }, session: { user: { id: "synthetic" } } },

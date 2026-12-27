@@ -88,9 +88,20 @@ describe("invited recipient auth forms", () => {
     expect(await screen.findByRole("status")).toHaveTextContent("auth.signup.toast.success");
     expect(mock.navigate).not.toHaveBeenCalled();
     const loginLinks = screen.getAllByRole("link", { name: "auth.link.login" });
-    const destination = new URL((loginLinks[0] as HTMLAnchorElement).href);
-    expect(destination.searchParams.get("email")).toBe("edited@example.test");
-    expect(destination.searchParams.get("locale")).toBe("ar-Gulf");
+    expect(loginLinks).toHaveLength(2);
+    for (const link of loginLinks) {
+      const destination = new URL((link as HTMLAnchorElement).href);
+      expect(destination.pathname).toBe("/login");
+      expect([...destination.searchParams]).toEqual([["locale", "ar-Gulf"]]);
+      expect(destination.hash).toBe("");
+    }
+  });
+  it("does not accept an email embedded in the return path", () => {
+    const parsed = parseAuthIntentSearch({
+      locale: "ar-Gulf",
+      returnTo: "/my-learning?email=private%40example.test",
+    });
+    expect(parsed.returnTo).toBeUndefined();
   });
   it("also prefills the existing-account login without an automatic sign-in", () => {
     const Page = LoginRoute.options.component!;

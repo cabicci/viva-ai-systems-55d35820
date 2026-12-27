@@ -33,20 +33,34 @@ function SignupPage() {
   const labels = passwordCopy[locale];
   const navigate = useNavigate();
   const search = Route.useSearch();
+  // Keep the validated destination, never forward personal details to the login URL.
+  const loginSearch = {
+    locale,
+    ...(search.intent === "kids" ? { intent: search.intent } : {}),
+    ...(search.returnTo ? { returnTo: search.returnTo } : {}),
+    ...(search.intakeArea && search.intakeCourse
+      ? {
+          intakeArea: search.intakeArea,
+          intakeCourse: search.intakeCourse,
+          ...(search.intakeLesson ? { intakeLesson: search.intakeLesson } : {}),
+          ...(search.intakeView ? { intakeView: search.intakeView } : {}),
+        }
+      : {}),
+  };
   const [email, setEmail] = useState(search.email ?? "");
   const [password, setPassword] = useState("");
   const [fullName, setFullName] = useState("");
   const [offerEmails, setOfferEmails] = useState(false);
   const [loading, setLoading] = useState(false);
   const submitting = useRef(false);
-  const [submittedEmail, setSubmittedEmail] = useState<string | null>(null);
+  const [submitted, setSubmitted] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
 
-  function showFailure(error: unknown, signupEmail: string) {
+  function showFailure(error: unknown) {
     const key = authFailureKey("signup", error);
     if (!key) {
       setPassword("");
-      setSubmittedEmail(signupEmail);
+      setSubmitted(true);
       return;
     }
     const message = t(key);
@@ -77,19 +91,19 @@ function SignupPage() {
         },
       });
     } catch (error) {
-      return showFailure(error, signupEmail);
+      return showFailure(error);
     } finally {
       submitting.current = false;
       setLoading(false);
     }
     const { data, error } = result;
-    if (error) return showFailure(error, signupEmail);
+    if (error) return showFailure(error);
     if (search.intent !== "kids") rememberPendingRegistration(data?.user);
     setPassword("");
     if (data?.session) {
       navigate(authReturnNavigation({ ...search, locale: search.locale ?? locale }));
     } else {
-      setSubmittedEmail(signupEmail);
+      setSubmitted(true);
     }
   }
 
@@ -99,13 +113,13 @@ function SignupPage() {
       subtitle={t("auth.signup.subtitle")}
       showLanguageSelector
     >
-      {submittedEmail !== null ? (
+      {submitted ? (
         <div className="space-y-4">
           <p role="status" className="rounded-lg border border-border p-4 text-sm leading-7">
             {t("auth.signup.toast.success")}
           </p>
           <Button asChild variant="hero" size="lg" className="w-full">
-            <Link to="/login" search={{ ...search, locale, email: submittedEmail }}>
+            <Link to="/login" search={loginSearch}>
               {t("auth.link.login")}
             </Link>
           </Button>
@@ -210,7 +224,7 @@ function SignupPage() {
       )}
       <p className="text-center text-sm text-muted-foreground mt-6">
         {t("auth.signup.footerHasAccount")}{" "}
-        <Link to="/login" search={search} className="text-primary hover:underline">
+        <Link to="/login" search={loginSearch} className="text-primary hover:underline">
           {t("auth.link.login")}
         </Link>
       </p>
