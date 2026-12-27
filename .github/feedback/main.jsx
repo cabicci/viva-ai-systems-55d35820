@@ -1,0 +1,13 @@
+import React from "react";
+import { createRoot } from "react-dom/client";
+import "../src/styles.css";
+import { PaymentMethods } from "../src/components/commerce/PaymentMethods";
+import { commerceCopy } from "../src/lib/commerce/copy";
+import { offerCopy } from "../src/lib/commerce/offer-copy";
+const lang=new URLSearchParams(location.search).get("lang");
+document.documentElement.lang=lang;
+document.documentElement.dir=lang==="en"?"ltr":"rtl";
+const w=commerceCopy(lang), o=offerCopy(lang);
+window.preview={quote:w.quote,before:w.error,after:o.unknownResult,price:o.priceChanged};
+window.count=0;
+createRoot(document.getElementById("stage")).render(<PaymentMethods packageKey="pro" interval="month" market="EG" stripe={()=>{window.bad=true;throw Error("Unexpected action")}} checkout={{title:lang==="en"?"Selected plan":"الباقة المختارة"}}>{lang==="en"?"Confirm checkout":"تأكيد الطلب"}</PaymentMethods>);
