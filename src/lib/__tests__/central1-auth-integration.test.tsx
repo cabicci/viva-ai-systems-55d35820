@@ -164,6 +164,12 @@ afterEach(() => {
   localStorage.clear();
 });
 
+// A committed dashboard element is observable even if a redirect quickly removes it.
+const dashboardMounted = vi.fn();
+function trackDashboard(node: HTMLDivElement | null) {
+  if (node) dashboardMounted();
+}
+
 async function renderAt(
   initialEntry: string,
   {
@@ -197,7 +203,7 @@ async function renderAt(
     ...(guardDashboard ? { beforeLoad: requireAuthBeforeLoad } : {}),
     component: () => (
       <AuthSessionGate fallback={<div>auth-fallback</div>}>
-        <div>protected-dashboard</div>
+        <div ref={trackDashboard}>protected-dashboard</div>
       </AuthSessionGate>
     ),
   });
@@ -413,6 +419,82 @@ describe("central1 auth integration", () => {
     expect(await screen.findByText("protected-dashboard")).toBeInTheDocument();
     expect(screen.queryByText("auth-fallback")).not.toBeInTheDocument();
     expect(mocks.signOut).not.toHaveBeenCalled();
+  });
+
+  it("rechecks the session on Back and never remounts protected content after logout", async () => {
+    mocks.getSession.mockResolvedValue({ data: { session: SESSION }, error: null });
+    const router = await renderAt("/dashboard", { guardDashboard: true });
+    await screen.findByText("protected-dashboard");
+    expect(dashboardMounted).toHaveBeenCalled();
+
+    await act(async () => { router.history.push("/ai"); });
+    await screen.findByText("line-destination");
+    await act(async () => { router.history.back(); });
+    await screen.findByText("protected-dashboard");
+    expect(router.state.location.pathname).toBe("/dashboard");
+
+    await act(async () => { router.history.push("/ai"); });
+    await screen.findByText("line-destination");
+    const empty = { data: { session: null }, error: null };
+    mocks.getSession.mockResolvedValue(empty);
+    await act(async () => { mocks.authListener!("SIGNED_OUT", null); });
+    expect(screen.getByText("line-destination")).toBeInTheDocument();
+    expect(screen.queryByText("protected-dashboard")).not.toBeInTheDocument();
+
+    const mounts = dashboardMounted.mock.calls.length;
+    const reads = mocks.getSession.mock.calls.length;
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    mocks.getSession.mockImplementationOnce(async () => {
+      await pending;
+      return empty;
+    });
+
+    try {
+      await act(async () => {
+        router.history.back();
+      });
+      await waitFor(() => {
+        expect(router.history.location.pathname).toBe("/dashboard");
+        expect(mocks.getSession.mock.calls.length).toBeGreaterThan(reads);
+      });
+      expect(dashboardMounted).toHaveBeenCalledTimes(mounts);
+      expect(screen.queryByText("protected-dashboard")).not.toBeInTheDocument();
+    } finally {
+      await act(async () => {
+        release();
+        await pending;
+      });
+    }
+
+    await waitFor(() => expect(router.state.location.pathname).toBe("/login"));
+    expect(await screen.findByRole("button", { name: /auth\.login\.submit/ })).toBeInTheDocument();
+    expect(screen.queryByText("protected-dashboard")).not.toBeInTheDocument();
+    expect(dashboardMounted).toHaveBeenCalledTimes(mounts);
+  });
+
+  it("replaces the protected page on logout and returns to the public page on Back", async () => {
+    mocks.getSession.mockResolvedValue({ data: { session: SESSION }, error: null });
+    const router = await renderAt("/ai", { guardDashboard: true });
+    await screen.findByText("line-destination");
+
+    await act(async () => { router.history.push("/dashboard"); });
+    await screen.findByText("protected-dashboard");
+    expect(dashboardMounted).toHaveBeenCalled();
+
+    const mounts = dashboardMounted.mock.calls.length;
+    mocks.getSession.mockResolvedValue({ data: { session: null }, error: null });
+    await act(async () => { mocks.authListener!("SIGNED_OUT", null); });
+    await waitFor(() => expect(router.state.location.pathname).toBe("/login"));
+    expect(await screen.findByRole("button", { name: /auth\.login\.submit/ })).toBeInTheDocument();
+    expect(screen.queryByText("protected-dashboard")).not.toBeInTheDocument();
+    await act(async () => { router.history.back(); });
+    await screen.findByText("line-destination");
+    expect(router.state.location.pathname).toBe("/ai");
+    expect(screen.queryByText("protected-dashboard")).not.toBeInTheDocument();
+    expect(dashboardMounted).toHaveBeenCalledTimes(mounts);
   });
 
   it("keeps the signed-in session through SPA navigation to the dashboard", async () => {
