@@ -218,7 +218,7 @@ describe("owner commercial policy, actual SQL in disposable PostgreSQL", () => {
   });
 
   it("shares family topups only after each child's own allowance and never with another household", async () => {
-    await purchase("lifetime_course", "kids", "kids", child, "family");
+    const first = await purchase("lifetime_course", "kids", "kids", child, "family");
     await db.query("SELECT set_config('request.jwt.claim.sub',$1,false)", [user]);
     expect(
       await value("SELECT public.card_assistant_access('kids','level-1','3','ar-EG',$1) AS v", [
@@ -232,15 +232,73 @@ describe("owner commercial policy, actual SQL in disposable PostgreSQL", () => {
     ).toBe(false);
     await purchase("lifetime_course", "kids", "kids", child2, "family");
     await purchase("question_topup", null, null, null, "family");
-    const a = uuid();
-    await reserve(a, "kids", "kids", "level-1:3", child);
-    await settle(a);
+    const lesson = "level-1:3";
+    const source = `lifetime:${first.id}`;
+    const checkBalances = async (firstMonthly: number, wallet: number) => {
+      for (const profile of [child, child2]) {
+        expect(
+          await value("SELECT public.assistant_question_balance($1,'kids','kids',$2) AS v", [
+            user,
+            profile,
+          ]),
+        ).toMatchObject({
+          access_allowed: true,
+          monthly_remaining: profile === child ? firstMonthly : 100,
+          purchased_remaining: wallet,
+        });
+      }
+    };
+    const checkRequest = async (
+      id: string,
+      funding: "monthly" | "purchased",
+      outcome: "answered" | "system_failure" | null,
+    ) => {
+      const debit = funding === "purchased" && outcome === "answered";
+      const { rows } = await db.query(
+        `SELECT r.child_id, r.lesson, r.funding, r.wallet_scope, r.state, r.outcome,
+                r.charged_units, r.allowance_id IS NOT NULL AS has_allowance, a.source_key,
+                c.entry_type, c.credit_units, c.metadata->>'wallet_scope' AS debit_scope
+         FROM billing.assistant_requests r
+         LEFT JOIN billing.assistant_allowance_periods a ON a.id=r.allowance_id AND a.user_id=r.user_id
+         LEFT JOIN billing.ai_credit_ledger c ON c.user_id=r.user_id AND c.source_id=r.id
+           AND c.source_type='assistant_question'
+         WHERE r.user_id=$1 AND r.request_id=$2`,
+        [user, id],
+      );
+      expect(rows).toEqual([
+        {
+          child_id: child,
+          lesson,
+          funding,
+          wallet_scope: "family",
+          state: outcome === null ? "reserved" : "settled",
+          outcome,
+          charged_units: outcome === null ? null : outcome === "answered" ? 1 : 0,
+          has_allowance: funding === "monthly",
+          source_key: funding === "monthly" ? source : null,
+          entry_type: debit ? "consume" : null,
+          credit_units: debit ? -1 : null,
+          debit_scope: debit ? "family" : null,
+        },
+      ]);
+    };
+
+    // This lifetime source has no lesson cap. Exhaust only its allowance below.
     expect(
-      await value("SELECT public.assistant_question_balance($1,'kids','kids',$2) AS v", [
-        user,
-        child2,
-      ]),
-    ).toMatchObject({ monthly_remaining: 100, purchased_remaining: 100 });
+      (
+        await db.query(
+          "SELECT per_lesson FROM billing.assistant_source_specs($1,'kids','kids',$2,now()) WHERE source_key=$3",
+          [user, child, source],
+        )
+      ).rows,
+    ).toEqual([{ per_lesson: null }]);
+    await checkBalances(100, 100);
+    const a = uuid();
+    await reserve(a, "kids", "kids", lesson, child);
+    await checkRequest(a, "monthly", null);
+    expect(await settle(a, "answered", lesson)).toMatchObject({ charged_units: 1 });
+    await checkRequest(a, "monthly", "answered");
+    await checkBalances(99, 100);
     expect(
       await value("SELECT public.assistant_question_balance($1,'kids','kids',$2) AS v", [
         other,
@@ -248,18 +306,36 @@ describe("owner commercial policy, actual SQL in disposable PostgreSQL", () => {
       ]),
     ).toMatchObject({ access_allowed: false, purchased_remaining: 0 });
     await db.query(
-      "UPDATE billing.assistant_allowance_periods SET used=unit_limit WHERE user_id=$1 AND source_key=(SELECT 'lifetime:'||id FROM billing.commercial_purchases WHERE child_id=$2)",
-      [user, child],
+      "UPDATE billing.assistant_allowance_periods SET used=unit_limit WHERE user_id=$1 AND source_key=$2",
+      [user, source],
     );
+    await checkBalances(0, 100);
     const b = uuid();
-    await reserve(b, "kids", "kids", "level-1:3", child);
-    await settle(b);
-    expect(
-      await value("SELECT public.assistant_question_balance($1,'kids','kids',$2) AS v", [
-        user,
-        child2,
-      ]),
-    ).toMatchObject({ monthly_remaining: 100, purchased_remaining: 99 });
+    await reserve(b, "kids", "kids", lesson, child);
+    await checkRequest(b, "purchased", null);
+    expect(await settle(b, "answered", lesson)).toMatchObject({ charged_units: 1, replay: false });
+    await checkRequest(b, "purchased", "answered");
+    await checkBalances(0, 99);
+    expect(await settle(b, "answered", lesson)).toMatchObject({ charged_units: 1, replay: true });
+    await checkRequest(b, "purchased", "answered");
+    await checkBalances(0, 99);
+
+    const failed = uuid();
+    await reserve(failed, "kids", "kids", lesson, child);
+    await checkRequest(failed, "purchased", null);
+    await checkBalances(0, 98);
+    expect(await settle(failed, "system_failure", lesson)).toMatchObject({
+      charged_units: 0,
+      replay: false,
+    });
+    await checkRequest(failed, "purchased", "system_failure");
+    await checkBalances(0, 99);
+    expect(await reserve(failed, "kids", "kids", lesson, child)).toMatchObject({
+      allowed: false,
+      status: "replay",
+    });
+    await checkRequest(failed, "purchased", "system_failure");
+    await checkBalances(0, 99);
   });
 
   it("does not grant 110 lifetime AI questions, and prevents duplicate lifetime purchases", async () => {
