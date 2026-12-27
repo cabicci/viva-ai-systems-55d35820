@@ -357,39 +357,36 @@ it("ignores a late review even after returning to the exact same selection", asy
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
-it(
-  "invalidates a complimentary quote on a code change and only submits the replacement once",
-  async () => {
-    state.quote = {
-      ...state.quote,
-      final_minor: 0,
-      offer_kind: "complimentary",
-      live_stripe_available: false,
-    };
-    render(page());
-    await review();
-    await waitFor(() => expect(confirmPurchase()).toBeEnabled());
-    fireEvent.change(screen.getByLabelText(commerceCopy("en").code), {
-      target: { value: "REPLACEMENT" },
-    });
-    expect(confirmPurchase()).toBeDisabled();
-    expect(screen.queryByText(new RegExp(commerceCopy("en").original))).toBeNull();
-    fireEvent.click(quoteAgain());
-    const button = confirmPurchase();
-    await waitFor(() => expect(button).toBeEnabled());
-    fireEvent.click(button);
-    fireEvent.click(button);
-    await screen.findByText("Synthetic receipt");
-    expect(createdOrders()).toHaveLength(1);
-    expect(createdOrders()[0][0].data.data).toMatchObject({
-      method: "admin",
-      code: "REPLACEMENT",
-      key: expect.stringMatching(/^[0-9a-f-]{36}$/i),
-    });
-    expect(state.checkout).not.toHaveBeenCalled();
-    expect(state.stripe).not.toHaveBeenCalled();
-  },
-);
+it("invalidates a complimentary quote on a code change and only submits the replacement once", async () => {
+  state.quote = {
+    ...state.quote,
+    final_minor: 0,
+    offer_kind: "complimentary",
+    live_stripe_available: false,
+  };
+  render(page());
+  await review();
+  await waitFor(() => expect(confirmPurchase()).toBeEnabled());
+  fireEvent.change(screen.getByLabelText(commerceCopy("en").code), {
+    target: { value: "REPLACEMENT" },
+  });
+  expect(confirmPurchase()).toBeDisabled();
+  expect(screen.queryByText(new RegExp(commerceCopy("en").original))).toBeNull();
+  fireEvent.click(quoteAgain());
+  const button = confirmPurchase();
+  await waitFor(() => expect(button).toBeEnabled());
+  fireEvent.click(button);
+  fireEvent.click(button);
+  await screen.findByText("Synthetic receipt");
+  expect(createdOrders()).toHaveLength(1);
+  expect(createdOrders()[0][0].data.data).toMatchObject({
+    method: "admin",
+    code: "REPLACEMENT",
+    key: expect.stringMatching(/^[0-9a-f-]{36}$/i),
+  });
+  expect(state.checkout).not.toHaveBeenCalled();
+  expect(state.stripe).not.toHaveBeenCalled();
+});
 
 it("uses ordinary card checkout after reviewing a manual price without a code", async () => {
   state.quote = { original_minor: 19900, final_minor: 19900, currency: "EGP" };
@@ -409,34 +406,31 @@ it("uses ordinary card checkout after reviewing a manual price without a code", 
   expect(createdOrders()).toHaveLength(0);
 });
 
-it(
-  "shows the returned manual order amount ahead of its instructions if the price changed",
-  async () => {
-    render(page());
-    await waitFor(() => expect(screen.getByRole("option", { name: "InstaPay" })).toBeEnabled());
-    fireEvent.change(screen.getByRole("combobox"), { target: { value: "instapay" } });
-    await review();
-    await waitFor(() => expect(confirmPurchase()).toBeEnabled());
-    state.command.mockResolvedValueOnce({
-      id: "synthetic-manual-order",
-      reference: "Synthetic manual order",
-      final_minor: 17910,
-      currency: "EGP",
-      review_status: "awaiting_receipt",
-      expires_at: "2030-01-01T00:00:00Z",
-      instructions_snapshot: { instructions: "Transfer instructions", destination: "Synthetic" },
-    });
-    fireEvent.click(confirmPurchase());
-    const instructions = await screen.findByText("Transfer instructions");
-    const amount = screen.getByText(
-      commerceCopy("en").amount + ": " + formatAmount(17910, "EGP", "en"),
-      { normalizer: (text: string) => text.trim() },
-    );
-    expect(amount).toBeVisible();
-    expect(
-      amount.compareDocumentPosition(instructions) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
-    expect(createdOrders()).toHaveLength(1);
-    expect(state.stripe).not.toHaveBeenCalled();
-  },
-);
+it("shows the returned manual order amount ahead of its instructions if the price changed", async () => {
+  render(page());
+  await waitFor(() => expect(screen.getByRole("option", { name: "InstaPay" })).toBeEnabled());
+  fireEvent.change(screen.getByRole("combobox"), { target: { value: "instapay" } });
+  await review();
+  await waitFor(() => expect(confirmPurchase()).toBeEnabled());
+  state.command.mockResolvedValueOnce({
+    id: "synthetic-manual-order",
+    reference: "Synthetic manual order",
+    final_minor: 17910,
+    currency: "EGP",
+    review_status: "awaiting_receipt",
+    expires_at: "2030-01-01T00:00:00Z",
+    instructions_snapshot: { instructions: "Transfer instructions", destination: "Synthetic" },
+  });
+  fireEvent.click(confirmPurchase());
+  const instructions = await screen.findByText("Transfer instructions");
+  const amount = screen.getByText(
+    commerceCopy("en").amount + ": " + formatAmount(17910, "EGP", "en"),
+    { normalizer: (text: string) => text.trim() },
+  );
+  expect(amount).toBeVisible();
+  expect(
+    amount.compareDocumentPosition(instructions) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(createdOrders()).toHaveLength(1);
+  expect(state.stripe).not.toHaveBeenCalled();
+});

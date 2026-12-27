@@ -160,6 +160,35 @@ it.each(["package", "market_code", "currency", "billing_interval", "offer_id", "
     expect((await run()).live_stripe_available).toBe(false);
   },
 );
+it.each([
+  { final_minor: 0 },
+  { final_minor: -1 },
+  { final_minor: 1.5 },
+  { final_minor: "15920" },
+  { final_minor: 19901 },
+  { final_minor: Number.MAX_SAFE_INTEGER + 1 },
+  { original_minor: undefined },
+  { original_minor: 0, final_minor: 0, offer_kind: "complimentary" },
+  { original_minor: 19900.5 },
+  { original_minor: Number.MAX_SAFE_INTEGER + 1 },
+  { offer_kind: "complimentary" },
+  { currency: "USD" },
+])("does not advertise collection or query a mapping for an invalid quote %j", async (change) => {
+  const input = { ...quote, ...change };
+  state.rpc.mockResolvedValue({ data: input, error: null });
+  expect(await run()).toEqual({ ...input, live_stripe_available: false });
+  expect(state.filters).toEqual([]);
+});
+
+it("accepts an authorized zero only for a subscription, never a topup", async () => {
+  const free = { ...quote, final_minor: 0, offer_kind: "complimentary" };
+  state.rpc.mockResolvedValue({ data: free, error: null });
+  expect(await run()).toEqual(free);
+  const topup = { kind: "question_topup", wallet_scope: "account", code: "SYNTHETIC" };
+  expect(await run(topup, "one_time_quote")).toEqual({ ...free, live_stripe_available: false });
+  expect(state.filters).toEqual([]);
+});
+
 it("refuses a mismatched quote currency before advertising a rail", async () => {
   state.rpc.mockResolvedValue({ data: { ...quote, currency: "USD" }, error: null });
   expect((await run()).live_stripe_available).toBe(false);
@@ -304,33 +333,4 @@ it.each(["invitation", "accept"])(
 it("does not advertise a new card purchase when the credential is not live", async () => {
   state.key = "sk_test_fixture";
   expect((await run()).live_stripe_available).toBe(false);
-});
-
-it.each([
-  { final_minor: 0 },
-  { final_minor: -1 },
-  { final_minor: 1.5 },
-  { final_minor: "15920" },
-  { final_minor: 19901 },
-  { final_minor: Number.MAX_SAFE_INTEGER + 1 },
-  { original_minor: undefined },
-  { original_minor: 0, final_minor: 0, offer_kind: "complimentary" },
-  { original_minor: 19900.5 },
-  { original_minor: Number.MAX_SAFE_INTEGER + 1 },
-  { offer_kind: "complimentary" },
-  { currency: "USD" },
-])("does not advertise collection or query a mapping for an invalid quote %j", async (change) => {
-  const input = { ...quote, ...change };
-  state.rpc.mockResolvedValue({ data: input, error: null });
-  expect(await run()).toEqual({ ...input, live_stripe_available: false });
-  expect(state.filters).toEqual([]);
-});
-
-it("accepts an authorized zero only for a subscription, never a topup", async () => {
-  const free = { ...quote, final_minor: 0, offer_kind: "complimentary" };
-  state.rpc.mockResolvedValue({ data: free, error: null });
-  expect(await run()).toEqual(free);
-  const topup = { kind: "question_topup", wallet_scope: "account", code: "SYNTHETIC" };
-  expect(await run(topup, "one_time_quote")).toEqual({ ...free, live_stripe_available: false });
-  expect(state.filters).toEqual([]);
 });

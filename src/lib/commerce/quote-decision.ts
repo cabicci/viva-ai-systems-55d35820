@@ -8,8 +8,12 @@ export function quoteDecision(
   market: "EG" | "INTL" | undefined,
 ) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return "invalid";
-  const { original_minor: original, final_minor: due, currency, offer_kind: kind } =
-    value as Record<string, unknown>;
+  const {
+    original_minor: original,
+    final_minor: due,
+    currency,
+    offer_kind: kind,
+  } = value as Record<string, unknown>;
   const expected =
     purchase === "one_time" || market === "EG" ? "EGP" : market === "INTL" ? "USD" : null;
   if (
