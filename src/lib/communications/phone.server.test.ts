@@ -1,5 +1,7 @@
 // @vitest-environment node
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { accountDeletionTestDb } from "../__tests__/fixtures/account-deletion-db";
 import { describe, expect, it, vi } from "vitest";
 import { beginAccountPhone, confirmAccountPhone, loadAccountPhone } from "./phone.server";
 const env = {
@@ -173,3 +175,89 @@ describe("account-bound Verify orchestration", () => {
     ).toEqual({ ok: false, error: "unavailable" });
   });
 });
+
+it("preserves all five phone checks for the challenge owner across accounts", async () => {
+  const db = await accountDeletionTestDb(true);
+  try {
+    for (const file of [
+      "0048_account_phone_verification.sql",
+      "0049_phone_administration.sql",
+      "0050_contact_automation.sql",
+      "0051_communications_drain_gate.sql",
+    ]) {
+      await db.exec(readFileSync(`drizzle/migrations/${file}`, "utf8"));
+    }
+    await db.exec("SELECT set_config('request.jwt.claim.role','service_role',false)");
+    const owner = randomUUID();
+    const other = randomUUID();
+    await db.query(
+      `INSERT INTO auth.users(id,email,email_confirmed_at)
+       VALUES ($1,'owner@example.test',now()),($2,'other@example.test',now())`,
+      [owner, other],
+    );
+    await db.query(
+      `UPDATE communications_private.phone_control
+       SET enabled=true,test_users=ARRAY[$1::uuid,$2::uuid]`,
+      [owner, other],
+    );
+
+    const boundTo =
+      (actor: string) =>
+      async <T = unknown>(action: string, data: object = {}): Promise<T> => {
+        await db.exec("SET ROLE service_role");
+        try {
+          const result = await db.query<{ value: T }>(
+            "SELECT public.account_phone_command($1,$2,$3::jsonb) AS value",
+            [actor, action, JSON.stringify(data)],
+          );
+          return result.rows[0].value;
+        } finally {
+          await db.exec("RESET ROLE");
+        }
+      };
+
+    for (const actor of [owner, other]) {
+      expect(await boundTo(actor)("status")).toMatchObject({ enabled: true });
+    }
+    const command = boundTo(owner);
+    const { challengeId } = await command<{ challengeId: string }>("reserve", {
+      phone,
+      country: "EG",
+      serviceSid: env.TWILIO_VERIFY_SERVICE_SID,
+      channel: "sms",
+    });
+    await command("sent", { challengeId, verificationSid: sid });
+
+    const transport = vi.fn(async () => new Response(JSON.stringify(receipt)));
+    const confirm = (actor: string) =>
+      confirmAccountPhone({ challengeId, code: "000000" }, boundTo(actor), env, transport);
+    const inspect = async (checks: number) => {
+      const result = await db.query(
+        `SELECT actor,checks,state FROM communications_private.phone_challenges
+         WHERE id=$1`,
+        [challengeId],
+      );
+      expect(result.rows).toEqual([
+        { actor: owner, checks, state: checks === 5 ? "exhausted" : "pending" },
+      ]);
+      expect((await db.query("SELECT 1 FROM communications_private.verified_phones")).rows).toEqual(
+        [],
+      );
+      expect(transport).toHaveBeenCalledTimes(checks);
+    };
+
+    await inspect(0);
+    for (let i = 0; i < 5; i++) {
+      expect(await confirm(other)).toEqual({ ok: false, error: "challenge" });
+      await inspect(0);
+    }
+    for (let i = 1; i <= 5; i++) {
+      expect(await confirm(owner)).toEqual({ ok: true, value: { verified: false } });
+      await inspect(i);
+    }
+    expect(await confirm(owner)).toEqual({ ok: false, error: "challenge" });
+    await inspect(5);
+  } finally {
+    await db.close();
+  }
+}, 30000);
