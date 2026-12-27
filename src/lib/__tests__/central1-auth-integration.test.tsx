@@ -443,29 +443,36 @@ describe("central1 auth integration", () => {
     expect(mocks.toastSuccess).toHaveBeenCalledWith("auth.login.toast.success");
   });
 
-  it("stays on login and does not navigate when sign-in fails", async () => {
-    mocks.signInWithPassword.mockResolvedValue({
-      data: { session: null, user: null },
-      error: { code: "invalid_credentials", message: "invalid credentials" },
-    });
-    const router = await renderAt("/login");
-    fillLoginForm();
+  it.each(["invalid_credentials", "email_not_confirmed"])(
+    "keeps identical private login feedback for %s",
+    async (code) => {
+      const message = "Synthetic private diagnostic 98";
+      const key = "auth.login.error.credentials";
+      mocks.signInWithPassword.mockResolvedValue({
+        data: { session: null, user: null },
+        error: { code, message },
+      });
+      const router = await renderAt("/login");
+      fillLoginForm();
+      fireEvent.click(screen.getByRole("button", { name: /auth\.login\.submit/ }));
 
-    fireEvent.click(screen.getByRole("button", { name: /auth\.login\.submit/ }));
-
-    await waitFor(() => {
-      expect(mocks.toastError).toHaveBeenCalledWith("auth.login.error.credentials");
-    });
-    expect(router.state.location.pathname).toBe("/login");
-    expect(screen.getByRole("alert")).toHaveTextContent("auth.login.error.credentials");
-    expect(screen.getByRole("link", { name: "auth.link.resetPassword" })).toBeInTheDocument();
-    expect(screen.queryByText("protected-dashboard")).not.toBeInTheDocument();
-  });
+      const alert = await screen.findByRole("alert");
+      expect(alert).toHaveTextContent(key);
+      expect(mocks.toastError).toHaveBeenCalledTimes(1);
+      expect(mocks.toastError).toHaveBeenCalledWith(key);
+      expect(document.body).not.toHaveTextContent(message);
+      expect(document.body).not.toHaveTextContent(code);
+      const link = screen.getByRole("link", { name: "auth.link.resetPassword" });
+      expect(new URL((link as HTMLAnchorElement).href).pathname).toBe("/forgot-password");
+      expect(router.state.location.pathname).toBe("/login");
+      expect(screen.getByRole("button", { name: /auth\.login\.submit/ })).toBeEnabled();
+      expect(screen.queryByText("protected-dashboard")).not.toBeInTheDocument();
+    },
+  );
 
   it.each([
     [{ name: "AuthRetryableFetchError", status: 0 }, "auth.login.error.connection"],
     [{ code: "over_request_rate_limit", status: 429 }, "auth.login.error.rateLimit"],
-    [{ code: "email_not_confirmed" }, "auth.login.error.unconfirmed"],
     [{ code: "unexpected_failure", message: "internal details" }, "auth.login.failedMessage"],
   ])("shows the correct category without a password-reset prompt for %j", async (error, key) => {
     mocks.signInWithPassword.mockResolvedValue({ data: { session: null }, error });
