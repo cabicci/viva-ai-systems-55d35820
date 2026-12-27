@@ -7,6 +7,7 @@ import { passwordCopy } from "@/components/auth/password-copy";
 import { Label } from "@/components/ui/label";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
+import { authFailureKey } from "@/lib/auth-failure-key";
 import { ArrowLeft } from "lucide-react";
 import { AuthShell } from "@/components/auth/AuthShell";
 import { useUiString } from "@/lib/locale/use-ui-strings";
@@ -41,6 +42,18 @@ function SignupPage() {
   const [submittedEmail, setSubmittedEmail] = useState<string | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
 
+  function showFailure(error: unknown, signupEmail: string) {
+    const key = authFailureKey("signup", error);
+    if (!key) {
+      setPassword("");
+      setSubmittedEmail(signupEmail);
+      return;
+    }
+    const message = t(key);
+    setFailure(message);
+    toast.error(message);
+  }
+
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (submitting.current) return;
@@ -49,8 +62,9 @@ function SignupPage() {
     setFailure(null);
     setLoading(true);
     const signupEmail = email.trim();
+    let result;
     try {
-      const { data, error } = await supabase.auth.signUp({
+      result = await supabase.auth.signUp({
         email: signupEmail,
         password,
         options: {
@@ -62,26 +76,20 @@ function SignupPage() {
           },
         },
       });
-      if (error) {
-        setFailure(error.message);
-        toast.error(error.message);
-        return;
-      }
-      if (search.intent !== "kids") rememberPendingRegistration(data?.user);
-      setPassword("");
-      if (data?.session) {
-        navigate(authReturnNavigation({ ...search, locale: search.locale ?? locale }));
-      } else {
-        setSubmittedEmail(signupEmail);
-        toast.success(t("auth.signup.toast.success"));
-      }
-    } catch {
-      const message = t("auth.signup.error.connection");
-      setFailure(message);
-      toast.error(message);
+    } catch (error) {
+      return showFailure(error, signupEmail);
     } finally {
       submitting.current = false;
       setLoading(false);
+    }
+    const { data, error } = result;
+    if (error) return showFailure(error, signupEmail);
+    if (search.intent !== "kids") rememberPendingRegistration(data?.user);
+    setPassword("");
+    if (data?.session) {
+      navigate(authReturnNavigation({ ...search, locale: search.locale ?? locale }));
+    } else {
+      setSubmittedEmail(signupEmail);
     }
   }
 

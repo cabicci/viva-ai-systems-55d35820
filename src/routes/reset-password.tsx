@@ -1,11 +1,12 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { PasswordInput } from "@/components/auth/PasswordInput";
 import { passwordCopy } from "@/components/auth/password-copy";
 import { Label } from "@/components/ui/label";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
+import { authFailureKey } from "@/lib/auth-failure-key";
 import { AuthShell } from "@/components/auth/AuthShell";
 import { useUiString } from "@/lib/locale/use-ui-strings";
 import { useLocale } from "@/lib/locale/locale-context";
@@ -40,6 +41,8 @@ function ResetPasswordPage() {
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [mismatch, setMismatch] = useState(false);
+  const submitting = useRef(false);
+  const uncertain = useRef(false);
   const [loading, setLoading] = useState(false);
   const [link, setLink] = useState<"checking" | "ready" | "failed">("checking");
 
@@ -66,15 +69,33 @@ function ResetPasswordPage() {
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (submitting.current) return;
     if (password.length < 6) return toast.error(t("auth.reset.toast.passwordShort"));
     if (password !== confirm) {
       setMismatch(true);
       return;
     }
+    submitting.current = true;
     setLoading(true);
-    const { error } = await supabase.auth.updateUser({ password });
-    setLoading(false);
-    if (error) return toast.error(error.message);
+    let failure = null;
+    try {
+      const { error } = await supabase.auth.updateUser({ password });
+      if (error) failure = authFailureKey("reset", error, uncertain.current);
+    } catch (error) {
+      failure = authFailureKey("reset", error, uncertain.current);
+    } finally {
+      submitting.current = false;
+      setLoading(false);
+    }
+    if (failure === "auth.reset.linkFailed") {
+      setLink("failed");
+      return;
+    }
+    if (failure) {
+      if (failure === "auth.error.connection") uncertain.current = true;
+      toast.error(t(failure));
+      return;
+    }
     toast.success(t("auth.reset.toast.success"));
     navigate(authReturnNavigation(search));
   }
@@ -117,6 +138,7 @@ function ResetPasswordPage() {
               hideLabel={labels.hideNew}
               value={password}
               onChange={(e) => {
+                uncertain.current = false;
                 setPassword(e.target.value);
                 setMismatch(false);
               }}

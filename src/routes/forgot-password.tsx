@@ -5,6 +5,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
+import { authFailureKey } from "@/lib/auth-failure-key";
 import { AuthShell } from "@/components/auth/AuthShell";
 import { useUiString } from "@/lib/locale/use-ui-strings";
 import { useLocale } from "@/lib/locale/locale-context";
@@ -33,6 +34,7 @@ function ForgotPasswordPage() {
   const rawSearch = Route.useSearch();
   const search = parseRecoveryIntentSearch({ ...rawSearch, locale: rawSearch.locale ?? locale });
   const [email, setEmail] = useState("");
+  const submitting = useRef(false);
   const [loading, setLoading] = useState(false);
   const [sent, setSent] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -45,14 +47,25 @@ function ForgotPasswordPage() {
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (submitting.current) return;
+    const redirectTo = recoveryRedirectUrl(window.location.origin, search);
+    submitting.current = true;
     setLoading(true);
-    const { error } = await supabase.auth.resetPasswordForEmail(email, {
-      redirectTo: recoveryRedirectUrl(window.location.origin, search),
-    });
-    setLoading(false);
-    if (error) return toast.error(error.message);
+    let failure = null;
+    try {
+      const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo });
+      if (error) failure = authFailureKey("forgot", error);
+    } catch (error) {
+      failure = authFailureKey("forgot", error);
+    } finally {
+      submitting.current = false;
+      setLoading(false);
+    }
+    if (failure) {
+      toast.error(t(failure));
+      return;
+    }
     setSent(true);
-    toast.success(t("auth.forgot.toast.success"));
   }
 
   return (
@@ -63,7 +76,9 @@ function ForgotPasswordPage() {
     >
       {sent ? (
         <div className="text-center space-y-4">
-          <p className="text-sm text-muted-foreground">{t("auth.forgot.sentMessage")}</p>
+          <p role="status" className="text-sm text-muted-foreground">
+            {t("auth.forgot.sentMessage")}
+          </p>
           <Link to="/login" search={search} className="text-primary hover:underline">
             {t("auth.link.backToLogin")}
           </Link>
