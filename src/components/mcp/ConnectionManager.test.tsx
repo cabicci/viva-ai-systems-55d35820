@@ -4,7 +4,7 @@ import { ConnectionManager } from "./ConnectionManager";
 
 vi.mock("@/lib/auth-context", () => ({
   useAuth: () => ({
-    user: { id: "owner", email: "fixture@example.invalid" },
+    user: { id: "owner", email: "fixture@example.invalid", phone: "+12025550123" },
     authGeneration: 1,
     authContinuity: { continuity: 1 },
     isAuthGenerationCurrent: () => true,
@@ -56,4 +56,67 @@ it("shows the owner's scopes and revokes only the chosen connection", async () =
     approve: false,
     id: first.id,
   });
+});
+
+const platformLabel =
+  "قراءة معلومات المنصة العامة، ومعرّف حسابك، ورقم هاتفك الموثّق ووقت توثيقه إن وُجدا، وحالة طلب تواصل عند تقديم إثباته";
+
+function showConsent(scopes: string[], renewable: boolean) {
+  const fetch = vi.fn().mockResolvedValueOnce(
+    Response.json({
+      kind: "authorization",
+      clientName: "Codex",
+      resource: "https://example.invalid",
+      scopes,
+      renewable,
+    }),
+  );
+  vi.stubGlobal("fetch", fetch);
+  render(<ConnectionManager administration params={{ request: "r".repeat(43) }} />);
+  return fetch;
+}
+
+it.each([false, true])(
+  "explains platform access before consent without showing the phone (renewable=%s)",
+  async (renewable) => {
+    const fetch = showConsent(["platform:read"], renewable);
+    const label = await screen.findByText(platformLabel);
+    expect(label).toBeVisible();
+    expect(label.tagName).toBe("LI");
+    const name = renewable ? "السماح بالاتصال المتجدد" : "السماح بالاتصال";
+    const button = screen.getByRole("button", { name });
+    expect(button).toBeVisible();
+    expect(label.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(document.body).not.toHaveTextContent("+12025550123");
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(fetch.mock.calls[0][1].method).toBe("GET");
+  },
+);
+
+it("omits the platform explanation when only learning access is requested", async () => {
+  const fetch = showConsent(["learning:read"], false);
+  expect(await screen.findByText("قراءة تعلّمي")).toBeVisible();
+  expect(screen.queryByText(platformLabel)).toBeNull();
+  expect(document.body).not.toHaveTextContent("+12025550123");
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(fetch.mock.calls[0][1].method).toBe("GET");
+});
+
+it("explains platform access on an existing connection without showing the phone", async () => {
+  const grant = {
+    id: "c".repeat(43),
+    client: "masaarat-codex",
+    expiresAt: "infinity",
+    scopes: ["platform:read"],
+  };
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json({ kind: "connections", grants: [grant] }));
+  vi.stubGlobal("fetch", fetch);
+  render(<ConnectionManager administration />);
+  const article = await screen.findByRole("article");
+  expect(within(article).getByText(platformLabel)).toBeVisible();
+  expect(document.body).not.toHaveTextContent("+12025550123");
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(fetch.mock.calls[0][1].method).toBe("GET");
 });

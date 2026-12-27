@@ -20,7 +20,8 @@ type View = {
   grants?: { id: string; client: string; scopes: string[]; expiresAt: string }[];
 };
 const labels: Record<string, string> = {
-  "platform:read": "قراءة معلومات المنصة",
+  "platform:read":
+    "قراءة معلومات المنصة العامة، ومعرّف حسابك، ورقم هاتفك الموثّق ووقت توثيقه إن وُجدا، وحالة طلب تواصل عند تقديم إثباته",
   "learning:read": "قراءة تعلّمي",
   "learning:write": "تعديل سجلات تعلّمي واستخدام المساعد",
   "family:read": "قراءة بيانات أسرتي",
