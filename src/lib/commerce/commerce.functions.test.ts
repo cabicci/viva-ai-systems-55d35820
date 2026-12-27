@@ -66,7 +66,7 @@ vi.mock("@/integrations/supabase/client.server", () => ({
     },
   },
 }));
-import { commerceCommand } from "./commerce.functions";
+import { commerceCommand, dispatchCommerceInvitations } from "./commerce.functions";
 const quote = {
   original_minor: 19900,
   final_minor: 15920,
@@ -304,4 +304,66 @@ it.each(["invitation", "accept"])(
 it("does not advertise a new card purchase when the credential is not live", async () => {
   state.key = "sk_test_fixture";
   expect((await run()).live_stripe_available).toBe(false);
+});
+
+const invitationGroupId = "00000000-0000-4000-8000-000000000009";
+const dispatchBatch = dispatchCommerceInvitations as unknown as (arg: {
+  data: { groupId: string };
+  context: { supabase: { functions: { invoke: ReturnType<typeof vi.fn> } } };
+}) => Promise<unknown>;
+
+it.each([
+  [401, "internal", "INVITATION_SESSION_EXPIRED"],
+  [403, "INVITATION_MFA_REQUIRED", "INVITATION_MFA_REQUIRED"],
+  [403, "INVITATION_FORBIDDEN", "INVITATION_FORBIDDEN"],
+  [403, "internal", "Invitation batch unavailable"],
+  [503, "INVITATION_MFA_REQUIRED", "Invitation batch unavailable"],
+] as const)(
+  "maps invitation dispatch denial %s %s without retry",
+  async (status, reason, expected) => {
+    const invoke = vi.fn().mockResolvedValue({
+      data: null,
+      error: { context: Response.json({ error: reason }, { status }) },
+    });
+    const context = { supabase: { functions: { invoke } } };
+    await expect(dispatchBatch({ data: { groupId: invitationGroupId }, context })).rejects.toThrow(
+      expected,
+    );
+    expect(invoke).toHaveBeenCalledTimes(1);
+  },
+);
+
+it("uses the current session and preserves a successful response after verification", async () => {
+  const first = vi.fn().mockResolvedValue({
+    error: { context: Response.json({ error: "INVITATION_MFA_REQUIRED" }, { status: 403 }) },
+  });
+  const data = { groupId: invitationGroupId };
+  await expect(
+    dispatchBatch({ data, context: { supabase: { functions: { invoke: first } } } }),
+  ).rejects.toThrow("INVITATION_MFA_REQUIRED");
+  const counts = { accepted: 1, pending: 0, claimed: 1 };
+  const second = vi.fn().mockResolvedValue({ data: counts, error: null });
+  await expect(
+    dispatchBatch({ data, context: { supabase: { functions: { invoke: second } } } }),
+  ).resolves.toEqual(counts);
+  expect(first).toHaveBeenCalledTimes(1);
+  expect(second).toHaveBeenCalledTimes(1);
+  expect(second).toHaveBeenCalledWith("commerce-invitations", {
+    body: { group_id: invitationGroupId },
+  });
+});
+
+it.each([
+  ["aal1", "INVITATION_MFA_REQUIRED"],
+  ["aal2", "INVITATION_FORBIDDEN"],
+  [undefined, "Invitation batch unavailable"],
+  ["unknown", "Invitation batch unavailable"],
+] as const)("distinguishes a denied offer before dispatch with %s", async (aal, message) => {
+  const rpc = vi.fn().mockResolvedValue({ error: { message: "COMMERCE_ADMIN_REQUIRED" } });
+  const invoke = commerceCommand as unknown as (arg: unknown) => Promise<unknown>;
+  const data = { action: "send_offer_invitations", data: { id: invitationGroupId } };
+  await expect(invoke({ data, context: { claims: { aal }, supabase: { rpc } } })).rejects.toThrow(
+    message,
+  );
+  expect(rpc).toHaveBeenCalledTimes(1);
 });

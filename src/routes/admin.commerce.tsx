@@ -96,9 +96,11 @@ function CommerceAdmin({ actorId, targetOrderId }: { actorId: string; targetOrde
       const response = await command({ data: { action, data } });
       await qc.invalidateQueries({ queryKey: ["commerce-admin", actorId] });
       await qc.invalidateQueries({ queryKey: ["commerce-admin-order", actorId] });
-      setNotice(w.saved);
+      if (action !== "send_offer_invitations") setNotice(w.saved);
       return response;
     } catch (err) {
+      // AdminOffers handles a rejected queue and a rejected dispatch in the same place.
+      if (action === "send_offer_invitations") throw err;
       setError(offerError(err, locale, w.error));
     } finally {
       setBusy(false);

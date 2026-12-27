@@ -40,7 +40,14 @@ export const commerceCommand = createServerFn({ method: "POST" })
       "commerce_command" as never,
       { p_action: data.action, p_data: data.data } as never,
     );
-    if (error) throw new Error(error.message);
+    if (error) {
+      if (data.action === "send_offer_invitations" && error.message === "COMMERCE_ADMIN_REQUIRED") {
+        if (context.claims?.aal === "aal1") throw new Error("INVITATION_MFA_REQUIRED");
+        if (context.claims?.aal === "aal2") throw new Error("INVITATION_FORBIDDEN");
+        throw new Error("Invitation batch unavailable");
+      }
+      throw new Error(error.message);
+    }
     if (
       (data.action === "quote" || data.action === "one_time_quote") &&
       result &&
@@ -259,6 +266,23 @@ export const dispatchCommerceInvitations = createServerFn({ method: "POST" })
     const response = await context.supabase.functions.invoke("commerce-invitations", {
       body: { group_id: data.groupId },
     });
-    if (response.error) throw new Error("Invitation batch unavailable");
+    if (response.error) {
+      // Only known, structured denials from the endpoint can be shown to an operator.
+      const http: unknown = response.error.context;
+      if (http instanceof Response) {
+        if (http.status === 401) throw new Error("INVITATION_SESSION_EXPIRED");
+        if (http.status === 403) {
+          const failure: unknown = await http.json().catch(() => null);
+          if (failure && typeof failure === "object" && "error" in failure) {
+            if (
+              failure.error === "INVITATION_MFA_REQUIRED" ||
+              failure.error === "INVITATION_FORBIDDEN"
+            )
+              throw new Error(failure.error);
+          }
+        }
+      }
+      throw new Error("Invitation batch unavailable");
+    }
     return response.data as { accepted: number; pending: number; claimed: number };
   });

@@ -2,7 +2,7 @@ import { download, packages, instant, dayInput, localDateInput } from "@/lib/com
 import { useState, useEffect } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import type { AdminData, Recipient } from "@/lib/commerce/contracts";
-import { deliveryLabel, type CommerceCopy } from "@/lib/commerce/copy";
+import { deliveryLabel, invitationDispatchError, type CommerceCopy } from "@/lib/commerce/copy";
 import {
   previewCommerceInvitation,
   dispatchCommerceInvitations,
@@ -44,6 +44,7 @@ export function AdminGroups({
     [localError, setError] = useState(""),
     [selected, setSelected] = useState<string[]>([]),
     [html, setHtml] = useState(""),
+    [sending, setSending] = useState(false),
     [message, setMessage] = useState("");
   const previewFn = useServerFn(previewCommerceInvitation),
     dispatch = useServerFn(dispatchCommerceInvitations);
@@ -140,29 +141,37 @@ export function AdminGroups({
       <Button variant="outline" disabled={busy || !onInvitations} onClick={onInvitations}>
         {w.canonicalInvitations}
       </Button>
-      <form
-        className="flex flex-wrap items-end gap-3"
-        onSubmit={async (e) => {
-          e.preventDefault();
-          const result = (await run("create_group", { name })) as { id: string } | undefined;
-          if (result) setGroup(result.id);
-        }}
-      >
-        <Field label={w.groupName} value={name} onChange={setName} required />
-        <Button disabled={busy} type="submit">
-          {w.create}
-        </Button>
-      </form>
-      <Select
-        label={w.groupName}
-        value={group}
-        onChange={(v) => {
-          setGroup(v);
-          setValidated(false);
-          setSelected([]);
-        }}
-        options={[["", w.select], ...data.groups.map((g) => [g.id, g.name] as const)]}
-      />
+      <fieldset disabled={sending} className="min-w-0 space-y-3">
+        <form
+          className="flex flex-wrap items-end gap-3"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            const result = (await run("create_group", { name })) as { id: string } | undefined;
+            if (result) {
+              setMessage("");
+              setError("");
+              setGroup(result.id);
+            }
+          }}
+        >
+          <Field label={w.groupName} value={name} onChange={setName} required />
+          <Button disabled={busy} type="submit">
+            {w.create}
+          </Button>
+        </form>
+        <Select
+          label={w.groupName}
+          value={group}
+          onChange={(v) => {
+            setGroup(v);
+            setMessage("");
+            setError("");
+            setValidated(false);
+            setSelected([]);
+          }}
+          options={[["", w.select], ...data.groups.map((g) => [g.id, g.name] as const)]}
+        />
+      </fieldset>
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         <Select
           label={w.locale}
@@ -513,14 +522,19 @@ export function AdminGroups({
               {w.send}
             </Button>
             <Button
-              disabled={busy}
+              disabled={busy || sending}
               onClick={async () => {
+                if (sending) return;
+                setSending(true);
                 setError("");
+                setMessage("");
                 try {
                   const result = await dispatch({ data: { groupId: group } });
                   setMessage(`${w.sent}: ${result.accepted} / ${result.claimed}`);
-                } catch {
-                  setError(w.error);
+                } catch (error) {
+                  setError(invitationDispatchError(error, w));
+                } finally {
+                  setSending(false);
                 }
               }}
             >
