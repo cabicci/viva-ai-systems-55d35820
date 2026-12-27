@@ -10,7 +10,7 @@
 | تسجيل الدخول والحساب | [الدخول](src/routes/login.tsx) و[الحساب](src/routes/account.tsx) |
 | الإدارة | [صفحة الإدارة](src/routes/admin.index.tsx) و[التحقق من الدخول](src/lib/admin-route-guard.ts) |
 | الباقات والوصول | [الباقات](src/routes/pricing.tsx) و[الاستحقاق](src/lib/entitlements.ts) |
-| مساعدة المتعلّم | [داخل الدرس](src/components/assistant/CourseLessonAssistant.tsx) و[استرجاع المراجع](src/lib/rag/retrieval.ts) |
+| مساعدة المتعلّم | [مكوّن مساعد الدرس](src/components/assistant/CourseLessonAssistant.tsx)، ومن طرق استرجاع المراجع [البحث الدلالي حسب اللغة](supabase/functions/assistant-runtime/index.ts) و[استرجاع مراجع البطاقات](src/lib/card-assistant/assistant.server.ts) |
 | الطلبات وأخطاء الخادم | [دخول الطلب](src/server.ts) و[معالجة الأخطاء](src/start.ts) |
 
 ## كيف أتحقق من تغيير؟
