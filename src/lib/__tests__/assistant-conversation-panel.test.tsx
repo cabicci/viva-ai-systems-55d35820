@@ -531,3 +531,96 @@ it("[AC29.frame] undeclared caller frame cannot replace the actual private Auth 
   expect(get).not.toHaveBeenCalled();expect(screen.queryByText("Answer 1")).not.toBeInTheDocument();
   send();expect(ask).not.toHaveBeenCalled();expect(screen.getByRole("textbox")).toBeDisabled();
 });
+
+it("isolates saved turns and the draft across logout and a different learner", async () => {
+  const key = historyKey(scope, "account-a");
+  const otherKey = historyKey(scope, "account-b");
+  writeHistory(key, [turn(1)]);
+  const saved = memory.get(key);
+  expect(saved).toBeTruthy();
+  const view = render(<AssistantConversationPanel scope={scope} accountId="account-a" ask={ask} />);
+  await screen.findByText("Question 1");
+  await screen.findByText("Answer 1");
+  const textbox = screen.getByRole("textbox");
+  fireEvent.change(textbox, { target: { value: "PRIVATE_DRAFT" } });
+  expect(textbox).toHaveValue("PRIVATE_DRAFT");
+  const reads = vi.spyOn(storage, "getItem");
+  const markers = ["Question 1", "Answer 1", "PRIVATE_DRAFT"];
+  const expectIsolated = () => {
+    // The outer panel stays mounted. Its keyed conversation owns a fresh input.
+    expect(screen.getByRole("textbox")).toHaveValue("");
+    for (const marker of markers) expect(document.body).not.toHaveTextContent(marker);
+    expect(reads).not.toHaveBeenCalledWith(key);
+    expect(memory.get(key)).toBe(saved);
+  };
+
+  try {
+    await act(async () => {
+      retire();
+      auth.value = { ...auth.value!, user: null };
+      view.rerender(<AssistantConversationPanel scope={scope} accountId="account-a" ask={ask} />);
+    });
+    expectIsolated();
+    expect(screen.getByRole("textbox")).toBeDisabled();
+
+    await act(async () => {
+      currentAuth("account-b");
+      view.rerender(<AssistantConversationPanel scope={scope} accountId="account-b" ask={ask} />);
+    });
+    expectIsolated();
+    expect(screen.getByRole("textbox")).toBeEnabled();
+    expect(ask).not.toHaveBeenCalled();
+
+    send("Current question");
+    await screen.findByText("Current answer");
+    expect(ask).toHaveBeenCalledTimes(1);
+    expect(ask.mock.calls[0][0].history).toEqual([]);
+    const request = JSON.stringify(ask.mock.calls[0][0]);
+    const otherHistory = memory.get(otherKey) ?? "";
+    expect(otherHistory).toContain("Current answer");
+    for (const marker of markers) {
+      expect(request).not.toContain(marker);
+      expect(otherHistory).not.toContain(marker);
+      expect(document.body).not.toHaveTextContent(marker);
+    }
+    expect(memory.get(key)).toBe(saved);
+  } finally {
+    reads.mockRestore();
+  }
+});
+
+it("does not display or persist a late answer from the previous learner", async () => {
+  const pending = deferred<AssistantReply>();
+  ask.mockReturnValueOnce(pending.promise);
+  const otherKey = historyKey(scope, "account-b");
+  const view = render(<AssistantConversationPanel scope={scope} accountId="account-a" ask={ask} />);
+
+  send("Pending question A");
+  expect(ask).toHaveBeenCalledTimes(1);
+  expect(ask.mock.calls[0][0].query).toBe("Pending question A");
+
+  await act(async () => {
+    retire();
+    auth.value = { ...auth.value!, user: null };
+    view.rerender(<AssistantConversationPanel scope={scope} accountId="account-a" ask={ask} />);
+  });
+  await act(async () => {
+    currentAuth("account-b");
+    view.rerender(<AssistantConversationPanel scope={scope} accountId="account-b" ask={ask} />);
+  });
+  expect(screen.getByRole("textbox")).toHaveValue("");
+  expect(screen.getByRole("textbox")).toBeEnabled();
+  expect(memory.has(otherKey)).toBe(false);
+
+  await act(async () => {
+    pending.resolve(reply("LATE_A"));
+    await pending.promise;
+  });
+
+  expect(screen.queryByText("LATE_A")).not.toBeInTheDocument();
+  expect(screen.getByRole("textbox")).toHaveValue("");
+  expect(screen.queryByText("Pending question A")).not.toBeInTheDocument();
+  expect(memory.has(otherKey)).toBe(false);
+  expect(memory.has(historyKey(scope, "account-a"))).toBe(false);
+  expect(ask).toHaveBeenCalledTimes(1);
+});
