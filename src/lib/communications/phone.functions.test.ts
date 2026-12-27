@@ -24,7 +24,7 @@ vi.mock("./phone.server", () => ({
   beginAccountPhone: mocks.begin,
   confirmAccountPhone: mocks.confirm,
 }));
-import { getAccountPhone, sendAccountPhoneCode } from "./phone.functions";
+import { getAccountPhone, sendAccountPhoneCode, verifyAccountPhoneCode } from "./phone.functions";
 type Handler = (arg: { context: unknown; data?: unknown }) => Promise<unknown>;
 const context = { userId: "trusted-actor", supabase: { auth: { getUser: mocks.getUser } } };
 beforeEach(() => {
@@ -92,14 +92,32 @@ describe("phone server endpoint authority", () => {
       expect(mocks.load).not.toHaveBeenCalled();
     },
   );
-  it("uses current Auth email confirmation, not JWT metadata", async () => {
+  it.each([
+    ["load", getAccountPhone],
+    ["send", sendAccountPhoneCode],
+    ["check", verifyAccountPhoneCode],
+  ] as const)("requires confirmed email before %s even with stale claims", async (_, run) => {
     mocks.getUser.mockResolvedValue({ data: { user: { id: "trusted-actor" } }, error: null });
     await expect(
-      (getAccountPhone as unknown as Handler)({
+      (run as unknown as Handler)({
         context: { ...context, claims: { email_verified: true } },
       }),
-    ).rejects.toThrow("EMAIL_CONFIRMATION_REQUIRED");
+    ).resolves.toEqual({ ok: false, error: "email" });
     expect(mocks.rpc).not.toHaveBeenCalled();
+    expect(mocks.load).not.toHaveBeenCalled();
+    expect(mocks.begin).not.toHaveBeenCalled();
+    expect(mocks.confirm).not.toHaveBeenCalled();
+  });
+  it("rejects an account lookup error before classifying email", async () => {
+    mocks.getUser.mockResolvedValue({
+      data: { user: { id: "trusted-actor" } },
+      error: new Error("private"),
+    });
+    await expect((getAccountPhone as unknown as Handler)({ context })).rejects.toThrow(
+      "PHONE_ACCOUNT_UNAVAILABLE",
+    );
+    expect(mocks.rpc).not.toHaveBeenCalled();
+    expect(mocks.load).not.toHaveBeenCalled();
   });
   it("derives every storage actor from the verified session", async () => {
     mocks.load.mockImplementation((db) => db("status"));
