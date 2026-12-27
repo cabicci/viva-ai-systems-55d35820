@@ -427,17 +427,25 @@ describe("central1 auth integration", () => {
     await screen.findByText("protected-dashboard");
     expect(dashboardMounted).toHaveBeenCalled();
 
-    await act(async () => { router.history.push("/ai"); });
+    await act(async () => {
+      router.history.push("/ai");
+    });
     await screen.findByText("line-destination");
-    await act(async () => { router.history.back(); });
+    await act(async () => {
+      router.history.back();
+    });
     await screen.findByText("protected-dashboard");
     expect(router.state.location.pathname).toBe("/dashboard");
 
-    await act(async () => { router.history.push("/ai"); });
+    await act(async () => {
+      router.history.push("/ai");
+    });
     await screen.findByText("line-destination");
     const empty = { data: { session: null }, error: null };
     mocks.getSession.mockResolvedValue(empty);
-    await act(async () => { mocks.authListener!("SIGNED_OUT", null); });
+    await act(async () => {
+      mocks.authListener!("SIGNED_OUT", null);
+    });
     expect(screen.getByText("line-destination")).toBeInTheDocument();
     expect(screen.queryByText("protected-dashboard")).not.toBeInTheDocument();
 
@@ -480,17 +488,23 @@ describe("central1 auth integration", () => {
     const router = await renderAt("/ai", { guardDashboard: true });
     await screen.findByText("line-destination");
 
-    await act(async () => { router.history.push("/dashboard"); });
+    await act(async () => {
+      router.history.push("/dashboard");
+    });
     await screen.findByText("protected-dashboard");
     expect(dashboardMounted).toHaveBeenCalled();
 
     const mounts = dashboardMounted.mock.calls.length;
     mocks.getSession.mockResolvedValue({ data: { session: null }, error: null });
-    await act(async () => { mocks.authListener!("SIGNED_OUT", null); });
+    await act(async () => {
+      mocks.authListener!("SIGNED_OUT", null);
+    });
     await waitFor(() => expect(router.state.location.pathname).toBe("/login"));
     expect(await screen.findByRole("button", { name: /auth\.login\.submit/ })).toBeInTheDocument();
     expect(screen.queryByText("protected-dashboard")).not.toBeInTheDocument();
-    await act(async () => { router.history.back(); });
+    await act(async () => {
+      router.history.back();
+    });
     await screen.findByText("line-destination");
     expect(router.state.location.pathname).toBe("/ai");
     expect(screen.queryByText("protected-dashboard")).not.toBeInTheDocument();
