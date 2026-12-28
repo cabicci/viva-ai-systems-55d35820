@@ -104,7 +104,18 @@ function ContactRequests({ locale }: { locale: SupportedLocale }) {
   const t = (ar: string, en: string) => (locale === "en" ? en : ar);
   const query = useQuery({
     queryKey: ["contact-administration", user?.id, requestId],
-    queryFn: () => load({ data: requestId ? { requestId } : {} }),
+    // Refresh, a restored connection and a read that waited for one all begin here.
+    queryFn: async (context) => {
+      const read = () => load({ data: requestId ? { requestId } : {} });
+      if (isDrawnAuthCurrent()) return read();
+      // Taking the signal lets a read that has to wait end together with this screen.
+      const { client, queryKey, signal } = context;
+      const rows = await whileMine(read);
+      if (rows) return rows;
+      // Nothing was asked: the saved rows stay as they were, with no failure recorded.
+      if (!signal.aborted) void client.cancelQueries({ queryKey, exact: true });
+      throw new Error("Contact requests belong to another account");
+    },
     enabled: !!user,
     retry: false,
     refetchOnWindowFocus: false,

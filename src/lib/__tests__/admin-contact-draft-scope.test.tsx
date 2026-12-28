@@ -1,6 +1,6 @@
 import type { ComponentType } from "react";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
@@ -167,7 +167,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   reads.length = 0;
   mocks.load.mockImplementation(async ({ data }: { data: unknown }) => {
-    const account = mocks.session!.user.id;
+    const account = mocks.session?.user.id ?? "nobody";
     reads.push([account, data]);
     return rowsFor(account);
   });
@@ -565,6 +565,145 @@ describe("a session that changes before the screen is drawn again", () => {
       expect(screen.getByText(new RegExp(actions[name].message))).toBeVisible();
       expect(box().getByRole("button", { name: actions[name].button })).toBeEnabled();
       expect(asked()).toHaveLength(2);
+    },
+  );
+
+  const online = (value: boolean) => act(() => onlineManager.setOnline(value));
+  /** Every way a read may begin again on this screen without a new key. */
+  const readStarts = {
+    "press on refresh": { before: () => {}, begin: () => press("Refresh") },
+    "restored connection": {
+      before: () => online(false),
+      begin: () => onlineManager.setOnline(true),
+    },
+    "refresh that waited for the connection": {
+      before: () => {
+        online(false);
+        press("Refresh");
+      },
+      begin: () => onlineManager.setOnline(true),
+    },
+  };
+  const readNames = Object.keys(readStarts) as (keyof typeof readStarts)[];
+  afterEach(() => onlineManager.setOnline(true));
+
+  it.each(readNames)("starts no read for the first on a %s", async (name) => {
+    await open();
+    readStarts[name].before();
+    await settle();
+    const { seen, stop } = watch();
+    announceUndrawn(signedIn("second"));
+    readStarts[name].begin();
+    await answersOnly();
+    expect(row("first")).toBeVisible();
+    expect(asked()).toEqual([["first", {}]]);
+    await draw();
+    stop();
+    expect(row("second")).toBeVisible();
+    expect(box().getByRole("button", { name: "Refresh" })).toBeEnabled();
+    expect(asked()).toEqual([
+      ["first", {}],
+      ["second", {}],
+    ]);
+    expect(seen.join()).not.toContain("could not be loaded");
+
+    const back = watch();
+    switchTo("first");
+    const atOnce = document.body.textContent;
+    back.seen.length = 0;
+    await settle();
+    back.stop();
+    expect([atOnce, ...back.seen].join()).not.toMatch(/row-for-second|could not be loaded/);
+    expect(row("first")).toBeVisible();
+    expect(asked()).toHaveLength(3);
+    expect(asked().at(-1)).toEqual(["first", {}]);
+  });
+
+  it.each(readNames)("reads once for the same account, signed in again, on a %s", async (name) => {
+    await open();
+    readStarts[name].before();
+    await settle();
+    type(reference(), "DRAFT-1");
+    announceUndrawn(signedIn("first", 1));
+    readStarts[name].begin();
+    await answersOnly();
+    await draw();
+    expect(asked()).toEqual([
+      ["first", {}],
+      ["first", {}],
+    ]);
+    expect(row("first")).toBeVisible();
+    expect(reference()).toHaveValue("DRAFT-1");
+    expect(box().getByRole("button", { name: "Refresh" })).toBeEnabled();
+    press("Refresh");
+    await settle();
+    expect(asked()).toHaveLength(3);
+  });
+
+  it.each(readNames)("starts no read on a %s when the first signs out", async (name) => {
+    await open();
+    readStarts[name].before();
+    await settle();
+    announceUndrawn(null);
+    readStarts[name].begin();
+    await answersOnly();
+    await draw();
+    expect(asked()).toEqual([["first", {}]]);
+    switchTo("first");
+    await settle();
+    expect(row("first")).toBeVisible();
+    expect(asked()).toHaveLength(2);
+  });
+
+  it("drops the first one's waiting refresh once the second one is on screen", async () => {
+    await open();
+    online(false);
+    press("Refresh");
+    await settle();
+    switchTo("second");
+    await settle();
+    expect(asked()).toEqual([["first", {}]]);
+    online(true);
+    await settle();
+    expect(row("second")).toBeVisible();
+    expect(asked()).toEqual([
+      ["first", {}],
+      ["second", {}],
+    ]);
+    switchTo("first");
+    await settle();
+    expect(row("first")).toBeVisible();
+    expect(box().getByRole("button", { name: "Refresh" })).toBeEnabled();
+    expect(asked().at(-1)).toEqual(["first", {}]);
+  });
+
+  it.each(["in one step", "a moment later"])(
+    "reads afresh when the first comes back before anything is drawn, then drawn %s",
+    async (drawing) => {
+      await open();
+      mocks.load.mockImplementationOnce(async ({ data }: { data: unknown }) => {
+        reads.push([mocks.session!.user.id, data]);
+        return { ...rowsFor("first"), ownerConfigured: false };
+      });
+      announceUndrawn(signedIn("second"));
+      press("Refresh");
+      await answersOnly();
+      if (drawing === "in one step") {
+        vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+        announce(["SIGNED_IN", signedIn("first", 1)]);
+        await settle();
+      } else {
+        announceUndrawn(signedIn("first", 1));
+        await answersOnly();
+        await draw();
+      }
+      expect(row("first")).toBeVisible();
+      expect(screen.getByText(/^Owner address is not configured/)).toBeVisible();
+      expect(box().getByRole("button", { name: "Refresh" })).toBeEnabled();
+      expect(asked()).toEqual([
+        ["first", {}],
+        ["first", {}],
+      ]);
     },
   );
 });
