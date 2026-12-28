@@ -1,0 +1,53 @@
+name: Check entitlement ownership in a synthetic family purchase offline
+on:
+  push:
+    branches: [lab/family-entitlements-1345]
+permissions:
+  contents: read
+jobs:
+  postgres:
+    if: github.repository == 'cabicci/viva-ai-systems-55d35820' && github.event.created && !github.event.deleted && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.family1345/
+      - name: Verify beneficiaries after delays and overlapping orders in a disposable database
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 02db85d3c1f55601f728c6563739028d5c9e52bc
+          test "$(git diff --name-only HEAD^ HEAD | LC_ALL=C sort | paste -sd, -)" = '.family1345/1333-contract.ts,.family1345/1336-calendar.sql,.family1345/1345-periods.sql,.family1345/1345-price.ts,.family1345/1345-read.sql,.family1345/1345-run.mjs,.family1345/1345-store.sql,.github/workflows/family-entitlements-1345.yml'
+          cd .family1345
+          test "$(find . -maxdepth 1 -type f | wc -l)" = 7
+          test -z "$(find . -type l -print -quit)"
+          work="$(mktemp -d /tmp/fixture.XXXXXXXX)"
+          cp 1333-contract.ts 1345-price.ts 1336-calendar.sql 1345-store.sql 1345-read.sql 1345-periods.sql 1345-run.mjs "$work/"
+          cd "$work"
+          nodebin="$(find "$RUNNER_TOOL_CACHE/node" -path '*/24.*/x64/bin/node' -type f | sort -V | tail -1)"
+          dbbin=/usr/lib/postgresql/16/bin/initdb
+          test -x "$nodebin" && test -x "$dbbin"
+          sudo -n /usr/bin/unshare --net -- /bin/sh -eu -c '
+            exec /usr/bin/setpriv --reuid="$1" --regid="$2" --clear-groups --no-new-privs /usr/bin/env -i HOME="$3" TMPDIR="$3" PATH="$4:/usr/bin:/bin" TZ=UTC /bin/bash -eu -o pipefail -s -- "$5"
+          ' offline "$(id -u)" "$(id -g)" "$work" "$(dirname "$dbbin")" "$nodebin" <<'OFFLINE'
+          test "$(id -u)" -ne 0
+          test "$(/usr/sbin/ip -o link show | cut -d: -f2 | tr -d ' ')" = lo
+          export PGDATA="$HOME/cluster" PGHOST="$HOME" PGUSER=postgres
+          initdb -D "$PGDATA" -U postgres --auth-local=trust --auth-host=reject --encoding=UTF8 --locale=C >/dev/null
+          pg_ctl -w -D "$PGDATA" -l "$HOME/pg.log" -o "-k $HOME -c listen_addresses='' -c jit=off" start
+          trap 'pg_ctl -D "$PGDATA" -m fast -w stop' EXIT
+          createdb bundle_fixture
+          export PGDATABASE=bundle_fixture
+          test "$(psql -XqAt -v ON_ERROR_STOP=1 -c 'SHOW listen_addresses')" = ""
+          test "$(psql -XqAt -v ON_ERROR_STOP=1 -c 'SHOW server_version_num')" -ge 160000
+          test "$(psql -XqAt -v ON_ERROR_STOP=1 -c 'SHOW server_version_num')" -lt 170000
+          psql -Xq -v ON_ERROR_STOP=1 -f 1336-calendar.sql -f 1345-store.sql -f 1345-periods.sql -f 1345-read.sql
+          "$1" 1345-run.mjs </dev/null | tee report
+          grep -Fxq 'FAMILY_FINISHED 21' report
+          test "$(grep '^BLOCK_CONFIRMED ' report | LC_ALL=C sort -u | wc -l)" = 7
+          OFFLINE
