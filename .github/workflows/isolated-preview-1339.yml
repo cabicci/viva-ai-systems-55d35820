@@ -1,0 +1,97 @@
+name: Verify the package selection screen offline
+on:
+  push:
+    branches: [lab/pricing-1339-preview-a]
+permissions:
+  contents: read
+jobs:
+  preview:
+    if: github.repository == 'cabicci/viva-ai-systems-55d35820' && github.event.created && !github.event.deleted && github.run_attempt == 1
+    timeout-minutes: 10
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Require the reviewed scope
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "2b8edf3f5084740725c3d393160191d2d43380de"
+          test "$(git diff --name-only HEAD^ HEAD | LC_ALL=C sort | paste -sd, -)" = ".github/workflows/isolated-preview-1339.yml,.qa1339/preview-pricing1339.mjs"
+          git diff --check HEAD^ HEAD
+          test ! -e .env && test ! -e .env.local
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: "1.5.0"
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - name: Run four named suites and twenty-four synthetic browser scenes
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -m 700 "$RUNNER_TEMP/qa1339-home" "$RUNNER_TEMP/qa1339-images"
+          tool="$(find "$RUNNER_TOOL_CACHE/node" -type f -path '*/x64/bin/node' | sort -V | tail -n 1)"
+          test -x "$tool"
+          export PATH="$(dirname "$tool"):$PATH"
+          node -e 'if (Number(process.versions.node.split(".")[0]) < 22) process.exit(1)'
+          test -x /opt/google/chrome/chrome
+          test "$(id -u)" -ne 0
+          sudo -n /usr/bin/unshare --net -- /usr/bin/setpriv \
+            --reuid="$(id -u)" --regid="$(id -g)" --clear-groups --no-new-privs \
+            /usr/bin/env -i HOME="$RUNNER_TEMP/qa1339-home" TMPDIR="$RUNNER_TEMP/qa1339-home" \
+              PATH="$PATH" CI=true GITHUB_ACTIONS=true TZ=UTC PRICING1339_DIR="$RUNNER_TEMP/qa1339-images" \
+              PRICING1339_BROWSER=/opt/google/chrome/chrome /bin/bash -eu -o pipefail <<'ISOLATED'
+          test "$(id -u)" -ne 0
+          test "$(/usr/sbin/ip -o link show | cut -d: -f2 | tr -d ' ')" = lo
+          node node_modules/vitest/vitest.mjs run --reporter=json --outputFile="$HOME/tests.json" \
+            src/components/commerce/{CustomLearningPath,TrackPlanPicker,RenewalBreakdown,PricingSelection}.test.tsx </dev/null >"$HOME/suite.log" 2>&1 || {
+              echo "::error::Pricing unit suite failed"
+              exit 1
+            }
+          node - <<'RESULT'
+          const path = require("node:path");
+          const result = JSON.parse(require("node:fs").readFileSync(process.env.HOME + "/tests.json", "utf8"));
+          const expected = new Map([
+            ["src/components/commerce/CustomLearningPath.test.tsx", 22],
+            ["src/components/commerce/RenewalBreakdown.test.tsx", 40],
+            ["src/components/commerce/TrackPlanPicker.test.tsx", 45],
+            ["src/components/commerce/PricingSelection.test.tsx", 31],
+          ]);
+          for (const file of result.testResults) {
+            const key = path.relative(process.cwd(), file.name);
+            if (file.assertionResults.length !== expected.get(key) ||
+                !file.assertionResults.every(t => t.status === "passed")) throw Error("Unexpected pricing results");
+            expected.delete(key);
+          }
+          if (!result.success || expected.size || result.numPassedTests !== 138) throw Error("Incomplete pricing run");
+          console.log("PASS1339-VITEST 138/138");
+          RESULT
+          node .qa1339/preview-pricing1339.mjs </dev/null | tee "$HOME/browser.log"
+          test "$(grep '^PASS1339-BROWSER ' "$HOME/browser.log" | LC_ALL=C sort -u | wc -l)" -eq 8
+          grep -qx PRICING1339-BROWSER-OK "$HOME/browser.log"
+          ISOLATED
+          python3 -I -B - "$RUNNER_TEMP/qa1339-images" <<'VERIFY'
+          import hashlib, pathlib, sys
+          base = pathlib.Path(sys.argv[1])
+          want = {f"{group}-{lang}-{width}.png" for group in ("tracks","courses","assistant") for lang in ("ar-EG","ar-MSA","ar-Gulf","en") for width in (320,1280)}
+          files = sorted(base.iterdir())
+          if base.is_symlink() or {f.name for f in files} != want:
+              raise ValueError('Unexpected image inventory')
+          for f in files:
+              if f.is_symlink() or not f.is_file() or not (500 < f.stat().st_size < 4000000):
+                  raise ValueError('Invalid preview file')
+              blob = f.read_bytes()
+              if blob[:8] != bytes.fromhex('89504e470d0a1a0a'):
+                  raise ValueError('Expected PNG')
+              if int.from_bytes(blob[16:20], "big") != int(f.stem.split("-")[-1]) or not 900 <= int.from_bytes(blob[20:24], "big") <= 6200:
+                  raise ValueError("Unexpected image dimensions")
+              print('IMG1339',f.name,hashlib.sha256(blob).hexdigest())
+          VERIFY
+      - name: Save only the synthetic pricing views
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: pricing-1339
+          path: ${{ runner.temp }}/qa1339-images/*.png
+          retention-days: 1
+          if-no-files-found: error
