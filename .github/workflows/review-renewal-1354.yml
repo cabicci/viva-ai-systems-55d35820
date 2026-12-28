@@ -1,0 +1,186 @@
+name: Verify a renewal after payment review and the monthly family purchase
+on:
+  push:
+    branches: [lab/review-renewal-1354]
+permissions:
+  contents: read
+jobs:
+  preview:
+    if: github.repository == 'cabicci/viva-ai-systems-55d35820' && github.event.created && !github.event.deleted && github.run_attempt == 1
+    timeout-minutes: 10
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Require the reviewed scope
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "f64e87d02d0895a97329cd1a7f2250e9aadb7aaf"
+          test "$(git diff --name-only HEAD^ HEAD | LC_ALL=C sort | paste -sd, -)" = ".github/workflows/review-renewal-1354.yml,.qa1354/1333-contract.ts,.qa1354/1333-price.ts,.qa1354/1336-calendar.sql,.qa1354/1345-price.ts,.qa1354/1345-read.sql,.qa1354/1351-screen.tsx,.qa1354/1354-browser.mjs,.qa1354/1354-events.sql,.qa1354/1354-family.mjs,.qa1354/1354-month.mjs,.qa1354/1354-periods.sql,.qa1354/1354-races-linked.mjs,.qa1354/1354-resolution.mjs,.qa1354/1354-run.mjs,.qa1354/1354-service.mjs,.qa1354/1354-source.mjs,.qa1354/1354-store.sql,.qa1354/1354-time-checks.sql,.qa1354/1354-time.mjs,src/components/commerce/AccessDates.test.tsx,src/components/commerce/AccessDates.tsx,src/components/commerce/CheckoutStep.test.tsx,src/components/commerce/CheckoutStep.tsx,src/components/commerce/ChosenOffer.test.tsx,src/components/commerce/ChosenOffer.tsx,src/components/commerce/CustomLearningPath.test.tsx,src/components/commerce/CustomLearningPath.tsx,src/components/commerce/OrderResponse.test.tsx,src/components/commerce/OrderResponse.tsx,src/components/commerce/PricingController.test.tsx,src/components/commerce/PricingController.tsx,src/components/commerce/PricingSelection.test.tsx,src/components/commerce/PricingSelection.tsx,src/components/commerce/PurchaseReceipt.test.tsx,src/components/commerce/PurchaseReceipt.tsx,src/components/commerce/RenewalBreakdown.test.tsx,src/components/commerce/RenewalBreakdown.tsx,src/components/commerce/ResumeOrder.test.tsx,src/components/commerce/ResumeOrder.tsx,src/components/commerce/TrackPlanPicker.test.tsx,src/components/commerce/TrackPlanPicker.tsx"
+          git diff --check HEAD^ HEAD
+          test ! -e .env && test ! -e .env.local
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: "1.5.0"
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - name: Run isolated renewal, settlement and family browser checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -m 700 "$RUNNER_TEMP/qa1351-home" "$RUNNER_TEMP/qa1351-images"
+          tool="$(find "$RUNNER_TOOL_CACHE/node" -type f -path '*/24.*/x64/bin/node' | sort -V | tail -n 1)"
+          test -x "$tool" && test -x /usr/lib/postgresql/16/bin/initdb
+          export PATH="$(dirname "$tool"):$PATH"
+          node -e 'if (Number(process.versions.node.split(".")[0]) < 22) process.exit(1)'
+          test -x /opt/google/chrome/chrome
+          test "$(id -u)" -ne 0
+          sudo -n /usr/bin/unshare --net -- /usr/bin/setpriv \
+            --reuid="$(id -u)" --regid="$(id -g)" --clear-groups --no-new-privs \
+            /usr/bin/env -i HOME="$RUNNER_TEMP/qa1351-home" TMPDIR="$RUNNER_TEMP/qa1351-home" \
+              PATH="$PATH" CI=true GITHUB_ACTIONS=true TZ=UTC MONTH1351_DIR="$RUNNER_TEMP/qa1351-images" \
+              MONTH1351_BROWSER=/opt/google/chrome/chrome /bin/bash -eu -o pipefail <<'ISOLATED'
+          test "$(id -u)" -ne 0
+          test "$(/usr/sbin/ip -o link show | cut -d: -f2 | tr -d ' ')" = lo
+          node node_modules/vitest/vitest.mjs run --reporter=json --outputFile="$HOME/tests.json" \
+            src/components/commerce/{CustomLearningPath,RenewalBreakdown,TrackPlanPicker,PricingSelection,PricingController,ChosenOffer,CheckoutStep,AccessDates,OrderResponse,ResumeOrder,PurchaseReceipt}.test.tsx </dev/null >"$HOME/suite.log" 2>&1 || {
+              echo "::error::Pricing unit suite failed"
+              exit 1
+            }
+          node - <<'RESULT'
+          const path = require("node:path");
+          const result = JSON.parse(require("node:fs").readFileSync(process.env.HOME + "/tests.json", "utf8"));
+          const expected = new Map([
+            ["src/components/commerce/CustomLearningPath.test.tsx", 22],
+            ["src/components/commerce/RenewalBreakdown.test.tsx", 52],
+            ["src/components/commerce/TrackPlanPicker.test.tsx", 49],
+            ["src/components/commerce/PricingSelection.test.tsx", 33],
+            ["src/components/commerce/PricingController.test.tsx", 42],
+            ["src/components/commerce/ChosenOffer.test.tsx", 46],
+            ["src/components/commerce/CheckoutStep.test.tsx", 14],
+            ["src/components/commerce/AccessDates.test.tsx", 18],
+            ["src/components/commerce/OrderResponse.test.tsx", 117],
+            ["src/components/commerce/ResumeOrder.test.tsx", 24],
+            ["src/components/commerce/PurchaseReceipt.test.tsx", 63],
+          ]);
+          for (const file of result.testResults) {
+            const key = path.relative(process.cwd(), file.name);
+            if (file.assertionResults.length !== expected.get(key) ||
+                !file.assertionResults.every(t => t.status === "passed")) throw Error("Unexpected pricing results");
+            expected.delete(key);
+          }
+          if (!result.success || expected.size || result.numPassedTests !== 480) throw Error("Incomplete pricing run");
+          console.log("PASS1351-VITEST 480/480");
+          RESULT
+          export PATH="/usr/lib/postgresql/16/bin:$PATH"
+          db="$(mktemp -d /tmp/month.XXXXXXXX)"
+          export HOME="$db" TMPDIR="$db" PGDATA="$db/cluster" PGHOST="$db" PGUSER=postgres
+          initdb -D "$PGDATA" -U postgres --auth-local=trust --auth-host=reject --encoding=UTF8 --locale=C >/dev/null
+          pg_ctl -w -D "$PGDATA" -l "$HOME/pg.log" -o "-k $db -c listen_addresses='' -c jit=off" start
+          trap 'pg_ctl -D "$PGDATA" -m fast -w stop' EXIT
+          createdb bundle_fixture
+          export PGDATABASE=bundle_fixture
+          test "$(psql -XqAt -v ON_ERROR_STOP=1 -c 'SHOW listen_addresses')" = ""
+          cd .qa1354
+          psql -Xq -v ON_ERROR_STOP=1 -f 1336-calendar.sql -f 1354-store.sql -f 1354-events.sql -f 1354-periods.sql -f 1345-read.sql
+          createdb -T bundle_fixture family_fixture
+          node 1354-time.mjs </dev/null | tee periods
+          test "$(grep '^PERIOD_OK ' periods | LC_ALL=C sort -u | wc -l)" = 25
+          grep -Fxq PERIODS_OK periods
+          PGDATABASE=family_fixture node 1354-family.mjs </dev/null | tee family
+          grep -Fxq 'FAMILY_FINISHED 21' family
+          test "$(grep '^BLOCK_CONFIRMED ' family | LC_ALL=C sort -u | wc -l)" = 7
+          node --input-type=module - <<'RENEWAL' | tee report
+          await import('./1354-run.mjs');
+          await import('./1354-races-linked.mjs');
+          await import('./1354-resolution.mjs');
+          await import('./1354-source.mjs');
+          RENEWAL
+          test "$(grep '^FAMILY_OK ' report | LC_ALL=C sort -u | wc -l)" = 4
+          for marker in NO_REPRICE_OK SAFE_REPLAY_OK TRANSFER_OK FREE_TRANSFER_OK FREE_SIBLINGS_OK FREE_CHAIN_OK CONCURRENT_ACCEPT_OK; do
+            test "$(grep -Fxc "$marker" report)" = 1
+          done
+          for lock in confirm-twice start-twice apply-twice; do
+            grep -Fxq "BLOCK_CONFIRMED $lock" report
+          done
+          grep -Fxq 'SETTLEMENT_FINISHED 17' report
+          test "$(grep '^SETTLEMENT_OK ' report | LC_ALL=C sort -u | wc -l)" = 17
+          for lock in race1354-start-first race1354-notice-first race1354-start-before-move race1354-move-before-start resolution1354-resolve-first resolution1354-renew-first; do
+            test "$(grep -Fxc "BLOCK_CONFIRMED $lock" report)" -eq 1
+          done
+          for suite in RACE1354:5 RESOLUTION1354:8 SOURCE1354:16; do
+            name=${suite%:*}
+            count=${suite#*:}
+            test "$(grep -Fxc "${name}_FINISHED $count" report)" -eq 1
+            test "$(grep -c "^${name}_OK " report)" -eq "$count"
+            for n in $(seq 1 "$count"); do
+              test "$(grep -Ec "^${name}_OK $n " report)" -eq 1
+            done
+          done
+          pg_ctl -D "$PGDATA" -m fast -w stop
+          trap - EXIT
+          cd ..
+          echo BACKEND1354_OK
+          db="$(mktemp -d /tmp/month.XXXXXXXX)"
+          export HOME="$db" TMPDIR="$db" PGDATA="$db/cluster" PGHOST="$db" PGUSER=postgres
+          initdb -D "$PGDATA" -U postgres --auth-local=trust --auth-host=reject --encoding=UTF8 --locale=C >/dev/null
+          pg_ctl -w -D "$PGDATA" -l "$HOME/pg.log" -o "-k $db -c listen_addresses='' -c jit=off" start
+          trap 'pg_ctl -D "$PGDATA" -m fast -w stop' EXIT
+          createdb bundle_fixture
+          export PGDATABASE=bundle_fixture
+          test "$(psql -XqAt -v ON_ERROR_STOP=1 -c 'SHOW listen_addresses')" = ""
+          cd .qa1354
+          psql -Xq -v ON_ERROR_STOP=1 -f 1336-calendar.sql -f 1354-store.sql -f 1354-events.sql -f 1354-periods.sql -f 1345-read.sql
+          cd ..
+          node .qa1354/1354-browser.mjs </dev/null | tee "$HOME/browser.log"
+          for marker in NO_REPRICE_OK SAFE_REPLAY_OK TRANSFER_OK FREE_TRANSFER_OK FREE_SIBLINGS_OK FREE_CHAIN_OK CONCURRENT_ACCEPT_OK; do
+            test "$(grep -Fxc "$marker" "$HOME/browser.log")" -eq 1
+          done
+          grep -Fxq 'FAMILY_OK 1 one-order-independent-entitlements' "$HOME/browser.log"
+          grep -Fxq 'FAMILY_OK 2 calendar-boundaries-and-no-gap' "$HOME/browser.log"
+          grep -Fxq 'FAMILY_OK 3 ownership-level-publication-and-revision' "$HOME/browser.log"
+          grep -Fxq 'FAMILY_OK 4 revocation-after-activation-preserves-entitlement' "$HOME/browser.log"
+          grep -qx 'BLOCK_CONFIRMED confirm-twice' "$HOME/browser.log"
+          test "$(grep -Ec '^DISMISS_RESUME_VERIFIED [0-7] 1 true true$' "$HOME/browser.log")" -eq 8
+          test "$(grep '^MONTH_VERIFIED ' "$HOME/browser.log" | LC_ALL=C sort -u | wc -l)" -eq 8
+          test "$(grep '^PASS1351-BROWSER ' "$HOME/browser.log" | LC_ALL=C sort -u | wc -l)" -eq 8
+          grep -qx EXPIRED_CHOICE_BUTTON_OK "$HOME/browser.log"
+          grep -qx EXPIRED_CHOICE_OK "$HOME/browser.log"
+          test "$(grep -Ec '^PAYMENT_VERIFIED [0-7] late 1 2 5 true$' "$HOME/browser.log")" = 4
+          test "$(grep -Ec '^PAYMENT_VERIFIED [0-7] failed 2 2 6 true$' "$HOME/browser.log")" = 4
+          grep -qx MONTH1351-BROWSER-OK "$HOME/browser.log"
+          grep -Fxq SETTLED_CHOICE_BUTTON_OK "$HOME/browser.log"
+          grep -Fxq 'DRAFT_RECOVERED expired' "$HOME/browser.log"
+          grep -Fxq 'DRAFT_RECOVERED review' "$HOME/browser.log"
+          grep -Fxq OLD_REVIEW_LESSON_OK "$HOME/browser.log"
+          for n in {0..7}; do
+            test "$(grep -Ec "^STATUS_WITNESS $n 1 0 1 [0-9]+ 1 1 1 1 1 1 0 0$" "$HOME/browser.log")" -eq 1
+          done
+          ISOLATED
+          python3 -I -B - "$RUNNER_TEMP/qa1351-images" <<'VERIFY'
+          import hashlib, pathlib, sys
+          base = pathlib.Path(sys.argv[1])
+          want = {f"{group}-{lang}-{width}.png" for group in ("selection","review","pay","pending","access") for lang in ("ar-EG","ar-MSA","ar-Gulf","en") for width in (320,1280)}
+          want.update({"retry-ar-MSA-320.png","retry-en-320.png","retry-ar-EG-1280.png","retry-ar-Gulf-1280.png"})
+          files = sorted(base.iterdir())
+          if base.is_symlink() or {f.name for f in files} != want:
+              raise ValueError('Unexpected image inventory')
+          for f in files:
+              if f.is_symlink() or not f.is_file() or not (500 < f.stat().st_size < 4000000):
+                  raise ValueError('Invalid preview file')
+              blob = f.read_bytes()
+              if blob[:8] != bytes.fromhex('89504e470d0a1a0a'):
+                  raise ValueError('Expected PNG')
+              if int.from_bytes(blob[16:20], "big") != int(f.stem.split("-")[-1]) or not 900 <= int.from_bytes(blob[20:24], "big") <= 6200:
+                  raise ValueError("Unexpected image dimensions")
+              print('IMG1351',f.name,hashlib.sha256(blob).hexdigest())
+          VERIFY
+      - name: Save only synthetic journey screenshots
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: month-1354
+          path: ${{ runner.temp }}/qa1351-images/*.png
+          retention-days: 1
+          if-no-files-found: error
