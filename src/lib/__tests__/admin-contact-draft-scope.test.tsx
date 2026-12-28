@@ -357,3 +357,141 @@ describe("a session that was interrupted", () => {
     expect(reference()).toHaveValue("");
   });
 });
+
+describe("a session that changes before the screen is drawn again", () => {
+  const nextTask = globalThis.setImmediate;
+  /** The account provider knows at once; drawing waits for the browser's next task, as on the site. */
+  const announceUndrawn = (session: Session) => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", false);
+    mocks.session = session;
+    mocks.announce("SIGNED_IN", session);
+  };
+  /** Lets answers through while nothing is drawn. */
+  const answersOnly = async () => {
+    for (let turn = 0; turn < 20; turn++) await Promise.resolve();
+  };
+  const draw = async () => {
+    await new Promise((resolve) => nextTask(resolve));
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    await settle();
+  };
+  const actions = {
+    close: { button: /^Close for manual/, message: "Closed for manual handling" },
+    withdraw: { button: /^Record consent/, message: "Consent withdrawal recorded" },
+  };
+  const failures = { close: "Closure failed", withdraw: "Withdrawal could not be recorded" };
+  const names = ["close", "withdraw"] as const;
+  async function start(name: (typeof names)[number]) {
+    await open();
+    type(reference(), "DRAFT-1");
+    const answer = later();
+    mocks[name].mockReturnValue(answer.promise);
+    press(actions[name].button);
+    await settle();
+    expect(mocks[name]).toHaveBeenCalledOnce();
+    expect(box().getByRole("button", { name: actions[name].button })).toBeDisabled();
+    return answer;
+  }
+  afterEach(() => vi.unstubAllGlobals());
+
+  it.each(names.flatMap((name) => [[name, "succeeds"] as const, [name, "fails"] as const]))(
+    "does not read or speak for the first when its %s %s in between",
+    async (name, end) => {
+      const answer = await start(name);
+      const { seen, stop } = watch();
+      announceUndrawn(signedIn("second"));
+      if (end === "succeeds") answer.resolve();
+      else answer.reject(new Error("unavailable"));
+      await answersOnly();
+      // Still the first one's screen, with the second one's session.
+      expect(row("first")).toBeVisible();
+      expect(asked()).toEqual([["first", {}]]);
+      await draw();
+      stop();
+      expect(row("second")).toBeVisible();
+      expect(box().getByRole("button", { name: actions[name].button })).toBeEnabled();
+      expect(asked()).toEqual([
+        ["first", {}],
+        ["second", {}],
+      ]);
+      expect(seen.join()).not.toContain(
+        end === "succeeds" ? actions[name].message : failures[name],
+      );
+
+      const back = watch();
+      switchTo("first");
+      const atOnce = document.body.textContent;
+      back.seen.length = 0;
+      await settle();
+      back.stop();
+      expect([atOnce, ...back.seen].join()).not.toContain("row-for-second");
+      expect(row("first")).toBeVisible();
+      expect(asked().at(-1)).toEqual(["first", {}]);
+    },
+  );
+
+  it.each(names)(
+    "does not speak for the first when it changes during the read after a %s",
+    async (name) => {
+      const answer = await start(name);
+      const read = later();
+      mocks.load.mockImplementationOnce(({ data }: { data: unknown }) => {
+        reads.push([mocks.session!.user.id, data]);
+        return read.promise.then(() => rowsFor("first"));
+      });
+      answer.resolve();
+      await settle();
+      expect(asked()).toHaveLength(2);
+      const { seen, stop } = watch();
+      announceUndrawn(signedIn("second"));
+      read.resolve();
+      await answersOnly();
+      await draw();
+      stop();
+      expect(row("second")).toBeVisible();
+      expect(seen.join()).not.toContain(actions[name].message);
+      expect(asked()).toEqual([
+        ["first", {}],
+        ["first", {}],
+        ["second", {}],
+      ]);
+    },
+  );
+
+  it.each(names.flatMap((name) => [[name, "succeeds"] as const, [name, "fails"] as const]))(
+    "finishes for the same account, signed in again in between, when its %s %s",
+    async (name, end) => {
+      const answer = await start(name);
+      announceUndrawn(signedIn("first", 1));
+      if (end === "succeeds") answer.resolve();
+      else answer.reject(new Error("unavailable"));
+      await answersOnly();
+      await draw();
+      expect(
+        screen.getByText(new RegExp(end === "succeeds" ? actions[name].message : failures[name])),
+      ).toBeVisible();
+      expect(box().getByRole("button", { name: actions[name].button })).toBeEnabled();
+      expect(reference()).toHaveValue("DRAFT-1");
+      expect(asked()).toEqual(
+        end === "succeeds"
+          ? [
+              ["first", {}],
+              ["first", {}],
+            ]
+          : [["first", {}]],
+      );
+    },
+  );
+
+  it("finishes for the same account, signed in again and drawn while the answer is on its way", async () => {
+    const answer = await start("close");
+    announce(["SIGNED_IN", signedIn("first", 1)]);
+    await settle();
+    expect(box().getByRole("button", { name: actions.close.button })).toBeDisabled();
+    answer.resolve();
+    await settle();
+    expect(screen.getByText(closed)).toBeVisible();
+    expect(box().getByRole("button", { name: actions.close.button })).toBeEnabled();
+    expect(asked()).toHaveLength(2);
+  });
+});

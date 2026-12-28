@@ -56,12 +56,13 @@ const labels: Record<ContactAdministrationState, [string, string]> = {
 /** What is typed, searched for or said here belongs to one uninterrupted account. */
 export function ContactAutomationAdministration({ locale }: { locale: SupportedLocale }) {
   const { user, authContinuity } = useAuth();
-  const owner = JSON.stringify([user?.id, authContinuity?.continuity]);
+  const owner = JSON.stringify([user?.id, authContinuity.continuity]);
   return <ContactRequests key={owner} locale={locale} />;
 }
 
 function ContactRequests({ locale }: { locale: SupportedLocale }) {
-  const { user } = useAuth();
+  const auth = useAuth();
+  const { user } = auth;
   const load = useServerFn(getContactAutomationAdministration);
   const withdraw = useServerFn(withdrawContactProcessing);
   const closeManually = useServerFn(closeContactIntakeManually);
@@ -70,15 +71,34 @@ function ContactRequests({ locale }: { locale: SupportedLocale }) {
   const [requestId, setRequestId] = useState<string | undefined>();
   const [message, setMessage] = useState("");
   const [saving, setSaving] = useState(false);
-  // An action may end after its screen has gone. Reading again then would use the next account's
-  // session and keep its rows under this one.
+  // An action may end after the account has changed, even before this screen has been taken away.
+  // Reading then would use the next account's session and keep its rows under this one.
+  const latestAuth = useRef(auth);
   const shown = useRef(false);
+  const waiting = useRef<((mine: boolean) => void)[]>([]);
+  const answerWaiting = (mine: boolean) =>
+    waiting.current.splice(0).forEach((resolve) => resolve(mine));
+  const isDrawnAuthCurrent = () =>
+    latestAuth.current.isAuthGenerationCurrent(latestAuth.current.authGeneration);
+  useLayoutEffect(() => {
+    latestAuth.current = auth;
+    if (isDrawnAuthCurrent()) answerWaiting(true);
+  });
   useLayoutEffect(() => {
     shown.current = true;
     return () => {
       shown.current = false;
+      answerWaiting(false);
     };
   }, []);
+  /**
+   * Whether this screen still belongs to the signed-in account. When the session has changed but is
+   * not drawn yet, the drawing decides: the same account stays here, another one takes it away.
+   */
+  async function isStillMine() {
+    if (!shown.current || isDrawnAuthCurrent()) return shown.current;
+    return new Promise<boolean>((resolve) => waiting.current.push(resolve));
+  }
   const t = (ar: string, en: string) => (locale === "en" ? en : ar);
   const query = useQuery({
     queryKey: ["contact-administration", user?.id, requestId],
@@ -111,8 +131,9 @@ function ContactRequests({ locale }: { locale: SupportedLocale }) {
     setMessage("");
     try {
       await withdraw({ data: { requestId: id } });
-      if (!shown.current) return;
+      if (!(await isStillMine())) return;
       await query.refetch();
+      if (!(await isStillMine())) return;
       setMessage(
         t(
           "تم تسجيل سحب الموافقة وإيقاف الإرسال اللاحق. الإرسال الذي بدأ بالفعل قد لا يمكن استرجاعه.",
@@ -120,6 +141,7 @@ function ContactRequests({ locale }: { locale: SupportedLocale }) {
         ),
       );
     } catch {
+      if (!(await isStillMine())) return;
       setMessage(
         t(
           "تعذر تسجيل السحب. لم نعتبره مكتملًا؛ أعد المحاولة.",
@@ -149,8 +171,9 @@ function ContactRequests({ locale }: { locale: SupportedLocale }) {
     setMessage("");
     try {
       await closeManually({ data: input.data });
-      if (!shown.current) return;
+      if (!(await isStillMine())) return;
       await query.refetch();
+      if (!(await isStillMine())) return;
       setMessage(
         t(
           "أُغلق الطلب للمعالجة اليدوية وسُجّل مرجع المراجعة. لم نعتبره مقبولًا في نظام المتابعة ولم نرسل متابعة آلية.",
@@ -158,6 +181,7 @@ function ContactRequests({ locale }: { locale: SupportedLocale }) {
         ),
       );
     } catch {
+      if (!(await isStillMine())) return;
       setMessage(
         t(
           "تعذر الإغلاق. قد يكون إرسال الطلب لا يزال جاريًا؛ حدّث الحالة وراجعها.",

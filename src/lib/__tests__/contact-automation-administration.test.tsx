@@ -8,7 +8,14 @@ const mocks = vi.hoisted(() => ({
   user: { id: "admin" } as { id: string } | null,
 }));
 vi.mock("@tanstack/react-start", () => ({ useServerFn: (fn: unknown) => fn }));
-vi.mock("@/lib/auth-context", () => ({ useAuth: () => ({ user: mocks.user }) }));
+vi.mock("@/lib/auth-context", () => ({
+  useAuth: () => ({
+    user: mocks.user,
+    authGeneration: mocks.user?.id,
+    authContinuity: { continuity: mocks.user?.id },
+    isAuthGenerationCurrent: (captured: unknown) => captured === mocks.user?.id,
+  }),
+}));
 vi.mock("@/lib/contact-automation-admin.functions", () => ({
   getContactAutomationAdministration: mocks.load,
   withdrawContactProcessing: mocks.withdraw,
