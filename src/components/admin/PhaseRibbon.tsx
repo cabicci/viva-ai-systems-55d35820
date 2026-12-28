@@ -2,6 +2,7 @@ import { Link } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { useQuery } from "@tanstack/react-query";
 import { MapPin, ChevronLeft } from "lucide-react";
+import { useAuth } from "@/lib/auth-context";
 import { useEntitlement } from "@/lib/entitlements";
 import { getRoadmapPhaseStats, type RoadmapPhase } from "@/lib/roadmap.functions";
 
@@ -22,16 +23,19 @@ const PHASE_LABELS: Record<RoadmapPhase, string> = {
  * else the first with todo items. Cached 5 minutes.
  */
 export function PhaseRibbon() {
+  const { user } = useAuth();
+  const userId = user?.id ?? null;
   const { isAdmin, isLoaded } = useEntitlement();
   const fetchStats = useServerFn(getRoadmapPhaseStats);
   const { data } = useQuery({
-    queryKey: ["roadmap-phase-stats"],
+    // Kept per account. The roadmap pages refresh it by the first part alone.
+    queryKey: ["roadmap-phase-stats", userId],
     queryFn: () => fetchStats(),
     staleTime: 5 * 60 * 1000,
-    enabled: isLoaded && isAdmin,
+    enabled: !!userId && isLoaded && isAdmin,
   });
 
-  if (!isLoaded || !isAdmin || !data) return null;
+  if (!userId || !isLoaded || !isAdmin || !data) return null;
 
   const stat = data.stats[data.currentPhase];
   const pct = stat.total > 0 ? Math.round((stat.done / stat.total) * 100) : 0;
