@@ -1,0 +1,44 @@
+name: Verify isolated bundle selection and independent grants
+on:
+  push:
+    branches: [lab/selection-1333]
+permissions:
+  contents: read
+jobs:
+  simulation:
+    if: github.repository == 'cabicci/viva-ai-systems-55d35820' && github.event.created && !github.event.deleted && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.selection1333/
+      - name: Verify scope and run synthetic checks offline
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 02db85d3c1f55601f728c6563739028d5c9e52bc
+          test "$(git diff --name-only HEAD^ HEAD | LC_ALL=C sort | paste -sd, -)" = '.github/workflows/selection-1333.yml,.selection1333/1333-cases.mjs,.selection1333/1333-contract.ts,.selection1333/1333-price.ts,.selection1333/1333-shop-contract.ts,.selection1333/1333-shop.ts'
+          cd .selection1333
+          test "$(find . -maxdepth 1 -type f | wc -l)" = 5
+          test -z "$(find . -type l -print -quit)"
+          work="$(mktemp -d)"
+          cp 1333-*.ts 1333-cases.mjs "$work/"
+          cd "$work"
+          nodebin="$(find "$RUNNER_TOOL_CACHE/node" -path '*/24.*/x64/bin/node' -type f | sort -V | tail -1)"
+          test -x "$nodebin"
+          sudo -n /usr/bin/unshare --net -- /bin/sh -eu -c '
+            exec /usr/bin/setpriv --reuid="$1" --regid="$2" --clear-groups --no-new-privs /usr/bin/env -i HOME="$3" PATH=/usr/bin:/bin TZ=UTC /bin/bash -eu -o pipefail -s -- "$4"
+          ' offline "$(id -u)" "$(id -g)" "$work" "$nodebin" <<'OFFLINE'
+          test "$(id -u)" -ne 0
+          test "$(/usr/sbin/ip -o link show | cut -d: -f2 | tr -d ' ')" = lo
+          "$1" --version
+          "$1" --permission --allow-fs-read="$PWD" --test-isolation=none --test --test-reporter=tap 1333-cases.mjs | tee result.tap
+          grep -Fx '# tests 28' result.tap
+          grep -Fx '# pass 28' result.tap
+          for metric in fail cancelled skipped todo; do grep -Fx "# $metric 0" result.tap; done
+          OFFLINE
