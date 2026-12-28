@@ -1,0 +1,183 @@
+import { useId } from "react";
+import { useLocale } from "@/lib/locale/locale-context";
+import type { SupportedLocale } from "@/lib/locale/types";
+
+export type RenewalBreakdownItem = {
+  /** Stable id; names may repeat. */
+  id: string;
+  name: string;
+  /** Ready to show; never read, compared or added up here. */
+  priceText: string;
+  dateText: string;
+  /** For a stopped renewal only: the server's last day of access, if it sent one. */
+  availableUntilText?: string;
+  status: "confirmed" | "stopped" | "needsConsent" | "permanent";
+};
+
+const copy: Record<
+  SupportedLocale,
+  {
+    title: string;
+    updating: string;
+    error: string;
+    dueNow: string;
+    later: string;
+    separate: string;
+    date: string;
+    price: string;
+    newPrice: string;
+    availableUntil: string;
+    status: Record<RenewalBreakdownItem["status"], string>;
+  }
+> = {
+  "ar-EG": {
+    title: "ملخص الدفع والتجديد",
+    updating: "بنحدّث الملخص، استنى لحظة.",
+    error: "ماقدرناش نعرض الملخص دلوقتي.",
+    dueNow: "هتدفع دلوقتي",
+    later: "التجديد بعد كده",
+    separate: "مبالغ التجديد مش جزء من اللي هتدفعه دلوقتي.",
+    date: "موعد التجديد",
+    price: "مبلغ التجديد",
+    newPrice: "السعر الجديد",
+    availableUntil: "متاح لغاية",
+    status: {
+      confirmed: "التجديد مؤكد في موعده.",
+      stopped: "التجديد متوقف، ومش هيتجدد تلقائيًا.",
+      needsConsent: "مش هيتجدد غير لو وافقت على السعر الجديد.",
+      permanent: "منهج دائم، من غير تجديد.",
+    },
+  },
+  "ar-MSA": {
+    title: "ملخص الدفع والتجديد",
+    updating: "جارٍ تحديث الملخص، يُرجى الانتظار.",
+    error: "تعذّر عرض الملخص الآن.",
+    dueNow: "ستدفع الآن",
+    later: "التجديد لاحقًا",
+    separate: "مبالغ التجديد ليست جزءًا مما ستدفعه الآن.",
+    date: "موعد التجديد",
+    price: "مبلغ التجديد",
+    newPrice: "السعر الجديد",
+    availableUntil: "متاح حتى",
+    status: {
+      confirmed: "التجديد مؤكد في موعده.",
+      stopped: "التجديد متوقف، ولن يُجدَّد تلقائيًا.",
+      needsConsent: "لن يُجدَّد إلا إذا وافقت على السعر الجديد.",
+      permanent: "منهج دائم، بلا تجديد.",
+    },
+  },
+  "ar-Gulf": {
+    title: "ملخص الدفع والتجديد",
+    updating: "نحدّث الملخص الحين، انتظر لحظة.",
+    error: "ما قدرنا نعرض الملخص الحين.",
+    dueNow: "بتدفع الحين",
+    later: "التجديد بعدين",
+    separate: "مبالغ التجديد مو جزء من اللي بتدفعه الحين.",
+    date: "موعد التجديد",
+    price: "مبلغ التجديد",
+    newPrice: "السعر الجديد",
+    availableUntil: "متاح لغاية",
+    status: {
+      confirmed: "التجديد مؤكد في موعده.",
+      stopped: "التجديد متوقف، وما راح يتجدد تلقائيًا.",
+      needsConsent: "ما راح يتجدد إلا إذا وافقت على السعر الجديد.",
+      permanent: "منهج دائم، من دون تجديد.",
+    },
+  },
+  en: {
+    title: "Payment and renewal summary",
+    updating: "Updating the summary, one moment.",
+    error: "We could not show the summary right now.",
+    dueNow: "You pay now",
+    later: "Later renewals",
+    separate: "Renewal amounts are not part of what you pay now.",
+    date: "Renewal date",
+    price: "Renewal amount",
+    newPrice: "New price",
+    availableUntil: "Available until",
+    status: {
+      confirmed: "Renewal is confirmed for its date.",
+      stopped: "Renewal is stopped and will not happen automatically.",
+      needsConsent: "It will not renew unless you agree to the new price.",
+      permanent: "Permanent course, no renewal.",
+    },
+  },
+};
+
+/**
+ * Presentation only: every amount, date and state comes ready from the parent and is shown in the
+ * parent's order. A stopped or permanent course shows no renewal amount or date, even if one is sent.
+ */
+export function RenewalBreakdown({
+  state,
+  dueNowText,
+  items,
+}: {
+  /** Anything but "ready" hides all amounts, so an old summary is never left on screen. */
+  state: "ready" | "updating" | "error";
+  dueNowText: string;
+  items: readonly RenewalBreakdownItem[];
+}) {
+  const { locale } = useLocale();
+  const text = copy[locale];
+  const id = useId();
+  const ready = state === "ready";
+  const renews = (item: RenewalBreakdownItem) =>
+    item.status === "confirmed" || item.status === "needsConsent";
+
+  return (
+    <section
+      aria-labelledby={`${id}-title`}
+      aria-busy={state === "updating"}
+      className="space-y-3 break-words rounded-xl border bg-muted/30 p-3 text-start text-sm"
+    >
+      <h2 id={`${id}-title`} className="text-base font-bold">
+        {text.title}
+      </h2>
+      {/* Stays mounted, so a new total or a failure is announced. */}
+      <p role="status" className={state === "error" ? "text-destructive" : undefined}>
+        {ready ? (
+          <>
+            {text.dueNow}: <bdi className="text-base font-bold">{dueNowText}</bdi>
+          </>
+        ) : (
+          text[state]
+        )}
+      </p>
+      {ready && items.length > 0 && (
+        <div className="space-y-2 border-t pt-3">
+          <h3 id={`${id}-later`} className="font-semibold">
+            {text.later}
+          </h3>
+          {items.some(renews) && <p className="text-muted-foreground">{text.separate}</p>}
+          <ul aria-labelledby={`${id}-later`} className="space-y-2">
+            {items.map((item) => (
+              <li key={item.id} className="space-y-1 rounded-md border bg-background p-3">
+                <p className="font-medium">
+                  <bdi>{item.name}</bdi>
+                </p>
+                {renews(item) && (
+                  <>
+                    <p>
+                      {text.date}: <bdi>{item.dateText}</bdi>
+                    </p>
+                    <p>
+                      {item.status === "needsConsent" ? text.newPrice : text.price}:{" "}
+                      <bdi>{item.priceText}</bdi>
+                    </p>
+                  </>
+                )}
+                <p className="text-muted-foreground">{text.status[item.status]}</p>
+                {item.status === "stopped" && item.availableUntilText && (
+                  <p>
+                    {text.availableUntil}: <bdi>{item.availableUntilText}</bdi>
+                  </p>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </section>
+  );
+}
