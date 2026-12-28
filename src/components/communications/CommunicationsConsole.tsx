@@ -52,7 +52,9 @@ export function CommunicationsConsole({
                 : t("إعداد خدمة Verify غير مكتمل.", "Verify configuration is incomplete.")}
           </p>
         )}
-        {configured &&
+        {/* After a failed check the page still holds the earlier result; it says nothing about now. */}
+        {!error &&
+          configured &&
           readiness?.verifyReachable !== null &&
           readiness?.verifyReachable !== undefined && (
             <p role={readiness.verifyReachable ? "status" : "alert"}>
