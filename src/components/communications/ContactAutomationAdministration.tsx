@@ -71,6 +71,15 @@ export function ContactAutomationAdministration({ locale }: { locale: SupportedL
     retry: false,
     refetchOnWindowFocus: false,
   });
+  // Only a finished, successful read of the very number on screen can say that nothing was found.
+  // "idle" also leaves out saved data whose refresh is running or waiting for a connection.
+  const searchFoundNothing =
+    !!user &&
+    search.trim() === requestId &&
+    query.isSuccess &&
+    query.fetchStatus === "idle" &&
+    query.data.total === 0 &&
+    query.data.recent.length === 0;
   const state = (value: ContactAdministrationState) => labels[value][locale === "en" ? 1 : 0];
   const time = (value: string | null) =>
     value
@@ -221,6 +230,11 @@ export function ContactAutomationAdministration({ locale }: { locale: SupportedL
             {t("المعروض / الإجمالي", "Shown / total")}: {query.data.recent.length} /{" "}
             {query.data.total}
           </p>
+          {searchFoundNothing && (
+            <p role="status" className="rounded-lg border p-3">
+              {t("لا يوجد طلب ظاهر يطابق هذا البحث.", "No visible request matches this search.")}
+            </p>
+          )}
           {query.data.recent.map((row) => (
             <article key={row.id} className="space-y-2 rounded-lg border p-3">
               <p dir="ltr">
