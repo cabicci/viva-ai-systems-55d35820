@@ -339,6 +339,7 @@ function ContactRequests({ locale }: { locale: SupportedLocale }) {
                     />
                     <Button
                       variant="outline"
+                      className="h-auto min-h-9 max-w-full whitespace-normal py-1.5"
                       disabled={saving || row.inFlight}
                       onClick={() => void close(row.id)}
                     >
