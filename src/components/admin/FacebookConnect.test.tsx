@@ -1,0 +1,329 @@
+import { StrictMode, useLayoutEffect } from "react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { AuthContinuity, AuthGeneration } from "@/lib/auth-context";
+import { FacebookConnect } from "./FacebookConnect";
+
+const mock = vi.hoisted(() => ({
+  auth: vi.fn(),
+  call: vi.fn(),
+  assign: vi.fn(),
+  outbound: vi.fn(() => {
+    throw new Error("Unexpected transport");
+  }),
+}));
+
+vi.mock("@/lib/auth-context", () => ({ useAuth: mock.auth }));
+vi.mock("@/lib/facebook-connect.functions", () => ({ facebookConnect: mock.call }));
+vi.mock("@tanstack/react-start", () => ({ useServerFn: (fn: unknown) => fn }));
+
+const first = "viewer-one";
+const second = "viewer-two";
+const page = { name: "Example Support Page", id: "50123" };
+const redirect = { status: "redirect", url: "https://example.invalid/continue" };
+const choose = { status: "choose", page };
+const connected = { status: "connected", page };
+const button = () => screen.getByRole("button", { name: "Connect Facebook" });
+const confirm = () => screen.getByRole("button", { name: "Confirm Page connection" });
+const status = () => screen.getByRole("status");
+const listCall = { data: { action: "list" } };
+const startCall = { data: { action: "start", lang: "en" } };
+const confirmCall = { data: { action: "confirm", id: page.id } };
+
+type Change = "SIGNED_IN" | "SIGNED_OUT" | "TOKEN_REFRESHED";
+let identity: string | null;
+let generation: AuthGeneration;
+let continuity: AuthContinuity;
+const current = (captured: AuthGeneration) => captured === generation;
+
+// Publish the reference change independently of React committing another view.
+function publish(id: string | null, event: Change = id ? "SIGNED_IN" : "SIGNED_OUT") {
+  const changed = id !== identity || !id;
+  if (changed || event === "SIGNED_IN") {
+    generation = Object.freeze({ value: generation.value + 1 });
+  }
+  if (changed) continuity = Object.freeze({ continuity: continuity.continuity + 1 });
+  identity = id;
+  const user = id ? { id } : null;
+  mock.auth.mockReturnValue({
+    user,
+    session: user ? { user } : null,
+    loading: false,
+    authError: null,
+    authGeneration: generation,
+    authContinuity: continuity,
+    isAuthGenerationCurrent: current,
+  });
+}
+
+type Pending = { resolve: (value: unknown) => void; reject: (error: Error) => void };
+const waiting: Pending[] = [];
+
+// Same jsdom boundary as uncertain-card-session.test.tsx. Never change Location.
+async function finish(value: unknown) {
+  const step = waiting.shift();
+  if (!step) throw new Error("Expected a pending call");
+  const realWindow = window;
+  vi.stubGlobal(
+    "window",
+    new Proxy(realWindow, {
+      get(target, property) {
+        if (property === "location") return { assign: mock.assign };
+        const member = Reflect.get(target, property, target);
+        const method = typeof member === "function" && /^[a-z]/.test(String(property));
+        return method ? member.bind(target) : member;
+      },
+    }),
+  );
+  try {
+    await act(async () => {
+      if (value instanceof Error) step.reject(value);
+      else step.resolve(value);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  } finally {
+    vi.stubGlobal("window", realWindow);
+  }
+}
+
+const initialPath = location.pathname + location.search + location.hash;
+const scroll = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollIntoView");
+
+function callback() {
+  history.replaceState(null, "", "#facebook-choose");
+}
+
+beforeEach(() => {
+  identity = null;
+  generation = Object.freeze({ value: 0 });
+  continuity = Object.freeze({ continuity: 0 });
+  publish(first);
+  waiting.length = 0;
+  mock.assign.mockReset();
+  mock.outbound.mockClear();
+  mock.call.mockReset();
+  mock.call.mockImplementation(
+    () => new Promise<unknown>((resolve, reject) => waiting.push({ resolve, reject })),
+  );
+  vi.stubGlobal("fetch", mock.outbound);
+  vi.stubGlobal("open", mock.outbound);
+  vi.stubGlobal("XMLHttpRequest", mock.outbound);
+  Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
+    configurable: true,
+    value: vi.fn(),
+  });
+  history.replaceState(null, "", location.pathname);
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  if (scroll) Object.defineProperty(HTMLElement.prototype, "scrollIntoView", scroll);
+  else Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
+  history.replaceState(null, "", initialPath);
+  expect(mock.outbound).not.toHaveBeenCalled();
+});
+
+function idle() {
+  expect(button()).toBeEnabled();
+  expect(status()).toBeEmptyDOMElement();
+  expect(screen.queryByRole("radio")).toBeNull();
+  expect(document.body).not.toHaveTextContent(page.name);
+  expect(document.body).not.toHaveTextContent(page.id);
+}
+
+function start() {
+  const view = render(<FacebookConnect english />);
+  fireEvent.click(button());
+  expect(mock.call.mock.calls).toEqual([[startCall]]);
+  expect(button()).toBeDisabled();
+  return view;
+}
+
+async function selectPage() {
+  expect(mock.call.mock.calls).toEqual([[listCall]]);
+  await finish(choose);
+  expect(confirm()).toBeDisabled();
+  fireEvent.click(screen.getByRole("radio"));
+  expect(screen.getByRole("radio")).toBeChecked();
+  expect(confirm()).toBeEnabled();
+}
+
+describe("Facebook connection ownership", () => {
+  it("navigates exactly once for a current start", async () => {
+    start();
+    await finish(redirect);
+    expect(mock.assign.mock.calls).toEqual([[redirect.url]]);
+    expect(mock.call.mock.calls).toEqual([[startCall]]);
+  });
+
+  it.each(["switch", "sign out", "unmount", "switch back", "before render"])(
+    "ignores a late redirect after %s",
+    async (change) => {
+      const view = start();
+      if (change === "unmount") {
+        view.unmount();
+      } else {
+        publish(change === "sign out" ? null : second);
+        if (change !== "before render") view.rerender(<FacebookConnect english />);
+        if (change === "switch back") {
+          publish(first);
+          view.rerender(<FacebookConnect english />);
+        }
+      }
+      await finish(redirect);
+      expect(mock.assign).not.toHaveBeenCalled();
+      expect(mock.call.mock.calls).toEqual([[startCall]]);
+      if (change === "sign out" || change === "unmount") {
+        expect(view.container).toBeEmptyDOMElement();
+      }
+      if (change === "switch" || change === "switch back") idle();
+    },
+  );
+
+  it("does not render or request a list for an absent identity", () => {
+    publish(null);
+    callback();
+    const view = render(<FacebookConnect english />);
+    expect(view.container).toBeEmptyDOMElement();
+    expect(mock.call).not.toHaveBeenCalled();
+  });
+
+  it("never commits the previous selection for the next viewer", async () => {
+    const observations: string[] = [];
+    function Probe() {
+      useLayoutEffect(() => {
+        if (identity === second) observations.push(document.body.textContent ?? "");
+      });
+      return <FacebookConnect english />;
+    }
+    callback();
+    const view = render(<Probe />);
+    await selectPage();
+    expect(document.body).toHaveTextContent(page.name);
+    expect(document.body).toHaveTextContent(page.id);
+    publish(second);
+    view.rerender(<Probe />);
+    expect(observations.length).toBeGreaterThan(0);
+    for (const text of observations) {
+      expect(text).not.toContain(page.name);
+      expect(text).not.toContain(page.id);
+    }
+    idle();
+    expect(mock.call.mock.calls).toEqual([[listCall]]);
+  });
+
+  it("clears a selected page on sign out even if the first viewer returns", async () => {
+    callback();
+    const view = render(<FacebookConnect english />);
+    await selectPage();
+    publish(null);
+    view.rerender(<FacebookConnect english />);
+    expect(view.container).toBeEmptyDOMElement();
+    publish(first);
+    view.rerender(<FacebookConnect english />);
+    idle();
+    expect(mock.call.mock.calls).toEqual([[listCall]]);
+  });
+
+  it("breaks selection continuity across two changes batched into one render", async () => {
+    callback();
+    const view = render(<FacebookConnect english />);
+    await selectPage();
+    publish(second);
+    publish(first);
+    view.rerender(<FacebookConnect english />);
+    idle();
+    expect(mock.call.mock.calls).toEqual([[listCall]]);
+  });
+
+  it("finishes one StrictMode list and keeps the selection after TOKEN_REFRESHED", async () => {
+    callback();
+    const panel = () => (
+      <StrictMode>
+        <FacebookConnect english />
+      </StrictMode>
+    );
+    const view = render(panel());
+    await selectPage();
+    publish(first, "TOKEN_REFRESHED");
+    view.rerender(panel());
+    expect(screen.getByRole("radio")).toBeChecked();
+    expect(confirm()).toBeEnabled();
+    expect(mock.call.mock.calls).toEqual([[listCall]]);
+    fireEvent.click(confirm());
+    await finish(connected);
+    expect(mock.call.mock.calls).toEqual([[listCall], [confirmCall]]);
+    expect(status()).toHaveTextContent("Connected.");
+    expect(document.body).toHaveTextContent(page.name);
+    expect(mock.assign).not.toHaveBeenCalled();
+  });
+
+  it("leaves busy on a new SIGNED_IN generation without replaying start", async () => {
+    const view = start();
+    publish(first, "SIGNED_IN");
+    view.rerender(<FacebookConnect english />);
+    expect(button()).toBeEnabled();
+    expect(status()).not.toHaveTextContent("Checking Facebook access");
+    expect(mock.call.mock.calls).toEqual([[startCall]]);
+    await finish(redirect);
+    expect(mock.assign).not.toHaveBeenCalled();
+    expect(mock.call.mock.calls).toEqual([[startCall]]);
+    expect(button()).toBeEnabled();
+  });
+
+  it.each(["list", "confirm"])("drops a %s reply after another SIGNED_IN", async (action) => {
+    callback();
+    const view = render(<FacebookConnect english />);
+    if (action === "confirm") {
+      await selectPage();
+      fireEvent.click(confirm());
+    }
+    const calls = action === "list" ? [[listCall]] : [[listCall], [confirmCall]];
+    expect(mock.call.mock.calls).toEqual(calls);
+    expect(button()).toBeDisabled();
+    publish(first, "SIGNED_IN");
+    view.rerender(<FacebookConnect english />);
+    idle();
+    expect(mock.call.mock.calls).toEqual(calls);
+    await finish(action === "list" ? choose : new Error("Offline"));
+    idle();
+    expect(mock.call.mock.calls).toEqual(calls);
+    expect(mock.assign).not.toHaveBeenCalled();
+  });
+
+  it.each(["list", "confirm"])("ignores the previous viewer's %s result", async (action) => {
+    callback();
+    const view = render(<FacebookConnect english />);
+    if (action === "confirm") {
+      await selectPage();
+      fireEvent.click(confirm());
+    }
+    const calls = action === "list" ? [[listCall]] : [[listCall], [confirmCall]];
+    expect(mock.call.mock.calls).toEqual(calls);
+    // Keep the callback fragment present while the new viewer mounts.
+    callback();
+    publish(second);
+    view.rerender(<FacebookConnect english />);
+    idle();
+    expect(mock.call.mock.calls).toEqual(calls);
+    await finish(action === "list" ? choose : connected);
+    idle();
+    expect(mock.call.mock.calls).toEqual(calls);
+    expect(mock.assign).not.toHaveBeenCalled();
+  });
+
+  it.each(["server error", "rejected call"])("ignores a stale confirmation %s", async (failure) => {
+    callback();
+    const view = render(<FacebookConnect english />);
+    await selectPage();
+    fireEvent.click(confirm());
+    expect(mock.call.mock.calls).toEqual([[listCall], [confirmCall]]);
+    publish(second);
+    view.rerender(<FacebookConnect english />);
+    await finish(failure === "server error" ? { status: "error" } : new Error("Offline"));
+    idle();
+    expect(mock.call.mock.calls).toEqual([[listCall], [confirmCall]]);
+    expect(mock.assign).not.toHaveBeenCalled();
+  });
+});

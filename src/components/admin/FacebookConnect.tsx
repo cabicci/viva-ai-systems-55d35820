@@ -1,15 +1,59 @@
-import { useCallback, useEffect, useState, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import { facebookConnect } from "@/lib/facebook-connect.functions";
+import { useAuth, type AuthGeneration } from "@/lib/auth-context";
 import { Button } from "@/components/ui/button";
 import { Facebook, CheckCircle2 } from "lucide-react";
 
 export function FacebookConnect({ english }: { english: boolean }) {
+  const { user, authContinuity } = useAuth();
+  const consumed = useRef(false);
+  const takeReturn = useCallback(() => {
+    if (consumed.current) return false;
+    consumed.current = true;
+    return true;
+  }, []);
+
+  if (!user?.id) return null;
+  return (
+    <AccountConnection
+      key={`${user.id}:${authContinuity.continuity}`}
+      english={english}
+      takeReturn={takeReturn}
+    />
+  );
+}
+
+function AccountConnection({
+  english,
+  takeReturn,
+}: {
+  english: boolean;
+  takeReturn: () => boolean;
+}) {
+  const { authGeneration, isAuthGenerationCurrent } = useAuth();
   const call = useServerFn(facebookConnect);
   const [page, setPage] = useState<{ name: string; id: string }>();
   const [selected, select] = useState(false);
   const [status, setStatus] = useState("idle");
-  const initialized = useRef(false);
+  const mounted = useRef(false);
+  const pending = useRef<AuthGeneration | null>(null);
+
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  // A repeated sign-in can supersede a request without changing the account.
+  useLayoutEffect(() => {
+    if (pending.current && pending.current !== authGeneration) {
+      pending.current = null;
+      setStatus("idle");
+    }
+  }, [authGeneration]);
+
   const section = useRef<HTMLElement>(null);
   const label = (en: string, ar: string) => (english ? en : ar);
   const messages: Record<string, string> = {
@@ -51,9 +95,13 @@ export function FacebookConnect({ english }: { english: boolean }) {
         | { action: "list" }
         | { action: "confirm"; id: string },
     ) => {
+      const current = () => mounted.current && isAuthGenerationCurrent(authGeneration);
+      if (pending.current || !current()) return;
+      pending.current = authGeneration;
       setStatus("busy");
       try {
         const result = await call({ data });
+        if (!current()) return;
         if (result.status === "redirect") {
           window.location.assign(result.url);
           return;
@@ -61,20 +109,21 @@ export function FacebookConnect({ english }: { english: boolean }) {
         if (result.status === "choose" || result.status === "connected") setPage(result.page);
         setStatus(result.status);
       } catch {
-        setStatus("error");
+        if (current()) setStatus("error");
+      } finally {
+        if (pending.current === authGeneration && current()) pending.current = null;
       }
     },
-    [call],
+    [authGeneration, call, isAuthGenerationCurrent],
   );
   useEffect(() => {
-    if (initialized.current) return;
-    initialized.current = true;
+    if (!takeReturn()) return;
     const match = /^#facebook-(choose|error|missing|cancelled)$/.exec(location.hash);
     if (!match) return;
     section.current?.scrollIntoView({ block: "center" });
     if (match[1] === "choose") void run({ action: "list" });
     else setStatus(match[1]);
-  }, [run]);
+  }, [run, takeReturn]);
   return (
     <section
       ref={section}
