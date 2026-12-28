@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { useAuth } from "@/lib/auth-context";
@@ -53,7 +53,14 @@ const labels: Record<ContactAdministrationState, [string, string]> = {
   owner_configuration_required: ["يلزم ضبط عنوان المالك", "Owner address configuration required"],
   awaiting_preparation: ["بانتظار تجهيز الإحالة", "Awaiting referral preparation"],
 };
+/** What is typed, searched for or said here belongs to one uninterrupted account. */
 export function ContactAutomationAdministration({ locale }: { locale: SupportedLocale }) {
+  const { user, authContinuity } = useAuth();
+  const owner = JSON.stringify([user?.id, authContinuity?.continuity]);
+  return <ContactRequests key={owner} locale={locale} />;
+}
+
+function ContactRequests({ locale }: { locale: SupportedLocale }) {
   const { user } = useAuth();
   const load = useServerFn(getContactAutomationAdministration);
   const withdraw = useServerFn(withdrawContactProcessing);
@@ -63,6 +70,15 @@ export function ContactAutomationAdministration({ locale }: { locale: SupportedL
   const [requestId, setRequestId] = useState<string | undefined>();
   const [message, setMessage] = useState("");
   const [saving, setSaving] = useState(false);
+  // An action may end after its screen has gone. Reading again then would use the next account's
+  // session and keep its rows under this one.
+  const shown = useRef(false);
+  useLayoutEffect(() => {
+    shown.current = true;
+    return () => {
+      shown.current = false;
+    };
+  }, []);
   const t = (ar: string, en: string) => (locale === "en" ? en : ar);
   const query = useQuery({
     queryKey: ["contact-administration", user?.id, requestId],
@@ -71,6 +87,15 @@ export function ContactAutomationAdministration({ locale }: { locale: SupportedL
     retry: false,
     refetchOnWindowFocus: false,
   });
+  // Only a finished, successful read of the very number on screen can say that nothing was found.
+  // "idle" also leaves out saved data whose refresh is running or waiting for a connection.
+  const searchFoundNothing =
+    !!user &&
+    search.trim() === requestId &&
+    query.isSuccess &&
+    query.fetchStatus === "idle" &&
+    query.data.total === 0 &&
+    query.data.recent.length === 0;
   const state = (value: ContactAdministrationState) => labels[value][locale === "en" ? 1 : 0];
   const time = (value: string | null) =>
     value
@@ -86,6 +111,7 @@ export function ContactAutomationAdministration({ locale }: { locale: SupportedL
     setMessage("");
     try {
       await withdraw({ data: { requestId: id } });
+      if (!shown.current) return;
       await query.refetch();
       setMessage(
         t(
@@ -123,6 +149,7 @@ export function ContactAutomationAdministration({ locale }: { locale: SupportedL
     setMessage("");
     try {
       await closeManually({ data: input.data });
+      if (!shown.current) return;
       await query.refetch();
       setMessage(
         t(
@@ -221,6 +248,11 @@ export function ContactAutomationAdministration({ locale }: { locale: SupportedL
             {t("المعروض / الإجمالي", "Shown / total")}: {query.data.recent.length} /{" "}
             {query.data.total}
           </p>
+          {searchFoundNothing && (
+            <p role="status" className="rounded-lg border p-3">
+              {t("لا يوجد طلب ظاهر يطابق هذا البحث.", "No visible request matches this search.")}
+            </p>
+          )}
           {query.data.recent.map((row) => (
             <article key={row.id} className="space-y-2 rounded-lg border p-3">
               <p dir="ltr">
