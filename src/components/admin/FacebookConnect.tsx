@@ -1,15 +1,96 @@
-import { useCallback, useEffect, useState, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import { facebookConnect } from "@/lib/facebook-connect.functions";
+import { useAuth, type AuthGeneration } from "@/lib/auth-context";
 import { Button } from "@/components/ui/button";
 import { Facebook, CheckCircle2 } from "lucide-react";
 
 export function FacebookConnect({ english }: { english: boolean }) {
+  const {
+    user,
+    session,
+    loading,
+    authError,
+    authGeneration,
+    authContinuity,
+    isAuthGenerationCurrent,
+  } = useAuth();
+  const consumed = useRef(false);
+  const takeReturn = useCallback(() => {
+    if (consumed.current) return false;
+    consumed.current = true;
+    return true;
+  }, []);
+
+  if (
+    !user?.id ||
+    session?.user?.id !== user.id ||
+    loading !== false ||
+    authError !== null ||
+    !Number.isSafeInteger(authContinuity?.continuity) ||
+    authContinuity.continuity <= 0 ||
+    !authGeneration ||
+    typeof isAuthGenerationCurrent !== "function"
+  ) {
+    return null;
+  }
+  return (
+    <AccountConnection
+      key={`${user.id}:${authContinuity.continuity}`}
+      english={english}
+      takeReturn={takeReturn}
+      authGeneration={authGeneration}
+      isAuthGenerationCurrent={isAuthGenerationCurrent}
+    />
+  );
+}
+
+function AccountConnection({
+  english,
+  takeReturn,
+  authGeneration,
+  isAuthGenerationCurrent,
+}: {
+  english: boolean;
+  takeReturn: () => boolean;
+  authGeneration: AuthGeneration;
+  isAuthGenerationCurrent: (generation: AuthGeneration) => boolean;
+}) {
   const call = useServerFn(facebookConnect);
   const [page, setPage] = useState<{ name: string; id: string }>();
   const [selected, select] = useState(false);
   const [status, setStatus] = useState("idle");
-  const initialized = useRef(false);
+  type Reply = Awaited<ReturnType<typeof call>> | { status: "error" };
+  const pending = useRef<{ reply?: Reply } | null>(null);
+  const committed = useRef<AuthGeneration | null>(null);
+
+  // The keyed view owns one reply. A principal break discards the entire view.
+  // If the provider rotated before React committed, wait for the next current frame.
+  const deliver = useCallback(() => {
+    const result = pending.current?.reply;
+    const generation = committed.current;
+    if (!result || !generation || !isAuthGenerationCurrent(generation)) return;
+    pending.current = null;
+    if (result.status === "redirect") {
+      try {
+        window.location.assign(result.url);
+      } catch {
+        setStatus("error");
+      }
+      return;
+    }
+    if (result.status === "choose" || result.status === "connected") setPage(result.page);
+    setStatus(result.status);
+  }, [isAuthGenerationCurrent]);
+
+  useLayoutEffect(() => {
+    committed.current = authGeneration;
+    deliver();
+    return () => {
+      committed.current = null;
+    };
+  }, [authGeneration, deliver]);
+
   const section = useRef<HTMLElement>(null);
   const label = (en: string, ar: string) => (english ? en : ar);
   const messages: Record<string, string> = {
@@ -51,30 +132,34 @@ export function FacebookConnect({ english }: { english: boolean }) {
         | { action: "list" }
         | { action: "confirm"; id: string },
     ) => {
+      if (
+        pending.current ||
+        committed.current !== authGeneration ||
+        !isAuthGenerationCurrent(authGeneration)
+      ) {
+        return;
+      }
+      const request: { reply?: Reply } = {};
+      pending.current = request;
       setStatus("busy");
       try {
-        const result = await call({ data });
-        if (result.status === "redirect") {
-          window.location.assign(result.url);
-          return;
-        }
-        if (result.status === "choose" || result.status === "connected") setPage(result.page);
-        setStatus(result.status);
+        request.reply = await call({ data });
       } catch {
-        setStatus("error");
+        request.reply = { status: "error" };
       }
+      if (pending.current === request) deliver();
     },
-    [call],
+    [authGeneration, call, deliver, isAuthGenerationCurrent],
   );
   useEffect(() => {
-    if (initialized.current) return;
-    initialized.current = true;
+    if (!takeReturn()) return;
     const match = /^#facebook-(choose|error|missing|cancelled)$/.exec(location.hash);
     if (!match) return;
     section.current?.scrollIntoView({ block: "center" });
     if (match[1] === "choose") void run({ action: "list" });
     else setStatus(match[1]);
-  }, [run]);
+  }, [run, takeReturn]);
+  if (!isAuthGenerationCurrent(authGeneration)) return null;
   return (
     <section
       ref={section}
