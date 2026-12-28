@@ -1,0 +1,100 @@
+name: Verify the contact request panel offline
+on:
+  push:
+    branches: [lab/contact-1374-preview-a]
+permissions:
+  contents: read
+jobs:
+  preview:
+    if: github.repository == 'cabicci/viva-ai-systems-55d35820' && github.event.created && !github.event.deleted && github.run_attempt == 1
+    timeout-minutes: 10
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Require the reviewed scope
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "115225916da1fbee29de26027567120144cc1dad"
+          test "$(git diff --name-only HEAD^ HEAD | LC_ALL=C sort | paste -sd, -)" = ".github/workflows/isolated-preview-1374.yml,.qa1374/preview-contact1374.mjs"
+          git diff --check HEAD^ HEAD
+          test ! -e .env && test ! -e .env.local
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: "1.5.0"
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - name: Run three named suites and eight synthetic browser scenes
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -m 700 "$RUNNER_TEMP/qa1374-home" "$RUNNER_TEMP/qa1374-images"
+          tool="$(find "$RUNNER_TOOL_CACHE/node" -type f -path '*/x64/bin/node' | sort -V | tail -n 1)"
+          test -x "$tool"
+          export PATH="$(dirname "$tool"):$PATH"
+          node -e 'if (Number(process.versions.node.split(".")[0]) < 22) process.exit(1)'
+          test -x /opt/google/chrome/chrome
+          test "$(id -u)" -ne 0
+          sudo -n /usr/bin/unshare --net -- /usr/bin/setpriv \
+            --reuid="$(id -u)" --regid="$(id -g)" --clear-groups --no-new-privs \
+            /usr/bin/env -i HOME="$RUNNER_TEMP/qa1374-home" TMPDIR="$RUNNER_TEMP/qa1374-home" \
+              PATH="$PATH" CI=true GITHUB_ACTIONS=true TZ=UTC CONTACT1374_DIR="$RUNNER_TEMP/qa1374-images" \
+              CONTACT1374_BROWSER=/opt/google/chrome/chrome /bin/bash -eu -o pipefail <<'ISOLATED'
+          test "$(id -u)" -ne 0
+          test "$(/usr/sbin/ip -o link show | cut -d: -f2 | tr -d ' ')" = lo
+          node node_modules/vitest/vitest.mjs run --reporter=json --outputFile="$HOME/tests.json" \
+            src/components/communications/CommunicationsConsole.test.tsx \
+            src/lib/__tests__/admin-contact-draft-scope.test.tsx \
+            src/lib/__tests__/contact-automation-administration.test.tsx </dev/null >"$HOME/suite.log" 2>&1 || {
+              echo "::error::Contact unit suite failed"
+              exit 1
+            }
+          node - <<'RESULT'
+          const path = require("node:path");
+          const result = JSON.parse(require("node:fs").readFileSync(process.env.HOME + "/tests.json", "utf8"));
+          const expected = new Map([
+            ["src/components/communications/CommunicationsConsole.test.tsx", 6],
+            ["src/lib/__tests__/admin-contact-draft-scope.test.tsx", 65],
+            ["src/lib/__tests__/contact-automation-administration.test.tsx", 17],
+          ]);
+          for (const file of result.testResults) {
+            const key = path.relative(process.cwd(), file.name);
+            if (file.assertionResults.length !== expected.get(key) ||
+                !file.assertionResults.every(t => t.status === "passed")) throw Error("Unexpected contact results");
+            expected.delete(key);
+          }
+          if (!result.success || expected.size || result.numPassedTests !== 88) throw Error("Incomplete contact run");
+          console.log("PASS1374-VITEST 88/88");
+          RESULT
+          node .qa1374/preview-contact1374.mjs </dev/null | tee "$HOME/browser.log"
+          test "$(grep '^PASS1374-BROWSER ' "$HOME/browser.log" | LC_ALL=C sort -u | wc -l)" -eq 8
+          test "$(grep '^CONTACT1374-OK .* 4$' "$HOME/browser.log" | LC_ALL=C sort -u | wc -l)" -eq 8
+          grep -qx CONTACT1374-BROWSER-OK "$HOME/browser.log"
+          ISOLATED
+          python3 -I -B - "$RUNNER_TEMP/qa1374-images" <<'VERIFY'
+          import hashlib, pathlib, sys
+          base = pathlib.Path(sys.argv[1])
+          want = {f"contact-{lang}-{width}-{state}.png" for state in ("list","empty") for lang in ("ar-EG","ar-MSA","ar-Gulf","en") for width in (320,1280)}
+          files = sorted(base.iterdir())
+          if base.is_symlink() or {f.name for f in files} != want:
+              raise ValueError('Unexpected image inventory')
+          for f in files:
+              if f.is_symlink() or not f.is_file() or not (500 < f.stat().st_size < 4000000):
+                  raise ValueError('Invalid preview file')
+              blob = f.read_bytes()
+              if blob[:8] != bytes.fromhex('89504e470d0a1a0a'):
+                  raise ValueError('Expected PNG')
+              width = int(f.stem.split("-")[-2])
+              if int.from_bytes(blob[16:20], "big") != width or int.from_bytes(blob[20:24], "big") != (1600 if width == 320 else 1000):
+                  raise ValueError("Unexpected image dimensions")
+              print('IMG1374',f.name,hashlib.sha256(blob).hexdigest())
+          VERIFY
+      - name: Save only the synthetic contact views
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: contact-1374
+          path: ${{ runner.temp }}/qa1374-images/*.png
+          retention-days: 1
+          if-no-files-found: error
