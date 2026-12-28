@@ -1,6 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { useMemo } from "react";
+import { useId, useMemo, useState } from "react";
 import {
   BarChart3,
   Flame,
@@ -84,7 +84,13 @@ function chartDay(date: Date) {
   return date.getFullYear() * 10000 + (date.getMonth() + 1) * 100 + date.getDate();
 }
 
-function activityDays(events: readonly { created_at: string }[], locale: SupportedLocale) {
+/** `key` is the local date, so a day keeps its identity when the fourteen days move on. */
+type ActivityDay = { key: number; label: string; count: number };
+
+function activityDays(
+  events: readonly { created_at: string }[],
+  locale: SupportedLocale,
+): ActivityDay[] {
   const today = new Date();
   const counts = new Map<number, number>();
   for (const { created_at: stamp } of events) {
@@ -109,7 +115,8 @@ function activityDays(events: readonly { created_at: string }[], locale: Support
   return Array.from({ length: 14 }, (_, i) => {
     // Noon avoids midnight clock changes. Step by calendar dates, not 24-hour intervals.
     const date = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 13 + i, 12);
-    return { label: formatter.format(date), count: counts.get(chartDay(date)) ?? 0 };
+    const key = chartDay(date);
+    return { key, label: formatter.format(date), count: counts.get(key) ?? 0 };
   });
 }
 
@@ -136,6 +143,79 @@ function StatCard({
       <div className="text-2xl font-bold text-gradient">{value}</div>
       {hint && <div className="text-[11px] text-muted-foreground mt-1">{hint}</div>}
     </div>
+  );
+}
+
+function ActivityChart({ days, dayMax }: { days: ActivityDay[]; dayMax: number }) {
+  const t = useUiString();
+  const id = useId();
+  // The day is kept by date: it follows today until one is chosen, and again once that one is gone.
+  const [picked, setPicked] = useState<number>();
+  const found = days.findIndex((d) => d.key === picked);
+  const selected = found < 0 ? days.length - 1 : found;
+  const texts = days.map((d) =>
+    t("analytics.activityTooltip")
+      .replace("{date}", d.label)
+      .replace("{events}", eventCount(d.count, t)),
+  );
+
+  return (
+    <section className="glass rounded-2xl p-4 sm:p-5 border border-border/50 mb-6">
+      <div className="flex items-center gap-2 mb-4">
+        <CalendarDays className="h-4 w-4 text-primary" />
+        <h2 id={id} className="text-sm font-semibold">
+          {t("analytics.activityTitle")}
+        </h2>
+      </div>
+      {/* The space between bars belongs to the columns, so every point of the chart picks a day. */}
+      <div role="radiogroup" aria-labelledby={id} className="flex items-end h-32 -mx-[3px]">
+        {days.map((d, i) => (
+          <div
+            key={i}
+            title={texts[i]}
+            className="relative flex-1 min-w-0 h-full px-[3px] flex flex-col items-center justify-end rounded-md has-checked:bg-primary/15 has-focus-visible:outline-2 has-focus-visible:outline-primary"
+          >
+            <div
+              className="w-full rounded-t-md bg-[image:var(--gradient-primary)] transition-all"
+              style={{
+                height: `${Math.max((d.count / dayMax) * 100, 4)}%`,
+                opacity: d.count ? 1 : 0.2,
+              }}
+            />
+            <input
+              type="radio"
+              name={id}
+              aria-label={texts[i]}
+              checked={i === selected}
+              onChange={() => setPicked(d.key)}
+              // Today is already checked at first, and choosing it then fires no change.
+              onClick={() => setPicked(d.key)}
+              className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+            />
+          </div>
+        ))}
+      </div>
+      <div className="flex justify-between mt-2 text-[10px] text-muted-foreground">
+        <span>{days[0]?.label}</span>
+        <span>{days[days.length - 1]?.label}</span>
+      </div>
+      {/* Fourteen columns are too narrow for a thumb on a phone, so the reading is a picker there. */}
+      <select
+        aria-labelledby={id}
+        value={selected}
+        onChange={(e) => setPicked(days[Number(e.target.value)].key)}
+        className="mt-2 block min-h-11 w-full rounded-md border border-input bg-background px-3 text-base font-medium sm:hidden"
+      >
+        {texts.map((text, i) => (
+          <option key={i} value={i}>
+            {text}
+          </option>
+        ))}
+      </select>
+      <p className="mt-2 hidden text-center text-sm font-medium break-words sm:block">
+        {texts[selected]}
+      </p>
+    </section>
   );
 }
 
@@ -291,35 +371,7 @@ function AnalyticsContent() {
             </section>
 
             {/* Activity last 14 days */}
-            <section className="glass rounded-2xl p-4 sm:p-5 border border-border/50 mb-6">
-              <div className="flex items-center gap-2 mb-4">
-                <CalendarDays className="h-4 w-4 text-primary" />
-                <h2 className="text-sm font-semibold">{t("analytics.activityTitle")}</h2>
-              </div>
-              <div className="flex items-end gap-1.5 h-32">
-                {stats.days.map((d, i) => {
-                  const h = (d.count / stats.dayMax) * 100;
-                  return (
-                    <div
-                      key={i}
-                      className="flex-1 h-full flex flex-col items-center justify-end gap-1"
-                    >
-                      <div
-                        className="w-full rounded-t-md bg-[image:var(--gradient-primary)] transition-all"
-                        style={{ height: `${Math.max(h, 4)}%`, opacity: d.count ? 1 : 0.2 }}
-                        title={t("analytics.activityTooltip")
-                          .replace("{date}", d.label)
-                          .replace("{events}", eventCount(d.count, t))}
-                      />
-                    </div>
-                  );
-                })}
-              </div>
-              <div className="flex justify-between mt-2 text-[10px] text-muted-foreground">
-                <span>{stats.days[0]?.label}</span>
-                <span>{stats.days[stats.days.length - 1]?.label}</span>
-              </div>
-            </section>
+            <ActivityChart days={stats.days} dayMax={stats.dayMax} />
 
             {/* Two columns */}
             <div className="grid sm:grid-cols-2 gap-4 mb-6">
