@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, onlineManager } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({ load: vi.fn(), save: vi.fn(), users: vi.fn() }));
 vi.mock("@tanstack/react-start", () => ({ useServerFn: (fn: unknown) => fn }));
@@ -263,5 +263,73 @@ describe("a manual refresh after a save", () => {
     answer.resolve(saved);
     expect(await screen.findByText("Settings saved.")).toBeVisible();
     expect(mocks.save).toHaveBeenCalledOnce();
+  });
+
+  describe("while the connection is away", () => {
+    // Only the query library's own idea of the connection changes here.
+    afterEach(() => onlineManager.setOnline(true));
+
+    it("starts no save until the held read ends, and keeps the choices", async () => {
+      const { cap, save, refresh, submit } = await open();
+      fireEvent.change(cap(), { target: { value: "30" } });
+      fireEvent.click(screen.getByLabelText("WhatsApp"));
+      const reads = mocks.load.mock.calls.length;
+      onlineManager.setOnline(false);
+      fireEvent.click(refresh());
+      // Before the screen has caught up with the held read, and after.
+      submit();
+      await waitFor(() => expect(save()).toBeDisabled());
+      submit();
+      fireEvent.click(save());
+      expect(mocks.save).not.toHaveBeenCalled();
+      expect(mocks.load).toHaveBeenCalledTimes(reads);
+      expect(cap()).toBeEnabled();
+      expect(cap()).toHaveValue(30);
+
+      const read = later();
+      mocks.load.mockReturnValue(read.promise);
+      onlineManager.setOnline(true);
+      await waitFor(() => expect(mocks.load).toHaveBeenCalledTimes(reads + 1));
+      submit();
+      expect(save()).toBeDisabled();
+      read.resolve({ ...settings, sentToday: 3 });
+      await waitFor(() => expect(save()).toBeEnabled());
+      expect(screen.getByText(/Today's sends/)).toHaveTextContent("3 / 20");
+      expect(cap()).toHaveValue(30);
+      expect(screen.getByLabelText("WhatsApp")).toBeChecked();
+      expect(mocks.save).not.toHaveBeenCalled();
+
+      mocks.save.mockResolvedValue(saved);
+      submit();
+      expect(await screen.findByText("Settings saved.")).toBeVisible();
+      expect(mocks.save).toHaveBeenCalledExactlyOnceWith({
+        data: expect.objectContaining({
+          revision: 3,
+          channels: ["sms", "whatsapp"],
+          dailyCap: 30,
+        }),
+      });
+    });
+
+    it.each([
+      ["PHONE_CONTROL_CONFLICT", "conflict"],
+      ["unavailable", "failed"],
+    ] as const)(
+      "keeps the warning after %s while the read is held and after it",
+      async (error, name) => {
+        mocks.save.mockRejectedValue(new Error(error));
+        const { text, save, refresh } = await open();
+        fireEvent.click(save());
+        expect(await screen.findByText(text[name])).toBeVisible();
+        onlineManager.setOnline(false);
+        fireEvent.click(refresh());
+        await waitFor(() => expect(save()).toBeDisabled());
+        expect(screen.getByText(text[name])).toBeVisible();
+        onlineManager.setOnline(true);
+        await waitFor(() => expect(save()).toBeEnabled());
+        expect(screen.getByText(text[name])).toBeVisible();
+        expect(mocks.save).toHaveBeenCalledOnce();
+      },
+    );
   });
 });

@@ -30,7 +30,8 @@ export function PhoneAdministration({ locale }: { locale: SupportedLocale }) {
   });
   async function save(input: PhoneAdminInput) {
     // Asked of the cache, since the screen learns a moment later that a read has started.
-    if (saving || cache.isFetching({ queryKey, exact: true }) > 0) return;
+    // A read held back by a lost connection is still unfinished, so only "idle" will do.
+    if (saving || cache.getQueryState(queryKey)?.fetchStatus !== "idle") return;
     setSaving(true);
     setMessage(null);
     try {
@@ -79,7 +80,7 @@ export function PhoneAdministration({ locale }: { locale: SupportedLocale }) {
           value={query.data}
           locale={locale}
           busy={saving}
-          refreshing={query.isFetching}
+          refreshing={query.fetchStatus !== "idle"}
           save={save}
         />
       )}
