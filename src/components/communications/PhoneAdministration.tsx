@@ -81,6 +81,7 @@ export function PhoneAdministration({ locale }: { locale: SupportedLocale }) {
           locale={locale}
           busy={saving}
           refreshing={query.fetchStatus !== "idle"}
+          waiting={query.isPaused}
           save={save}
         />
       )}
@@ -94,6 +95,7 @@ function PhoneControlForm({
   locale,
   busy,
   refreshing,
+  waiting,
   save,
 }: {
   value: PhoneAdminSnapshot;
@@ -101,6 +103,8 @@ function PhoneControlForm({
   busy: boolean;
   /** Holds back saving only; the choices stay open. */
   refreshing: boolean;
+  /** The refresh is held back until the connection returns. */
+  waiting: boolean;
   save(input: PhoneAdminInput): Promise<void>;
 }) {
   const { user } = useAuth();
@@ -235,20 +239,32 @@ function PhoneControlForm({
             </div>
           </fieldset>
         </fieldset>
-        <Button
-          type="submit"
-          disabled={
-            busy ||
-            refreshing ||
-            !channels.length ||
-            !Number.isInteger(cap) ||
-            cap < 1 ||
-            cap > 100 ||
-            testUsers.length > 100
-          }
-        >
-          {t("حفظ الإعدادات", "Save settings")}
-        </Button>
+        <div>
+          <div role="status">
+            {waiting && (
+              <p className="mb-3 text-sm text-muted-foreground">
+                {t(
+                  "التحديث بانتظار عودة الاتصال، والحفظ غير متاح حتى يكتمل.",
+                  "The refresh is waiting for the connection. Saving is unavailable until it finishes.",
+                )}
+              </p>
+            )}
+          </div>
+          <Button
+            type="submit"
+            disabled={
+              busy ||
+              refreshing ||
+              !channels.length ||
+              !Number.isInteger(cap) ||
+              cap < 1 ||
+              cap > 100 ||
+              testUsers.length > 100
+            }
+          >
+            {t("حفظ الإعدادات", "Save settings")}
+          </Button>
+        </div>
       </form>
       <h3 className="font-bold">{t("آخر محاولات التحقق", "Recent verification attempts")}</h3>
       {!value.recent.length ? (

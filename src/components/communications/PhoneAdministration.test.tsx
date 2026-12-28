@@ -331,5 +331,79 @@ describe("a manual refresh after a save", () => {
         expect(mocks.save).toHaveBeenCalledOnce();
       },
     );
+
+    const waiting = {
+      en: "The refresh is waiting for the connection. Saving is unavailable until it finishes.",
+      ar: "التحديث بانتظار عودة الاتصال، والحفظ غير متاح حتى يكتمل.",
+    };
+
+    it.each(["ar-EG", "ar-MSA", "ar-Gulf", "en"] as SupportedLocale[])(
+      "explains the wait once, inside the form, until the read resumes, in %s",
+      async (locale) => {
+        const note = waiting[locale === "en" ? "en" : "ar"];
+        mocks.save.mockResolvedValue(saved);
+        const { text, cap, save, refresh } = await open(locale);
+        fireEvent.click(save());
+        await screen.findByText(text.saved);
+        expect(screen.queryByText(note)).not.toBeInTheDocument();
+        fireEvent.change(cap(), { target: { value: "30" } });
+        onlineManager.setOnline(false);
+        fireEvent.click(refresh());
+        const shown = await screen.findByText(note);
+        const region = shown.closest('[role="status"]')!;
+        expect(region).toHaveTextContent(new RegExp(`^${note}$`));
+        expect(cap().form).toContainElement(shown);
+        expect(screen.queryByText(text.saved)).not.toBeInTheDocument();
+        // Asking again while still away changes nothing.
+        fireEvent.click(refresh());
+        await waitFor(() => expect(save()).toBeDisabled());
+        expect(screen.getAllByText(note)).toHaveLength(1);
+
+        const read = later();
+        mocks.load.mockReturnValue(read.promise);
+        onlineManager.setOnline(true);
+        await waitFor(() => expect(screen.queryByText(note)).not.toBeInTheDocument());
+        // Gone as soon as the read goes on, though it has not ended.
+        expect(save()).toBeDisabled();
+        expect(region).toBeInTheDocument();
+        read.resolve(saved);
+        await waitFor(() => expect(save()).toBeEnabled());
+        expect(screen.queryByText(note)).not.toBeInTheDocument();
+        expect(screen.queryByText(text.saved)).not.toBeInTheDocument();
+        expect(cap()).toHaveValue(30);
+      },
+    );
+
+    it.each([
+      ["PHONE_CONTROL_CONFLICT", "conflict"],
+      ["unavailable", "failed"],
+    ] as const)("keeps the explanation apart from the warning after %s", async (error, name) => {
+      mocks.save.mockRejectedValue(new Error(error));
+      const { text, save, refresh } = await open();
+      fireEvent.click(save());
+      const warning = await screen.findByText(text[name]);
+      onlineManager.setOnline(false);
+      fireEvent.click(refresh());
+      const shown = await screen.findByText(waiting.en);
+      expect(screen.getAllByText(text[name])).toEqual([warning]);
+      expect(warning).toHaveTextContent(new RegExp(`^${text[name]}$`));
+      expect(shown.closest('[role="status"]')).not.toBe(warning.closest('[role="status"]'));
+      mocks.load.mockRejectedValue(new Error("unavailable"));
+      onlineManager.setOnline(true);
+      expect(await screen.findByRole("alert")).toHaveTextContent(text.error);
+      expect(screen.queryByText(waiting.en)).not.toBeInTheDocument();
+      expect(screen.getByText(text[name])).toBeVisible();
+    });
+
+    it("does not show the explanation during an ordinary read", async () => {
+      const { save, refresh } = await open();
+      const read = later();
+      mocks.load.mockReturnValue(read.promise);
+      fireEvent.click(refresh());
+      await waitFor(() => expect(save()).toBeDisabled());
+      expect(screen.queryByText(waiting.en)).not.toBeInTheDocument();
+      read.resolve(settings);
+      await waitFor(() => expect(save()).toBeEnabled());
+    });
   });
 });
