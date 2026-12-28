@@ -494,4 +494,77 @@ describe("a session that changes before the screen is drawn again", () => {
     expect(box().getByRole("button", { name: actions.close.button })).toBeEnabled();
     expect(asked()).toHaveLength(2);
   });
+
+  it.each(names)("starts no %s for the first with the second one's session", async (name) => {
+    await open();
+    type(reference(), "DRAFT-1");
+    announceUndrawn(signedIn("second"));
+    expect(row("first")).toBeVisible();
+    press(actions[name].button);
+    await answersOnly();
+    expect(mocks[name]).not.toHaveBeenCalled();
+    await draw();
+    expect(mocks[name]).not.toHaveBeenCalled();
+    expect(row("second")).toBeVisible();
+    expect(box().getByRole("button", { name: actions[name].button })).toBeEnabled();
+    expect(reference()).toHaveValue("");
+    expect(asked()).toEqual([
+      ["first", {}],
+      ["second", {}],
+    ]);
+  });
+
+  it.each(names)(
+    "starts one %s for the same account, pressed just as it signs in again",
+    async (name) => {
+      await open();
+      type(reference(), "DRAFT-1");
+      announceUndrawn(signedIn("first", 1));
+      press(actions[name].button);
+      press(actions[name].button);
+      await answersOnly();
+      await draw();
+      expect(mocks[name]).toHaveBeenCalledExactlyOnceWith({
+        data: name === "close" ? { requestId, reference: "DRAFT-1" } : { requestId },
+      });
+      expect(screen.getByText(new RegExp(actions[name].message))).toBeVisible();
+      expect(box().getByRole("button", { name: actions[name].button })).toBeEnabled();
+      expect(asked()).toHaveLength(2);
+    },
+  );
+
+  // The change may fall on any of the small steps between the answer and the read.
+  const steps = [0, 1, 2, 3, 4, 5, 6];
+  const after = (count: number, run: () => void): void =>
+    count === 0 ? run() : queueMicrotask(() => after(count - 1, run));
+
+  it.each(names.flatMap((name) => steps.map((step) => [name, step] as const)))(
+    "never reads with the second one's session after a %s, %i steps after its answer",
+    async (name, step) => {
+      const answer = await start(name);
+      answer.resolve();
+      after(step, () => announceUndrawn(signedIn("second")));
+      await answersOnly();
+      expect(row("first")).toBeVisible();
+      expect(asked().filter(([account]) => account === "second")).toEqual([]);
+      await draw();
+      expect(row("second")).toBeVisible();
+      expect(asked().filter(([account]) => account === "second")).toHaveLength(1);
+      expect(document.body).not.toHaveTextContent(actions[name].message);
+    },
+  );
+
+  it.each(names.flatMap((name) => steps.map((step) => [name, step] as const)))(
+    "finishes a %s for the same account, signed in again %i steps after its answer",
+    async (name, step) => {
+      const answer = await start(name);
+      answer.resolve();
+      after(step, () => announceUndrawn(signedIn("first", 1)));
+      await answersOnly();
+      await draw();
+      expect(screen.getByText(new RegExp(actions[name].message))).toBeVisible();
+      expect(box().getByRole("button", { name: actions[name].button })).toBeEnabled();
+      expect(asked()).toHaveLength(2);
+    },
+  );
 });

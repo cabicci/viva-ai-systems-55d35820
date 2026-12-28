@@ -71,33 +71,35 @@ function ContactRequests({ locale }: { locale: SupportedLocale }) {
   const [requestId, setRequestId] = useState<string | undefined>();
   const [message, setMessage] = useState("");
   const [saving, setSaving] = useState(false);
-  // An action may end after the account has changed, even before this screen has been taken away.
-  // Reading then would use the next account's session and keep its rows under this one.
+  // The account may change before this screen is taken away. Whatever starts then would use the
+  // next account's session, and a read would keep its rows under this one.
   const latestAuth = useRef(auth);
   const shown = useRef(false);
-  const waiting = useRef<((mine: boolean) => void)[]>([]);
-  const answerWaiting = (mine: boolean) =>
-    waiting.current.splice(0).forEach((resolve) => resolve(mine));
+  const waiting = useRef<(() => void)[]>([]);
+  const wakeWaiting = () => waiting.current.splice(0).forEach((wake) => wake());
   const isDrawnAuthCurrent = () =>
     latestAuth.current.isAuthGenerationCurrent(latestAuth.current.authGeneration);
   useLayoutEffect(() => {
     latestAuth.current = auth;
-    if (isDrawnAuthCurrent()) answerWaiting(true);
+    wakeWaiting();
   });
   useLayoutEffect(() => {
     shown.current = true;
     return () => {
       shown.current = false;
-      answerWaiting(false);
+      wakeWaiting();
     };
   }, []);
   /**
-   * Whether this screen still belongs to the signed-in account. When the session has changed but is
-   * not drawn yet, the drawing decides: the same account stays here, another one takes it away.
+   * Starts something only while this screen belongs to the signed-in account, with nothing awaited
+   * between the check and the start. When the session has changed but is not drawn yet, the drawing
+   * decides: the same account goes on, and for another one nothing starts.
    */
-  async function isStillMine() {
-    if (!shown.current || isDrawnAuthCurrent()) return shown.current;
-    return new Promise<boolean>((resolve) => waiting.current.push(resolve));
+  async function whileMine<T>(start: () => T) {
+    while (shown.current && !isDrawnAuthCurrent()) {
+      await new Promise<void>((resolve) => waiting.current.push(resolve));
+    }
+    return shown.current ? start() : undefined;
   }
   const t = (ar: string, en: string) => (locale === "en" ? en : ar);
   const query = useQuery({
@@ -130,22 +132,23 @@ function ContactRequests({ locale }: { locale: SupportedLocale }) {
     setSaving(true);
     setMessage("");
     try {
-      await withdraw({ data: { requestId: id } });
-      if (!(await isStillMine())) return;
-      await query.refetch();
-      if (!(await isStillMine())) return;
-      setMessage(
-        t(
-          "تم تسجيل سحب الموافقة وإيقاف الإرسال اللاحق. الإرسال الذي بدأ بالفعل قد لا يمكن استرجاعه.",
-          "Consent withdrawal recorded; future sends stopped. A send already in progress may not be recallable.",
+      await whileMine(() => withdraw({ data: { requestId: id } }));
+      await whileMine(() => query.refetch());
+      await whileMine(() =>
+        setMessage(
+          t(
+            "تم تسجيل سحب الموافقة وإيقاف الإرسال اللاحق. الإرسال الذي بدأ بالفعل قد لا يمكن استرجاعه.",
+            "Consent withdrawal recorded; future sends stopped. A send already in progress may not be recallable.",
+          ),
         ),
       );
     } catch {
-      if (!(await isStillMine())) return;
-      setMessage(
-        t(
-          "تعذر تسجيل السحب. لم نعتبره مكتملًا؛ أعد المحاولة.",
-          "Withdrawal could not be recorded. It is not complete; retry.",
+      await whileMine(() =>
+        setMessage(
+          t(
+            "تعذر تسجيل السحب. لم نعتبره مكتملًا؛ أعد المحاولة.",
+            "Withdrawal could not be recorded. It is not complete; retry.",
+          ),
         ),
       );
     } finally {
@@ -170,22 +173,23 @@ function ContactRequests({ locale }: { locale: SupportedLocale }) {
     setSaving(true);
     setMessage("");
     try {
-      await closeManually({ data: input.data });
-      if (!(await isStillMine())) return;
-      await query.refetch();
-      if (!(await isStillMine())) return;
-      setMessage(
-        t(
-          "أُغلق الطلب للمعالجة اليدوية وسُجّل مرجع المراجعة. لم نعتبره مقبولًا في نظام المتابعة ولم نرسل متابعة آلية.",
-          "Closed for manual handling with the review reference recorded. No enquiry-system acceptance was asserted and no automatic follow-up was sent.",
+      await whileMine(() => closeManually({ data: input.data }));
+      await whileMine(() => query.refetch());
+      await whileMine(() =>
+        setMessage(
+          t(
+            "أُغلق الطلب للمعالجة اليدوية وسُجّل مرجع المراجعة. لم نعتبره مقبولًا في نظام المتابعة ولم نرسل متابعة آلية.",
+            "Closed for manual handling with the review reference recorded. No enquiry-system acceptance was asserted and no automatic follow-up was sent.",
+          ),
         ),
       );
     } catch {
-      if (!(await isStillMine())) return;
-      setMessage(
-        t(
-          "تعذر الإغلاق. قد يكون إرسال الطلب لا يزال جاريًا؛ حدّث الحالة وراجعها.",
-          "Closure failed. A submission may still be in progress; refresh and review its status.",
+      await whileMine(() =>
+        setMessage(
+          t(
+            "تعذر الإغلاق. قد يكون إرسال الطلب لا يزال جاريًا؛ حدّث الحالة وراجعها.",
+            "Closure failed. A submission may still be in progress; refresh and review its status.",
+          ),
         ),
       );
     } finally {
