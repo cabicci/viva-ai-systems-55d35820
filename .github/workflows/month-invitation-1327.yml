@@ -1,0 +1,232 @@
+name: Check personal month invitation and coupon price changes
+on:
+  push:
+    branches: [lab/month-invitation-1327]
+permissions:
+  contents: read
+jobs:
+  isolated:
+    if: github.repository == 'cabicci/viva-ai-systems-55d35820' && github.event.created && !github.event.deleted && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /bun.lock
+            /package.json
+            /scripts/ci/charge-review-179.sh
+            /scripts/ci/connected.mjs
+            /scripts/ci/connected.sh
+            /scripts/ci/consent-renewal-211.sh
+            /scripts/ci/month-build.mjs
+            /scripts/ci/month-coupons-211.sh
+            /scripts/ci/month-fonts.json
+            /scripts/ci/month-purchase-211.sh
+            /scripts/ci/resume.mjs
+            /scripts/ci/resume.sh
+            /src/components/commerce/CheckoutStep.tsx
+            /src/components/commerce/OrderTimingNote.tsx
+            /src/components/ui/button.tsx
+            /src/components/ui/dialog.tsx
+            /src/lib/commerce/charge-review.test.ts
+            /src/lib/commerce/charge-review.ts
+            /src/lib/commerce/closed-offer.ts
+            /src/lib/commerce/connected-month.ts
+            /src/lib/commerce/consent-renewal.test.ts
+            /src/lib/commerce/coupon-month.test.ts
+            /src/lib/commerce/dispatch.ts
+            /src/lib/commerce/month-access.ts
+            /src/lib/commerce/month-order.ts
+            /src/lib/commerce/month-proof.ts
+            /src/lib/commerce/month-purchase.test.ts
+            /src/lib/commerce/personal-coverage.ts
+            /src/lib/commerce/personal-order-store.ts
+            /src/lib/commerce/personal-order.ts
+            /src/lib/commerce/plan-return.test.ts
+            /src/lib/commerce/plan-return.ts
+            /src/lib/commerce/quote-decision.ts
+            /src/lib/commerce/renewal-simulation.ts
+            /src/lib/commerce/renewal-snapshot.ts
+            /src/lib/commerce/renewal-status.test.ts
+            /src/lib/commerce/renewal-status.ts
+            /src/lib/commerce/renewal-store.ts
+            /src/lib/commerce/resume-month.ts
+            /src/lib/commerce/return-checkout.test.ts
+            /src/lib/commerce/return-checkout.ts
+            /src/lib/commerce/return-renewal-case.ts
+            /src/lib/utils.ts
+            /src/month/MonthHost.tsx
+            /src/month/MonthPreview.tsx
+            /src/month/entry.tsx
+            /src/styles.css
+            /src/test/setup.ts
+            /tests/fixtures/journey-closed-offer.sql
+            /tests/fixtures/journey-dispatch.sql
+            /tests/fixtures/journey-interlock.sql
+            /tests/fixtures/journey-invitation.sql
+            /tests/fixtures/journey-read.sql
+            /tests/fixtures/journey-renewal.sql
+            /tests/fixtures/journey-schema.sql
+            /tests/fixtures/journey-settlement.sql
+            /tsconfig.json
+            /vitest.config.ts
+            /src/components/commerce/CheckoutFeedbackCopy.test.ts
+            /src/components/commerce/CheckoutFeedbackCopy.ts
+            /src/components/commerce/CheckoutFeedbackLanguages.test.tsx
+            /src/components/commerce/CheckoutReviewStatus.test.tsx
+            /src/components/commerce/CheckoutReviewStatus.tsx
+            /src/components/commerce/CouponEntryFeedback.test.tsx
+            /src/components/commerce/CouponEntryFeedback.tsx
+            /src/lib/locale/types.ts
+            /patches/
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: "1.5.0"
+      - name: Check inputs and prepare isolated runner
+        id: prepare
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 02db85d3c1f55601f728c6563739028d5c9e52bc
+          test "$(git diff --name-only HEAD^ HEAD | LC_ALL=C sort | paste -sd, -)" = '.github/workflows/month-invitation-1327.yml,scripts/ci/charge-review-179.sh,scripts/ci/connected.mjs,scripts/ci/connected.sh,scripts/ci/consent-renewal-211.sh,scripts/ci/month-build.mjs,scripts/ci/month-coupons-211.sh,scripts/ci/month-fonts.json,scripts/ci/month-purchase-211.sh,scripts/ci/resume.mjs,scripts/ci/resume.sh,src/components/commerce/CheckoutFeedbackCopy.test.ts,src/components/commerce/CheckoutFeedbackCopy.ts,src/components/commerce/CheckoutFeedbackLanguages.test.tsx,src/components/commerce/CheckoutReviewStatus.test.tsx,src/components/commerce/CheckoutReviewStatus.tsx,src/components/commerce/CouponEntryFeedback.test.tsx,src/components/commerce/CouponEntryFeedback.tsx,src/components/commerce/OrderTimingNote.tsx,src/lib/commerce/charge-review.test.ts,src/lib/commerce/charge-review.ts,src/lib/commerce/closed-offer.ts,src/lib/commerce/connected-month.ts,src/lib/commerce/consent-renewal.test.ts,src/lib/commerce/coupon-month.test.ts,src/lib/commerce/dispatch.ts,src/lib/commerce/month-access.ts,src/lib/commerce/month-order.ts,src/lib/commerce/month-proof.ts,src/lib/commerce/month-purchase.test.ts,src/lib/commerce/personal-coverage.ts,src/lib/commerce/personal-order-store.ts,src/lib/commerce/personal-order.ts,src/lib/commerce/plan-return.test.ts,src/lib/commerce/plan-return.ts,src/lib/commerce/renewal-simulation.ts,src/lib/commerce/renewal-snapshot.ts,src/lib/commerce/renewal-status.test.ts,src/lib/commerce/renewal-status.ts,src/lib/commerce/renewal-store.ts,src/lib/commerce/resume-month.ts,src/lib/commerce/return-checkout.test.ts,src/lib/commerce/return-checkout.ts,src/lib/commerce/return-renewal-case.ts,src/month/MonthHost.tsx,src/month/MonthPreview.tsx,src/month/entry.tsx,tests/fixtures/journey-closed-offer.sql,tests/fixtures/journey-dispatch.sql,tests/fixtures/journey-interlock.sql,tests/fixtures/journey-invitation.sql,tests/fixtures/journey-read.sql,tests/fixtures/journey-renewal.sql,tests/fixtures/journey-schema.sql,tests/fixtures/journey-settlement.sql'
+          sha256sum -c <<'SUMS'
+          f0d6d2ebc7c3e858ad0d2d2b2a04d43e5f3cbe30582b77bdcc41fc926e61313c  scripts/ci/charge-review-179.sh
+          2e5293029ab0e110fad7ddf884767ab7618f3fb26e4df09daec476217f5f0a56  scripts/ci/connected.mjs
+          6a25ecbaf1cc5691c91ef26c0c07ac8f6841c6296e68280356a4192ffb5877d6  scripts/ci/connected.sh
+          726c523379e09392dc7bbf18d74e5600c5aea7d368d317273736005d4c710fab  scripts/ci/consent-renewal-211.sh
+          c486dd41eccf747e1a0a24ccfe04b149d4fd4282ce444cea1f424e7a653a67c8  scripts/ci/month-build.mjs
+          b17f567180911a651805d08f14885d7001f567802eb04bf2eb8644d7a12b9b77  scripts/ci/month-coupons-211.sh
+          304dd660afbdd5a2fe974d872eff2c8132b19515bab64d61101b9c27ce1b2d65  scripts/ci/month-fonts.json
+          f6e93ee259fcbb28c31a6a881c9217b57743d65a19e70ca5eb7602bea7ed3402  scripts/ci/month-purchase-211.sh
+          2401e5626ffe5afd4b24dd2c7e3d18c01cc3f6ad57e314573e527056fbc84dc7  scripts/ci/resume.mjs
+          568d05a883c26facdfbc8e3132bc66d4b54d3e3aff8a0c3ce39a5239430c1fdf  scripts/ci/resume.sh
+          a0c2bd58ac55180bc3d845d551643d1dab5011cff0f1f3e76d6e74104dafcf41  src/components/commerce/OrderTimingNote.tsx
+          a59fd38d599b384ed8df0cbade00ded7ca8e41b7f381b6093da7eb60e0c63b25  src/lib/commerce/charge-review.test.ts
+          9635740419c8ad250e4c0db47d65840d560a60ab637d656b33e82c94b30be7d4  src/lib/commerce/charge-review.ts
+          10e8f2bcc637d44357b04f9d0d4b77eb4639a2356a09d643b10f17656bafe7ec  src/lib/commerce/closed-offer.ts
+          5cbcdcc39644aec57497b8c999451297cfad5b37321dd6c622d4fd730fe45369  src/lib/commerce/connected-month.ts
+          429c671772dc3f33efab3aca9aca6563fefa6a02e91df44dcdc450d364982a88  src/lib/commerce/consent-renewal.test.ts
+          87b0175a193e5f92dc828ae109e590256e3832b297b8cfb1dbcdb86279db1aa7  src/lib/commerce/coupon-month.test.ts
+          7fcb0a49a5dadf1316a9f5489a84784e14b5342488f858441d16dc978de92496  src/lib/commerce/dispatch.ts
+          c000b4551f8e2614183e4a54498ecf6aa23512e057edfcd50efa6cf51b0ca0b6  src/lib/commerce/month-access.ts
+          5e94a1df988402ecb1b4db90846bd861db4624a4a8162b1fc39831e675b9de2d  src/lib/commerce/month-order.ts
+          69df98050b0c6318770a9e5c5d9e931d3e5812f4a55465074da53beb06a7999e  src/lib/commerce/month-proof.ts
+          3a63af9d76522efd461a829b4ec7c5db8c802206610a6d9f942e300ca31818ef  src/lib/commerce/month-purchase.test.ts
+          ff77800bfaae60f35683a2cbe1616b9ebe069af303bedbae0fad7eaf35954740  src/lib/commerce/personal-coverage.ts
+          fc03ba0b9f23fbe4fd88514fb546c8dcb34682ba9ee34d23d910a419da27aaf1  src/lib/commerce/personal-order-store.ts
+          0f0411fd9f4a595b7f2dcb8bb12ac48906b4422e0744f24184f604dd1e3208ee  src/lib/commerce/personal-order.ts
+          f65bbb88205deedf2b93851e98915e3d64f23c743425e621e1bf9ea35b37ebd3  src/lib/commerce/plan-return.test.ts
+          4300b91926d226b4af47619347c38ca5235323f20d22a9f1a2d78b69ee221c14  src/lib/commerce/plan-return.ts
+          6d4250f36b05d79070f660588112197e4c6d9542c9117ddcb5e29dca30783e1e  src/lib/commerce/renewal-simulation.ts
+          9d6acad4e83bf4f64af2057186c2d260324d31b4bef4b0994b0d53479bc65c5f  src/lib/commerce/renewal-snapshot.ts
+          cb4c6eb953962cda3f70876412ba2b46c6a3631ae04ea43ae9ddc08db7f093a4  src/lib/commerce/renewal-status.test.ts
+          2ffedc33fb412d96a787e4007d98cf1f098d5dc3a71ad2a953c71489654698eb  src/lib/commerce/renewal-status.ts
+          12c01a40b0afe58574dca31001ca3c1964efab7797fae473cd6ea78c9475fddf  src/lib/commerce/renewal-store.ts
+          a9a54c27143b7c7fc376d8312ce96e17fa3d0947951f89de5e9ea213508fccf2  src/lib/commerce/resume-month.ts
+          bc38e709eb88d8d665b5241241a1ec3ac15dbade33792d0ca9924487ecc64c02  src/lib/commerce/return-checkout.test.ts
+          6292069a2323cb458a8e2da17c35f16e369206c08d8620f657573cc3ffb3826e  src/lib/commerce/return-checkout.ts
+          ae222720e89572de40200395fcd27fba027e9f99738eaf94ec47bf6174c37cbf  src/lib/commerce/return-renewal-case.ts
+          a37332ddabff94021c5221c8b45eedfbf37cd1f4691752ed73dcf7bd977dd1ad  src/month/MonthHost.tsx
+          582e04c052a84c336388a63ac48e35c3c806cdcaa3405ffc0602423d3a937965  src/month/MonthPreview.tsx
+          6dd486f603104658941dd1dcaccaa02b346d8f3fbf14b76090175bbc89bf2518  src/month/entry.tsx
+          dcb84c183d8ef768f3ef8a8e99a8c49bf05c904e19b9f69ad41e60748e5c5c6a  tests/fixtures/journey-closed-offer.sql
+          1e5fe44e7eb9380c5057d625f174555f7a18ec4da491afd4788fc9522b4369d5  tests/fixtures/journey-dispatch.sql
+          1382e6dd7fafd98d12fd5264771567945c74f644a58872aa31c9030cfe9acd2a  tests/fixtures/journey-interlock.sql
+          4d428d85ad3217bb51dc705ab05cebdebec45ee82d7e200afe7d47e661e814a1  tests/fixtures/journey-invitation.sql
+          6b63204f009bc91eb0acdd2cfa03accc63d31be7be7904fa76deb966702920bc  tests/fixtures/journey-read.sql
+          fa829b3cd367af867a43b6354086a2f0b41b42071ed9aa6884c2e3543f5c53a1  tests/fixtures/journey-renewal.sql
+          74d02f5304f889d70e3240a2e9bcbe1ea7492f447af85c6aebeb08b9bcf25f88  tests/fixtures/journey-schema.sql
+          ccf7086c09a1fc4f538241176a6a7a33c78b2fdd8280a0af43a5e3513572288f  tests/fixtures/journey-settlement.sql
+          a201b65badae5a74fc694788245c7f713627c1538ba4c12cbc5f75b838743aaf  vitest.config.ts
+          dd96e740066fddaa65ac991498bc5c975614a4ba07f4f71b1253707521fbde7c  src/test/setup.ts
+          a439e8f3e66635c389cdd528df19656b3e9d27a846dc177d46f6aa88d3d8be24  src/lib/commerce/quote-decision.ts
+          5eb441fdbcf134fe84cb35dde07878a4b080905433601d2056310e9f40004eac  src/components/commerce/CheckoutStep.tsx
+          ab30c6404ac458e629ca6052510e42816f6134a8dd6f17ed06e81bf556fbb142  src/components/ui/button.tsx
+          ea459126e1a71b4db2960c9893d436fb6fecce3444ffadcdddcc52d643a7d35f  src/components/ui/dialog.tsx
+          d1f1e0d62cb8d8d1e04c26e14de842d8a151f75812d81b046c65b5d1fe8e4b27  src/lib/utils.ts
+          cbe3e1c959dd48abca6fdbc5d939ae9266f2980b145b338725d9cdec261ea4c8  src/styles.css
+          3a50079262b3ad057518c6173630902d93970653b8112db9721c7d416fa62bc6  package.json
+          8e204dc1be292ec69ef3a49d72abce98a99c6bd38dea14730861b837bd19a343  bun.lock
+          360bf578fcd23c998f61f7a619feae8b4353b83b08d3886ecd9b49ca1117bc0d  tsconfig.json
+          ce23bcf6ec0d115ad883ee759100200a4d06ec709171c3503cc7458f287271af  src/lib/locale/types.ts
+          2a52b2287027f06ab884f69855a8cfa42f211d92b22b2d55e2e719272d5950c0  src/components/commerce/CouponEntryFeedback.test.tsx
+          8548312a3f9a4547f8bb48e8110dc00d71564191b33b7fb1504e6ef5d1d4e942  src/components/commerce/CouponEntryFeedback.tsx
+          0fd4767ede55970e296b3d9e73e452eb6141c9aad23932d143da1d5f7f55e978  src/components/commerce/CheckoutReviewStatus.test.tsx
+          ac3033929bd3e47debac2e46b3f0ca6ff89ba5ead7b337332a47509db55a3d8f  src/components/commerce/CheckoutReviewStatus.tsx
+          894b0ef7e6d3abbe254e9487a9fc143384b487cfcfac36aa52479e498281f350  src/components/commerce/CheckoutFeedbackCopy.test.ts
+          fc8ec0d94e957388b65be46b4fe91f0cb96f0555a38543e62a58490c9d1caef9  src/components/commerce/CheckoutFeedbackCopy.ts
+          9151996a5f94e31b5841fdef3144bd2732edbc6ac3435913954225da09410d01  src/components/commerce/CheckoutFeedbackLanguages.test.tsx
+          SUMS
+          bun install --frozen-lockfile --ignore-scripts
+      - name: Verify fonts for isolated browser cases
+        id: fonts
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d "$RUNNER_TEMP/month.XXXXXX")"
+          echo "work=$work" >> "$GITHUB_OUTPUT"
+          curl --proto "=https" --max-time 15 -fsS --max-filesize 180000 "https://fonts.gstatic.com/s/tajawal/v12/Iurf6YBj_oCad4k1l5qjHrRpiYlJ.woff2" -o "$work/arabic300.woff2"
+          echo "5d193428e0bb76ca068ded1de74c6365adf14390d69dba944061ff6969a72977  $work/arabic300.woff2" | sha256sum -c -
+          curl --proto "=https" --max-time 15 -fsS --max-filesize 180000 "https://fonts.gstatic.com/s/tajawal/v12/Iurf6YBj_oCad4k1l5qjHrFpiQ.woff2" -o "$work/latin300.woff2"
+          echo "d2c657214a232704251c3ad2733fefde88159c61e9b30b424502acabd6ff7427  $work/latin300.woff2" | sha256sum -c -
+          curl --proto "=https" --max-time 15 -fsS --max-filesize 180000 "https://fonts.gstatic.com/s/tajawal/v12/Iura6YBj_oCad4k1nzSBC45I.woff2" -o "$work/arabic400.woff2"
+          echo "6c9081fd00db08800850fa7d214593aa94992be5159e97557aa60197252cb95a  $work/arabic400.woff2" | sha256sum -c -
+          curl --proto "=https" --max-time 15 -fsS --max-filesize 180000 "https://fonts.gstatic.com/s/tajawal/v12/Iura6YBj_oCad4k1nzGBCw.woff2" -o "$work/latin400.woff2"
+          echo "b081f7bf790678b56a2c0502651d6873cbabc09e78fe40655df15f918b1e369b  $work/latin400.woff2" | sha256sum -c -
+          curl --proto "=https" --max-time 15 -fsS --max-filesize 180000 "https://fonts.gstatic.com/s/tajawal/v12/Iurf6YBj_oCad4k1l8KiHrRpiYlJ.woff2" -o "$work/arabic500.woff2"
+          echo "4255019c1cd986f7cda7869df69baf72730d61304ae14baba4acfeb13085da54  $work/arabic500.woff2" | sha256sum -c -
+          curl --proto "=https" --max-time 15 -fsS --max-filesize 180000 "https://fonts.gstatic.com/s/tajawal/v12/Iurf6YBj_oCad4k1l8KiHrFpiQ.woff2" -o "$work/latin500.woff2"
+          echo "9986de5db80ec050300f1cea25d651a5779ae62b91a39b5667ac23d0c7668cbb  $work/latin500.woff2" | sha256sum -c -
+          curl --proto "=https" --max-time 15 -fsS --max-filesize 180000 "https://fonts.gstatic.com/s/tajawal/v12/Iurf6YBj_oCad4k1l4qkHrRpiYlJ.woff2" -o "$work/arabic700.woff2"
+          echo "fa5e72326681abee3a4952be582e1c2c2abb27932ef262610c078ce89541f919  $work/arabic700.woff2" | sha256sum -c -
+          curl --proto "=https" --max-time 15 -fsS --max-filesize 180000 "https://fonts.gstatic.com/s/tajawal/v12/Iurf6YBj_oCad4k1l4qkHrFpiQ.woff2" -o "$work/latin700.woff2"
+          echo "de8f431c146ab1feb612cb7ced0842ae5c4e2f12067d13db0badeca73977200b  $work/latin700.woff2" | sha256sum -c -
+          curl --proto "=https" --max-time 15 -fsS --max-filesize 180000 "https://fonts.gstatic.com/s/tajawal/v12/Iurf6YBj_oCad4k1l5anHrRpiYlJ.woff2" -o "$work/arabic800.woff2"
+          echo "5fa525682b4805d95c59943bc4405b993dc9e028fd93cb96f4b50911f3b428b7  $work/arabic800.woff2" | sha256sum -c -
+          curl --proto "=https" --max-time 15 -fsS --max-filesize 180000 "https://fonts.gstatic.com/s/tajawal/v12/Iurf6YBj_oCad4k1l5anHrFpiQ.woff2" -o "$work/latin800.woff2"
+          echo "00241262004f96088a827ad4c5d423dbbc0648224e1cd990e5e5ff8e912157c9  $work/latin800.woff2" | sha256sum -c -
+          curl --proto "=https" --max-time 15 -fsS --max-filesize 180000 "https://fonts.gstatic.com/s/tajawal/v12/Iurf6YBj_oCad4k1l7KmHrRpiYlJ.woff2" -o "$work/arabic900.woff2"
+          echo "4d7f3fca4a75b2bd4291bf1b8c2fddfd86170993938a8a9b436fc0d7ec9ae3ae  $work/arabic900.woff2" | sha256sum -c -
+          curl --proto "=https" --max-time 15 -fsS --max-filesize 180000 "https://fonts.gstatic.com/s/tajawal/v12/Iurf6YBj_oCad4k1l7KmHrFpiQ.woff2" -o "$work/latin900.woff2"
+          echo "518d9efed800bdd33e0b5b09b2fe59debfff6656e5ea6e3b7169b26cbad269bc  $work/latin900.woff2" | sha256sum -c -
+      - name: Check the one-month purchase without external network
+        id: month
+        env:
+          FONTS: ${{ steps.fonts.outputs.work }}
+        run: |
+          set -euo pipefail
+          WORK="$(mktemp -d "$RUNNER_TEMP/browser.XXXXXX")"
+          cp "$FONTS"/*.woff2 "$WORK/"
+          test -d "$WORK"
+          echo "work=$WORK" >> "$GITHUB_OUTPUT"
+          tool="$(find "$RUNNER_TOOL_CACHE/node" -type f -path '*/x64/bin/node' | sort -V | tail -n 1)"
+          test -x "$tool"
+          export PATH="$(dirname "$tool"):$PATH"
+          test "$(id -u)" -ne 0
+          sudo -n /usr/bin/unshare --net -- /bin/sh -eu -c '
+            /usr/sbin/ip link set lo up
+            exec /usr/bin/setpriv --reuid="$1" --regid="$2" --clear-groups --no-new-privs \
+              /usr/bin/env -i HOME="$3" TMPDIR="$3" PATH="$4" CI=true TZ=UTC \
+              /bin/bash -eu -o pipefail
+          ' offline "$(id -u)" "$(id -g)" "$WORK" "$PATH" <<'OFFLINE'
+          test "$(id -u)" -ne 0
+          test "$(/usr/sbin/ip -o link show | cut -d: -f2 | tr -d ' ')" = lo
+          mkdir "$HOME/site"
+          cp --parents bun.lock package.json scripts/ci/connected.mjs scripts/ci/connected.sh scripts/ci/month-build.mjs scripts/ci/month-fonts.json scripts/ci/resume.mjs scripts/ci/resume.sh src/components/commerce/CheckoutStep.tsx src/components/commerce/OrderTimingNote.tsx src/components/ui/button.tsx src/components/ui/dialog.tsx src/lib/commerce/connected-month.ts src/lib/commerce/dispatch.ts src/lib/commerce/month-access.ts src/lib/commerce/month-order.ts src/lib/commerce/month-proof.ts src/lib/commerce/personal-coverage.ts src/lib/commerce/personal-order-store.ts src/lib/commerce/personal-order.ts src/lib/commerce/plan-return.ts src/lib/commerce/quote-decision.ts src/lib/commerce/renewal-simulation.ts src/lib/commerce/renewal-snapshot.ts src/lib/commerce/renewal-status.ts src/lib/commerce/renewal-store.ts src/lib/commerce/resume-month.ts src/lib/utils.ts src/month/MonthHost.tsx src/month/MonthPreview.tsx src/month/entry.tsx src/styles.css tests/fixtures/journey-dispatch.sql tests/fixtures/journey-interlock.sql tests/fixtures/journey-invitation.sql tests/fixtures/journey-read.sql tests/fixtures/journey-renewal.sql tests/fixtures/journey-schema.sql tests/fixtures/journey-settlement.sql tsconfig.json vitest.config.ts src/test/setup.ts src/lib/locale/types.ts src/components/commerce/CouponEntryFeedback.test.tsx src/components/commerce/CouponEntryFeedback.tsx src/components/commerce/CheckoutReviewStatus.test.tsx src/components/commerce/CheckoutReviewStatus.tsx src/components/commerce/CheckoutFeedbackCopy.test.ts src/components/commerce/CheckoutFeedbackCopy.ts src/components/commerce/CheckoutFeedbackLanguages.test.tsx "$HOME/site/"
+          ln -s "$PWD/node_modules" "$HOME/site/node_modules"
+          cd "$HOME/site"
+          bash scripts/ci/connected.sh </dev/null
+          OFFLINE
+          test "$(find "$WORK/frames" -mindepth 1 | wc -l)" = 2
+          for extra in ar-EG-320 en-1280; do
+            f="$WORK/frames/$extra-reprice.png"
+            test -f "$f" && test ! -L "$f" && test "$(file -b --mime-type "$f")" = image/png
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          path: ${{ steps.month.outputs.work }}/frames/*.png
+          name: month-invitation-1327-frames
+          if-no-files-found: error
+          retention-days: 1
