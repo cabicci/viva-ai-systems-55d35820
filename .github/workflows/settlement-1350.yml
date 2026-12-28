@@ -1,0 +1,67 @@
+name: Verify delayed settlement and access in synthetic purchases offline
+on:
+  push:
+    branches: [lab/settlement-1350]
+permissions:
+  contents: read
+jobs:
+  postgres:
+    if: github.repository == 'cabicci/viva-ai-systems-55d35820' && github.event.created && !github.event.deleted && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.settle1350/
+      - name: Verify beneficiaries after delays and overlapping orders in a disposable database
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = f64e87d02d0895a97329cd1a7f2250e9aadb7aaf
+          test "$(git diff --name-only HEAD^ HEAD | LC_ALL=C sort | paste -sd, -)" = '.github/workflows/settlement-1350.yml,.settle1350/1333-contract.ts,.settle1350/1333-price.ts,.settle1350/1336-calendar.sql,.settle1350/1345-periods.sql,.settle1350/1345-price.ts,.settle1350/1345-read.sql,.settle1350/1350-events.sql,.settle1350/1350-family.mjs,.settle1350/1350-month.mjs,.settle1350/1350-run.mjs,.settle1350/1350-store.sql,.settle1350/1350-time-checks.sql,.settle1350/1350-time.mjs'
+          cd .settle1350
+          test "$(find . -maxdepth 1 -type f | wc -l)" = 13
+          test -z "$(find . -type l -print -quit)"
+          work="$(mktemp -d /tmp/fixture.XXXXXXXX)"
+          cp 1333-contract.ts 1333-price.ts 1336-calendar.sql 1345-price.ts 1345-periods.sql 1345-read.sql 1350-store.sql 1350-events.sql 1350-time.mjs 1350-time-checks.sql 1350-month.mjs 1350-family.mjs 1350-run.mjs "$work/"
+          cd "$work"
+          nodebin="$(find "$RUNNER_TOOL_CACHE/node" -path '*/24.*/x64/bin/node' -type f | sort -V | tail -1)"
+          dbbin=/usr/lib/postgresql/16/bin/initdb
+          test -x "$nodebin" && test -x "$dbbin"
+          sudo -n /usr/bin/unshare --net -- /bin/sh -eu -c '
+            exec /usr/bin/setpriv --reuid="$1" --regid="$2" --clear-groups --no-new-privs /usr/bin/env -i HOME="$3" TMPDIR="$3" PATH="$4:/usr/bin:/bin" TZ=UTC /bin/bash -eu -o pipefail -s -- "$5"
+          ' offline "$(id -u)" "$(id -g)" "$work" "$(dirname "$dbbin")" "$nodebin" <<'OFFLINE'
+          test "$(id -u)" -ne 0
+          test "$(/usr/sbin/ip -o link show | cut -d: -f2 | tr -d ' ')" = lo
+          export PGDATA="$HOME/cluster" PGHOST="$HOME" PGUSER=postgres
+          initdb -D "$PGDATA" -U postgres --auth-local=trust --auth-host=reject --encoding=UTF8 --locale=C >/dev/null
+          pg_ctl -w -D "$PGDATA" -l "$HOME/pg.log" -o "-k $HOME -c listen_addresses='' -c jit=off" start
+          trap 'pg_ctl -D "$PGDATA" -m fast -w stop' EXIT
+          createdb bundle_fixture
+          export PGDATABASE=bundle_fixture
+          test "$(psql -XqAt -v ON_ERROR_STOP=1 -c 'SHOW listen_addresses')" = ""
+          test "$(psql -XqAt -v ON_ERROR_STOP=1 -c 'SHOW server_version_num')" -ge 160000
+          test "$(psql -XqAt -v ON_ERROR_STOP=1 -c 'SHOW server_version_num')" -lt 170000
+          psql -Xq -v ON_ERROR_STOP=1 -f 1336-calendar.sql -f 1350-store.sql -f 1350-events.sql -f 1345-periods.sql -f 1345-read.sql
+          createdb -T bundle_fixture family_fixture
+          "$1" 1350-time.mjs </dev/null | tee periods
+          test "$(grep '^PERIOD_OK ' periods | LC_ALL=C sort -u | wc -l)" = 25
+          grep -Fxq PERIODS_OK periods
+          PGDATABASE=family_fixture "$1" 1350-family.mjs </dev/null | tee family
+          grep -Fxq 'FAMILY_FINISHED 21' family
+          test "$(grep '^BLOCK_CONFIRMED ' family | LC_ALL=C sort -u | wc -l)" = 7
+          "$1" 1350-run.mjs </dev/null | tee report
+          test "$(grep '^FAMILY_OK ' report | LC_ALL=C sort -u | wc -l)" = 4
+          for marker in NO_REPRICE_OK SAFE_REPLAY_OK TRANSFER_OK FREE_TRANSFER_OK FREE_SIBLINGS_OK FREE_CHAIN_OK CONCURRENT_ACCEPT_OK; do
+            test "$(grep -Fxc "$marker" report)" = 1
+          done
+          for lock in confirm-twice start-twice apply-twice; do
+            grep -Fxq "BLOCK_CONFIRMED $lock" report
+          done
+          grep -Fxq 'SETTLEMENT_FINISHED 17' report
+          test "$(grep '^SETTLEMENT_OK ' report | LC_ALL=C sort -u | wc -l)" = 17
+          OFFLINE
