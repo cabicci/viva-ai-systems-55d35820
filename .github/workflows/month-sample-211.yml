@@ -1,0 +1,116 @@
+name: Build the standalone Masaarat monthly sample
+on:
+  push:
+    branches: [lab/month-view-211-a]
+permissions:
+  contents: read
+jobs:
+  isolated:
+    if: github.repository == 'cabicci/viva-ai-systems-55d35820' && github.event.created && !github.event.deleted && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /bun.lock
+            /package.json
+            /scripts/ci/month-build.mjs
+            /scripts/ci/month-fonts.json
+            /src/components/commerce/CheckoutStep.tsx
+            /src/components/commerce/OrderTimingNote.tsx
+            /src/components/ui/button.tsx
+            /src/components/ui/dialog.tsx
+            /src/lib/utils.ts
+            /src/month/MonthHost.test.tsx
+            /src/month/MonthHost.tsx
+            /src/month/MonthPreview.tsx
+            /src/month/entry.tsx
+            /src/styles.css
+            /src/test/setup.ts
+            /tsconfig.json
+            /vitest.config.ts
+            /patches/
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: "1.5.0"
+      - name: Check inputs and prepare isolated runner
+        id: prepare
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 02db85d3c1f55601f728c6563739028d5c9e52bc
+          test "$(git diff --name-only HEAD^ HEAD | LC_ALL=C sort | paste -sd, -)" = '.github/workflows/month-sample-211.yml,scripts/ci/month-build.mjs,scripts/ci/month-fonts.json,src/components/commerce/OrderTimingNote.tsx,src/month/MonthHost.test.tsx,src/month/MonthHost.tsx,src/month/MonthPreview.tsx,src/month/entry.tsx'
+          sha256sum -c <<'SUMS'
+          5eb441fdbcf134fe84cb35dde07878a4b080905433601d2056310e9f40004eac  src/components/commerce/CheckoutStep.tsx
+          ab30c6404ac458e629ca6052510e42816f6134a8dd6f17ed06e81bf556fbb142  src/components/ui/button.tsx
+          ea459126e1a71b4db2960c9893d436fb6fecce3444ffadcdddcc52d643a7d35f  src/components/ui/dialog.tsx
+          d1f1e0d62cb8d8d1e04c26e14de842d8a151f75812d81b046c65b5d1fe8e4b27  src/lib/utils.ts
+          cbe3e1c959dd48abca6fdbc5d939ae9266f2980b145b338725d9cdec261ea4c8  src/styles.css
+          dd96e740066fddaa65ac991498bc5c975614a4ba07f4f71b1253707521fbde7c  src/test/setup.ts
+          a201b65badae5a74fc694788245c7f713627c1538ba4c12cbc5f75b838743aaf  vitest.config.ts
+          3a50079262b3ad057518c6173630902d93970653b8112db9721c7d416fa62bc6  package.json
+          8e204dc1be292ec69ef3a49d72abce98a99c6bd38dea14730861b837bd19a343  bun.lock
+          360bf578fcd23c998f61f7a619feae8b4353b83b08d3886ecd9b49ca1117bc0d  tsconfig.json
+          a0c2bd58ac55180bc3d845d551643d1dab5011cff0f1f3e76d6e74104dafcf41  src/components/commerce/OrderTimingNote.tsx
+          62d23da4e8024e35a9e4de0cbc161d546be5baa49b9848924571f096429d51ca  src/month/MonthPreview.tsx
+          304dd660afbdd5a2fe974d872eff2c8132b19515bab64d61101b9c27ce1b2d65  scripts/ci/month-fonts.json
+          130f3cbd6f4e46779818ed8e2953679ceb3ffd4479aabbc0d2a8843bcb81d41c  src/month/MonthHost.tsx
+          6dd486f603104658941dd1dcaccaa02b346d8f3fbf14b76090175bbc89bf2518  src/month/entry.tsx
+          8e1cbe90ab9729b2bfcfc63bcf36992b3307e29af8ca88318d1a1dba7965c55a  src/month/MonthHost.test.tsx
+          b51ba2ecd9e92550a28d644ec1853123c5ce8b6b2f54e8d64326a8b9f9d0982e  scripts/ci/month-build.mjs
+          SUMS
+          bun install --frozen-lockfile --ignore-scripts
+          work="$(mktemp -d "$RUNNER_TEMP/month.XXXXXX")"
+          echo "work=$work" >> "$GITHUB_OUTPUT"
+          curl --proto "=https" --max-time 15 -fsS --max-filesize 180000 "https://fonts.gstatic.com/s/tajawal/v12/Iurf6YBj_oCad4k1l5qjHrRpiYlJ.woff2" -o "$work/arabic300.woff2"
+          echo "5d193428e0bb76ca068ded1de74c6365adf14390d69dba944061ff6969a72977  $work/arabic300.woff2" | sha256sum -c -
+          curl --proto "=https" --max-time 15 -fsS --max-filesize 180000 "https://fonts.gstatic.com/s/tajawal/v12/Iurf6YBj_oCad4k1l5qjHrFpiQ.woff2" -o "$work/latin300.woff2"
+          echo "d2c657214a232704251c3ad2733fefde88159c61e9b30b424502acabd6ff7427  $work/latin300.woff2" | sha256sum -c -
+          curl --proto "=https" --max-time 15 -fsS --max-filesize 180000 "https://fonts.gstatic.com/s/tajawal/v12/Iura6YBj_oCad4k1nzSBC45I.woff2" -o "$work/arabic400.woff2"
+          echo "6c9081fd00db08800850fa7d214593aa94992be5159e97557aa60197252cb95a  $work/arabic400.woff2" | sha256sum -c -
+          curl --proto "=https" --max-time 15 -fsS --max-filesize 180000 "https://fonts.gstatic.com/s/tajawal/v12/Iura6YBj_oCad4k1nzGBCw.woff2" -o "$work/latin400.woff2"
+          echo "b081f7bf790678b56a2c0502651d6873cbabc09e78fe40655df15f918b1e369b  $work/latin400.woff2" | sha256sum -c -
+          curl --proto "=https" --max-time 15 -fsS --max-filesize 180000 "https://fonts.gstatic.com/s/tajawal/v12/Iurf6YBj_oCad4k1l8KiHrRpiYlJ.woff2" -o "$work/arabic500.woff2"
+          echo "4255019c1cd986f7cda7869df69baf72730d61304ae14baba4acfeb13085da54  $work/arabic500.woff2" | sha256sum -c -
+          curl --proto "=https" --max-time 15 -fsS --max-filesize 180000 "https://fonts.gstatic.com/s/tajawal/v12/Iurf6YBj_oCad4k1l8KiHrFpiQ.woff2" -o "$work/latin500.woff2"
+          echo "9986de5db80ec050300f1cea25d651a5779ae62b91a39b5667ac23d0c7668cbb  $work/latin500.woff2" | sha256sum -c -
+          curl --proto "=https" --max-time 15 -fsS --max-filesize 180000 "https://fonts.gstatic.com/s/tajawal/v12/Iurf6YBj_oCad4k1l4qkHrRpiYlJ.woff2" -o "$work/arabic700.woff2"
+          echo "fa5e72326681abee3a4952be582e1c2c2abb27932ef262610c078ce89541f919  $work/arabic700.woff2" | sha256sum -c -
+          curl --proto "=https" --max-time 15 -fsS --max-filesize 180000 "https://fonts.gstatic.com/s/tajawal/v12/Iurf6YBj_oCad4k1l4qkHrFpiQ.woff2" -o "$work/latin700.woff2"
+          echo "de8f431c146ab1feb612cb7ced0842ae5c4e2f12067d13db0badeca73977200b  $work/latin700.woff2" | sha256sum -c -
+          curl --proto "=https" --max-time 15 -fsS --max-filesize 180000 "https://fonts.gstatic.com/s/tajawal/v12/Iurf6YBj_oCad4k1l5anHrRpiYlJ.woff2" -o "$work/arabic800.woff2"
+          echo "5fa525682b4805d95c59943bc4405b993dc9e028fd93cb96f4b50911f3b428b7  $work/arabic800.woff2" | sha256sum -c -
+          curl --proto "=https" --max-time 15 -fsS --max-filesize 180000 "https://fonts.gstatic.com/s/tajawal/v12/Iurf6YBj_oCad4k1l5anHrFpiQ.woff2" -o "$work/latin800.woff2"
+          echo "00241262004f96088a827ad4c5d423dbbc0648224e1cd990e5e5ff8e912157c9  $work/latin800.woff2" | sha256sum -c -
+          curl --proto "=https" --max-time 15 -fsS --max-filesize 180000 "https://fonts.gstatic.com/s/tajawal/v12/Iurf6YBj_oCad4k1l7KmHrRpiYlJ.woff2" -o "$work/arabic900.woff2"
+          echo "4d7f3fca4a75b2bd4291bf1b8c2fddfd86170993938a8a9b436fc0d7ec9ae3ae  $work/arabic900.woff2" | sha256sum -c -
+          curl --proto "=https" --max-time 15 -fsS --max-filesize 180000 "https://fonts.gstatic.com/s/tajawal/v12/Iurf6YBj_oCad4k1l7KmHrFpiQ.woff2" -o "$work/latin900.woff2"
+          echo "518d9efed800bdd33e0b5b09b2fe59debfff6656e5ea6e3b7169b26cbad269bc  $work/latin900.woff2" | sha256sum -c -
+      - name: Build and check the month journey without external network
+        env:
+          WORK: ${{ steps.prepare.outputs.work }}
+        run: |
+          set -euo pipefail
+          test -d "$WORK"
+          test "$(id -u)" -ne 0
+          sudo -n /usr/bin/unshare --net -- /bin/sh -eu -c '
+            /usr/sbin/ip link set lo up
+            exec /usr/bin/setpriv --reuid="$1" --regid="$2" --clear-groups --no-new-privs \
+              /usr/bin/env -i HOME="$3" TMPDIR="$3" PATH="$4" CI=true TZ=UTC \
+              /bin/bash -eu -o pipefail
+          ' offline "$(id -u)" "$(id -g)" "$WORK" "$PATH" <<'OFFLINE'
+          test "$(id -u)" -ne 0
+          test "$(/usr/sbin/ip -o link show | cut -d: -f2 | tr -d ' ')" = lo
+          node scripts/ci/month-build.mjs </dev/null
+          node node_modules/vitest/vitest.mjs run src/month/MonthHost.test.tsx --reporter=default --reporter=json --outputFile.json="$HOME/receipt.json" </dev/null
+          node -e 'const r = require(process.env.HOME + "/receipt.json"); if(!r.success || r.numTotalTests !== 1 || r.numPassedTests !== 1) process.exit(1); console.log("::notice::MONTH211 DOM 1/1 ar-EG en")' </dev/null
+          OFFLINE
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          path: ${{ steps.prepare.outputs.work }}/Masaarat-Month.html
+          name: month-211
+          if-no-files-found: error
+          retention-days: 1
