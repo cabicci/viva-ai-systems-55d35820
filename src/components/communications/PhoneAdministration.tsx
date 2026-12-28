@@ -17,7 +17,7 @@ export function PhoneAdministration({ locale }: { locale: SupportedLocale }) {
   const cache = useQueryClient();
   const load = useServerFn(getPhoneAdministration);
   const configure = useServerFn(configurePhoneAdministration);
-  const [message, setMessage] = useState("");
+  const [message, setMessage] = useState<{ kind: "saved" | "problem"; text: string } | null>(null);
   const [saving, setSaving] = useState(false);
   const t = (ar: string, en: string) => (locale === "en" ? en : ar);
   const queryKey = ["phone-administration", user?.id];
@@ -29,27 +29,35 @@ export function PhoneAdministration({ locale }: { locale: SupportedLocale }) {
     refetchOnWindowFocus: false,
   });
   async function save(input: PhoneAdminInput) {
-    if (saving) return;
+    // Asked of the cache, since the screen learns a moment later that a read has started.
+    if (saving || cache.isFetching({ queryKey, exact: true }) > 0) return;
     setSaving(true);
-    setMessage("");
+    setMessage(null);
     try {
       cache.setQueryData(queryKey, await configure({ data: input }));
-      setMessage(t("تم حفظ الإعدادات.", "Settings saved."));
+      setMessage({ kind: "saved", text: t("تم حفظ الإعدادات.", "Settings saved.") });
     } catch (error) {
-      setMessage(
-        error instanceof Error && error.message.includes("PHONE_CONTROL_CONFLICT")
-          ? t(
-              "تغيرت الإعدادات من جلسة أخرى. حدّث الصفحة وراجعها قبل الحفظ.",
-              "Settings changed in another session. Refresh and review before saving.",
-            )
-          : t(
-              "تعذر الحفظ. احتفظنا باختياراتك للمراجعة وإعادة المحاولة.",
-              "Save failed. Your choices remain available to review and retry.",
-            ),
-      );
+      setMessage({
+        kind: "problem",
+        text:
+          error instanceof Error && error.message.includes("PHONE_CONTROL_CONFLICT")
+            ? t(
+                "تغيرت الإعدادات من جلسة أخرى. حدّث الصفحة وراجعها قبل الحفظ.",
+                "Settings changed in another session. Refresh and review before saving.",
+              )
+            : t(
+                "تعذر الحفظ. احتفظنا باختياراتك للمراجعة وإعادة المحاولة.",
+                "Save failed. Your choices remain available to review and retry.",
+              ),
+      });
     } finally {
       setSaving(false);
     }
+  }
+  function refresh() {
+    // An earlier success says nothing about what the read brings; a warning still stands.
+    setMessage((earlier) => (earlier?.kind === "saved" ? null : earlier));
+    void query.refetch();
   }
   return (
     <section className="space-y-4 rounded-xl border p-5" aria-busy={query.isFetching || saving}>
@@ -57,11 +65,7 @@ export function PhoneAdministration({ locale }: { locale: SupportedLocale }) {
         <h2 className="text-lg font-bold">
           {t("إدارة تأكيد الهاتف", "Phone verification controls")}
         </h2>
-        <Button
-          variant="outline"
-          disabled={query.isFetching || saving}
-          onClick={() => void query.refetch()}
-        >
+        <Button variant="outline" disabled={query.isFetching || saving} onClick={refresh}>
           {t("تحديث", "Refresh")}
         </Button>
       </div>
@@ -75,10 +79,11 @@ export function PhoneAdministration({ locale }: { locale: SupportedLocale }) {
           value={query.data}
           locale={locale}
           busy={saving}
+          refreshing={query.isFetching}
           save={save}
         />
       )}
-      {message && <p role="status">{message}</p>}
+      {message && <p role="status">{message.text}</p>}
     </section>
   );
 }
@@ -87,11 +92,14 @@ function PhoneControlForm({
   value,
   locale,
   busy,
+  refreshing,
   save,
 }: {
   value: PhoneAdminSnapshot;
   locale: SupportedLocale;
   busy: boolean;
+  /** Holds back saving only; the choices stay open. */
+  refreshing: boolean;
   save(input: PhoneAdminInput): Promise<void>;
 }) {
   const { user } = useAuth();
@@ -230,6 +238,7 @@ function PhoneControlForm({
           type="submit"
           disabled={
             busy ||
+            refreshing ||
             !channels.length ||
             !Number.isInteger(cap) ||
             cap < 1 ||

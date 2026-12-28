@@ -112,3 +112,156 @@ describe("phone dates in the four interface locales", () => {
     },
   );
 });
+
+describe("a manual refresh after a save", () => {
+  const texts = {
+    en: {
+      saved: "Settings saved.",
+      conflict: "Settings changed in another session. Refresh and review before saving.",
+      failed: "Save failed. Your choices remain available to review and retry.",
+      error: "Phone settings could not be loaded.",
+      refresh: "Refresh",
+      save: "Save settings",
+      cap: "Daily limit across all accounts",
+    },
+    ar: {
+      saved: "تم حفظ الإعدادات.",
+      conflict: "تغيرت الإعدادات من جلسة أخرى. حدّث الصفحة وراجعها قبل الحفظ.",
+      failed: "تعذر الحفظ. احتفظنا باختياراتك للمراجعة وإعادة المحاولة.",
+      error: "تعذر تحميل إعدادات الهاتف.",
+      refresh: "تحديث",
+      save: "حفظ الإعدادات",
+      cap: "الحد اليومي لجميع الحسابات",
+    },
+  };
+  const saved = { ...settings, revision: 4 };
+  const later = () => {
+    let resolve!: (value: unknown) => void;
+    let reject!: (error: Error) => void;
+    const promise = new Promise((yes, no) => {
+      resolve = yes;
+      reject = no;
+    });
+    return { promise, resolve, reject };
+  };
+  const open = async (locale: SupportedLocale = "en") => {
+    const text = texts[locale === "en" ? "en" : "ar"];
+    renderControls(locale);
+    const cap = () => screen.getByLabelText<HTMLInputElement>(text.cap);
+    const button = (name: string) => screen.getByRole("button", { name });
+    await screen.findByLabelText(text.cap);
+    return {
+      text,
+      cap,
+      save: () => button(text.save),
+      refresh: () => button(text.refresh),
+      /** What Enter does in a field; a browser also skips it while the button is disabled. */
+      submit: () => fireEvent.submit(cap().form!),
+    };
+  };
+
+  it.each(["ar-EG", "ar-MSA", "ar-Gulf", "en"] as SupportedLocale[])(
+    "takes the earlier success away before the read, and does not bring it back, in %s",
+    async (locale) => {
+      mocks.save.mockResolvedValue(saved);
+      const { text, save, refresh } = await open(locale);
+      fireEvent.click(save());
+      expect(await screen.findByText(text.saved)).toBeVisible();
+      const read = later();
+      mocks.load.mockReturnValue(read.promise);
+      fireEvent.click(refresh());
+      expect(screen.queryByText(text.saved)).not.toBeInTheDocument();
+      read.reject(new Error("unavailable"));
+      expect(await screen.findByRole("alert")).toHaveTextContent(text.error);
+      expect(screen.queryByText(text.saved)).not.toBeInTheDocument();
+    },
+  );
+
+  it("does not leave the success beside a newer version from another session", async () => {
+    mocks.save.mockResolvedValue(saved);
+    const { text, cap, save, refresh } = await open();
+    fireEvent.click(save());
+    await screen.findByText(text.saved);
+    mocks.load.mockResolvedValue({ ...settings, revision: 5, dailyCap: 7 });
+    fireEvent.click(refresh());
+    await waitFor(() => expect(cap()).toHaveValue(7));
+    expect(screen.queryByText(text.saved)).not.toBeInTheDocument();
+    fireEvent.click(save());
+    expect(await screen.findByText(text.saved)).toBeVisible();
+    expect(mocks.save).toHaveBeenLastCalledWith({
+      data: expect.objectContaining({ revision: 5, dailyCap: 7 }),
+    });
+  });
+
+  it("keeps a conflict warning, whatever the read brings", async () => {
+    mocks.save.mockRejectedValue(new Error("PHONE_CONTROL_CONFLICT"));
+    const { text, cap, save, refresh } = await open();
+    fireEvent.click(save());
+    expect(await screen.findByText(text.conflict)).toBeVisible();
+    mocks.load.mockResolvedValue({ ...settings, revision: 5, dailyCap: 7 });
+    fireEvent.click(refresh());
+    expect(screen.getByText(text.conflict)).toBeVisible();
+    await waitFor(() => expect(cap()).toHaveValue(7));
+    expect(screen.getByText(text.conflict)).toBeVisible();
+    await waitFor(() => expect(refresh()).toBeEnabled());
+    mocks.load.mockRejectedValue(new Error("unavailable"));
+    fireEvent.click(refresh());
+    expect(await screen.findByRole("alert")).toHaveTextContent(text.error);
+    expect(screen.getByText(text.conflict)).toBeVisible();
+  });
+
+  it("keeps the warning about a failed save beside the choices it speaks of", async () => {
+    mocks.save.mockRejectedValue(new Error("unavailable"));
+    const { text, cap, save, refresh } = await open();
+    fireEvent.change(cap(), { target: { value: "30" } });
+    fireEvent.click(save());
+    expect(await screen.findByText(text.failed)).toBeVisible();
+    mocks.load.mockResolvedValue({ ...settings, sentToday: 3 });
+    fireEvent.click(refresh());
+    expect(screen.getByText(text.failed)).toBeVisible();
+    await waitFor(() => expect(screen.getByText(/Today's sends/)).toHaveTextContent("3 / 20"));
+    expect(screen.getByText(text.failed)).toBeVisible();
+    expect(cap()).toHaveValue(30);
+  });
+
+  it("starts no save during the read, and keeps the choices of the same version", async () => {
+    const { cap, save, refresh, submit } = await open();
+    fireEvent.change(cap(), { target: { value: "30" } });
+    fireEvent.click(screen.getByLabelText("WhatsApp"));
+    const read = later();
+    mocks.load.mockReturnValue(read.promise);
+    fireEvent.click(refresh());
+    // Before the screen has caught up with the read, and after.
+    submit();
+    await waitFor(() => expect(save()).toBeDisabled());
+    submit();
+    fireEvent.click(save());
+    expect(mocks.save).not.toHaveBeenCalled();
+    expect(cap()).toBeEnabled();
+    expect(cap()).toHaveValue(30);
+
+    read.resolve({ ...settings, sentToday: 3 });
+    await waitFor(() => expect(save()).toBeEnabled());
+    expect(screen.getByText(/Today's sends/)).toHaveTextContent("3 / 20");
+    expect(cap()).toHaveValue(30);
+    expect(screen.getByLabelText("WhatsApp")).toBeChecked();
+
+    const answer = later();
+    mocks.save.mockReturnValue(answer.promise);
+    submit();
+    submit();
+    fireEvent.click(save());
+    expect(mocks.save).toHaveBeenCalledExactlyOnceWith({
+      data: {
+        revision: 3,
+        enabled: false,
+        channels: ["sms", "whatsapp"],
+        testUsers: [],
+        dailyCap: 30,
+      },
+    });
+    answer.resolve(saved);
+    expect(await screen.findByText("Settings saved.")).toBeVisible();
+    expect(mocks.save).toHaveBeenCalledOnce();
+  });
+});
