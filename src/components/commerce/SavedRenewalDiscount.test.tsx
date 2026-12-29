@@ -4,12 +4,14 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { LOCALE_META, SUPPORTED_LOCALES, type SupportedLocale } from "@/lib/locale/types";
 import { SavedRenewalDiscount, type SavedRenewalCredit } from "./SavedRenewalDiscount";
 
-// Invented contexts and numbers; no real learner, code or price.
+// Invented contexts, names and numbers; no real learner, plan, code or price.
 const credit: SavedRenewalCredit = { contextKey: "ctx-a", bps: 1000, payments: 3, term: "month" };
 type Setup = {
   locale?: unknown;
   contextKey?: unknown;
   credit?: unknown;
+  planTitle?: unknown;
+  recipientLabel?: unknown;
   busy?: unknown;
 };
 function show(setup: Setup = {}) {
@@ -19,6 +21,8 @@ function show(setup: Setup = {}) {
       locale={("locale" in now ? now.locale : "en") as SupportedLocale}
       contextKey={("contextKey" in now ? now.contextKey : "ctx-a") as string}
       credit={("credit" in now ? now.credit : credit) as SavedRenewalCredit}
+      planTitle={("planTitle" in now ? now.planTitle : "Plan One") as string}
+      recipientLabel={("recipientLabel" in now ? now.recipientLabel : "Learner One") as string}
       onReview={onReview}
       busy={("busy" in now ? now.busy : false) as boolean}
     />
@@ -45,6 +49,8 @@ describe("SavedRenewalDiscount", () => {
       "خصم ١٠٪ على ٣ دفعات لو اشتركت من جديد في نفس الباقة الشهرية.",
       "دي مراجعة بس: مش بتفعّل التجديد ومش بتدفع حاجة.",
       "راجع السعر الحالي قبل الموافقة",
+      "الباقة:",
+      "المستفيد:",
     ],
     [
       "ar-MSA",
@@ -52,6 +58,8 @@ describe("SavedRenewalDiscount", () => {
       "خصم ١٠٪ على ٣ دفعات إن اشتركت من جديد في الباقة الشهرية نفسها.",
       "هذه مراجعة فقط: لا تفعّل التجديد ولا تدفع شيئًا.",
       "راجع السعر الحالي قبل الموافقة",
+      "الباقة:",
+      "المستفيد:",
     ],
     [
       "ar-Gulf",
@@ -59,6 +67,8 @@ describe("SavedRenewalDiscount", () => {
       "خصم ١٠٪ على ٣ دفعات لو اشتركت من جديد في نفس الباقة الشهرية.",
       "هذي مراجعة بس: ما تفعّل التجديد وما تدفع شي.",
       "راجع السعر الحالي قبل الموافقة",
+      "الباقة:",
+      "المستفيد:",
     ],
     [
       "en",
@@ -66,14 +76,21 @@ describe("SavedRenewalDiscount", () => {
       "10% off 3 payments if you subscribe again to the same monthly plan.",
       "This is a review only: it does not turn renewal on and takes no payment.",
       "Review the current price before agreeing",
+      "Plan:",
+      "For:",
     ],
   ] as const)(
     "shows the share, the payments left and the plan's term in %s",
-    (locale, title, line, note, review) => {
+    (locale, title, line, note, review, plan, who) => {
       const { container, onReview } = show({ locale });
       expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent(title);
       expect(shown(container)).toContain(line);
-      expect(button()).toHaveAccessibleName(review);
+      expect(button()).toHaveTextContent(review);
+      expect(button()).toHaveAccessibleName(`${review} ${plan} Plan One ${who} Learner One`);
+      expect(screen.getByRole("region")).toHaveAccessibleName(
+        `${title} ${plan} Plan One ${who} Learner One`,
+      );
+      expect(shown(container)).toContain(`${plan} Plan One${who} Learner One`);
       expect(button()).toHaveAccessibleDescription(note);
       expect(button()).toHaveAttribute("aria-disabled", "false");
       expect(screen.getByRole("region")).toHaveAttribute("dir", LOCALE_META[locale].dir);
@@ -203,12 +220,83 @@ describe("SavedRenewalDiscount", () => {
     ["a count as text", { credit: { ...credit, payments: "3" } }],
     ["a permanent term", { credit: { ...credit, term: "permanent" } }],
     ["no term", { credit: { ...credit, term: undefined } }],
+    ["no plan name", { planTitle: undefined }],
+    ["an empty plan name", { planTitle: "" }],
+    ["a blank plan name", { planTitle: " \n\t" }],
+    ["a plan name that is no text", { planTitle: 12 }],
+    ["no recipient name", { recipientLabel: null }],
+    ["an empty recipient name", { recipientLabel: "" }],
+    ["a blank recipient name", { recipientLabel: "\u00a0 " }],
+    ["a recipient name that is no text", { recipientLabel: { name: "Learner One" } }],
     ["an unknown language", { locale: "fr" }],
     ["a language from the object's own parts", { locale: "toString" }],
   ])("shows nothing for %s", (_, setup) => {
     const { container, onReview } = show(setup);
     expect(container).toBeEmptyDOMElement();
     expect(onReview).not.toHaveBeenCalled();
+  });
+
+  it.each(SUPPORTED_LOCALES)(
+    "keeps a long Arabic name whole, in its own direction and free to wrap, in %s",
+    (locale) => {
+      const planTitle = "مسار تجريبي طويل الاسم جدًا لاختبار العرض على الشاشات الضيقة "
+        .repeat(3)
+        .trim();
+      const recipientLabel = "متعلمة تجريبية باسم طويل من عدة كلمات متتابعة بلا نهاية قريبة";
+      const { container } = show({ locale, planTitle: `  ${planTitle} `, recipientLabel });
+      const names = [...container.querySelectorAll("bdi")].map((name) => name.textContent);
+      expect(names).toEqual([planTitle, recipientLabel]);
+      expect(button()).toHaveAccessibleName(new RegExp(`${planTitle}.*${recipientLabel}$`));
+      const card = screen.getByRole("region");
+      expect(card.className).toContain("[overflow-wrap:anywhere]");
+      expect(card.className).toContain("min-w-0");
+      expect(button().className).toContain("whitespace-normal");
+      expect(container.querySelector(".truncate, .line-clamp-1, .whitespace-nowrap")).toBeNull();
+    },
+  );
+
+  it.each([
+    ["ar-EG", "Plan One", "Learner One"],
+    ["en", "مسار تجريبي", "متعلمة تجريبية"],
+  ] as const)(
+    "isolates a name written the other way from the page in %s",
+    (locale, planTitle, recipientLabel) => {
+      const { container } = show({ locale, planTitle, recipientLabel });
+      const names = [...container.querySelectorAll("bdi")];
+      expect(names.map((name) => name.textContent)).toEqual([planTitle, recipientLabel]);
+      // No fixed direction on a name: the browser reads it from the name's own letters.
+      for (const name of names) expect(name).not.toHaveAttribute("dir");
+      expect(screen.getByRole("region")).toHaveAttribute("dir", LOCALE_META[locale].dir);
+    },
+  );
+
+  it("starts the button's spoken name with the words on it", () => {
+    show();
+    const name = button().getAttribute("aria-labelledby") ?? "";
+    const spoken = name
+      .split(" ")
+      .map((part) => document.getElementById(part)?.textContent ?? "")
+      .join(" ");
+    expect(spoken.startsWith(button().textContent ?? "missing")).toBe(true);
+    expect(button()).toHaveAccessibleName(spoken);
+    expect(spoken).toContain("Plan One");
+    expect(spoken).toContain("Learner One");
+  });
+
+  it("follows the names of the context on screen and never keeps the old ones", () => {
+    const { container, again } = show();
+    again({
+      contextKey: "ctx-b",
+      credit: { ...credit, contextKey: "ctx-b" },
+      planTitle: "Plan Two",
+      recipientLabel: "Learner Two",
+    });
+    expect(shown(container)).toContain("Plan Two");
+    expect(shown(container)).toContain("Learner Two");
+    expect(shown(container)).not.toMatch(/Plan One|Learner One/);
+    expect(button()).toHaveAccessibleName(/Plan Two.*Learner Two$/);
+    again({ contextKey: "ctx-b", credit: { ...credit, contextKey: "ctx-b" }, planTitle: "" });
+    expect(container).toBeEmptyDOMElement();
   });
 
   it.each(SUPPORTED_LOCALES)(

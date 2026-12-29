@@ -17,6 +17,8 @@ type Copy = {
   lang: string;
   percent: (number: string) => string;
   title: string;
+  plan: string;
+  recipient: string;
   /** `count` is the number as text; `payments` picks the right plural. */
   line: (percent: string, payments: number, count: string, term: "month" | "year") => string;
   note: string;
@@ -36,6 +38,8 @@ const copy: Record<SupportedLocale, Copy> = {
     lang: "ar-EG",
     percent: (number) => `${number}٪`,
     title: "ليك خصم محفوظ",
+    plan: "الباقة:",
+    recipient: "المستفيد:",
     line: (percent, payments, count, term) =>
       `خصم ${percent} على ${arabicPayments(payments, count, "دفعة واحدة")} لو اشتركت من جديد في نفس الباقة ${arabicPlan[term]}.`,
     note: "دي مراجعة بس: مش بتفعّل التجديد ومش بتدفع حاجة.",
@@ -46,6 +50,8 @@ const copy: Record<SupportedLocale, Copy> = {
     lang: "ar-EG",
     percent: (number) => `${number}٪`,
     title: "لك خصم محفوظ",
+    plan: "الباقة:",
+    recipient: "المستفيد:",
     line: (percent, payments, count, term) =>
       `خصم ${percent} على ${arabicPayments(payments, count, "دفعة واحدة")} إن اشتركت من جديد في الباقة ${arabicPlan[term]} نفسها.`,
     note: "هذه مراجعة فقط: لا تفعّل التجديد ولا تدفع شيئًا.",
@@ -56,6 +62,8 @@ const copy: Record<SupportedLocale, Copy> = {
     lang: "ar-EG",
     percent: (number) => `${number}٪`,
     title: "لك خصم محفوظ",
+    plan: "الباقة:",
+    recipient: "المستفيد:",
     line: (percent, payments, count, term) =>
       `خصم ${percent} على ${arabicPayments(payments, count, "دفعة وحدة")} لو اشتركت من جديد في نفس الباقة ${arabicPlan[term]}.`,
     note: "هذي مراجعة بس: ما تفعّل التجديد وما تدفع شي.",
@@ -66,6 +74,8 @@ const copy: Record<SupportedLocale, Copy> = {
     lang: "en-US",
     percent: (number) => `${number}%`,
     title: "You have a saved discount",
+    plan: "Plan:",
+    recipient: "For:",
     line: (percent, payments, count, term) =>
       `${percent} off ${payments === 1 ? "one payment" : `${count} payments`} if you subscribe again to the same ${
         term === "year" ? "yearly" : "monthly"
@@ -99,13 +109,17 @@ function percentOf(bps: number, text: Copy): string {
 
 /**
  * Presentation only: tells a learner that a discount is held for subscribing again to the same
- * plan, and offers a look at the current price. It does not suggest the old renewal comes back. It applies nothing, turns nothing on and takes no payment; no code,
+ * plan, and offers a look at the current price. It does not suggest the old renewal comes back.
+ * The card names the plan and the person it is for, as the caller is allowed to show them, and
+ * never makes a name up. It applies nothing, turns nothing on and takes no payment; no code,
  * reference or amount is shown. Anything missing, unsound or read for another context hides it.
  */
 export function SavedRenewalDiscount({
   locale,
   contextKey,
   credit,
+  planTitle,
+  recipientLabel,
   onReview,
   busy,
 }: {
@@ -113,6 +127,10 @@ export function SavedRenewalDiscount({
   /** The session context on screen now. */
   contextKey: string;
   credit: SavedRenewalCredit | null;
+  /** The plan's name, read in the same context as the credit; shown as given. */
+  planTitle: string;
+  /** Who the plan is for, read in the same context; a name the caller may show, never a reference. */
+  recipientLabel: string;
   /** Asked with the context on screen and nothing else; not while busy. */
   onReview: (contextKey: string) => void;
   busy: boolean;
@@ -121,6 +139,7 @@ export function SavedRenewalDiscount({
   const text = Object.hasOwn(copy, locale) ? copy[locale] : undefined;
   if (!text || !isText(contextKey) || typeof credit !== "object" || credit === null) return null;
   if (credit.contextKey !== contextKey) return null;
+  if (!isText(planTitle) || !isText(recipientLabel)) return null;
   if (!isWhole(credit.bps, 1, 9999) || !isWhole(credit.payments, 1, Number.MAX_SAFE_INTEGER)) {
     return null;
   }
@@ -130,12 +149,21 @@ export function SavedRenewalDiscount({
   return (
     <section
       dir={LOCALE_META[locale].dir}
-      aria-labelledby={`${id}-title`}
+      aria-labelledby={`${id}-title ${id}-plan ${id}-who`}
       className="min-w-0 space-y-3 rounded-xl border bg-muted/30 p-3 text-start text-sm [overflow-wrap:anywhere]"
     >
       <h2 id={`${id}-title`} className="text-base font-bold">
         {text.title}
       </h2>
+      {/* Each name sits in its own direction, so a name in another script keeps its order. */}
+      <p className="flex flex-wrap gap-x-4 gap-y-1">
+        <span id={`${id}-plan`} className="min-w-0">
+          {text.plan} <bdi className="font-semibold">{planTitle.trim()}</bdi>
+        </span>
+        <span id={`${id}-who`} className="min-w-0">
+          {text.recipient} <bdi className="font-semibold">{recipientLabel.trim()}</bdi>
+        </span>
+      </p>
       <p className="font-medium">
         {text.line(
           percentOf(credit.bps, text),
@@ -147,18 +175,20 @@ export function SavedRenewalDiscount({
       <p id={`${id}-note`} className="text-muted-foreground">
         {text.note}
       </p>
-      {/* Not `disabled`: the keyboard focus stays where it is while the review is prepared. */}
+      {/* Not `disabled`: the keyboard focus stays where it is while the review is prepared.
+          Its spoken name starts with the words on it, then says which plan and for whom. */}
       <Button
         type="button"
         variant="outline"
         className="h-auto min-h-11 w-full whitespace-normal aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
         aria-disabled={waiting}
+        aria-labelledby={`${id}-review ${id}-plan ${id}-who`}
         aria-describedby={`${id}-note`}
         onClick={() => {
           if (!waiting) onReview(contextKey);
         }}
       >
-        {text.review}
+        <span id={`${id}-review`}>{text.review}</span>
       </Button>
       <p role="status" className="text-muted-foreground">
         {waiting ? text.busy : ""}
