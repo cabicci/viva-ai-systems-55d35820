@@ -98,6 +98,14 @@ const orderOf = (readNumber: number, more: Record<string, unknown> = {}): Course
     ...more,
   }) as CourseOrderResult;
 
+const noneOf = (readNumber: number, offerReference = "offer-a") => ({
+  kind: "none",
+  sessionKey: "session-a",
+  context: "family-a",
+  readNumber,
+  offerReference,
+});
+
 type Setup = {
   locale?: SupportedLocale;
   sessionKey?: string;
@@ -177,6 +185,12 @@ const confirmOrder = async () => {
   await press(parts.confirm);
 };
 const isChoosing = () => screen.queryAllByRole("checkbox").length > 0;
+/** What a person can read: the text outside every hidden part. */
+const seen = (container: HTMLElement) => {
+  const copy = container.cloneNode(true) as HTMLElement;
+  copy.querySelectorAll("[hidden]").forEach((part) => part.remove());
+  return copy.textContent;
+};
 const dialog = () => screen.queryByRole("dialog");
 
 afterEach(cleanup);
@@ -203,10 +217,10 @@ describe("CourseOrderView", () => {
       expect(note).toHaveAttribute("dir", LOCALE_META[locale].dir);
       expect(note).toHaveFocus();
       // One sentence and nothing else: no name, amount, offer, button or payment.
-      expect(container.textContent).toBe(text.checking);
+      expect(seen(container)).toBe(text.checking);
       expect(document.body.textContent).not.toMatch(/Child One|Course A|Total text|Price text/);
       expect(document.body.querySelector("button, input, a, [role=dialog]")).toBeNull();
-      expect(container.textContent).not.toMatch(/\d/);
+      expect(seen(container)).not.toMatch(/\d/);
       expect(onReview).toHaveBeenCalledTimes(1);
       expect(onOrderAction).not.toHaveBeenCalled();
     },
@@ -222,7 +236,7 @@ describe("CourseOrderView", () => {
     const held = hold(onConfirm);
     await press(parts.confirm);
     await end(held);
-    expect(container.textContent).toBe(words.en.checking);
+    expect(seen(container)).toBe(words.en.checking);
     expect(dialog()).toBeNull();
     expect(onConfirm).toHaveBeenCalledTimes(1);
   });
@@ -231,7 +245,7 @@ describe("CourseOrderView", () => {
     const { again, onOrderAction, container } = show();
     await confirmOrder();
     again({ readNumber: 1 });
-    expect(container.textContent).toBe(words.en.checking);
+    expect(seen(container)).toBe(words.en.checking);
     again({ result: orderOf(1) });
     expect(screen.getByText(parts.accepted)).toBeInTheDocument();
     expect(screen.queryByText(words.en.checking)).toBeNull();
@@ -279,7 +293,7 @@ describe("CourseOrderView", () => {
     const { again, container, onOrderAction } = show();
     await confirmOrder();
     again({ readNumber: 2, result: orderOf(2, more) });
-    expect(container.textContent).toBe(words.en.checking);
+    expect(seen(container)).toBe(words.en.checking);
     expect(screen.queryByRole("button")).toBeNull();
     expect(onOrderAction).not.toHaveBeenCalled();
   });
@@ -290,11 +304,11 @@ describe("CourseOrderView", () => {
     await chooseAndAsk();
     expect(onResume).toHaveBeenCalledExactlyOnceWith("accepted");
     // The flow's own sentence is not repeated beside this one.
-    expect(container.textContent).toBe(words.en.checking);
+    expect(seen(container)).toBe(words.en.checking);
     expect(screen.queryByRole("button")).toBeNull();
 
     again({ readNumber: 1, result: orderOf(1, { state: stateOf("order-b") }) });
-    expect(container.textContent).toBe(words.en.checking);
+    expect(seen(container)).toBe(words.en.checking);
     // No offer was confirmed from here, so the order needs no offer reference.
     again({ readNumber: 2, result: orderOf(2, { offerReference: undefined }) });
     expect(screen.getByText(parts.accepted)).toBeInTheDocument();
@@ -309,28 +323,108 @@ describe("CourseOrderView", () => {
     expect(onConfirm).not.toHaveBeenCalled();
   });
 
-  it("keeps the order on screen while a newer read is out, then takes its result", async () => {
+  it("locks the order on screen as soon as a newer read is out, until its result comes", async () => {
+    const { again, onOrderAction, container } = show({ readNumber: 1, result: orderOf(1) });
+    const pay = screen.getByRole("button", { name: parts.pay });
+    again({ readNumber: 2 });
+    // The old result is still handed over, and its permit was never used.
+    expect(seen(container)).toBe(words.en.checking);
+    expect(screen.getByRole("status")).toHaveFocus();
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(pay.closest("[hidden]")).toHaveAttribute("inert");
+    // Even a press that gets through takes no step.
+    await act(async () => {
+      fireEvent.click(pay);
+    });
+    expect(onOrderAction).not.toHaveBeenCalled();
+
+    // The pressed permit counts as used here, on the safe side; the server's record of it and a new permit open the step.
+    again({ readNumber: 3, result: orderOf(3) });
+    expect(screen.queryByText(words.en.checking)).toBeNull();
+    expect(screen.queryByRole("button", { name: parts.pay })).toBeNull();
+    const renewed = stateOf("order-a", "family-a", {
+      attempts: [
+        { orderReference: "order-a", context: "family-a", permitId: "permit-a", failed: true },
+      ],
+      permit: { orderReference: "order-a", context: "family-a", id: "permit-b" },
+    });
+    again({ readNumber: 4, result: orderOf(4, { state: renewed }) });
+    await press(parts.pay);
+    expect(onOrderAction).toHaveBeenCalledExactlyOnceWith("pay", {
+      orderReference: "order-a",
+      context: "family-a",
+      permitId: "permit-b",
+    });
+  });
+
+  it("opens the order's steps again once the newer read's result is accepted", async () => {
+    const { again, onOrderAction } = show({ readNumber: 1, result: orderOf(1) });
+    again({ readNumber: 2 });
+    expect(screen.queryByRole("button")).toBeNull();
+    again({ result: orderOf(2) });
+    await press(parts.pay);
+    expect(onOrderAction).toHaveBeenCalledExactlyOnceWith("pay", {
+      orderReference: "order-a",
+      context: "family-a",
+      permitId: "permit-a",
+    });
+  });
+
+  it.each([
+    ["no result", undefined],
+    ["the old result", orderOf(1)],
+    ["a result without its state", orderOf(2, { state: undefined })],
+    ["a result for another family", orderOf(2, { context: "family-b" })],
+    ["a result about another order", orderOf(2, { state: stateOf("order-b") })],
+    ["a 'none' result", { ...orderOf(2), kind: "none" }],
+  ])("stays locked when the newer read brings %s", async (_, result) => {
+    const { again, onOrderAction, container } = show({ readNumber: 1, result: orderOf(1) });
+    const pay = screen.getByRole("button", { name: parts.pay });
+    again({ readNumber: 2, result });
+    expect(seen(container)).toBe(words.en.checking);
+    expect(screen.queryByRole("button")).toBeNull();
+    await act(async () => {
+      fireEvent.click(pay);
+    });
+    expect(onOrderAction).not.toHaveBeenCalled();
+  });
+
+  it("locks the order again when the read number goes back or is damaged", () => {
+    const { again, container } = show({ readNumber: 2, result: orderOf(2) });
+    expect(screen.getByRole("button", { name: parts.pay })).toBeInTheDocument();
+    again({ readNumber: 1, result: orderOf(1) });
+    expect(seen(container)).toBe(words.en.checking);
+    again({ readNumber: Number.NaN });
+    expect(seen(container)).toBe(words.en.checking);
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it("does not offer a used permit again after a newer read returns it", async () => {
     const { again, onOrderAction } = show({ readNumber: 1, result: orderOf(1) });
     await press(parts.pay);
     again({ readNumber: 2 });
-    expect(screen.getByText(/payment step is open|checking your order/i)).toBeInTheDocument();
+    again({ result: orderOf(2) });
     expect(screen.queryByText(words.en.checking)).toBeNull();
-    again({
-      result: orderOf(2, {
-        state: stateOf("order-a", "family-a", {
-          requestNumber: 2,
-          replies: [
-            { orderReference: "order-a", context: "family-a", requestNumber: 2, outcome: "active" },
-          ],
-          permit: undefined,
-        }),
+    expect(screen.queryByRole("button", { name: parts.pay })).toBeNull();
+    expect(onOrderAction).toHaveBeenCalledTimes(1);
+  });
+
+  it("takes the newer read's result, and never an older one after it", () => {
+    const { again } = show({ readNumber: 1, result: orderOf(1) });
+    const active = orderOf(2, {
+      state: stateOf("order-a", "family-a", {
+        requestNumber: 2,
+        replies: [
+          { orderReference: "order-a", context: "family-a", requestNumber: 2, outcome: "active" },
+        ],
+        permit: undefined,
       }),
     });
+    again({ readNumber: 2, result: active });
     expect(screen.getByText("Activated")).toBeInTheDocument();
-    // An older result handed over again changes nothing.
     again({ result: orderOf(1) });
     expect(screen.getByText("Activated")).toBeInTheDocument();
-    expect(onOrderAction).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("button", { name: parts.pay })).toBeNull();
   });
 
   it.each([
@@ -349,50 +443,105 @@ describe("CourseOrderView", () => {
     expect(onReview).toHaveBeenCalledTimes(1);
   });
 
-  it("returns to a clean selection when the server proves nothing was recorded", async () => {
-    const { again, onConfirm, onReview } = show();
+  it("ends a proven 'nothing recorded' as stale: the choice and the coupon stay", async () => {
+    const { again, onConfirm, onReview, container } = show();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Course A" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Course B" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Discount code (optional)" }), {
+      target: { value: "CODE-A" },
+    });
+    await press(words.en.ask);
+    const held = hold(onConfirm);
+    await press(parts.confirm);
+    await held.reject();
+    expect(seen(container)).toBe(words.en.checking);
+
+    // About another offer: not an answer to this confirmation.
+    again({ readNumber: 1, result: noneOf(1, "offer-b") });
+    expect(seen(container)).toBe(words.en.checking);
+    await act(async () => {
+      again({ readNumber: 2, result: noneOf(2) });
+    });
+    expect(screen.queryByText(words.en.checking)).toBeNull();
+    expect(screen.getAllByText(parts.stale)).toHaveLength(1);
+    expect(screen.getByRole("checkbox", { name: "Course A" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Course B" })).toBeChecked();
+    expect(screen.getByRole("textbox", { name: "Discount code (optional)" })).toHaveValue("CODE-A");
+    // The old offer is gone and nothing was sent again by itself.
+    expect(dialog()).toBeNull();
+    expect(document.body.textContent).not.toMatch(/Total text|Price text/);
+    expect(screen.queryByRole("button", { name: parts.confirm })).toBeNull();
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+    expect(onReview).toHaveBeenCalledTimes(1);
+    expect(container.querySelector("[hidden]")).toBeNull();
+
+    // The learner can ask again, with the same choice and coupon.
+    await press(words.en.ask);
+    expect(onReview).toHaveBeenCalledTimes(2);
+    expect(onReview.mock.calls[1][0]).toMatchObject({
+      couponCode: "CODE-A",
+      choices: expect.arrayContaining([
+        { itemId: "c-a", beneficiaryId: "r-1" },
+        { itemId: "c-b", beneficiaryId: "r-1" },
+      ]),
+    });
+    expect(onReview.mock.calls[1][0].requestKey).not.toBe(onReview.mock.calls[0][0].requestKey);
+    expect(dialog()).not.toBeNull();
+  });
+
+  it("does not take a 'none' read that began before the confirmation ended", async () => {
+    const { again, onConfirm, container } = show();
+    await chooseAndAsk();
+    const held = hold(onConfirm);
+    await press(parts.confirm);
+    // Read while the confirmation is still out: it may have missed the record.
+    again({ readNumber: 1, result: noneOf(1) });
+    expect(dialog()).not.toBeNull();
+    await held.answer({ recorded: true });
+    expect(seen(container)).toBe(words.en.checking);
+    expect(isChoosing()).toBe(false);
+    again({ result: noneOf(1) });
+    expect(seen(container)).toBe(words.en.checking);
+    // The positive proof is taken as soon as it comes.
+    again({ readNumber: 2, result: orderOf(2) });
+    expect(screen.getByText(parts.accepted)).toBeInTheDocument();
+    expect(screen.queryByText(words.en.checking)).toBeNull();
+  });
+
+  it("takes a sound order of this offer even from a read that began before the confirmation ended", async () => {
+    const { again, onConfirm } = show();
+    await chooseAndAsk();
+    const held = hold(onConfirm);
+    await press(parts.confirm);
+    again({ readNumber: 1 });
+    await held.reject();
+    again({ result: orderOf(1) });
+    expect(screen.getByText(parts.accepted)).toBeInTheDocument();
+    // A later "none" cannot take the order away.
+    again({ readNumber: 2, result: noneOf(2) });
+    expect(screen.queryByText(parts.stale)).toBeNull();
+    expect(isChoosing()).toBe(false);
+    expect(screen.queryByRole("button", { name: parts.pay })).toBeNull();
+  });
+
+  it("takes an order that comes after a proven 'nothing recorded'", async () => {
+    const { again, onConfirm } = show();
     const held = hold(onConfirm);
     await confirmOrder();
     await held.reject();
-    again({
-      readNumber: 1,
-      result: {
-        kind: "none",
-        sessionKey: "session-a",
-        context: "family-a",
-        readNumber: 1,
-        offerReference: "offer-b",
-      },
+    await act(async () => {
+      again({ readNumber: 1, result: noneOf(1) });
     });
-    expect(screen.getByRole("status")).toHaveTextContent(words.en.checking);
-    again({
-      readNumber: 2,
-      result: {
-        kind: "none",
-        sessionKey: "session-a",
-        context: "family-a",
-        readNumber: 2,
-        offerReference: "offer-a",
-      },
-    });
-    expect(screen.queryByText(words.en.checking)).toBeNull();
     expect(isChoosing()).toBe(true);
-    expect(screen.queryAllByRole("checkbox", { checked: true })).toHaveLength(0);
-    expect(dialog()).toBeNull();
-    expect(onConfirm).toHaveBeenCalledTimes(1);
-    expect(onReview).toHaveBeenCalledTimes(1);
+    again({ readNumber: 2, result: orderOf(2) });
+    expect(screen.getByText(parts.accepted)).toBeInTheDocument();
+    expect(isChoosing()).toBe(false);
   });
 
   it("does not take a 'none' result when nothing was confirmed from here", () => {
     show({
       readNumber: 1,
-      result: {
-        kind: "none",
-        sessionKey: "session-a",
-        context: "family-a",
-        readNumber: 1,
-        offerReference: "offer-a",
-      },
+      result: noneOf(1),
     });
     expect(isChoosing()).toBe(true);
   });
@@ -443,7 +592,7 @@ describe("CourseOrderView", () => {
   it("starts the selection over after a change while waiting", async () => {
     const { again, container } = show();
     await confirmOrder();
-    expect(container.textContent).toBe(words.en.checking);
+    expect(seen(container)).toBe(words.en.checking);
     again({ context: "family-b" });
     expect(isChoosing()).toBe(true);
     again({ context: "family-a" });

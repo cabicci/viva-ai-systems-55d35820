@@ -47,7 +47,14 @@ const isText = (value: unknown): value is string =>
 const isCount = (value: unknown): value is number =>
   Number.isSafeInteger(value) && Number(value) > 0;
 
-type Expecting = { from: "confirm"; offerReference: string } | { from: "resume" };
+type Expecting =
+  | {
+      from: "confirm";
+      offerReference: string;
+      /** The newest read known when the confirmation ended; a later one only can say "none". */
+      since: number;
+    }
+  | { from: "resume" };
 type Accepted =
   | { kind: "order"; readNumber: number; state: ResumeOrderState }
   | { kind: "none"; readNumber: number };
@@ -55,7 +62,8 @@ type Accepted =
 /**
  * The parent's result as it may be used now, or nothing. It has to be read for this session and
  * family, by the parent's newest read, after the last change of either, and it has to agree with
- * itself. While a confirmation of this screen is awaited it also has to be about that offer.
+ * itself. While a confirmation of this screen is awaited it also has to be about that offer, and
+ * "nothing was recorded" counts only from a read that began after that confirmation ended.
  */
 function readResult(
   result: unknown,
@@ -77,16 +85,19 @@ function readResult(
   if (data.sessionKey !== now.sessionKey || data.context !== now.context) return null;
   if (!isCount(data.readNumber) || data.readNumber !== now.readNumber) return null;
   if (data.readNumber <= after) return null;
-  const awaited = expecting?.from === "confirm" ? expecting.offerReference : undefined;
+  const awaited = expecting?.from === "confirm" ? expecting : undefined;
 
   if (data.kind === "none") {
-    // Only an answer to the confirmation sent from here can say that it recorded nothing.
-    return awaited !== undefined && data.offerReference === awaited
+    // Only an answer to the confirmation sent from here can say that it recorded nothing, and
+    // only a read made after that confirmation ended: an earlier one may have missed the record.
+    return awaited !== undefined &&
+      data.offerReference === awaited.offerReference &&
+      data.readNumber > awaited.since
       ? { kind: "none", readNumber: data.readNumber }
       : null;
   }
   if (data.kind !== "order" || !isText(data.orderReference)) return null;
-  if (awaited !== undefined && data.offerReference !== awaited) return null;
+  if (awaited !== undefined && data.offerReference !== awaited.offerReference) return null;
   if (typeof data.state !== "object" || data.state === null) return null;
   const state = data.state as Partial<ResumeOrderState>;
   if (state.orderReference !== data.orderReference || state.context !== now.context) return null;
@@ -95,10 +106,14 @@ function readResult(
   return { kind: "order", readNumber: data.readNumber, state: state as ResumeOrderState };
 }
 
+/** Changes the lists the review reads, so it closes its offer; it is never drawn. */
+const CLOSING_TRACK: CourseSelectionTrack = { id: "", name: "", courses: [] };
+
 /**
  * Wiring only: the selection and its review first, then the order as the server holds it. It
- * moves on only with the parent's own result; between a confirmation and that result it waits
- * with a plain sentence. It prices nothing, makes no payment permit, calls and stores nothing.
+ * moves on only with the parent's own result; between a confirmation and that result, and while a
+ * newer read of a shown order is out, it waits with a plain sentence and no step can be taken.
+ * It prices nothing, makes no payment permit, calls and stores nothing.
  */
 export function CourseOrderView({
   sessionKey,
@@ -127,7 +142,8 @@ export function CourseOrderView({
   onReview: (request: CourseReviewRequest) => Promise<CourseReviewReply>;
   /**
    * As in CourseReviewFlow. `{ recorded: false }` and `{ kind: "stale" }` go back to the review as
-   * they are; after anything else this screen waits for `result` and shows no offer again.
+   * they are. After anything else this screen waits for `result` with no offer on it; a later
+   * "none" result then ends as "stale" does: the choice and the coupon stay, nothing is resent.
    */
   onConfirm: (reference: string) => Promise<CourseConfirmReply>;
   /** Told once that an earlier order was found; the state alone moves nothing here. */
@@ -145,6 +161,8 @@ export function CourseOrderView({
   const [turn, setTurn] = useState({ identity, after: 0, round: 0, top: highest });
   const [expecting, setExpecting] = useState<Expecting | null>(null);
   const [order, setOrder] = useState<{ readNumber: number; state: ResumeOrderState } | null>(null);
+  // Counts the confirmations proven unrecorded, to hand each back to the review once.
+  const [unrecorded, setUnrecorded] = useState(0);
   if (turn.identity !== identity) {
     setTurn({
       identity,
@@ -164,77 +182,104 @@ export function CourseOrderView({
     : null;
   if (accepted?.kind === "order" && (order === null || accepted.readNumber > order.readNumber)) {
     setOrder({ readNumber: accepted.readNumber, state: accepted.state });
+    setExpecting(null);
   }
   if (accepted?.kind === "none" && order === null) {
-    // Proven that nothing was recorded: back to a clean selection, behind this read.
+    // Proven that nothing was recorded: the review gets its "stale" and keeps the choice.
     setExpecting(null);
-    setTurn({ ...turn, after: accepted.readNumber, round: turn.round + 1 });
+    setTurn({ ...turn, after: accepted.readNumber });
+    setUnrecorded(unrecorded + 1);
   }
-  const shownOrder = isCurrent ? (order ?? (accepted?.kind === "order" ? accepted : null)) : null;
-  const isChecking = isCurrent && shownOrder === null && expecting !== null;
+  const shownOrder = isCurrent ? order : null;
+  // Only the order of the parent's newest read can be acted on. Once another read is out, the
+  // one on screen is old, whatever comes back, until that read's own result is accepted.
+  const isOrderCurrent = shownOrder !== null && shownOrder.readNumber === readNumber;
+  const isAwaited = isCurrent && shownOrder === null && expecting !== null;
+  const isChecking = isAwaited || (shownOrder !== null && !isOrderCurrent);
 
   const round = useRef(turn.round);
+  const top = useRef(turn.top);
+  const canAct = useRef(isOrderCurrent);
   useEffect(() => {
     round.current = turn.round;
-  }, [turn.round]);
+    top.current = turn.top;
+    canAct.current = isOrderCurrent;
+  });
   const note = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
     if (isChecking) note.current?.focus();
   }, [isChecking]);
 
+  // The review's confirmation, kept open while the server's word is awaited.
+  const held = useRef<{ round: number; settle: (reply: CourseConfirmReply) => void } | null>(null);
+  useEffect(() => {
+    if (unrecorded === 0) return;
+    const open = held.current;
+    held.current = null;
+    if (open?.round === round.current) open.settle({ kind: "stale" });
+  }, [unrecorded]);
+
   const confirm = async (reference: string) => {
     const mine = round.current;
     let reply: CourseConfirmReply | undefined;
-    let lost: unknown;
     try {
       reply = await onConfirm(reference);
-    } catch (error) {
-      lost = error ?? new Error("lost");
+    } catch {
+      reply = undefined;
     }
     const answer = reply as { recorded?: unknown; kind?: unknown } | null | undefined;
-    const isPlain = answer?.recorded === false || answer?.kind === "stale";
-    // Recorded, or not known: the offer is not shown again, and only the server's order follows.
-    if (!isPlain && round.current === mine) {
-      setExpecting({ from: "confirm", offerReference: reference });
-    }
-    if (lost !== undefined) throw lost;
-    return reply as CourseConfirmReply;
+    if (answer?.recorded === false || answer?.kind === "stale") return reply as CourseConfirmReply;
+    // Recorded, or not known: the offer is not shown again and only the server's result follows.
+    // The review is not answered yet, so a proven "nothing recorded" can still reach it.
+    return new Promise<CourseConfirmReply>((settle) => {
+      if (round.current !== mine) return;
+      held.current = { round: mine, settle };
+      setExpecting({ from: "confirm", offerReference: reference, since: top.current });
+    });
   };
   const resume = (state: CourseResumeState) => {
     setExpecting({ from: "resume" });
     onResume(state);
   };
+  const act = async (action: OrderResponseAction, target: ResumeOrderTarget) => {
+    if (!canAct.current) return;
+    await onOrderAction(action, target);
+  };
 
-  if (shownOrder) {
-    return (
-      <div dir={LOCALE_META[locale].dir} className="min-w-0 text-start">
-        <ResumeOrder state={shownOrder.state} onAction={onOrderAction} />
-      </div>
-    );
-  }
-  if (isChecking) {
-    return (
-      <p
-        ref={note}
-        tabIndex={-1}
-        role="status"
-        dir={LOCALE_META[locale].dir}
-        className="rounded-xl border bg-muted/30 p-3 text-start text-sm [overflow-wrap:anywhere]"
-      >
-        {text.checking}
-      </p>
-    );
-  }
+  const isOfferAwaited = isAwaited && expecting?.from === "confirm";
   return (
-    <CourseReviewFlow
-      key={turn.round}
-      sessionKey={sessionKey}
-      tracks={tracks}
-      beneficiaries={beneficiaries}
-      pendingOffer={pendingOffer}
-      onReview={onReview}
-      onConfirm={confirm}
-      onResume={resume}
-    />
+    <div dir={LOCALE_META[locale].dir} className="min-w-0 text-start">
+      {isChecking && (
+        <p
+          ref={note}
+          tabIndex={-1}
+          role="status"
+          dir={LOCALE_META[locale].dir}
+          className="rounded-xl border bg-muted/30 p-3 text-sm [overflow-wrap:anywhere]"
+        >
+          {text.checking}
+        </p>
+      )}
+      {shownOrder ? (
+        // Kept while a newer read is out, so a permit used here is not offered a second time.
+        <div hidden={!isOrderCurrent} inert={!isOrderCurrent}>
+          <ResumeOrder state={shownOrder.state} onAction={act} />
+        </div>
+      ) : (
+        // Kept while waiting, so the choice and the coupon are there if nothing was recorded.
+        <div hidden={isAwaited} inert={isAwaited}>
+          <CourseReviewFlow
+            key={turn.round}
+            sessionKey={sessionKey}
+            tracks={isOfferAwaited ? [...tracks, CLOSING_TRACK] : tracks}
+            beneficiaries={beneficiaries}
+            pendingOffer={pendingOffer}
+            onReview={onReview}
+            onConfirm={confirm}
+            onResume={resume}
+          />
+        </div>
+      )}
+    </div>
   );
 }
