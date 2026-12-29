@@ -7,6 +7,7 @@ import {
   ActivatedCoursePath,
   PATH_NAME_MAX_LENGTH,
   type ActivatedCoursePathData,
+  type ActivatedCoursePathSaved,
 } from "./ActivatedCoursePath";
 
 const words = {
@@ -22,7 +23,8 @@ const words = {
     saving: "بنحفظ الاسم.",
     saved: "الاسم اتحفظ.",
     failed: "الاسم ما اتحفظش. الاسم الظاهر هو آخر اسم محفوظ، وتقدر تحاول تاني.",
-    needName: "اكتب اسم جديد علشان تحفظه.",
+    invalid: "صحّح الاسم: لحد ٤٨ حرف، ومن غير رموز تحكّم مخفية.",
+    reset: "لو حفظته فاضي، الاسم هيرجع «مساري الخاص».",
   },
   "ar-MSA": {
     defaultName: "مساري الخاص",
@@ -36,7 +38,8 @@ const words = {
     saving: "جارٍ حفظ الاسم.",
     saved: "تم حفظ الاسم.",
     failed: "لم يُحفظ الاسم. الاسم الظاهر هو آخر اسم محفوظ، ويمكنك المحاولة مرة أخرى.",
-    needName: "اكتب اسمًا جديدًا لتحفظه.",
+    invalid: "صحّح الاسم: ٤٨ حرفًا على الأكثر، ودون رموز تحكّم مخفية.",
+    reset: "إن حفظته فارغًا، يعود الاسم إلى «مساري الخاص».",
   },
   "ar-Gulf": {
     defaultName: "مساري الخاص",
@@ -50,7 +53,8 @@ const words = {
     saving: "نحفظ الاسم.",
     saved: "الاسم انحفظ.",
     failed: "الاسم ما انحفظ. الاسم الظاهر هو آخر اسم محفوظ، وتقدر تحاول مرة ثانية.",
-    needName: "اكتب اسم جديد عشان تحفظه.",
+    invalid: "صحّح الاسم: لين ٤٨ حرف، وبدون رموز تحكّم مخفية.",
+    reset: "لو حفظته فاضي، الاسم يرجع «مساري الخاص».",
   },
   en: {
     defaultName: "My own path",
@@ -64,7 +68,8 @@ const words = {
     saving: "Saving the name.",
     saved: "The name was saved.",
     failed: "The name was not saved. The name shown is the last saved one, and you can try again.",
-    needName: "Type a new name to save it.",
+    invalid: "Fix the name: up to 48 characters, with no hidden control characters.",
+    reset: "Saved empty, the name goes back to “My own path”.",
   },
 } as const;
 
@@ -76,6 +81,7 @@ const base: ActivatedCoursePathData = {
   status: "active",
   canView: true,
   canRename: true,
+  revision: 0,
   courses: [
     { reference: "k-1", name: "Course A" },
     { reference: "k-2", name: "Course B" },
@@ -87,11 +93,26 @@ type Setup = {
   beneficiaryReference?: string;
   path?: unknown;
 };
-type Save = (pathReference: string, name: string) => Promise<{ ok: boolean }>;
+type Save = (
+  pathReference: string,
+  expectedRevision: number,
+  name: string | null,
+) => Promise<ActivatedCoursePathSaved>;
+/** The answer a sound server gives for the first path of the first beneficiary. */
+const good = (savedName: string | null, revision = 1, more: object = {}) =>
+  ({
+    ok: true,
+    reference: "p-1",
+    contextKey: "ctx-a",
+    beneficiaryReference: "b-1",
+    revision,
+    savedName,
+    ...more,
+  }) as ActivatedCoursePathSaved;
 
 function show(setup: Setup = {}) {
   const onOpenCourse = vi.fn<(reference: string) => void>();
-  const onSaveName = vi.fn<Save>(async () => ({ ok: true }));
+  const onSaveName = vi.fn<Save>(async (_reference, expected, name) => good(name, expected + 1));
   const page = (now: Setup) => (
     <LocaleProvider effectiveLocale={now.locale ?? "en"}>
       <ActivatedCoursePath
@@ -112,7 +133,7 @@ function show(setup: Setup = {}) {
   };
 }
 function hold(spy: ReturnType<typeof vi.fn<Save>>) {
-  let settle: (result: { ok: boolean }) => void = () => {};
+  let settle: (result: ActivatedCoursePathSaved) => void = () => {};
   let fail: (reason: Error) => void = () => {};
   spy.mockImplementationOnce(
     () =>
@@ -122,7 +143,7 @@ function hold(spy: ReturnType<typeof vi.fn<Save>>) {
       }),
   );
   return {
-    answer: (result: unknown) => act(async () => settle(result as { ok: boolean })),
+    answer: (result: unknown) => act(async () => settle(result as ActivatedCoursePathSaved)),
     reject: () => act(async () => fail(new Error("lost"))),
   };
 }
@@ -171,8 +192,13 @@ describe("ActivatedCoursePath", () => {
     expect(title()).toHaveTextContent("Saved name");
     again({ path: { ...base, savedName: "   " } });
     expect(title()).toHaveTextContent(words.en.defaultName);
-    again({ path: { ...base, savedName: "x".repeat(PATH_NAME_MAX_LENGTH + 5) } });
+    again({ path: { ...base, savedName: "x".repeat(PATH_NAME_MAX_LENGTH) } });
     expect(title().textContent).toHaveLength(PATH_NAME_MAX_LENGTH);
+    // A stored name that breaks the rule is not shown in part.
+    again({ path: { ...base, savedName: "x".repeat(PATH_NAME_MAX_LENGTH + 1) } });
+    expect(title()).toHaveTextContent(words.en.defaultName);
+    again({ path: { ...base, savedName: "Saved\u202Ename" } });
+    expect(title()).toHaveTextContent(words.en.defaultName);
   });
 
   it.each([
@@ -226,8 +252,8 @@ describe("ActivatedCoursePath", () => {
     await press(text.save);
     expect(screen.getByRole("status")).toHaveTextContent(text.saving);
     expect(onSaveName).toHaveBeenCalledTimes(1);
-    expect(onSaveName.mock.calls[0]).toEqual(["p-1", "New name"]);
-    await waiting.answer({ ok: true });
+    expect(onSaveName.mock.calls[0]).toEqual(["p-1", 0, "New name"]);
+    await waiting.answer(good("New name"));
     expect(title()).toHaveTextContent("New name");
     expect(screen.getByRole("status")).toHaveTextContent(text.saved);
     expect(screen.queryByRole("textbox")).toBeNull();
@@ -291,21 +317,13 @@ describe("ActivatedCoursePath", () => {
     expect(field()).toHaveAttribute("readonly");
     fireEvent.click(screen.getByRole("button", { name: `${words.en.open} Course B` }));
     expect(onOpenCourse).toHaveBeenCalledWith("k-2");
-    await held.answer({ ok: true });
+    await held.answer(good("New name"));
     expect(onSaveName).toHaveBeenCalledTimes(1);
   });
 
-  it("saves from the keyboard, and not a blank or unchanged name", async () => {
-    const { onSaveName } = show({ path: { ...base, savedName: "Old name" } });
+  it("saves from the keyboard, and not an unchanged name", async () => {
+    const { onSaveName } = show({ path: { ...base, savedName: "Old name", revision: 4 } });
     await press(words.en.rename);
-    type("   ");
-    expect(screen.getByRole("status")).toHaveTextContent(words.en.needName);
-    expect(screen.getByRole("button", { name: words.en.save })).toHaveAttribute(
-      "aria-disabled",
-      "true",
-    );
-    await press(words.en.save);
-    expect(onSaveName).not.toHaveBeenCalled();
     type(" Old name ");
     await act(async () => {
       fireEvent.submit(field().closest("form")!);
@@ -318,14 +336,87 @@ describe("ActivatedCoursePath", () => {
     await act(async () => {
       fireEvent.submit(field().closest("form")!);
     });
-    expect(onSaveName).toHaveBeenCalledExactlyOnceWith("p-1", "Typed name");
+    expect(onSaveName).toHaveBeenCalledExactlyOnceWith("p-1", 4, "Typed name");
+    expect(title()).toHaveTextContent("Typed name");
   });
 
-  it("keeps a typed name within the limit and drops it on cancel", async () => {
+  it.each(SUPPORTED_LOCALES)(
+    "goes back to the default name in %s only once an empty save is confirmed",
+    async (locale) => {
+      const text = words[locale];
+      const { onSaveName } = show({
+        locale,
+        path: { ...base, savedName: "Old name", revision: 2 },
+      });
+      await press(text.rename);
+      fireEvent.change(field(locale), { target: { value: "   " } });
+      expect(screen.getByRole("status")).toHaveTextContent(text.reset);
+      expect(screen.getByRole("button", { name: text.save })).toHaveAttribute(
+        "aria-disabled",
+        "false",
+      );
+      const held = hold(onSaveName);
+      await press(text.save);
+      expect(onSaveName).toHaveBeenCalledExactlyOnceWith("p-1", 2, null);
+      expect(title()).toHaveTextContent("Old name");
+      await held.answer(good(null, 3));
+      expect(title()).toHaveTextContent(text.defaultName);
+      expect(screen.getByRole("status")).toHaveTextContent(text.saved);
+    },
+  );
+
+  it("asks for nothing when an empty name is saved over no name", async () => {
+    const { onSaveName } = show();
+    await press(words.en.rename);
+    expect(screen.getByRole("status")).toBeEmptyDOMElement();
+    await press(words.en.save);
+    expect(onSaveName).not.toHaveBeenCalled();
+    expect(screen.queryByRole("textbox")).toBeNull();
+  });
+
+  it.each(SUPPORTED_LOCALES)("refuses a name the server would refuse, in %s", async (locale) => {
+    const text = words[locale];
+    const { onSaveName } = show({ locale });
+    await press(text.rename);
+    const set = (value: string) => fireEvent.change(field(locale), { target: { value } });
+    for (const bad of [
+      "y".repeat(PATH_NAME_MAX_LENGTH + 1),
+      // 25 pairs are 50 UTF-16 units.
+      "\u{1F600}".repeat(25),
+      "Tab\there",
+      "Null\u0000byte",
+      "Left\u202Eright",
+      "Mark\u200Fhere",
+      "Isolate\u2066here",
+      "Half\uD83Dpair",
+      "\uDE00start",
+    ]) {
+      set(bad);
+      expect(screen.getByRole("status")).toHaveTextContent(text.invalid);
+      expect(field(locale)).toHaveAttribute("aria-invalid", "true");
+      expect(screen.getByRole("button", { name: text.save })).toHaveAttribute(
+        "aria-disabled",
+        "true",
+      );
+      await press(text.save);
+    }
+    expect(onSaveName).not.toHaveBeenCalled();
+    // The limit counts the trimmed name, and a whole pair is two units.
+    set(`  ${"y".repeat(PATH_NAME_MAX_LENGTH - 2)}\u{1F600}  `);
+    expect(screen.getByRole("status")).toBeEmptyDOMElement();
+    expect(field(locale)).toHaveAttribute("aria-invalid", "false");
+    await press(text.save);
+    expect(onSaveName).toHaveBeenCalledExactlyOnceWith(
+      "p-1",
+      0,
+      `${"y".repeat(PATH_NAME_MAX_LENGTH - 2)}\u{1F600}`,
+    );
+  });
+
+  it("drops a typed name on cancel", async () => {
     const { onSaveName } = show({ path: { ...base, savedName: "Old name" } });
     await press(words.en.rename);
-    type("y".repeat(PATH_NAME_MAX_LENGTH + 7));
-    expect(field()).toHaveValue("y".repeat(PATH_NAME_MAX_LENGTH));
+    type("Another name");
     await press(words.en.cancel);
     expect(screen.queryByRole("textbox")).toBeNull();
     expect(title()).toHaveTextContent("Old name");
@@ -335,11 +426,80 @@ describe("ActivatedCoursePath", () => {
     expect(onSaveName).not.toHaveBeenCalled();
   });
 
+  it.each<[string, unknown]>([
+    ["a bare yes", { ok: true }],
+    ["another path", good("New name", 1, { reference: "p-2" })],
+    ["another context", good("New name", 1, { contextKey: "ctx-b" })],
+    ["another beneficiary", good("New name", 1, { beneficiaryReference: "b-2" })],
+    ["the same version", good("New name", 0)],
+    ["a version too far", good("New name", 2)],
+    ["a version that is no number", good("New name", "1" as never)],
+    ["another name", good("Other name")],
+    ["no name", good(null)],
+    ["a name with spaces kept", good(" New name ")],
+    ["a yes that is not true", good("New name", 1, { ok: "true" })],
+  ])("does not take %s for a save", async (_, answer) => {
+    const { onSaveName } = show({ path: { ...base, savedName: "Old name" } });
+    await press(words.en.rename);
+    type("New name");
+    const held = hold(onSaveName);
+    await press(words.en.save);
+    await held.answer(answer);
+    expect(screen.getByRole("status")).toHaveTextContent(words.en.failed);
+    expect(title()).toHaveTextContent("Old name");
+    expect(field()).toHaveValue("New name");
+  });
+
+  it("saves the next name against the version the last save returned", async () => {
+    const { onSaveName, again } = show({ path: { ...base, savedName: "Old name", revision: 5 } });
+    await rename("First");
+    await rename("Second");
+    expect(onSaveName.mock.calls).toEqual([
+      ["p-1", 5, "First"],
+      ["p-1", 6, "Second"],
+    ]);
+    expect(title()).toHaveTextContent("Second");
+    // A parent still behind does not undo it; one that caught up changes nothing on screen.
+    again({ path: { ...base, savedName: "First", revision: 6 } });
+    expect(title()).toHaveTextContent("Second");
+    again({ path: { ...base, savedName: "Second", revision: 7 } });
+    expect(title()).toHaveTextContent("Second");
+    expect(screen.getByRole("status")).toHaveTextContent(words.en.saved);
+    await rename("Third");
+    expect(onSaveName.mock.calls[2]).toEqual(["p-1", 7, "Third"]);
+  });
+
+  it.each<[string, object]>([
+    ["the version moves on", { savedName: "Old name", revision: 1 }],
+    ["another name comes at the next version", { savedName: "Elsewhere", revision: 1 }],
+    ["the renaming permit is withdrawn", { savedName: "Old name", canRename: false }],
+  ])("does not show an old answer after %s", async (_, next) => {
+    const { again, onSaveName, container } = show({ path: { ...base, savedName: "Old name" } });
+    await press(words.en.rename);
+    type("New name");
+    const old = hold(onSaveName);
+    await press(words.en.save);
+    again({ path: { ...base, ...next } });
+    await old.answer(good("New name"));
+    expect(container.textContent).not.toContain("New name");
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(screen.getByRole("status")).toBeEmptyDOMElement();
+    expect(title()).toHaveTextContent((next as { savedName: string }).savedName);
+  });
+
+  it.each([-1, 1.5, Number.NaN, "0", undefined, 2 ** 53])(
+    "shows nothing for a path whose version is %s",
+    (revision) => {
+      const { container } = show({ path: { ...base, revision } });
+      expect(container).toBeEmptyDOMElement();
+    },
+  );
+
   it("takes the server's name over one saved here once the parent hands it over", async () => {
     const { again } = show({ path: { ...base, savedName: "Old name" } });
     await rename("New name");
     expect(title()).toHaveTextContent("New name");
-    again({ path: { ...base, savedName: "Server name" } });
+    again({ path: { ...base, savedName: "Server name", revision: 2 } });
     expect(title()).toHaveTextContent("Server name");
   });
 
@@ -382,7 +542,7 @@ describe("ActivatedCoursePath", () => {
   });
 
   it.each([
-    ["saved", { ok: true }],
+    ["saved", good("New name")],
     ["failed", { ok: false }],
   ])(
     "ignores an old answer that %s, even after the same beneficiary returns",
@@ -415,7 +575,7 @@ describe("ActivatedCoursePath", () => {
     await press(words.en.save);
     const other = { ...base, reference: "p-2", beneficiaryReference: "b-2", savedName: "Other" };
     again({ beneficiaryReference: "b-2", path: other });
-    await old.answer({ ok: true });
+    await old.answer(good("New name"));
     expect(title()).toHaveTextContent("Other");
     expect(screen.getByRole("status")).toBeEmptyDOMElement();
   });

@@ -5,8 +5,20 @@ import { Label } from "@/components/ui/label";
 import { useLocale } from "@/lib/locale/locale-context";
 import { LOCALE_META, type SupportedLocale } from "@/lib/locale/types";
 
-/** The same limit as when the curricula were chosen. */
-export const PATH_NAME_MAX_LENGTH = 40;
+/** The server's own limit: UTF-16 units of the trimmed name. */
+export const PATH_NAME_MAX_LENGTH = 48;
+
+/** What the server answers to a save; only a full, matching answer counts as saved. */
+export type ActivatedCoursePathSaved =
+  | {
+      ok: true;
+      reference: string;
+      contextKey: string;
+      beneficiaryReference: string;
+      revision: number;
+      savedName: string | null;
+    }
+  | { ok: false };
 
 export type ActivatedCoursePathData = {
   /** A neutral, temporary reference of the path; never shown. */
@@ -18,8 +30,10 @@ export type ActivatedCoursePathData = {
   status: "active";
   /** The server's word that the current viewer may see it. */
   canView: boolean;
-  /** The name the server holds; left out when none was ever saved. */
+  /** The name the server holds; left out when none is saved. */
   savedName?: string;
+  /** The name's version on the server: a whole number from 0, which means never named. */
+  revision: number;
   /** Only `true` offers renaming. */
   canRename?: boolean;
   /** At least two different curricula, each with a neutral, temporary reference. */
@@ -40,7 +54,8 @@ const copy: Record<
     saving: string;
     saved: string;
     failed: string;
-    needName: string;
+    invalid: string;
+    reset: string;
   }
 > = {
   "ar-EG": {
@@ -55,7 +70,8 @@ const copy: Record<
     saving: "بنحفظ الاسم.",
     saved: "الاسم اتحفظ.",
     failed: "الاسم ما اتحفظش. الاسم الظاهر هو آخر اسم محفوظ، وتقدر تحاول تاني.",
-    needName: "اكتب اسم جديد علشان تحفظه.",
+    invalid: "صحّح الاسم: لحد ٤٨ حرف، ومن غير رموز تحكّم مخفية.",
+    reset: "لو حفظته فاضي، الاسم هيرجع «مساري الخاص».",
   },
   "ar-MSA": {
     defaultName: "مساري الخاص",
@@ -69,7 +85,8 @@ const copy: Record<
     saving: "جارٍ حفظ الاسم.",
     saved: "تم حفظ الاسم.",
     failed: "لم يُحفظ الاسم. الاسم الظاهر هو آخر اسم محفوظ، ويمكنك المحاولة مرة أخرى.",
-    needName: "اكتب اسمًا جديدًا لتحفظه.",
+    invalid: "صحّح الاسم: ٤٨ حرفًا على الأكثر، ودون رموز تحكّم مخفية.",
+    reset: "إن حفظته فارغًا، يعود الاسم إلى «مساري الخاص».",
   },
   "ar-Gulf": {
     defaultName: "مساري الخاص",
@@ -83,7 +100,8 @@ const copy: Record<
     saving: "نحفظ الاسم.",
     saved: "الاسم انحفظ.",
     failed: "الاسم ما انحفظ. الاسم الظاهر هو آخر اسم محفوظ، وتقدر تحاول مرة ثانية.",
-    needName: "اكتب اسم جديد عشان تحفظه.",
+    invalid: "صحّح الاسم: لين ٤٨ حرف، وبدون رموز تحكّم مخفية.",
+    reset: "لو حفظته فاضي، الاسم يرجع «مساري الخاص».",
   },
   en: {
     defaultName: "My own path",
@@ -97,12 +115,19 @@ const copy: Record<
     saving: "Saving the name.",
     saved: "The name was saved.",
     failed: "The name was not saved. The name shown is the last saved one, and you can try again.",
-    needName: "Type a new name to save it.",
+    invalid: "Fix the name: up to 48 characters, with no hidden control characters.",
+    reset: "Saved empty, the name goes back to “My own path”.",
   },
 };
 
 const isText = (value: unknown): value is string =>
   typeof value === "string" && value.trim() !== "";
+
+const FORBIDDEN = /\p{Cc}|\p{Bidi_Control}/u;
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+/** The server's rule for a trimmed name: within the limit, no control or direction marks. */
+const isSoundName = (name: string) =>
+  name.length <= PATH_NAME_MAX_LENGTH && !FORBIDDEN.test(name) && !LONE_SURROGATE.test(name);
 
 /**
  * The path as it may be shown, or nothing. Every condition has to hold at once: activated, open
@@ -117,6 +142,8 @@ function readPath(path: unknown, contextKey: unknown, beneficiaryReference: unkn
   if (data.contextKey !== contextKey || data.beneficiaryReference !== beneficiaryReference) {
     return null;
   }
+  const { revision } = data;
+  if (typeof revision !== "number" || !Number.isSafeInteger(revision) || revision < 0) return null;
   if (!Array.isArray(data.courses) || data.courses.length < 2) return null;
   const courses: { reference: string; name: string }[] = [];
   for (const course of data.courses as unknown[]) {
@@ -128,9 +155,12 @@ function readPath(path: unknown, contextKey: unknown, beneficiaryReference: unkn
   if (new Set(courses.map((course) => course.reference)).size !== courses.length) return null;
   return {
     reference: data.reference,
-    savedName: isText(data.savedName)
-      ? data.savedName.trim().slice(0, PATH_NAME_MAX_LENGTH)
-      : undefined,
+    // A stored name that breaks the rule is not shown in part; the default stands in for it.
+    savedName:
+      isText(data.savedName) && isSoundName(data.savedName.trim())
+        ? data.savedName.trim()
+        : undefined,
+    revision,
     canRename: data.canRename === true,
     courses,
   };
@@ -157,10 +187,16 @@ export function ActivatedCoursePath({
   /** Gets the curriculum's temporary reference and nothing else. */
   onOpenCourse: (courseReference: string) => void;
   /**
-   * Asked once per press with the path's reference and the trimmed name. Only `{ ok: true }` is a
-   * save; anything else, a rejection included, leaves the last saved name in place.
+   * Asked once per press with the path's reference, the version the name was read at, and the
+   * trimmed name, or null to go back to the default. It is a save only when the answer is for
+   * this very path, context and beneficiary, at the next version, with the name that was asked;
+   * anything else, a rejection included, leaves the last saved name in place.
    */
-  onSaveName: (pathReference: string, name: string) => Promise<{ ok: boolean }>;
+  onSaveName: (
+    pathReference: string,
+    expectedRevision: number,
+    name: string | null,
+  ) => Promise<ActivatedCoursePathSaved>;
 }) {
   const { locale } = useLocale();
   const text = copy[locale];
@@ -168,23 +204,53 @@ export function ActivatedCoursePath({
   const shown = readPath(path, contextKey, beneficiaryReference);
 
   const [editing, setEditing] = useState<Editing | null>(null);
-  // A name saved here, until the parent hands the path over again with the server's own.
-  const [justSaved, setJustSaved] = useState<string | null>(null);
+  // A name saved here, with its version, until the parent hands over that version or a later one.
+  const [justSaved, setJustSaved] = useState<{ revision: number; name: string | null } | null>(
+    null,
+  );
   const [note, setNote] = useState<"saved" | null>(null);
 
-  // Whose path this is and whether it may be seen at all. Any change, or a parent that hands the
-  // saved name over anew, starts clean: no draft, no message and no answer of an earlier turn,
-  // even when the same beneficiary comes back.
-  const identity = shown ? JSON.stringify([contextKey, beneficiaryReference, shown.reference]) : "";
-  const [turn, setTurn] = useState({ identity, savedName: shown?.savedName, epoch: 0 });
+  // Whose path this is, whether it may be seen and renamed, and the version of its name. A change
+  // of who or of the permission starts clean. So does a version or name from the server that is
+  // not the one saved here: no draft, no message and no answer of an earlier turn.
+  const identity = shown
+    ? JSON.stringify([contextKey, beneficiaryReference, shown.reference, shown.canRename])
+    : "";
+  const [turn, setTurn] = useState({
+    identity,
+    revision: shown?.revision,
+    savedName: shown?.savedName,
+    epoch: 0,
+  });
   if (turn.identity !== identity) {
-    setTurn({ identity, savedName: shown?.savedName, epoch: turn.epoch + 1 });
+    setTurn({
+      identity,
+      revision: shown?.revision,
+      savedName: shown?.savedName,
+      epoch: turn.epoch + 1,
+    });
     setEditing(null);
     setJustSaved(null);
     setNote(null);
-  } else if (turn.savedName !== shown?.savedName) {
-    setTurn({ ...turn, savedName: shown?.savedName });
-    setJustSaved(null);
+  } else if (shown && (turn.revision !== shown.revision || turn.savedName !== shown.savedName)) {
+    const data = { revision: shown.revision, savedName: shown.savedName };
+    if (justSaved && shown.revision < justSaved.revision) {
+      // The parent is still behind what was saved here.
+      setTurn({ ...turn, ...data });
+    } else if (
+      justSaved &&
+      shown.revision === justSaved.revision &&
+      (shown.savedName ?? null) === justSaved.name
+    ) {
+      // The parent caught up with the very save made here.
+      setTurn({ ...turn, ...data });
+      setJustSaved(null);
+    } else {
+      setTurn({ ...turn, ...data, epoch: turn.epoch + 1 });
+      setEditing(null);
+      setJustSaved(null);
+      setNote(null);
+    }
   }
   const epoch = useRef(turn.epoch);
   const busy = useRef(false);
@@ -205,13 +271,20 @@ export function ActivatedCoursePath({
 
   if (!shown) return null;
 
-  const name = justSaved ?? shown.savedName ?? text.defaultName;
+  // The newest name known, and the version to save against.
+  const local = justSaved && justSaved.revision > shown.revision ? justSaved : null;
+  const current = local ? local.name : (shown.savedName ?? null);
+  const revision = local ? local.revision : shown.revision;
+  const name = current ?? text.defaultName;
   const draftName = editing?.draft.trim() ?? "";
-  const canSave = editing !== null && editing.state !== "saving" && draftName !== "";
+  const invalid = !isSoundName(draftName);
+  const canSave = editing !== null && editing.state !== "saving" && !invalid;
 
   const save = async () => {
     if (!editing || !canSave || busy.current) return;
-    if (draftName === (justSaved ?? shown.savedName)) {
+    // Empty asks for the default name back.
+    const wanted = draftName === "" ? null : draftName;
+    if (wanted === current) {
       setEditing(null);
       return;
     }
@@ -219,18 +292,28 @@ export function ActivatedCoursePath({
     const asked = epoch.current;
     setNote(null);
     setEditing({ draft: editing.draft, state: "saving" });
-    let ok = false;
+    let saved: { revision: number; name: string | null } | null = null;
     try {
-      ok = (await onSaveName(shown.reference, draftName))?.ok === true;
+      const answer = await onSaveName(shown.reference, revision, wanted);
+      if (
+        answer?.ok === true &&
+        answer.reference === shown.reference &&
+        answer.contextKey === contextKey &&
+        answer.beneficiaryReference === beneficiaryReference &&
+        answer.revision === revision + 1 &&
+        answer.savedName === wanted
+      ) {
+        saved = { revision: answer.revision, name: wanted };
+      }
     } catch {
-      ok = false;
+      saved = null;
     }
-    // Another path is on screen now, or none, or this one after it had gone: the answer belongs
-    // to nothing shown.
+    // Another path, permission or version is on screen now, or none: the answer belongs to
+    // nothing shown.
     if (epoch.current !== asked) return;
     busy.current = false;
-    if (ok) {
-      setJustSaved(draftName);
+    if (saved) {
+      setJustSaved(saved);
       setEditing(null);
       setNote("saved");
     } else {
@@ -256,7 +339,7 @@ export function ActivatedCoursePath({
             className="h-auto min-h-11 whitespace-normal"
             onClick={() => {
               setNote(null);
-              setEditing({ draft: justSaved ?? shown.savedName ?? "", state: "typing" });
+              setEditing({ draft: current ?? "", state: "typing" });
             }}
           >
             {text.rename}
@@ -283,11 +366,10 @@ export function ActivatedCoursePath({
             maxLength={PATH_NAME_MAX_LENGTH}
             placeholder={text.defaultName}
             aria-describedby={`${id}-hint`}
+            aria-invalid={invalid}
             readOnly={editing.state === "saving"}
             value={editing.draft}
-            onChange={(e) =>
-              setEditing({ draft: e.target.value.slice(0, PATH_NAME_MAX_LENGTH), state: "typing" })
-            }
+            onChange={(e) => setEditing({ draft: e.target.value, state: "typing" })}
           />
           <p id={`${id}-hint`} className="text-muted-foreground">
             {text.hint}
@@ -317,11 +399,13 @@ export function ActivatedCoursePath({
           ? text.saving
           : editing?.state === "failed"
             ? text.failed
-            : editing && draftName === ""
-              ? text.needName
-              : note === "saved"
-                ? text.saved
-                : ""}
+            : editing && invalid
+              ? text.invalid
+              : editing && draftName === "" && current !== null
+                ? text.reset
+                : note === "saved"
+                  ? text.saved
+                  : ""}
       </p>
 
       <p id={`${id}-courses`} className="font-semibold">
