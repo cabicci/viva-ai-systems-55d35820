@@ -1,0 +1,275 @@
+// Test-only transport for the native AI lesson gate and the question ledger.
+import { randomBytes, randomUUID } from "node:crypto";
+import { expect } from "vitest";
+import { aiLessonAccessExpiry, seconds } from "@/lib/ai-lesson-access.server";
+import { PLAN_ENTITLEMENT_DEFAULTS } from "@/lib/billing/types";
+import { getPath } from "@/lib/curriculum-data";
+import { decideLessonGate } from "@/lib/entitlements";
+import { selectIntroPrerequisiteLessons } from "@/lib/intro-prerequisite";
+import { isLessonIncludedInTier, type BillingTier } from "@/lib/plan-entitlements";
+import { questionBalance } from "../../../supabase/functions/_shared/assistant-question-contract";
+import type { MonthLab } from "./connected-month-fixture";
+
+const intro = "intro-m1-l1-what-is-ai";
+const lesson = "creator-m1-l2-attention-economy";
+const quota = PLAN_ENTITLEMENT_DEFAULTS.pro.assistantRuntimeGeneralMonthlyQuota;
+type Subject = Parameters<typeof aiLessonAccessExpiry>[0];
+type State = "closed" | "campaign" | "paid";
+
+async function one<T>(
+  lab: MonthLab,
+  sql: string,
+  args: unknown[] = [],
+  role?: "authenticated" | "service_role",
+) {
+  if (role) await lab.db.exec("SET LOCAL ROLE " + role);
+  const { rows } = await lab.db.query<T>(sql, args);
+  if (role) await lab.db.exec("RESET ROLE");
+  expect(rows).toHaveLength(1);
+  return rows[0];
+}
+
+async function access(lab: MonthLab, student: string, state: State, diagnose = false) {
+  const verify = diagnose ? expect.soft : expect;
+  await lab.actor(student);
+  const snapshot = await one<{
+    get_my_billing_access_tier: BillingTier;
+    get_my_commercial_access: {
+      ai_lifetime_access: boolean;
+      ai_paid_line_access: boolean;
+      ai_lesson_ids: string[];
+    };
+    get_my_free_access: { lesson_ids: string[] };
+  }>(
+    lab,
+    "SELECT public.get_my_billing_access_tier(), public.get_my_commercial_access(), public.get_my_free_access()",
+    [],
+    "authenticated",
+  );
+  const { admin } = await one<{ admin: boolean }>(
+    lab,
+    "SELECT billing.commercial_admin($1) AS admin",
+    [student],
+  );
+  expect(admin).toBe(false);
+  const tier = snapshot.get_my_billing_access_tier;
+  const commercial = snapshot.get_my_commercial_access;
+  const free = snapshot.get_my_free_access.lesson_ids;
+  verify(tier).toBe(state === "paid" ? "pro" : "free");
+  verify(commercial.ai_lifetime_access).toBe(false);
+  verify(commercial.ai_paid_line_access).toBe(state === "paid");
+  verify(commercial.ai_lesson_ids.includes(lesson)).toBe(state === "paid");
+  verify(free.includes(lesson)).toBe(state === "campaign");
+
+  // All three RPC responses come from this subject's SQL snapshot.
+  const supabase = {
+    rpc: async (name: keyof typeof snapshot) => ({ data: snapshot[name], error: null }),
+  } as unknown as Subject["supabase"];
+  const user = { userId: student, verifiedSecondFactor: false, supabase };
+  const count = selectIntroPrerequisiteLessons(getPath("intro")?.modules ?? []).length;
+  verify(count).toBeGreaterThan(0);
+  // Model a completed intro on the page. Neither tested server path needs a progress query.
+  const gate = (lessonId: string) =>
+    decideLessonGate({
+      lessonId,
+      tier,
+      isAdmin: admin,
+      introTotal: count,
+      introCompletedCount: count,
+      freeLessonIds: free,
+      entitledLessonIds: commercial.ai_lesson_ids,
+    }).kind;
+  verify(gate(intro)).toBe("open");
+  verify(await aiLessonAccessExpiry(user, intro)).toBeGreaterThan(seconds());
+  verify(gate(lesson)).toBe(state === "closed" ? "paywall" : "open");
+  const expiry = await aiLessonAccessExpiry(user, lesson);
+  if (state === "closed") verify(expiry).toBe(0);
+  else verify(expiry).toBeGreaterThan(seconds());
+
+  await lab.actor(student, true);
+  const { card } = await one<{
+    card: { card_id: string; admin_review: boolean; lessons: { entitled_lesson_ids: string[] } };
+  }>(
+    lab,
+    "SELECT public.assistant_card_content_access($1,'creator') AS card",
+    [student],
+    "service_role",
+  );
+  const { decision, sources } = await one<{
+    decision: { allowed: boolean; source?: string };
+    sources: string[];
+  }>(
+    lab,
+    `SELECT billing.evaluate_access($1,'lesson',$2) AS decision,
+            ARRAY(SELECT source_key FROM billing.assistant_source_specs($1,'ai','ai',NULL,now())) AS sources`,
+    [student, lesson],
+  );
+  verify(decision.allowed).toBe(state !== "closed");
+  if (state === "campaign") verify(decision.source).toBe("scheduled_free_access");
+  verify(card).toMatchObject({ card_id: "creator", admin_review: false });
+  verify(card.lessons.entitled_lesson_ids.includes(lesson)).toBe(state !== "closed");
+  if (state !== "paid") verify(sources.some((key) => key.startsWith("commerce:"))).toBe(false);
+  return sources;
+}
+
+async function balance(lab: MonthLab) {
+  const { data } = await one<{ data: unknown }>(
+    lab,
+    "SELECT public.assistant_question_balance($1,'ai','ai',NULL) AS data",
+    [lab.user],
+    "service_role",
+  );
+  const result = questionBalance(data);
+  expect(result).toMatchObject({ access_allowed: true, admin_review: false, unlimited: false });
+  return result?.monthly_remaining;
+}
+
+function reserve(lab: MonthLab, request: string, fingerprint: string) {
+  return one<{ result: unknown }>(
+    lab,
+    "SELECT public.reserve_assistant_question($1,'ai','ai',$2,'ar-EG',NULL,$3,$4) AS result",
+    [lab.user, lesson, request, fingerprint],
+    "service_role",
+  );
+}
+
+async function useOneQuestion(lab: MonthLab, source: string) {
+  await lab.actor(lab.user, true);
+  expect(quota).toBeGreaterThan(0);
+  expect(await balance(lab)).toBe(quota);
+  const request = randomUUID();
+  const fingerprint = randomBytes(32).toString("hex");
+  const reserved = await reserve(lab, request, fingerprint);
+  expect(reserved.result).toMatchObject({ allowed: true, status: "reserved", replay: false });
+  const attemptId = randomUUID();
+  for (const state of ["started", "succeeded"]) {
+    const { result } = await one<{ result: unknown }>(
+      lab,
+      "SELECT public.assistant_question_provider_attempt($1,$2,$3,'synthetic',$4,$5) AS result",
+      [lab.user, request, fingerprint, attemptId, state],
+      "service_role",
+    );
+    expect(result).toEqual({ ok: true });
+  }
+  const proof = JSON.stringify({ proof: [{ lessonId: lesson }] });
+  for (const replay of [false, true]) {
+    const settled = await one<{ result: unknown }>(
+      lab,
+      "SELECT public.settle_assistant_question($1,$2,$3,'answered',$4::jsonb) AS result",
+      [lab.user, request, fingerprint, proof],
+      "service_role",
+    );
+    expect(settled.result).toMatchObject({ status: "settled", charged_units: 1, replay });
+  }
+  const row = await one(
+    lab,
+    `SELECT p.source_key, p.unit_limit, p.used, p.reserved, r.charged_units
+       FROM billing.assistant_requests r JOIN billing.assistant_allowance_periods p ON p.id=r.allowance_id
+      WHERE r.request_id=$1 AND r.user_id=$2 AND p.user_id=r.user_id AND r.lesson=$3`,
+    [request, lab.user, lesson],
+  );
+  expect(row).toEqual({
+    source_key: source,
+    unit_limit: quota,
+    used: 1,
+    reserved: 0,
+    charged_units: 1,
+  });
+  expect(await balance(lab)).toBe(Number(quota) - 1);
+}
+
+async function isolated(lab: MonthLab, check: () => Promise<void>) {
+  await lab.db.exec("SAVEPOINT connected_access");
+  try {
+    await check();
+  } finally {
+    await lab.db.exec("ROLLBACK TO SAVEPOINT connected_access; RELEASE SAVEPOINT connected_access");
+    await lab.actor(lab.user);
+  }
+}
+
+export async function verifyBefore(lab: MonthLab) {
+  await isolated(lab, async () => {
+    expect(isLessonIncludedInTier(lesson, "free")).toBe(false);
+    expect(isLessonIncludedInTier(lesson, "pro")).toBe(true);
+    const campaign = lab.campaignEnd !== null;
+    const sources = await access(lab, lab.user, campaign ? "campaign" : "closed");
+    expect(sources.some((key) => key.startsWith("free-window:"))).toBe(campaign);
+  });
+}
+
+export async function verifyAfter(lab: MonthLab, orderId: string) {
+  await isolated(lab, async () => {
+    // Inspect the original entitlement before simulating any boundary.
+    const grant = await one<{ id: string; start_ok: boolean; end_ok: boolean; in_force: boolean }>(
+      lab,
+      `SELECT e.id, e.starts_at <= now() AND now() < e.ends_at AS in_force,
+              e.starts_at = coalesce($3::timestamptz,o.confirmed_at) AS start_ok,
+              e.ends_at = coalesce($3::timestamptz,o.confirmed_at) + interval '1 month' AS end_ok
+         FROM billing.commerce_entitlements e
+         JOIN billing.commerce_orders o ON o.id=e.order_id AND o.user_id=e.user_id
+        WHERE e.order_id=$1 AND e.user_id=$2 AND e.revoked_at IS NULL AND e.package='pro'
+          AND o.billing_interval='month' AND o.review_status='confirmed' AND o.final_minor>0`,
+      [orderId, lab.user, lab.campaignEnd],
+    );
+    expect.soft(grant.start_ok, "Original entitlement start").toBe(true);
+    expect.soft(grant.end_ok, "Original calendar month end").toBe(true);
+    expect
+      .soft(grant.in_force, "Entitlement in force before clock shift")
+      .toBe(lab.campaignEnd === null);
+
+    // In the disposable transaction only, move both boundaries to the same fixed PostgreSQL now().
+    // Preserve the actual grant length even when the original date assertion failed.
+    if (lab.campaignEnd !== null) {
+      const window = await one<{ active: boolean }>(
+        lab,
+        `SELECT starts_at <= now() AND now() < ends_at AS active
+           FROM billing.free_access_windows
+          WHERE enabled AND 'platform'=ANY(targets) AND ends_at=$1`,
+        [lab.campaignEnd],
+      );
+      expect.soft(window.active, "Free campaign still active").toBe(true);
+      const before = await access(lab, lab.user, "campaign", true);
+      expect.soft(before.some((key) => key.startsWith("free-window:"))).toBe(true);
+      await lab.actor(lab.user);
+      await one(
+        lab,
+        `UPDATE billing.free_access_windows SET ends_at=now()
+          WHERE enabled AND 'platform'=ANY(targets) AND starts_at<now() AND ends_at=$1
+          RETURNING id`,
+        [lab.campaignEnd],
+      );
+      await one(
+        lab,
+        `UPDATE billing.commerce_entitlements SET starts_at=now(), ends_at=now()+(ends_at-starts_at)
+          WHERE id=$1 RETURNING id`,
+        [grant.id],
+      );
+    }
+    const source = "commerce:" + grant.id;
+    const sources = await access(lab, lab.user, "paid");
+    expect(sources).toContain(source);
+    expect(sources.some((key) => key.startsWith("free-window:"))).toBe(false);
+    await useOneQuestion(lab, source);
+    await access(lab, lab.other, "closed");
+    await lab.actor(lab.user);
+
+    await one(
+      lab,
+      `UPDATE billing.commerce_entitlements SET starts_at=now()-(ends_at-starts_at), ends_at=now()
+        WHERE id=$1 RETURNING id`,
+      [grant.id],
+    );
+    await access(lab, lab.user, "closed");
+    await lab.db.exec("SAVEPOINT expired_question");
+    try {
+      await expect(reserve(lab, randomUUID(), randomBytes(32).toString("hex"))).rejects.toThrow(
+        /ASSISTANT_ACCESS_DENIED/,
+      );
+    } finally {
+      await lab.db.exec(
+        "ROLLBACK TO SAVEPOINT expired_question; RELEASE SAVEPOINT expired_question",
+      );
+    }
+  });
+}
