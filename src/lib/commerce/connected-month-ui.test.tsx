@@ -1,7 +1,7 @@
 // @vitest-environment node
 import "./connected-month-dom";
 import type { ComponentType, ReactNode } from "react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { focusManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, waitFor, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { LocaleProvider } from "@/lib/locale/locale-context";
@@ -301,16 +301,46 @@ async function journey(lab: MonthLab) {
     transport.search = Object.fromEntries(target.searchParams);
     page.unmount();
 
+    // The buyer can leave the tab open while an administrator checks the
+    // transfer. Exercise that return with the same order and no page reload.
+    const waiting = lab.campaignEnd ? mount(Payments, client) : null;
+    let readCount = 0;
+    let listCount = 0;
+    if (waiting) {
+      const pending = (await waiting.findByText(order.reference)).closest("article")!;
+      await waitFor(() => {
+        expect(pending).toHaveTextContent(w.pending);
+        expect(client.isFetching()).toBe(0);
+      });
+      expect(pending.querySelector("time")).toBeNull();
+      await settle();
+      readCount = uiCalls("order").length;
+      listCount = uiCalls("my_list").length;
+      expect(readCount).toBeGreaterThan(0);
+      expect(listCount).toBeGreaterThan(0);
+      focusManager.setFocused(false);
+    }
     await lab.confirm(order.id);
     await lab.confirm(order.id);
     const expected = await lab.expectedDates(order.id);
-    const account = mount(Payments, client);
+    const account = waiting ?? mount(Payments, client);
+    if (waiting) {
+      expect(uiCalls("order")).toHaveLength(readCount);
+      focusManager.setFocused(true);
+      await waitFor(() => {
+        expect(uiCalls("order").length).toBeGreaterThan(readCount);
+        expect(uiCalls("my_list").length).toBeGreaterThan(listCount);
+        const card = account.getByText(order.reference).closest("article")!;
+        expect(card).toHaveTextContent(w.confirmed);
+        expect(card.querySelectorAll("time[datetime]")).toHaveLength(2);
+      });
+    }
     const ref = await account.findByText(order.reference);
     const article = ref.closest("article")!;
     const receipt = within(article);
     await receipt.findByRole("button", { name: w.viewReceipt });
     await waitFor(() => expect(uiCalls("my_list").length).toBeGreaterThan(0));
-    const list = uiCalls("my_list")[0].result as List;
+    const list = uiCalls("my_list").slice(listCount)[0].result as List;
     const matches = list.orders.filter((row) => row.id === order.id);
     expect(matches).toHaveLength(1);
     expect(matches[0]).toMatchObject({
@@ -319,7 +349,9 @@ async function journey(lab: MonthLab) {
       final_minor: quote.final_minor,
       currency: quote.currency,
     });
-    const stored = uiCalls("order").find((entry) => entry.data.id === order.id)?.result as Order;
+    const stored = uiCalls("order")
+      .slice(readCount)
+      .find((entry) => entry.data.id === order.id)?.result as Order;
     expect(stored).toMatchObject({
       id: order.id,
       reference: order.reference,
@@ -389,6 +421,7 @@ async function journey(lab: MonthLab) {
   } finally {
     cleanup();
     client.clear();
+    focusManager.setFocused(undefined);
     await settle();
     files.clear();
   }
