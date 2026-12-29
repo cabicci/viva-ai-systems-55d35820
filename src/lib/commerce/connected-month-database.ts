@@ -112,7 +112,27 @@ export async function openDatabase(
       ).rows[0];
     const before = await writer();
     const candidate = source("drizzle/proposed/monthly_paid_start.sql");
+    const helper = "billing.monthly_book_due_freeze(uuid,text)";
+    const absent = async () =>
+      (
+        await db.query<{ absent: boolean }>("SELECT to_regprocedure($1) IS NULL AS absent", [
+          helper,
+        ])
+      ).rows[0].absent;
+    if (!(await absent())) throw new Error("Unexpected prior freeze helper");
     await db.exec(candidate);
+    const permissions = await db.query<{ internal: boolean }>(
+      `SELECT w.proowner=h.proowner AND w.prosecdef AND NOT h.prosecdef
+        AND has_function_privilege(w.proowner,h.oid,'EXECUTE')
+        AND NOT has_function_privilege('authenticated',h.oid,'EXECUTE')
+        AND NOT has_function_privilege('anon',h.oid,'EXECUTE')
+        AND NOT has_function_privilege('service_role',h.oid,'EXECUTE')
+        AS internal
+       FROM pg_proc w JOIN pg_proc h ON h.oid=to_regprocedure($1)
+       WHERE w.oid='billing.commerce_subscription_activate(uuid)'::regprocedure`,
+      [helper],
+    );
+    if (!permissions.rows[0]?.internal) throw new Error("Freeze helper must remain private");
     const patched = await writer();
     const same = (a: typeof before, b: typeof before) =>
       a.id === b.id && a.owner === b.owner && a.grants === b.grants;
@@ -120,11 +140,13 @@ export async function openDatabase(
       throw new Error("Writer identity or change mismatch");
     await db.exec("SAVEPOINT restore_writer");
     await db.exec(before.body);
+    await db.exec("DROP FUNCTION billing.monthly_book_due_freeze(uuid,text)");
+    if (!(await absent())) throw new Error("Freeze helper survived restoration");
     const restored = await writer();
     if (!same(before, restored) || before.body !== restored.body)
       throw new Error("Cannot restore the original writer");
     await db.exec("ROLLBACK TO SAVEPOINT restore_writer; RELEASE SAVEPOINT restore_writer");
-    if ((await writer()).body !== patched.body)
+    if ((await writer()).body !== patched.body || (await absent()))
       throw new Error("Candidate not restored after rollback exercise");
     return db;
   } catch (error) {
