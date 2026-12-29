@@ -1,6 +1,6 @@
 // Test-only transport for the native AI lesson gate and the question ledger.
 import { randomBytes, randomUUID } from "node:crypto";
-import { expect } from "vitest";
+import { expect, vi } from "vitest";
 import { aiLessonAccessExpiry, seconds } from "@/lib/ai-lesson-access.server";
 import { PLAN_ENTITLEMENT_DEFAULTS } from "@/lib/billing/types";
 import { getPath } from "@/lib/curriculum-data";
@@ -46,9 +46,9 @@ async function access(lab: MonthLab, student: string, state: State, diagnose = f
     [],
     "authenticated",
   );
-  const { admin } = await one<{ admin: boolean }>(
+  const { admin, clock } = await one<{ admin: boolean; clock: Date }>(
     lab,
-    "SELECT billing.commercial_admin($1) AS admin",
+    "SELECT billing.commercial_admin($1) AS admin, now() AS clock",
     [student],
   );
   expect(admin).toBe(false);
@@ -79,12 +79,19 @@ async function access(lab: MonthLab, student: string, state: State, diagnose = f
       freeLessonIds: free,
       entitledLessonIds: commercial.ai_lesson_ids,
     }).kind;
-  verify(gate(intro)).toBe("open");
-  verify(await aiLessonAccessExpiry(user, intro)).toBeGreaterThan(seconds());
-  verify(gate(lesson)).toBe(state === "closed" ? "paywall" : "open");
-  const expiry = await aiLessonAccessExpiry(user, lesson);
-  if (state === "closed") verify(expiry).toBe(0);
-  else verify(expiry).toBeGreaterThan(seconds());
+  // Read the lesson lease at this exact PostgreSQL snapshot, even on slow
+  // runners. After COMMIT we use the new snapshot, not a simulated rollover.
+  const now = vi.spyOn(Date, "now").mockReturnValue(clock.getTime());
+  try {
+    verify(gate(intro)).toBe("open");
+    verify(await aiLessonAccessExpiry(user, intro)).toBeGreaterThan(seconds());
+    verify(gate(lesson)).toBe(state === "closed" ? "paywall" : "open");
+    const expiry = await aiLessonAccessExpiry(user, lesson);
+    if (state === "closed") verify(expiry).toBe(0);
+    else verify(expiry).toBeGreaterThan(seconds());
+  } finally {
+    now.mockRestore();
+  }
 
   await lab.actor(student, true);
   const { card } = await one<{
@@ -250,8 +257,21 @@ export async function verifyAfter(lab: MonthLab, orderId: string) {
       );
       expect.soft(window.active, "Free campaign still active").toBe(true);
       const before = await access(lab, lab.user, "campaign", true);
-      expect.soft(before.some((key) => key.startsWith("free-window:"))).toBe(true);
-      expect.soft(await balance(lab), "Only the campaign allowance before paid start").toBe(100);
+      expect(before).toHaveLength(2);
+      expect(before).toContain("free:" + lab.user);
+      const allowances = await lab.db.query<{ source: string; units: number }>(
+        `SELECT source_key AS source, units
+            FROM billing.assistant_source_specs($1,'ai','ai',NULL,now())
+           ORDER BY source_key`,
+        [lab.user],
+      );
+      expect(allowances.rows).toEqual(
+        expect.arrayContaining([
+          { source: "free:" + lab.user, units: 10 },
+          { source: expect.stringMatching(/^free-window:/), units: 100 },
+        ]),
+      );
+      expect(await balance(lab)).toBe(110);
     }
     entitlement = grant.id;
   });
@@ -277,8 +297,7 @@ export async function verifyAfter(lab: MonthLab, orderId: string) {
     const grant = { id: entitlement };
     const source = "commerce:" + grant.id;
     const sources = await access(lab, lab.user, "paid");
-    expect(sources).toContain(source);
-    expect(sources.some((key) => key.startsWith("free-window:"))).toBe(false);
+    expect(sources).toEqual([source]);
     await useOneQuestion(lab, source);
     await access(lab, lab.other, "closed");
     await lab.actor(lab.user);

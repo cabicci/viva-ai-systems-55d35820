@@ -51,7 +51,15 @@ async function purchase(renewal = false) {
 
 // Additional business-rule cases reuse the same database setup and run in
 // independent savepoints. The React test owns the first purchase and receipt.
-it.each(["partial", "ended", "waiting", "refund", "renewal"] as const)(
+it.each([
+  "partial",
+  "ended",
+  "waiting",
+  "refund",
+  "renewal",
+  "renew-then-buy",
+  "buy-then-renew",
+] as const)(
   "keeps paid time for the right order (%s)",
   async (scenario) => {
     await lab.db.exec("SAVEPOINT sale");
@@ -100,9 +108,14 @@ it.each(["partial", "ended", "waiting", "refund", "renewal"] as const)(
         expect(rows).toEqual([{ active: 0 }]);
         return;
       }
-      const second = await purchase(scenario === "renewal");
+      const second = await purchase(scenario === "renewal" || scenario === "renew-then-buy");
       expect(second.start).toEqual(first.finish);
       expect(second.order.id).not.toBe(first.order.id);
+      if (scenario === "renew-then-buy" || scenario === "buy-then-renew") {
+        const third = await purchase(scenario === "buy-then-renew");
+        expect(third.start).toEqual(second.finish);
+        expect(new Set([first.order.id, second.order.id, third.order.id]).size).toBe(3);
+      }
     } finally {
       await lab.db.exec("ROLLBACK TO SAVEPOINT sale; RELEASE SAVEPOINT sale");
     }

@@ -345,6 +345,7 @@ async function journey(lab: MonthLab) {
         .toBe(Date.parse(lab.campaignEnd));
     }
     const times = article.querySelectorAll("time[datetime]");
+    expect(times).toHaveLength(2);
     for (const [i, raw, wanted] of [
       [0, right.starts_at, expected.start],
       [1, right.ends_at, expected.end],
@@ -353,9 +354,7 @@ async function journey(lab: MonthLab) {
       expect
         .soft(compact(article.textContent!), "Cairo day on this receipt " + i)
         .toContain(compact(cairoDay(wanted)));
-      if (times.length) {
-        expect.soft(Date.parse(times[i]?.getAttribute("datetime") ?? "")).toBe(Date.parse(wanted));
-      }
+      expect.soft(Date.parse(times[i].getAttribute("datetime") ?? "")).toBe(Date.parse(wanted));
     }
     await settle();
     const allocations = await lab.db.query<{ amount_minor: number }>(
