@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -180,6 +180,7 @@ export function ActivatedCoursePath({
   path,
   onOpenCourse,
   onSaveName,
+  unreadable,
 }: {
   /** The session context and beneficiary on screen now; a path read for another is not shown. */
   contextKey: string;
@@ -199,6 +200,11 @@ export function ActivatedCoursePath({
     expectedRevision: number,
     name: string | null,
   ) => Promise<ActivatedCoursePathSaved>;
+  /**
+   * Optional: shown in place of a path that cannot be shown, whatever the reason. The path is
+   * judged here alone; the caller says only what stands in for it. Left out, nothing is shown.
+   */
+  unreadable?: ReactNode;
 }) {
   const { locale } = useLocale();
   const text = copy[locale];
@@ -273,7 +279,7 @@ export function ActivatedCoursePath({
     wasEditing.current = isEditing;
   }, [isEditing]);
 
-  if (!shown) return null;
+  if (!shown) return unreadable ?? null;
 
   // The newest name known, and the version to save against.
   const local = justSaved && justSaved.revision > shown.revision ? justSaved : null;
