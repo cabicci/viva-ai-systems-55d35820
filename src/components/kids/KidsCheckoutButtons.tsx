@@ -90,6 +90,9 @@ export function KidsCheckoutButtons({ market }: { market: "EG" | "INTL" }) {
           key={period}
           type="button"
           variant={period === "year" ? "outline" : "default"}
+          className={
+            PAID_PURCHASES_PAUSED ? "h-auto min-h-11 whitespace-normal px-3 py-2" : undefined
+          }
           disabled={pending || paymentBusy}
           onClick={(event) => {
             returnFocusRef.current = event.currentTarget;

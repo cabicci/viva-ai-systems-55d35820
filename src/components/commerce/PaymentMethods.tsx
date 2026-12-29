@@ -391,7 +391,7 @@ export function PaymentMethods({
       )}
       {order.review_status === "confirmed" && order.final_minor === 0 ? (
         <p>
-          {w.confirmed} · {s.activation}
+          {locale === "en" ? "Free order confirmed" : "تم تأكيد الطلب مجانًا"} · {s.activation}
         </p>
       ) : (
         <>
@@ -484,7 +484,7 @@ export function PaymentMethods({
           <>
             {pause && <p className="text-sm">{pause.codeHint}</p>}
             <label className="block">
-              {w.code}
+              {pause ? s.code : w.code}
               <input
                 className="min-h-11 w-full rounded border bg-background p-2"
                 value={code}

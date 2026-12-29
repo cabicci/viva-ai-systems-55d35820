@@ -14,8 +14,8 @@ const benefits = {
       "Choose one complete curriculum from any learning path.",
       "One payment gives lifetime access to that curriculum.",
       "100 assistant questions for the first month only.",
-      "Buy extra questions at any time.",
     ],
+    extraQuestionsOffer: "Buy extra questions at any time.",
     topup: [
       "100 extra questions; repeat purchases accumulate and never expire.",
       "Used after your monthly question allowance.",
@@ -45,8 +45,8 @@ const benefits = {
       "اختار منهج كامل واحد من أي مسار.",
       "دفعة واحدة تفتح لك المنهج مدى الحياة.",
       "١٠٠ سؤال للمساعد لأول شهر بس.",
-      "تقدر تشتري أسئلة زيادة في أي وقت.",
     ],
+    extraQuestionsOffer: "تقدر تشتري أسئلة زيادة في أي وقت.",
     topup: [
       "١٠٠ سؤال زيادة؛ المشتريات بتتجمع ومش بتنتهي.",
       "بتستخدمها بعد انتهاء حصتك الشهرية.",
@@ -76,8 +76,8 @@ const benefits = {
       "اختر منهجًا كاملًا واحدًا من أي مسار.",
       "دفعة واحدة تمنحك الوصول إلى المنهج مدى الحياة.",
       "١٠٠ سؤال للمساعد للشهر الأول فقط.",
-      "يمكن شراء أسئلة إضافية في أي وقت.",
     ],
+    extraQuestionsOffer: "يمكن شراء أسئلة إضافية في أي وقت.",
     topup: [
       "١٠٠ سؤال إضافي؛ تتراكم المشتريات ولا تنتهي صلاحيتها.",
       "تُستخدم بعد استنفاد حصتك الشهرية.",
@@ -107,8 +107,8 @@ const benefits = {
       "اختر منهج كامل واحد من أي مسار.",
       "دفعة واحدة تفتح لك المنهج مدى الحياة.",
       "١٠٠ سؤال للمساعد للشهر الأول فقط.",
-      "تقدر تشتري أسئلة إضافية في أي وقت.",
     ],
+    extraQuestionsOffer: "تقدر تشتري أسئلة إضافية في أي وقت.",
     topup: [
       "١٠٠ سؤال إضافي؛ مشترياتك تتجمع وما تنتهي.",
       "تستخدمها بعد ما تخلص حصتك الشهرية.",
@@ -134,6 +134,7 @@ const benefits = {
     paid: string[];
     freeRenewal: string;
     lifetime: string[];
+    extraQuestionsOffer: string;
     topup: string[];
     invitationCommon: string[];
     invitationSingle: string[];

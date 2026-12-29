@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { useAuth } from "@/lib/auth-context";
 import { useLocale } from "@/lib/locale/locale-context";
 import { commercialCopy } from "@/lib/billing/commercial-copy";
+import { PAID_PURCHASES_PAUSED } from "@/lib/commerce/purchase-policy";
 import { packageBenefits } from "@/lib/billing/package-benefits";
 import { PaymentMethods } from "@/components/commerce/PaymentMethods";
 import { uncertainCardCopy, useCardOutcome } from "@/lib/commerce/card-outcome";
@@ -25,6 +26,7 @@ export function CommercialPurchases({ area }: { area: Area }) {
   const { user, loading } = useAuth();
   const { locale } = useLocale();
   const w = commercialCopy(locale);
+  const benefits = packageBenefits(locale);
   const [selectedArea, setSelectedArea] = useState<Area>(area);
   const [course, setCourse] = useState("");
   const [childId, setChildId] = useState("");
@@ -157,9 +159,10 @@ export function CommercialPurchases({ area }: { area: Area }) {
           <h2 className="text-xl font-bold">{w.lifetime}</h2>
           <p className="text-2xl font-black">{w.lifetimePrice}</p>
           <ul className="list-disc space-y-2 ps-5 text-sm leading-relaxed text-muted-foreground">
-            {packageBenefits(locale).lifetime.map((line) => (
+            {benefits.lifetime.map((line) => (
               <li key={line}>{line}</li>
             ))}
+            {!PAID_PURCHASES_PAUSED && <li>{benefits.extraQuestionsOffer}</li>}
             {selectedArea === "kids" && <li>{w.childDetail}</li>}
           </ul>
           {user && (
@@ -278,7 +281,7 @@ export function CommercialPurchases({ area }: { area: Area }) {
           <h2 className="text-xl font-bold">{w.topup}</h2>
           <p className="text-2xl font-black">{w.topupPrice}</p>
           <ul className="list-disc space-y-2 ps-5 text-sm leading-relaxed text-muted-foreground">
-            {packageBenefits(locale).topup.map((line) => (
+            {benefits.topup.map((line) => (
               <li key={line}>{line}</li>
             ))}
             {area === "kids" && <li>{w.familyTopup}</li>}

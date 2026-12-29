@@ -79,7 +79,9 @@ afterEach(() => {
 
 function review(code: string) {
   const w = commerceCopy(state.locale);
-  fireEvent.change(screen.getByLabelText(w.code), { target: { value: code } });
+  fireEvent.change(screen.getByLabelText(offerCopy(state.locale).code), {
+    target: { value: code },
+  });
   fireEvent.click(screen.getByRole("button", { name: w.quote }));
 }
 
@@ -120,6 +122,8 @@ it.each(SUPPORTED_LOCALES)(
     expect(dialog).toHaveAccessibleName(`${copy.title} — Academic`);
     expect(dialog).toHaveAccessibleDescription(copy.notice);
     expect(screen.getByText(copy.codeHint)).toBeVisible();
+    expect(screen.queryByLabelText(w.code)).toBeNull();
+    expect(screen.getByLabelText(offerCopy(locale).code)).toBeVisible();
     expect(screen.getByText("Plan summary")).toBeVisible();
     expect(screen.queryByLabelText(phone)).toBeNull();
     expect(actions()).toEqual([]);
@@ -140,7 +144,7 @@ it.each(SUPPORTED_LOCALES)(
 
     review("FREE");
     expect(await screen.findByRole("button", { name: copy.activate })).toBeDisabled();
-    fireEvent.change(screen.getByLabelText(w.code), { target: { value: "" } });
+    fireEvent.change(screen.getByLabelText(offerCopy(locale).code), { target: { value: "" } });
     expect(screen.queryByRole("button", { name: copy.activate })).toBeNull();
     expect(screen.queryByLabelText(phone)).toBeNull();
     noPayment();
@@ -151,6 +155,11 @@ it.each(SUPPORTED_LOCALES)(
     expect(activate).toBeEnabled();
     fireEvent.click(activate);
     expect(await screen.findByText("LAB-FREE")).toBeVisible();
+    expect(dialog).toHaveTextContent(
+      locale === "en" ? "Free order confirmed" : "تم تأكيد الطلب مجانًا",
+    );
+    expect(dialog).not.toHaveTextContent(/Payment confirmed|الدفع مؤكد/);
+    expect(w.confirmed).toBe(locale === "en" ? "Payment confirmed" : "الدفع مؤكد");
     expect(actions()).toEqual(["quote", "quote", "quote", "quote", "create_order"]);
     expect(state.command).toHaveBeenLastCalledWith({
       data: {
@@ -198,6 +207,7 @@ it.each(["lifetime_course", "question_topup"] as const)(
     );
     const w = commerceCopy("en");
     expect(screen.queryByLabelText(w.code)).toBeNull();
+    expect(screen.queryByLabelText(offerCopy("en").code)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: w.quote }));
     const price = formatAmount(paid.final_minor, paid.currency, "en").replace(/\s+/g, " ");
     expect(await screen.findByText(`${w.amount}: ${price}`)).toBeVisible();

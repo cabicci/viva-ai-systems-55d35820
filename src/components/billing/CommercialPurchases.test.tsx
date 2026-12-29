@@ -172,6 +172,7 @@ describe("one-time commercial purchases", () => {
   it("binds lifetime purchase to the chosen curriculum and preserves the retry identity", async () => {
     setup();
     await screen.findByRole("option", { name: "Complete AI curriculum" });
+    expect(screen.getByText("Buy extra questions at any time.")).toBeVisible();
     expect(screen.getAllByRole("button", { name: "Continue to payment" })[0]).toBeDisabled();
     fireEvent.change(screen.getByLabelText("Choose one curriculum"), {
       target: { value: "ai-complete" },
