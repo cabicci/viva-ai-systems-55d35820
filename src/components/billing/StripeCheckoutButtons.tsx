@@ -124,9 +124,7 @@ export function StripeCheckoutButtons({
                   market={marketCode}
                   interval={pendingInterval}
                   allowance={t(
-                    plan === "pro"
-                      ? "pricing.pro.feature.4"
-                      : "pricing.proPlus.feature.4",
+                    plan === "pro" ? "pricing.pro.feature.4" : "pricing.proPlus.feature.4",
                   )}
                 />
                 <p>{pause?.kids ?? kidsCopy.choice}</p>
