@@ -1,8 +1,14 @@
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { LocaleProvider } from "@/lib/locale/locale-context";
 import { LOCALE_META, SUPPORTED_LOCALES, type SupportedLocale } from "@/lib/locale/types";
-import { SavedRenewalDiscount, type SavedRenewalCredit } from "./SavedRenewalDiscount";
+import {
+  SavedDiscountNotice,
+  SavedRenewalDiscount,
+  type SavedDiscountNoticeResult,
+  type SavedRenewalCredit,
+} from "./SavedRenewalDiscount";
 
 // Invented contexts, names and numbers; no real learner, plan, code or price.
 const credit: SavedRenewalCredit = { contextKey: "ctx-a", bps: 1000, payments: 3, term: "month" };
@@ -324,4 +330,109 @@ describe("SavedRenewalDiscount", () => {
       expect(screen.getAllByRole("button")).toHaveLength(1);
     },
   );
+});
+
+describe("SavedDiscountNotice", () => {
+  const notice: SavedDiscountNoticeResult = { contextKey: "ctx-a", status: "noSaving" };
+  const noticeWords = {
+    "ar-EG": {
+      title: "الخصم المحفوظ",
+      noSaving: "الخصم ده مش بيغيّر السعر في الطلب ده، ولسه محفوظ ليك.",
+      reserved: "الخصم محجوز لطلب تاني. راجع طلباتك.",
+      recheck: "محتاجين نراجع الخصم قبل ما تكمّل الدفع.",
+    },
+    "ar-MSA": {
+      title: "الخصم المحفوظ",
+      noSaving: "هذا الخصم لا يغيّر السعر في هذا الطلب، وما زال محفوظًا لك.",
+      reserved: "الخصم محجوز لطلب آخر. راجع طلباتك.",
+      recheck: "نحتاج إلى مراجعة الخصم قبل متابعة الدفع.",
+    },
+    "ar-Gulf": {
+      title: "الخصم المحفوظ",
+      noSaving: "هذا الخصم ما يغيّر السعر في هذا الطلب، وللحين محفوظ لك.",
+      reserved: "الخصم محجوز لطلب ثاني. راجع طلباتك.",
+      recheck: "نحتاج نراجع الخصم قبل ما تكمّل الدفع.",
+    },
+    en: {
+      title: "Saved discount",
+      noSaving:
+        "This discount does not change the price of this order, and it is still saved for you.",
+      reserved: "The discount is held for another order. Check your orders.",
+      recheck: "We need to review the discount before you continue to payment.",
+    },
+  } satisfies Record<SupportedLocale, object>;
+  const states = ["noSaving", "reserved", "recheck"] as const;
+  type NoticeSetup = { locale?: SupportedLocale; contextKey?: unknown; result?: unknown };
+  function showNotice(setup: NoticeSetup = {}) {
+    const page = (now: NoticeSetup) => (
+      <LocaleProvider effectiveLocale={now.locale ?? "en"}>
+        <SavedDiscountNotice
+          contextKey={("contextKey" in now ? now.contextKey : "ctx-a") as string}
+          result={("result" in now ? now.result : notice) as SavedDiscountNoticeResult}
+        />
+      </LocaleProvider>
+    );
+    const view = render(page(setup));
+    return {
+      container: view.container,
+      again: (next: NoticeSetup) => view.rerender(page({ ...setup, ...next })),
+    };
+  }
+
+  describe.each(SUPPORTED_LOCALES)("in %s", (locale) => {
+    const text = noticeWords[locale];
+
+    it.each(states)("words '%s' from the server's state, and nothing else", (status) => {
+      const { container } = showNotice({ locale, result: { ...notice, status } });
+      const card = screen.getByRole("region", { name: text.title });
+      expect(card).toHaveAttribute("dir", LOCALE_META[locale].dir);
+      expect(screen.getByRole("status").textContent).toBe(text[status]);
+      expect(container.textContent).toBe(text.title + text[status]);
+    });
+
+    it.each(states)("shows no amount, code, promise or request to pay for '%s'", (status) => {
+      const { container } = showNotice({ locale, result: { ...notice, status } });
+      const shown = container.textContent ?? "";
+      expect(shown).not.toMatch(/[0-9٠-٩%٪]|ctx-a|EGP|USD/);
+      expect(shown).not.toMatch(/always|never|guarantee|pay now|pay again|must pay/i);
+      expect(shown).not.toMatch(/دايمًا|دائمًا|أبدًا|مضمون|ادفع|لازم تدفع|يجب الدفع/);
+      for (const role of ["button", "link", "textbox", "checkbox"])
+        expect(screen.queryByRole(role)).toBeNull();
+      expect(container.querySelector("input, a, form, button")).toBeNull();
+    });
+  });
+
+  it.each<[string, NoticeSetup]>([
+    ["no answer", { result: null }],
+    ["a missing answer", { result: undefined }],
+    ["an answer that is a text", { result: "reserved" }],
+    ["an answer for another context", { result: { ...notice, contextKey: "ctx-b" } }],
+    ["an answer without a context", { result: { status: "reserved" } }],
+    ["an empty context", { contextKey: "", result: { ...notice, contextKey: "" } }],
+    ["a blank context", { contextKey: " ", result: { ...notice, contextKey: " " } }],
+    ["a context that is no text", { contextKey: 7, result: { ...notice, contextKey: 7 } }],
+    ["no state", { result: { contextKey: "ctx-a" } }],
+    ["a state it does not know", { result: { ...notice, status: "applied" } }],
+    ["a state from the object's own parts", { result: { ...notice, status: "toString" } }],
+    ["a state that is no text", { result: { ...notice, status: 1 } }],
+  ])("shows nothing for %s", (_, setup) => {
+    const { container } = showNotice(setup);
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it("hides at once when the context changes, and shows only an answer for the new one", () => {
+    const { container, again } = showNotice({ result: { ...notice, status: "reserved" } });
+    expect(container.textContent).toContain(noticeWords.en.reserved);
+    again({ contextKey: "ctx-b" });
+    expect(container).toBeEmptyDOMElement();
+    again({ contextKey: "ctx-b", result: { contextKey: "ctx-b", status: "recheck" } });
+    expect(container.textContent).toBe(noticeWords.en.title + noticeWords.en.recheck);
+  });
+
+  it("ignores anything extra in the answer", () => {
+    const { container } = showNotice({
+      result: { ...notice, code: "HIDDEN-CODE", amountMinor: 4321, bps: 1000 },
+    });
+    expect(container.textContent).toBe(noticeWords.en.title + noticeWords.en.noSaving);
+  });
 });

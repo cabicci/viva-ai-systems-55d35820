@@ -1,5 +1,6 @@
 import { useId } from "react";
 import { Button } from "@/components/ui/button";
+import { useLocale } from "@/lib/locale/locale-context";
 import { LOCALE_META, type SupportedLocale } from "@/lib/locale/types";
 
 /** A discount the server holds for a new subscription to the same plan; whether it is due is the server's word. */
@@ -192,6 +193,90 @@ export function SavedRenewalDiscount({
       </Button>
       <p role="status" className="text-muted-foreground">
         {waiting ? text.busy : ""}
+      </p>
+    </section>
+  );
+}
+
+/** What the server says about the saved discount for the order on screen. Nothing is decided here. */
+export type SavedDiscountNoticeResult = {
+  /** The session context this answer was read for. */
+  contextKey: string;
+  status: "noSaving" | "reserved" | "recheck";
+};
+
+const noticeCopy: Record<
+  SupportedLocale,
+  { title: string; status: Record<SavedDiscountNoticeResult["status"], string> }
+> = {
+  "ar-EG": {
+    title: "الخصم المحفوظ",
+    status: {
+      noSaving: "الخصم ده مش بيغيّر السعر في الطلب ده، ولسه محفوظ ليك.",
+      reserved: "الخصم محجوز لطلب تاني. راجع طلباتك.",
+      recheck: "محتاجين نراجع الخصم قبل ما تكمّل الدفع.",
+    },
+  },
+  "ar-MSA": {
+    title: "الخصم المحفوظ",
+    status: {
+      noSaving: "هذا الخصم لا يغيّر السعر في هذا الطلب، وما زال محفوظًا لك.",
+      reserved: "الخصم محجوز لطلب آخر. راجع طلباتك.",
+      recheck: "نحتاج إلى مراجعة الخصم قبل متابعة الدفع.",
+    },
+  },
+  "ar-Gulf": {
+    title: "الخصم المحفوظ",
+    status: {
+      noSaving: "هذا الخصم ما يغيّر السعر في هذا الطلب، وللحين محفوظ لك.",
+      reserved: "الخصم محجوز لطلب ثاني. راجع طلباتك.",
+      recheck: "نحتاج نراجع الخصم قبل ما تكمّل الدفع.",
+    },
+  },
+  en: {
+    title: "Saved discount",
+    status: {
+      noSaving:
+        "This discount does not change the price of this order, and it is still saved for you.",
+      reserved: "The discount is held for another order. Check your orders.",
+      recheck: "We need to review the discount before you continue to payment.",
+    },
+  },
+};
+
+/**
+ * Presentation only: words the server's own state of the saved discount for the order on screen.
+ * No amount, code or sum; nothing to press, and no decision or request to pay. An answer for
+ * another context, or with a part missing or unknown, is not shown at all.
+ */
+export function SavedDiscountNotice({
+  contextKey,
+  result,
+}: {
+  /** The session context on screen now. */
+  contextKey: string;
+  result: SavedDiscountNoticeResult;
+}) {
+  const { locale } = useLocale();
+  const id = useId();
+  const text = Object.hasOwn(noticeCopy, locale) ? noticeCopy[locale] : undefined;
+  if (!text || !isText(contextKey) || typeof result !== "object" || result === null) return null;
+  if (result.contextKey !== contextKey) return null;
+  const { status } = result;
+  if (typeof status !== "string" || !Object.hasOwn(text.status, status)) return null;
+
+  return (
+    <section
+      dir={LOCALE_META[locale].dir}
+      aria-labelledby={`${id}-title`}
+      className="min-w-0 space-y-2 rounded-xl border bg-muted/30 p-3 text-start text-sm [overflow-wrap:anywhere]"
+    >
+      <h2 id={`${id}-title`} className="text-base font-bold">
+        {text.title}
+      </h2>
+      {/* A live region, so a change of state is read out. */}
+      <p role="status" className="font-medium">
+        {text.status[status]}
       </p>
     </section>
   );
