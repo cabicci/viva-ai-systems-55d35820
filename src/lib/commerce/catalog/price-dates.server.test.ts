@@ -5,6 +5,7 @@ import { priceDates, type PriceDatesPeriod } from "./price-dates.server";
 const timed = (startsAt: unknown, endsAt: unknown): PriceDatesPeriod =>
   ({ status: "timed", startsAt, endsAt }) as PriceDatesPeriod;
 const winter = timed("2027-01-10T08:30:00Z", "2027-02-10T08:30:00Z");
+const beforeFree = "2027-01-01T08:30:00Z";
 /** The same result without the direction marks Intl may put around Arabic parts. */
 const readable = <T>(value: T): T =>
   JSON.parse(
@@ -71,82 +72,48 @@ describe("priceDates", () => {
   it.each([
     [
       "ar-EG",
-      "لو فعّلت دلوقتي: من ١٠ يناير ٢٠٢٧، ١٠:٣٠ ص (توقيت القاهرة)، ومفيش نهاية محددة.",
-      "التجديد اختياري، ومفيش ميعاد تجديد محدد.",
-    ],
-    [
-      "ar-MSA",
-      "إن فعّلت الآن: من ١٠ يناير ٢٠٢٧، ١٠:٣٠ ص (توقيت القاهرة)، ولا نهاية محددة.",
-      "التجديد اختياري، ولا موعد محددًا له.",
-    ],
-    [
-      "ar-Gulf",
-      "لو فعّلت الحين: من ١٠ يناير ٢٠٢٧، ١٠:٣٠ ص (توقيت القاهرة)، وما فيه نهاية محددة.",
-      "التجديد اختياري، وما له موعد محدد.",
-    ],
-    [
-      "en",
-      "If activated now: from 10 January 2027, 10:30 am (Cairo time), with no set end.",
-      "Renewal is optional, and no renewal date is set.",
-    ],
-  ] as const)(
-    "gives no end and no renewal date for an open period in %s",
-    (locale, accessText, renewalText) => {
-      expect(dates(locale, timed(winter.startsAt, null))).toEqual({ accessText, renewalText });
-    },
-  );
-
-  it.each([
-    [
-      "ar-EG",
-      "بيبدأ بعد الفترة المجانية: ١٠ يناير ٢٠٢٧، ١٠:٣٠ ص (توقيت القاهرة).",
+      "لو فعّلت دلوقتي: بيبدأ ١ يناير ٢٠٢٧، ١٠:٣٠ ص (توقيت القاهرة). المدة بتقف طول الفترة المجانية، ومفيش ميعاد نهاية معروف.",
       "بيبدأ بعد ما الفترة المجانية تخلص.",
       "بيبدأ بعد ما الفترة المجانية والرصيد السابق يخلصوا.",
-      "التجديد اختياري، وميعاده بيتحدد بعد البداية.",
+      "التجديد اختياري، وميعاده بيتحدد بعد ما الفترة المجانية تخلص.",
     ],
     [
       "ar-MSA",
-      "يبدأ بعد الفترة المجانية: ١٠ يناير ٢٠٢٧، ١٠:٣٠ ص (توقيت القاهرة).",
+      "إن فعّلت الآن: يبدأ ١ يناير ٢٠٢٧، ١٠:٣٠ ص (توقيت القاهرة). تتوقف المدة طوال الفترة المجانية، ولا موعد نهاية معروفًا.",
       "يبدأ بعد انتهاء الفترة المجانية.",
       "يبدأ بعد انتهاء الفترة المجانية والرصيد السابق.",
-      "التجديد اختياري، ويتحدد موعده بعد البداية.",
+      "التجديد اختياري، ويتحدد موعده بعد انتهاء الفترة المجانية.",
     ],
     [
       "ar-Gulf",
-      "يبدأ بعد الفترة المجانية: ١٠ يناير ٢٠٢٧، ١٠:٣٠ ص (توقيت القاهرة).",
+      "لو فعّلت الحين: يبدأ ١ يناير ٢٠٢٧، ١٠:٣٠ ص (توقيت القاهرة). المدة توقف طول الفترة المجانية، وما فيه موعد نهاية معروف.",
       "يبدأ بعد ما تخلص الفترة المجانية.",
       "يبدأ بعد ما تخلص الفترة المجانية والرصيد السابق.",
-      "التجديد اختياري، وموعده يتحدد بعد البداية.",
+      "التجديد اختياري، وموعده يتحدد بعد ما تخلص الفترة المجانية.",
     ],
     [
       "en",
-      "Starts after the free period: 10 January 2027, 10:30 am (Cairo time).",
+      "If activated now: starts 1 January 2027, 10:30 am (Cairo time). The period pauses during the free period, and its end is not known.",
       "Starts after the free period ends.",
       "Starts after the free period and the earlier balance end.",
-      "Renewal is optional; its date is set after the start.",
+      "Renewal is optional; its date is set after the free period ends.",
     ],
   ] as const)(
-    "describes a paused start in %s, with a date only when one is set",
+    "describes a paused period in %s: a known start is before the free period",
     (locale, at, plain, balance, renewalText) => {
-      const { startsAt, endsAt } = winter;
-      expect(dates(locale, { status: "paused", startsAt, endsAt: null })).toEqual({
+      // Activated on 1 January; a free period opens on 8 January with no end set yet.
+      expect(dates(locale, { status: "paused", startsAt: beforeFree, endsAt: null })).toEqual({
         accessText: at,
         renewalText,
       });
+      expect(at).not.toMatch(
+        /after the free period|بعد الفترة المجانية|بعد ما الفترة|بعد انتهاء الفترة|بعد ما تخلص/,
+      );
       expect(dates(locale, { status: "paused", startsAt: null, endsAt: null })).toEqual({
         accessText: plain,
         renewalText,
       });
       expect(dates(locale, { status: "paused_balance", startsAt: null, endsAt: null })).toEqual({
-        accessText: balance,
-        renewalText,
-      });
-      // A paused period shows its start only, and one behind a balance shows no date at all.
-      expect(dates(locale, { status: "paused", startsAt, endsAt })).toEqual({
-        accessText: at,
-        renewalText,
-      });
-      expect(dates(locale, { status: "paused_balance", startsAt, endsAt })).toEqual({
         accessText: balance,
         renewalText,
       });
@@ -158,6 +125,8 @@ describe("priceDates", () => {
       const shown = dates(locale, winter)!;
       expect(shown.accessText.length).toBeLessThan(110);
       expect(shown.renewalText.length).toBeLessThan(115);
+      const paused = dates(locale, { status: "paused", startsAt: beforeFree, endsAt: null })!;
+      expect(paused.accessText.length).toBeLessThan(135);
       expect(`${shown.accessText} ${shown.renewalText}`).not.toMatch(
         /\b(31|30) (days|يوم)|month\b|شهر /,
       );
@@ -208,6 +177,24 @@ describe("priceDates", () => {
       "en",
       { status: "paused", startsAt: winter.endsAt, endsAt: winter.startsAt },
     ],
+    ["a timed period without an end", "en", timed(winter.startsAt, null)],
+    ["a paused period with an end", "en", { ...winter, status: "paused" }],
+    [
+      "a paused period with an end only",
+      "en",
+      { status: "paused", startsAt: null, endsAt: winter.endsAt },
+    ],
+    [
+      "a balance period with a start",
+      "en",
+      { status: "paused_balance", startsAt: winter.startsAt, endsAt: null },
+    ],
+    [
+      "a balance period with an end",
+      "en",
+      { status: "paused_balance", startsAt: null, endsAt: winter.endsAt },
+    ],
+    ["a balance period with both moments", "en", { ...winter, status: "paused_balance" }],
   ])("is null for %s", (_, locale, period) => {
     expect(priceDates(locale as never, period as never)).toBeNull();
   });

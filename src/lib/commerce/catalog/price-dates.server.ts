@@ -3,7 +3,8 @@
  *
  * The two moments come from the server and are only written out in Cairo's time; no length is
  * worked out, no day is taken off, and no renewal is assumed. The end is the very moment the
- * right ends, so it is shown with its hour. Anything unsound, or still under review, gives null.
+ * right ends, so it is shown with its hour. A timed period has both moments, a paused one may have
+ * a start only, and one behind an earlier balance has none; anything else, or a review, is null.
  */
 
 export type PriceDatesLocale = "ar-EG" | "ar-MSA" | "ar-Gulf" | "en";
@@ -19,12 +20,10 @@ type Copy = {
   lang: string;
   moment: (date: string, time: string) => string;
   timed: (start: string, end: string) => string;
-  timedOpen: (start: string) => string;
   pausedAt: (start: string) => string;
   paused: string;
   pausedBalance: string;
   renewAtEnd: string;
-  renewOpen: string;
   renewLater: string;
 };
 const copy: Record<PriceDatesLocale, Copy> = {
@@ -32,50 +31,46 @@ const copy: Record<PriceDatesLocale, Copy> = {
     lang: "ar-EG",
     moment: (date, time) => `${date}، ${time}`,
     timed: (start, end) => `لو فعّلت دلوقتي: من ${start} لحد ${end} (توقيت القاهرة).`,
-    timedOpen: (start) => `لو فعّلت دلوقتي: من ${start} (توقيت القاهرة)، ومفيش نهاية محددة.`,
-    pausedAt: (start) => `بيبدأ بعد الفترة المجانية: ${start} (توقيت القاهرة).`,
+    pausedAt: (start) =>
+      `لو فعّلت دلوقتي: بيبدأ ${start} (توقيت القاهرة). المدة بتقف طول الفترة المجانية، ومفيش ميعاد نهاية معروف.`,
     paused: "بيبدأ بعد ما الفترة المجانية تخلص.",
     pausedBalance: "بيبدأ بعد ما الفترة المجانية والرصيد السابق يخلصوا.",
     renewAtEnd: "التجديد اختياري ومش بيحصل من غير موافقتك. لو اخترته، بيبقى عند نهاية المدة دي.",
-    renewOpen: "التجديد اختياري، ومفيش ميعاد تجديد محدد.",
-    renewLater: "التجديد اختياري، وميعاده بيتحدد بعد البداية.",
+    renewLater: "التجديد اختياري، وميعاده بيتحدد بعد ما الفترة المجانية تخلص.",
   },
   "ar-MSA": {
     lang: "ar-EG",
     moment: (date, time) => `${date}، ${time}`,
     timed: (start, end) => `إن فعّلت الآن: من ${start} حتى ${end} (توقيت القاهرة).`,
-    timedOpen: (start) => `إن فعّلت الآن: من ${start} (توقيت القاهرة)، ولا نهاية محددة.`,
-    pausedAt: (start) => `يبدأ بعد الفترة المجانية: ${start} (توقيت القاهرة).`,
+    pausedAt: (start) =>
+      `إن فعّلت الآن: يبدأ ${start} (توقيت القاهرة). تتوقف المدة طوال الفترة المجانية، ولا موعد نهاية معروفًا.`,
     paused: "يبدأ بعد انتهاء الفترة المجانية.",
     pausedBalance: "يبدأ بعد انتهاء الفترة المجانية والرصيد السابق.",
     renewAtEnd: "التجديد اختياري ولا يتم دون موافقتك. إن اخترته، يكون عند نهاية هذه المدة.",
-    renewOpen: "التجديد اختياري، ولا موعد محددًا له.",
-    renewLater: "التجديد اختياري، ويتحدد موعده بعد البداية.",
+    renewLater: "التجديد اختياري، ويتحدد موعده بعد انتهاء الفترة المجانية.",
   },
   "ar-Gulf": {
     lang: "ar-EG",
     moment: (date, time) => `${date}، ${time}`,
     timed: (start, end) => `لو فعّلت الحين: من ${start} لين ${end} (توقيت القاهرة).`,
-    timedOpen: (start) => `لو فعّلت الحين: من ${start} (توقيت القاهرة)، وما فيه نهاية محددة.`,
-    pausedAt: (start) => `يبدأ بعد الفترة المجانية: ${start} (توقيت القاهرة).`,
+    pausedAt: (start) =>
+      `لو فعّلت الحين: يبدأ ${start} (توقيت القاهرة). المدة توقف طول الفترة المجانية، وما فيه موعد نهاية معروف.`,
     paused: "يبدأ بعد ما تخلص الفترة المجانية.",
     pausedBalance: "يبدأ بعد ما تخلص الفترة المجانية والرصيد السابق.",
     renewAtEnd: "التجديد اختياري وما يصير بدون موافقتك. لو اخترته، يكون عند نهاية هالمدة.",
-    renewOpen: "التجديد اختياري، وما له موعد محدد.",
-    renewLater: "التجديد اختياري، وموعده يتحدد بعد البداية.",
+    renewLater: "التجديد اختياري، وموعده يتحدد بعد ما تخلص الفترة المجانية.",
   },
   en: {
     lang: "en-GB",
     moment: (date, time) => `${date}, ${time}`,
     timed: (start, end) => `If activated now: from ${start} until ${end} (Cairo time).`,
-    timedOpen: (start) => `If activated now: from ${start} (Cairo time), with no set end.`,
-    pausedAt: (start) => `Starts after the free period: ${start} (Cairo time).`,
+    pausedAt: (start) =>
+      `If activated now: starts ${start} (Cairo time). The period pauses during the free period, and its end is not known.`,
     paused: "Starts after the free period ends.",
     pausedBalance: "Starts after the free period and the earlier balance end.",
     renewAtEnd:
       "Renewal is optional and never happens without your consent. If you choose it, it is at the end of this period.",
-    renewOpen: "Renewal is optional, and no renewal date is set.",
-    renewLater: "Renewal is optional; its date is set after the start.",
+    renewLater: "Renewal is optional; its date is set after the free period ends.",
   },
 };
 
@@ -138,21 +133,24 @@ export function priceDates(locale: PriceDatesLocale, period: PriceDatesPeriod): 
   if (start !== null && end !== null && end <= start) return null;
 
   if (status === "timed") {
-    if (start === null) return null;
-    return end === null
-      ? { accessText: text.timedOpen(cairo(start, text)), renewalText: text.renewOpen }
-      : {
-          accessText: text.timed(cairo(start, text), cairo(end, text)),
-          renewalText: text.renewAtEnd,
-        };
+    // A timed period is known from both ends.
+    if (start === null || end === null) return null;
+    return {
+      accessText: text.timed(cairo(start, text), cairo(end, text)),
+      renewalText: text.renewAtEnd,
+    };
   }
   if (status === "paused") {
+    // Paused by a free period that is still open: an end cannot be known.
+    if (end !== null) return null;
     return {
       accessText: start === null ? text.paused : text.pausedAt(cairo(start, text)),
       renewalText: text.renewLater,
     };
   }
   if (status === "paused_balance") {
+    // Behind an earlier balance as well: no moment can be known at all.
+    if (start !== null || end !== null) return null;
     return { accessText: text.pausedBalance, renewalText: text.renewLater };
   }
   // Under review, or a state this does not know: nothing is promised.
