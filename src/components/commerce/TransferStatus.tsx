@@ -8,6 +8,11 @@ export type TransferStatusResult = {
   contextKey: string;
   method: "bank" | "instapay";
   status: "awaitingReceipt" | "inReview" | "clearerReceipt";
+  /**
+   * Optional, and the server's word alone: true when the order's price and any discount on it are
+   * held until the transfer is reviewed. It counts only while the receipt is being looked at.
+   */
+  termsHeld?: boolean;
 };
 
 type Status = TransferStatusResult["status"];
@@ -17,18 +22,21 @@ type Copy = {
   method: Record<TransferStatusResult["method"], string>;
   /** A state may carry its own heading; the line under it then does not say it again. */
   status: Record<Status, { title?: string; line: string; note?: string }>;
+  /** Said only when the server says the order's terms are held during the review. */
+  termsHeld: string;
 };
 const copy: Record<SupportedLocale, Copy> = {
   "ar-EG": {
     title: "حالة التحويل",
     methodLabel: "الطريقة:",
     method: { bank: "تحويل بنكي", instapay: "إنستاباي" },
+    termsHeld: "سعر الطلب وأي خصم عليه محفوظين لحد ما نراجع التحويل.",
     status: {
       awaitingReceipt: { line: "مستنيين ترفع صورة إيصال التحويل." },
       inReview: {
         title: "في انتظار مراجعة التحويل",
         line: "الإيصال وصل.",
-        note: "لسه مفيش حاجة اتفعّلت، ومش محتاج تدفع تاني.",
+        note: "الطلب ده لسه ما اتفعّلش، ومش محتاج تدفع تاني.",
       },
       clearerReceipt: {
         line: "محتاجين صورة أوضح لإيصال نفس التحويل.",
@@ -40,12 +48,13 @@ const copy: Record<SupportedLocale, Copy> = {
     title: "حالة التحويل",
     methodLabel: "الطريقة:",
     method: { bank: "تحويل بنكي", instapay: "إنستاباي" },
+    termsHeld: "سعر الطلب وأي خصم عليه محفوظان إلى أن نراجع التحويل.",
     status: {
       awaitingReceipt: { line: "ننتظر رفع صورة إيصال التحويل." },
       inReview: {
         title: "في انتظار مراجعة التحويل",
         line: "وصل الإيصال.",
-        note: "لم يُفعَّل شيء بعد، ولا حاجة إلى دفع آخر.",
+        note: "لم يُفعَّل هذا الطلب بعد، ولا حاجة إلى دفع آخر.",
       },
       clearerReceipt: {
         line: "نحتاج صورة أوضح لإيصال التحويل نفسه.",
@@ -57,12 +66,13 @@ const copy: Record<SupportedLocale, Copy> = {
     title: "حالة التحويل",
     methodLabel: "الطريقة:",
     method: { bank: "تحويل بنكي", instapay: "إنستاباي" },
+    termsHeld: "سعر الطلب وأي خصم عليه محفوظين لين نراجع التحويل.",
     status: {
       awaitingReceipt: { line: "ننتظر ترفع صورة إيصال التحويل." },
       inReview: {
         title: "في انتظار مراجعة التحويل",
         line: "وصل الإيصال.",
-        note: "للحين ما تفعّل شي، وما تحتاج تدفع مرة ثانية.",
+        note: "هذا الطلب للحين ما تفعّل، وما تحتاج تدفع مرة ثانية.",
       },
       clearerReceipt: {
         line: "نحتاج صورة أوضح لإيصال نفس التحويل.",
@@ -74,12 +84,14 @@ const copy: Record<SupportedLocale, Copy> = {
     title: "Transfer status",
     methodLabel: "Method:",
     method: { bank: "Bank transfer", instapay: "InstaPay" },
+    termsHeld:
+      "The price of the order and any discount on it are held until we review the transfer.",
     status: {
       awaitingReceipt: { line: "We are waiting for you to upload the transfer receipt." },
       inReview: {
         title: "Awaiting transfer review",
         line: "The receipt arrived.",
-        note: "Nothing is activated yet, and you do not need to pay again.",
+        note: "This order is not activated yet, and you do not need to pay again.",
       },
       clearerReceipt: {
         line: "We need a clearer picture of the receipt for the same transfer.",
@@ -95,7 +107,7 @@ const isText = (value: unknown): value is string =>
 /**
  * Presentation only: says where a manual transfer stands, in the server's own three states. It
  * asks nothing, offers nothing to press, shows no number or time, and never says a payment was
- * made or anything was activated. An answer for another context, or one with a part missing or
+ * made or anything was activated; what is not activated yet is this order alone. An answer for another context, or one with a part missing or
  * unknown, is not shown at all.
  */
 export function TransferStatus({
@@ -115,6 +127,7 @@ export function TransferStatus({
   if (typeof method !== "string" || !Object.hasOwn(text.method, method)) return null;
   if (typeof status !== "string" || !Object.hasOwn(text.status, status)) return null;
   const { title = text.title, line, note } = text.status[status];
+  const held = status === "inReview" && result.termsHeld === true;
 
   return (
     <section
@@ -122,7 +135,8 @@ export function TransferStatus({
       aria-labelledby={`${id}-title`}
       className="min-w-0 space-y-2 rounded-xl border bg-muted/30 p-3 text-start text-sm [overflow-wrap:anywhere]"
     >
-      <h2 id={`${id}-title`} className="text-base font-bold">
+      {/* Read out when it changes, so the review state is announced by its title, once. */}
+      <h2 id={`${id}-title`} aria-live="polite" aria-atomic="true" className="text-base font-bold">
         {title}
       </h2>
       <p className="text-muted-foreground">
@@ -132,6 +146,7 @@ export function TransferStatus({
       <div role="status" className="space-y-1">
         <p className="font-medium">{line}</p>
         {note && <p className="font-semibold text-foreground">{note}</p>}
+        {held && <p>{text.termsHeld}</p>}
       </div>
     </section>
   );

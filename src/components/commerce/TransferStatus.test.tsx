@@ -18,7 +18,8 @@ const words = {
     bank: "الطريقة: تحويل بنكي",
     instapay: "الطريقة: إنستاباي",
     awaitingReceipt: "مستنيين ترفع صورة إيصال التحويل.",
-    inReview: "الإيصال وصل.لسه مفيش حاجة اتفعّلت، ومش محتاج تدفع تاني.",
+    inReview: "الإيصال وصل.الطلب ده لسه ما اتفعّلش، ومش محتاج تدفع تاني.",
+    termsHeld: "سعر الطلب وأي خصم عليه محفوظين لحد ما نراجع التحويل.",
     clearerReceipt: "محتاجين صورة أوضح لإيصال نفس التحويل.ما تحوّلش تاني.",
   },
   "ar-MSA": {
@@ -27,7 +28,8 @@ const words = {
     bank: "الطريقة: تحويل بنكي",
     instapay: "الطريقة: إنستاباي",
     awaitingReceipt: "ننتظر رفع صورة إيصال التحويل.",
-    inReview: "وصل الإيصال.لم يُفعَّل شيء بعد، ولا حاجة إلى دفع آخر.",
+    inReview: "وصل الإيصال.لم يُفعَّل هذا الطلب بعد، ولا حاجة إلى دفع آخر.",
+    termsHeld: "سعر الطلب وأي خصم عليه محفوظان إلى أن نراجع التحويل.",
     clearerReceipt: "نحتاج صورة أوضح لإيصال التحويل نفسه.لا تحوّل مرة أخرى.",
   },
   "ar-Gulf": {
@@ -36,7 +38,8 @@ const words = {
     bank: "الطريقة: تحويل بنكي",
     instapay: "الطريقة: إنستاباي",
     awaitingReceipt: "ننتظر ترفع صورة إيصال التحويل.",
-    inReview: "وصل الإيصال.للحين ما تفعّل شي، وما تحتاج تدفع مرة ثانية.",
+    inReview: "وصل الإيصال.هذا الطلب للحين ما تفعّل، وما تحتاج تدفع مرة ثانية.",
+    termsHeld: "سعر الطلب وأي خصم عليه محفوظين لين نراجع التحويل.",
     clearerReceipt: "نحتاج صورة أوضح لإيصال نفس التحويل.لا تحوّل مرة ثانية.",
   },
   en: {
@@ -45,7 +48,10 @@ const words = {
     bank: "Method: Bank transfer",
     instapay: "Method: InstaPay",
     awaitingReceipt: "We are waiting for you to upload the transfer receipt.",
-    inReview: "The receipt arrived.Nothing is activated yet, and you do not need to pay again.",
+    inReview:
+      "The receipt arrived.This order is not activated yet, and you do not need to pay again.",
+    termsHeld:
+      "The price of the order and any discount on it are held until we review the transfer.",
     clearerReceipt:
       "We need a clearer picture of the receipt for the same transfer.Do not make another transfer.",
   },
@@ -126,12 +132,62 @@ describe.each(SUPPORTED_LOCALES)("TransferStatus in %s", (locale) => {
     expect(explained).not.toMatch(/review|مراجعة|نراجع/i);
     expect(explained).toMatch(/receipt arrived|الإيصال وصل|وصل الإيصال/);
     expect(explained).toMatch(
-      /Nothing is activated yet|مفيش حاجة اتفعّلت|لم يُفعَّل شيء بعد|ما تفعّل شي/,
+      /This order is not activated yet|الطلب ده لسه ما اتفعّلش|لم يُفعَّل هذا الطلب بعد|هذا الطلب للحين ما تفعّل/,
     );
     for (const status of ["awaitingReceipt", "clearerReceipt"] as const) {
       again({ result: { ...result, status } });
       expect(heading.textContent).toBe(text.title);
     }
+  });
+
+  it("says the price and discount are held only when the server says so, during review", () => {
+    const reviewed = { ...result, status: "inReview" } as const;
+    const { again, container } = show({ locale, result: { ...reviewed, termsHeld: true } });
+    expect(screen.getByRole("status").textContent).toBe(text.inReview + text.termsHeld);
+    expect(container.textContent).toBe(
+      text.reviewTitle + text.bank + text.inReview + text.termsHeld,
+    );
+    for (const termsHeld of [false, undefined, null, "true", 1, {}]) {
+      again({ result: { ...reviewed, termsHeld } });
+      expect(screen.getByRole("status").textContent).toBe(text.inReview);
+    }
+    for (const status of ["awaitingReceipt", "clearerReceipt"] as const) {
+      again({ result: { ...result, status, termsHeld: true } });
+      expect(screen.getByRole("status").textContent).toBe(text[status]);
+      expect(container.textContent).not.toContain(text.termsHeld);
+    }
+  });
+
+  it("keeps the held line free of numbers, times and promises beyond the review", () => {
+    show({ locale, result: { ...result, status: "inReview", termsHeld: true } });
+    const shown = screen.getByRole("status").textContent ?? "";
+    expect(shown).not.toMatch(/[0-9٠-٩%٪]|hour|day|always|guarantee|ساعة|يوم|دايمًا|دائمًا|مضمون/i);
+    expect(shown).toMatch(
+      /until we review the transfer|لحد ما نراجع التحويل|إلى أن نراجع التحويل|لين نراجع التحويل/,
+    );
+  });
+
+  it("speaks of this order alone as not activated, and of nothing the learner already has", () => {
+    show({ locale, result: { ...result, status: "inReview", termsHeld: true } });
+    const shown = screen.getByRole("status").textContent ?? "";
+    expect(shown).toMatch(
+      /This order is not activated|الطلب ده لسه ما اتفعّلش|لم يُفعَّل هذا الطلب|هذا الطلب للحين ما تفعّل/,
+    );
+    expect(shown).not.toMatch(
+      /Nothing is activated|مفيش حاجة اتفعّلت|لم يُفعَّل شيء|ما تفعّل شي|balance|رصيد|اشتراك/i,
+    );
+  });
+
+  it("announces the title once when the state changes it, without saying it twice", () => {
+    const { again, container } = show({ locale });
+    const heading = screen.getByRole("heading", { level: 2 });
+    expect(heading).toHaveAttribute("aria-live", "polite");
+    expect(heading).toHaveAttribute("aria-atomic", "true");
+    again({ result: { ...result, status: "inReview", termsHeld: true } });
+    expect(heading.textContent).toBe(text.reviewTitle);
+    expect((container.textContent ?? "").split(text.reviewTitle)).toHaveLength(2);
+    expect(screen.getByRole("status")).not.toContainElement(heading);
+    expect(container.querySelectorAll("[aria-live], [role='status']")).toHaveLength(2);
   });
 
   it("offers nothing to press, open or fill in", () => {
