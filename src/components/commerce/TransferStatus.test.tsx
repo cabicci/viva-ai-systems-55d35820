@@ -17,43 +17,45 @@ const words = {
     reviewTitle: "في انتظار مراجعة التحويل",
     bank: "الطريقة: تحويل بنكي",
     instapay: "الطريقة: إنستاباي",
-    awaitingReceipt: "مستنيين ترفع صورة إيصال التحويل.",
+    awaitingReceipt: "مستنيين ترفع إيصال التحويل.رفع الإيصال لوحده مش بيفعّل الطلب.",
     inReview: "الإيصال وصل.الطلب ده لسه ما اتفعّلش، ومش محتاج تدفع تاني.",
     termsHeld: "سعر الطلب وأي خصم عليه محفوظين لحد ما نراجع التحويل.",
-    clearerReceipt: "محتاجين صورة أوضح لإيصال نفس التحويل.ما تحوّلش تاني.",
+    clearerReceipt: "محتاجين نسخة أوضح من إيصال نفس التحويل.ده مش طلب دفع جديد. ما تحوّلش تاني.",
   },
   "ar-MSA": {
     title: "حالة التحويل",
     reviewTitle: "في انتظار مراجعة التحويل",
     bank: "الطريقة: تحويل بنكي",
     instapay: "الطريقة: إنستاباي",
-    awaitingReceipt: "ننتظر رفع صورة إيصال التحويل.",
+    awaitingReceipt: "ننتظر رفع إيصال التحويل.رفع الإيصال وحده لا يفعّل الطلب.",
     inReview: "وصل الإيصال.لم يُفعَّل هذا الطلب بعد، ولا حاجة إلى دفع آخر.",
     termsHeld: "سعر الطلب وأي خصم عليه محفوظان إلى أن نراجع التحويل.",
-    clearerReceipt: "نحتاج صورة أوضح لإيصال التحويل نفسه.لا تحوّل مرة أخرى.",
+    clearerReceipt:
+      "نحتاج نسخة أوضح من إيصال التحويل نفسه.هذا ليس طلب دفع جديد. لا تحوّل مرة أخرى.",
   },
   "ar-Gulf": {
     title: "حالة التحويل",
     reviewTitle: "في انتظار مراجعة التحويل",
     bank: "الطريقة: تحويل بنكي",
     instapay: "الطريقة: إنستاباي",
-    awaitingReceipt: "ننتظر ترفع صورة إيصال التحويل.",
+    awaitingReceipt: "ننتظر ترفع إيصال التحويل.رفع الإيصال لحاله ما يفعّل الطلب.",
     inReview: "وصل الإيصال.هذا الطلب للحين ما تفعّل، وما تحتاج تدفع مرة ثانية.",
     termsHeld: "سعر الطلب وأي خصم عليه محفوظين لين نراجع التحويل.",
-    clearerReceipt: "نحتاج صورة أوضح لإيصال نفس التحويل.لا تحوّل مرة ثانية.",
+    clearerReceipt: "نحتاج نسخة أوضح من إيصال نفس التحويل.هذا مو طلب دفع جديد. لا تحوّل مرة ثانية.",
   },
   en: {
     title: "Transfer status",
     reviewTitle: "Awaiting transfer review",
     bank: "Method: Bank transfer",
     instapay: "Method: InstaPay",
-    awaitingReceipt: "We are waiting for you to upload the transfer receipt.",
+    awaitingReceipt:
+      "We are waiting for you to upload the transfer receipt.Uploading the receipt alone does not activate the order.",
     inReview:
       "The receipt arrived.This order is not activated yet, and you do not need to pay again.",
     termsHeld:
       "The price of the order and any discount on it are held until we review the transfer.",
     clearerReceipt:
-      "We need a clearer picture of the receipt for the same transfer.Do not make another transfer.",
+      "We need a clearer copy of the receipt for the same transfer.This is not a request for a new payment. Do not make another transfer.",
   },
 } satisfies Record<SupportedLocale, object>;
 const statuses = ["awaitingReceipt", "inReview", "clearerReceipt"] as const;

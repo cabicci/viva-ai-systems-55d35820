@@ -31,9 +31,9 @@ const words = {
     refused: "الملف اللي اتبعت ما اتقبلش. اختار PNG أو JPEG أو PDF لحد ٥ ميجابايت.",
     notReplaced: "ما قدرناش نبدّل الإيصال.",
     previousStored: "الإيصال السابق لسه محفوظ.",
-    awaiting: "مستنيين ترفع صورة إيصال التحويل.",
+    awaiting: "مستنيين ترفع إيصال التحويل.",
     review: "في انتظار مراجعة التحويل",
-    clearer: "محتاجين صورة أوضح لإيصال نفس التحويل.",
+    clearer: "محتاجين نسخة أوضح من إيصال نفس التحويل.",
   },
   "ar-MSA": {
     title: "إيصال التحويل",
@@ -53,9 +53,9 @@ const words = {
     refused: "لم يُقبل الملف المرسل. اختر PNG أو JPEG أو PDF حتى ٥ ميجابايت.",
     notReplaced: "تعذّر استبدال الإيصال.",
     previousStored: "الإيصال السابق ما زال محفوظًا.",
-    awaiting: "ننتظر رفع صورة إيصال التحويل.",
+    awaiting: "ننتظر رفع إيصال التحويل.",
     review: "في انتظار مراجعة التحويل",
-    clearer: "نحتاج صورة أوضح لإيصال التحويل نفسه.",
+    clearer: "نحتاج نسخة أوضح من إيصال التحويل نفسه.",
   },
   "ar-Gulf": {
     title: "إيصال التحويل",
@@ -75,9 +75,9 @@ const words = {
     refused: "الملف المرسل ما انقبل. اختر PNG أو JPEG أو PDF لين ٥ ميجابايت.",
     notReplaced: "ما قدرنا نبدّل الإيصال.",
     previousStored: "الإيصال السابق للحين محفوظ.",
-    awaiting: "ننتظر ترفع صورة إيصال التحويل.",
+    awaiting: "ننتظر ترفع إيصال التحويل.",
     review: "في انتظار مراجعة التحويل",
-    clearer: "نحتاج صورة أوضح لإيصال نفس التحويل.",
+    clearer: "نحتاج نسخة أوضح من إيصال نفس التحويل.",
   },
   en: {
     title: "Transfer receipt",
@@ -100,7 +100,7 @@ const words = {
     previousStored: "The earlier receipt is still stored.",
     awaiting: "We are waiting for you to upload the transfer receipt.",
     review: "Awaiting transfer review",
-    clearer: "We need a clearer picture of the receipt for the same transfer.",
+    clearer: "We need a clearer copy of the receipt for the same transfer.",
   },
 } satisfies Record<SupportedLocale, object>;
 

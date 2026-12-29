@@ -62,7 +62,7 @@ const copy: Record<SupportedLocale, Copy> = {
       ambiguous: "المطابقة مش واضحة",
       matched: "الحركة مطابقة، ولسه محتاجة اعتماد",
     },
-    pictureAlone: "صورة الإيصال لوحدها مش إثبات إن الفلوس وصلت.",
+    pictureAlone: "الإيصال لوحده مش إثبات إن الفلوس وصلت.",
     match: "طابق المبلغ والعملة والحركة الفريدة في الحساب قبل أي قرار.",
     termsHeld: "السعر والخصم الأصليين محفوظين للمراجعة دي.",
     periodStart: "مدة الاشتراك ما بتتحسبش من وقت الإيصال ولا من وقت وصول المبلغ.",
@@ -83,7 +83,7 @@ const copy: Record<SupportedLocale, Copy> = {
       ambiguous: "المطابقة غير واضحة",
       matched: "الحركة مطابقة، وما زالت بحاجة إلى اعتماد",
     },
-    pictureAlone: "صورة الإيصال وحدها لا تثبت وصول المال.",
+    pictureAlone: "الإيصال وحده لا يثبت وصول المال.",
     match: "طابق المبلغ والعملة والحركة الفريدة في الحساب قبل أي قرار.",
     termsHeld: "السعر والخصم الأصليان محفوظان لهذه المراجعة.",
     periodStart: "مدة الاشتراك لا تُحسب من وقت الإيصال ولا من وقت وصول المبلغ.",
@@ -104,7 +104,7 @@ const copy: Record<SupportedLocale, Copy> = {
       ambiguous: "المطابقة مو واضحة",
       matched: "الحركة مطابقة، وللحين تحتاج اعتماد",
     },
-    pictureAlone: "صورة الإيصال لحالها ما تثبت إن المبلغ وصل.",
+    pictureAlone: "الإيصال لحاله ما يثبت إن المبلغ وصل.",
     match: "طابق المبلغ والعملة والحركة الفريدة في الحساب قبل أي قرار.",
     termsHeld: "السعر والخصم الأصليين محفوظين لهذه المراجعة.",
     periodStart: "مدة الاشتراك ما تنحسب من وقت الإيصال ولا من وقت وصول المبلغ.",
@@ -125,7 +125,7 @@ const copy: Record<SupportedLocale, Copy> = {
       ambiguous: "Match unclear",
       matched: "The entry matches and still needs approval",
     },
-    pictureAlone: "The receipt picture alone does not prove the money arrived.",
+    pictureAlone: "The receipt alone does not prove the money arrived.",
     match:
       "Match the amount, the currency and the unique entry in the account before any decision.",
     termsHeld: "The original price and discount are held for this review.",
@@ -175,7 +175,7 @@ function read(result: unknown, contextKey: unknown, text: Copy) {
  * Presentation only, for an authorised reviewer: what the server says about one transfer under
  * review. Every value is shown as it came; nothing is worked out, read or called here, and there
  * is nothing to press: no approval, no name, no link, no account number. It always reminds the
- * reviewer that a receipt picture alone does not prove money arrived, and what to match. A matched entry is
+ * reviewer that a receipt alone does not prove money arrived, and what to match. A matched entry is
  * worded as still needing approval, the time the money arrived is its own value and never taken
  * from the receipt's, and the subscription period is said not to be counted from either of those times, with no
  * start promised. It never says the order is

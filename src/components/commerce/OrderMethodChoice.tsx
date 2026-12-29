@@ -23,21 +23,21 @@ const copy: Record<SupportedLocale, Copy> = {
     hint: "الاختيار لوحده مش بيبدأ أي دفع.",
     method: { card: "كارت ائتمان أو خصم", bank: "تحويل بنكي", instapay: "إنستاباي" },
     afterPayment: "الطلب بيتفعّل بعد تأكيد الدفع.",
-    afterCheck: "الطلب بيتفعّل بعد ما الإدارة تتحقق من التحويل. صورة الإيصال لوحدها مش بتفعّله.",
+    afterCheck: "الطلب بيتفعّل بعد ما الإدارة تتحقق من التحويل. رفع الإيصال لوحده مش بيفعّله.",
   },
   "ar-MSA": {
     legend: "اختر وسيلة الدفع",
     hint: "الاختيار وحده لا يبدأ أي دفع.",
     method: { card: "بطاقة ائتمان أو خصم", bank: "تحويل بنكي", instapay: "إنستاباي" },
     afterPayment: "يُفعَّل الطلب بعد تأكيد الدفع.",
-    afterCheck: "يُفعَّل الطلب بعد تحقق الإدارة من التحويل. صورة الإيصال وحدها لا تفعّله.",
+    afterCheck: "يُفعَّل الطلب بعد تحقق الإدارة من التحويل. رفع الإيصال وحده لا يفعّله.",
   },
   "ar-Gulf": {
     legend: "اختر وسيلة الدفع",
     hint: "الاختيار لحاله ما يبدأ أي دفع.",
     method: { card: "بطاقة ائتمان أو خصم", bank: "تحويل بنكي", instapay: "إنستاباي" },
     afterPayment: "الطلب يتفعّل بعد تأكيد الدفع.",
-    afterCheck: "الطلب يتفعّل بعد ما الإدارة تتحقق من التحويل. صورة الإيصال لحالها ما تفعّله.",
+    afterCheck: "الطلب يتفعّل بعد ما الإدارة تتحقق من التحويل. رفع الإيصال لحاله ما يفعّله.",
   },
   en: {
     legend: "Choose a payment method",
@@ -45,7 +45,7 @@ const copy: Record<SupportedLocale, Copy> = {
     method: { card: "Credit or debit card", bank: "Bank transfer", instapay: "InstaPay" },
     afterPayment: "The order is activated after the payment is confirmed.",
     afterCheck:
-      "The order is activated after our team verifies the transfer. The receipt picture alone does not activate it.",
+      "The order is activated after our team verifies the transfer. Uploading the receipt alone does not activate it.",
   },
 };
 

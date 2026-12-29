@@ -22,7 +22,7 @@ const words = {
     bank: "تحويل بنكي",
     instapay: "إنستاباي",
     afterPayment: "الطلب بيتفعّل بعد تأكيد الدفع.",
-    afterCheck: "الطلب بيتفعّل بعد ما الإدارة تتحقق من التحويل. صورة الإيصال لوحدها مش بتفعّله.",
+    afterCheck: "الطلب بيتفعّل بعد ما الإدارة تتحقق من التحويل. رفع الإيصال لوحده مش بيفعّله.",
   },
   "ar-MSA": {
     legend: "اختر وسيلة الدفع",
@@ -31,7 +31,7 @@ const words = {
     bank: "تحويل بنكي",
     instapay: "إنستاباي",
     afterPayment: "يُفعَّل الطلب بعد تأكيد الدفع.",
-    afterCheck: "يُفعَّل الطلب بعد تحقق الإدارة من التحويل. صورة الإيصال وحدها لا تفعّله.",
+    afterCheck: "يُفعَّل الطلب بعد تحقق الإدارة من التحويل. رفع الإيصال وحده لا يفعّله.",
   },
   "ar-Gulf": {
     legend: "اختر وسيلة الدفع",
@@ -40,7 +40,7 @@ const words = {
     bank: "تحويل بنكي",
     instapay: "إنستاباي",
     afterPayment: "الطلب يتفعّل بعد تأكيد الدفع.",
-    afterCheck: "الطلب يتفعّل بعد ما الإدارة تتحقق من التحويل. صورة الإيصال لحالها ما تفعّله.",
+    afterCheck: "الطلب يتفعّل بعد ما الإدارة تتحقق من التحويل. رفع الإيصال لحاله ما يفعّله.",
   },
   en: {
     legend: "Choose a payment method",
@@ -50,7 +50,7 @@ const words = {
     instapay: "InstaPay",
     afterPayment: "The order is activated after the payment is confirmed.",
     afterCheck:
-      "The order is activated after our team verifies the transfer. The receipt picture alone does not activate it.",
+      "The order is activated after our team verifies the transfer. Uploading the receipt alone does not activate it.",
   },
 } satisfies Record<SupportedLocale, object>;
 const all = ["card", "bank", "instapay"] as const;
@@ -137,7 +137,7 @@ describe.each(SUPPORTED_LOCALES)("OrderMethodChoice in %s", (locale) => {
     expect(container.textContent).toContain(text.afterCheck);
     expect(container.textContent).not.toContain(text.afterPayment);
     expect(text.afterCheck).toMatch(
-      /alone does not activate|لوحدها مش بتفعّله|وحدها لا تفعّله|لحالها ما تفعّله/,
+      /alone does not activate|لوحده مش بيفعّله|وحده لا يفعّله|لحاله ما يفعّله/,
     );
   });
 
