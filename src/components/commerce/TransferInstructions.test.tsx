@@ -271,3 +271,56 @@ describe("TransferInstructions", () => {
     ).toBeNull();
   });
 });
+
+const compactWords = {
+  "ar-EG": "حوّل مرة واحدة بس. لو حوّلت، ارفع الإيصال هنا.",
+  "ar-MSA": "حوّل مرة واحدة فقط. إذا حوّلت، فارفع الإيصال هنا.",
+  "ar-Gulf": "حوّل مرة وحدة بس. لو حوّلت، ارفع الإيصال هنا.",
+  en: "Transfer once only. If you transferred, upload the receipt here.",
+} satisfies Record<SupportedLocale, string>;
+
+describe.each(SUPPORTED_LOCALES)("TransferInstructions with the upload below, in %s", (locale) => {
+  const text = words[locale];
+  const page = (compact: unknown) => (
+    <LocaleProvider effectiveLocale={locale}>
+      <TransferInstructions contextKey="ctx-a" result={result} compact={compact as boolean} />
+    </LocaleProvider>
+  );
+
+  it("says one warning in place of the three closing lines, and keeps every value", () => {
+    const { container } = render(page(true));
+    expect(container.textContent).toBe(
+      text.bank +
+        text.amount +
+        result.amountText +
+        text.destination +
+        result.destination +
+        text.recipient +
+        result.recipient +
+        text.until +
+        result.paymentUntilText +
+        compactWords[locale],
+    );
+    expect(screen.getAllByRole("term")).toHaveLength(4);
+    expect(compactWords[locale]).not.toMatch(/[0-9٠-٩]/);
+  });
+
+  it.each<[string, unknown]>([
+    ["left out", undefined],
+    ["a clear no", false],
+    ["a text, not a yes", "true"],
+  ])("keeps the three lines when compact is %s", (_, compact) => {
+    const { container } = render(page(compact));
+    expect(container.textContent).toContain(text.receipt + text.already + text.once);
+    expect(container.textContent).not.toContain(compactWords[locale]);
+  });
+
+  it("still shows nothing for another context", () => {
+    const { container } = render(
+      <LocaleProvider effectiveLocale={locale}>
+        <TransferInstructions contextKey="ctx-b" result={result} compact />
+      </LocaleProvider>,
+    );
+    expect(container).toBeEmptyDOMElement();
+  });
+});

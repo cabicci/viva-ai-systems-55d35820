@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { RECEIPT_LIMIT } from "@/lib/commerce/receipts";
 import { useLocale } from "@/lib/locale/locale-context";
@@ -7,7 +7,8 @@ import { TransferStatus, type TransferStatusResult } from "./TransferStatus";
 
 /**
  * Where the proof of a manual transfer stands, as the parent says it for one context: the three
- * states of the transfer itself, or one of four states of sending its receipt.
+ * states of the transfer itself, or one of the states of sending its receipt. `retrySameFile`: a
+ * settled answer says the file was not saved, and the same file is asked for again.
  */
 export type TransferProofResult = Omit<TransferStatusResult, "status"> & {
   status:
@@ -16,7 +17,8 @@ export type TransferProofResult = Omit<TransferStatusResult, "status"> & {
     | "uploadUnconfirmed"
     | "invalidFile"
     | "replacementFailed"
-    | "receiptWindowClosed";
+    | "receiptWindowClosed"
+    | "retrySameFile";
   /** With a failed replacement only, and the parent's word alone: the earlier receipt is kept. */
   previousStored?: boolean;
 };
@@ -37,6 +39,7 @@ type Copy = {
   check: string;
   refused: (limit: string) => string;
   notReplaced: string;
+  retrySame: string;
   previousStored: string;
   closed: string;
   closedAsk: string;
@@ -61,6 +64,8 @@ const copy: Record<SupportedLocale, Copy> = {
     refused: (limit) =>
       `الملف اللي اتبعت ما اتقبلش. اختار PNG أو JPEG أو PDF لحد ${limit} ميجابايت.`,
     notReplaced: "ما قدرناش نبدّل الإيصال.",
+    retrySame:
+      "ما قدرناش نحفظ الصورة. ارفع نفس الملف تاني عشان يفضل وقت الرفع الأول محفوظ. ما تحوّلش تاني.",
     previousStored: "الإيصال السابق لسه محفوظ.",
     closed: "مهلة رفع الإيصال للطلب ده انتهت.",
     closedAsk: "حوّلت فعلًا؟",
@@ -83,6 +88,8 @@ const copy: Record<SupportedLocale, Copy> = {
     check: "راجع حالة الإيصال",
     refused: (limit) => `لم يُقبل الملف المرسل. اختر PNG أو JPEG أو PDF حتى ${limit} ميجابايت.`,
     notReplaced: "تعذّر استبدال الإيصال.",
+    retrySame:
+      "تعذّر حفظ الصورة. ارفع الملف نفسه مرة أخرى ليبقى وقت الرفع الأول محفوظًا. لا تحوّل مرة أخرى.",
     previousStored: "الإيصال السابق ما زال محفوظًا.",
     closed: "انتهت مهلة رفع الإيصال لهذا الطلب.",
     closedAsk: "هل حوّلت بالفعل؟",
@@ -105,6 +112,8 @@ const copy: Record<SupportedLocale, Copy> = {
     check: "راجع حالة الإيصال",
     refused: (limit) => `الملف المرسل ما انقبل. اختر PNG أو JPEG أو PDF لين ${limit} ميجابايت.`,
     notReplaced: "ما قدرنا نبدّل الإيصال.",
+    retrySame:
+      "ما قدرنا نحفظ الصورة. ارفع نفس الملف مرة ثانية عشان يبقى وقت الرفع الأول محفوظ. لا تحوّل مرة ثانية.",
     previousStored: "الإيصال السابق للحين محفوظ.",
     closed: "مهلة رفع الإيصال لهذا الطلب انتهت.",
     closedAsk: "حوّلت فعلًا؟",
@@ -129,6 +138,8 @@ const copy: Record<SupportedLocale, Copy> = {
     refused: (limit) =>
       `The file that was sent was not accepted. Choose a PNG, JPEG or PDF up to ${limit} MB.`,
     notReplaced: "We could not replace the receipt.",
+    retrySame:
+      "We could not save the picture. Upload the same file again so the first upload time is kept. Do not transfer again.",
     previousStored: "The earlier receipt is still stored.",
     closed: "The time to upload the receipt for this order has ended.",
     closedAsk: "Did you make the transfer?",
@@ -150,8 +161,15 @@ const sendingStates = [
   "invalidFile",
   "replacementFailed",
   "receiptWindowClosed",
+  "retrySameFile",
 ];
-const askingStates = ["awaitingReceipt", "clearerReceipt", "invalidFile", "replacementFailed"];
+const askingStates = [
+  "awaitingReceipt",
+  "clearerReceipt",
+  "invalidFile",
+  "replacementFailed",
+  "retrySameFile",
+];
 
 const isText = (value: unknown): value is string =>
   typeof value === "string" && value.trim() !== "";
@@ -176,9 +194,15 @@ function Picker({
   text,
   onSubmit,
   onChangeMethod,
+  compact,
+  takeFocus,
 }: {
   text: Copy;
   onSubmit: (file: File) => void;
+  /** Leaves out the line the instructions above already say. */
+  compact: boolean;
+  /** After a failed save the pressed button is gone: start the keyboard on the file choice. */
+  takeFocus: boolean;
   /** Given only while a first receipt is awaited; asked once, and only before a file is chosen. */
   onChangeMethod?: () => void;
 }) {
@@ -187,6 +211,12 @@ function Picker({
   const [file, setFile] = useState<File | null>(null);
   const [state, setState] = useState<"idle" | "unusable" | "sent">("idle");
   const [asked, setAsked] = useState(false);
+  const chooseButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    // Only when the focus was lost with the screen before, never taken from where the learner is.
+    const at = document.activeElement;
+    if (takeFocus && (at === null || at === document.body)) chooseButton.current?.focus();
+  }, [takeFocus]);
   const sent = state === "sent";
   const ready = file !== null && state === "idle";
   const limit = limitOf(text);
@@ -214,6 +244,7 @@ function Picker({
       />
       {/* Not `disabled`: the keyboard focus stays where it is. */}
       <Button
+        ref={chooseButton}
         type="button"
         variant="outline"
         className={`h-auto min-h-11 w-full whitespace-normal sm:w-auto ${heldClass}`}
@@ -254,14 +285,14 @@ function Picker({
       </p>
       {onChangeMethod && file === null && !sent && (
         <div className="space-y-2 border-t pt-2">
-          <p id={`${id}-if`}>{text.ifTransferred}</p>
+          {!compact && <p id={`${id}-if`}>{text.ifTransferred}</p>}
           {/* It only asks the parent to show its confirmation; nothing is changed or sent here. */}
           <Button
             type="button"
             variant="outline"
             className={`h-auto min-h-11 w-full whitespace-normal sm:w-auto ${heldClass}`}
             aria-disabled={asked}
-            aria-describedby={`${id}-if`}
+            aria-describedby={compact ? undefined : `${id}-if`}
             onClick={() => {
               if (asked) return;
               setAsked(true);
@@ -293,6 +324,7 @@ export function TransferProofStep({
   onLeave,
   onHelp,
   onChangeMethod,
+  compact = false,
 }: {
   /** The session context on screen now. */
   contextKey: string;
@@ -311,6 +343,11 @@ export function TransferProofStep({
    * confirmation only; nothing is changed here.
    */
   onChangeMethod?: () => void;
+  /**
+   * Set to true, and only true, when the transfer instructions in their compact form sit right
+   * above: the line they already say is left out here. Off by default.
+   */
+  compact?: boolean;
 }) {
   const { locale } = useLocale();
   const id = useId();
@@ -331,7 +368,9 @@ export function TransferProofStep({
           ? text.refused(limitOf(text))
           : status === "receiptWindowClosed"
             ? text.closed
-            : text.notReplaced;
+            : status === "retrySameFile"
+              ? text.retrySame
+              : text.notReplaced;
 
   return (
     <div dir={LOCALE_META[locale].dir} className="min-w-0 space-y-3">
@@ -401,6 +440,8 @@ export function TransferProofStep({
           text={text}
           onSubmit={onSubmit}
           onChangeMethod={status === "awaitingReceipt" ? onChangeMethod : undefined}
+          compact={compact === true}
+          takeFocus={status === "retrySameFile"}
         />
       )}
     </div>

@@ -116,6 +116,7 @@ type Setup = {
   offers?: readonly ("leave" | "help")[];
   /** Whether the parent offers a change of way; not by default. */
   change?: boolean;
+  compact?: unknown;
 };
 function show(setup: Setup = {}) {
   const onSubmit = vi.fn<(file: File) => void>();
@@ -133,6 +134,7 @@ function show(setup: Setup = {}) {
         onLeave={(now.offers ?? ["leave", "help"]).includes("leave") ? onLeave : undefined}
         onHelp={(now.offers ?? ["leave", "help"]).includes("help") ? onHelp : undefined}
         onChangeMethod={now.change ? onChangeMethod : undefined}
+        compact={now.compact as boolean}
       />
     </LocaleProvider>
   );
@@ -596,5 +598,119 @@ describe("TransferProofStep change of way", () => {
     fireEvent.click(screen.getByRole("button", { name: words.en.notTransferred }));
     expect(onLeave).toHaveBeenCalledTimes(1);
     expect(onChangeMethod).not.toHaveBeenCalled();
+  });
+});
+
+const retryWords = {
+  "ar-EG":
+    "ما قدرناش نحفظ الصورة. ارفع نفس الملف تاني عشان يفضل وقت الرفع الأول محفوظ. ما تحوّلش تاني.",
+  "ar-MSA":
+    "تعذّر حفظ الصورة. ارفع الملف نفسه مرة أخرى ليبقى وقت الرفع الأول محفوظًا. لا تحوّل مرة أخرى.",
+  "ar-Gulf":
+    "ما قدرنا نحفظ الصورة. ارفع نفس الملف مرة ثانية عشان يبقى وقت الرفع الأول محفوظ. لا تحوّل مرة ثانية.",
+  en: "We could not save the picture. Upload the same file again so the first upload time is kept. Do not transfer again.",
+} satisfies Record<SupportedLocale, string>;
+const retry = { ...result, status: "retrySameFile" } as TransferProofResult;
+
+describe.each(SUPPORTED_LOCALES)(
+  "TransferProofStep asking for the same file again, in %s",
+  (locale) => {
+    const text = words[locale];
+
+    it("says the save failed and offers the file choice and its one send, nothing else", () => {
+      const { container, onSubmit, onLeave, onHelp, onChangeMethod } = show({
+        locale,
+        change: true,
+        result: retry,
+      });
+      expect(screen.getByRole("heading", { level: 2, name: text.title })).toBeInTheDocument();
+      expect(container.textContent).toContain(retryWords[locale]);
+      expect(screen.getAllByRole("button").map((each) => each.textContent)).toEqual([
+        text.choose,
+        text.send,
+      ]);
+      const file = made();
+      choose(container, file);
+      fireEvent.click(screen.getByRole("button", { name: text.send }));
+      fireEvent.click(screen.getByRole("button", { name: text.send }));
+      expect(onSubmit).toHaveBeenCalledExactlyOnceWith(file);
+      for (const told of [onLeave, onHelp, onChangeMethod]) expect(told).not.toHaveBeenCalled();
+    });
+
+    it("asks for no payment and assumes nothing about the price or a discount", () => {
+      expect(retryWords[locale]).not.toMatch(
+        /[0-9٠-٩]|ادفع|الدفع|pay|خصم|discount|السعر|price|استرداد|refund/i,
+      );
+      expect(retryWords[locale]).toMatch(/ما تحوّلش تاني|لا تحوّل مرة|Do not transfer again/);
+    });
+  },
+);
+
+describe("TransferProofStep asking for the same file again", () => {
+  it("starts the keyboard on the file choice when the focus was lost with the screen before", () => {
+    const { container, again } = show();
+    choose(container, made());
+    const send = screen.getByRole("button", { name: words.en.send });
+    send.focus();
+    fireEvent.click(send);
+    again({ result: { ...result, status: "uploading" } });
+    again({ result: retry });
+    expect(screen.getByRole("button", { name: words.en.choose })).toHaveFocus();
+    expect(screen.getByRole("button", { name: words.en.send })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+    expect(container.textContent).toContain(words.en.none);
+  });
+
+  it("does not take the focus from where the learner is", () => {
+    const outside = document.createElement("button");
+    document.body.append(outside);
+    outside.focus();
+    show({ result: retry });
+    expect(outside).toHaveFocus();
+    outside.remove();
+  });
+
+  it("takes no focus in the other states that ask for a file", () => {
+    for (const status of asking) {
+      const { container } = show({ result: { ...result, status } });
+      expect(document.body).toHaveFocus();
+      expect(container).not.toBeEmptyDOMElement();
+      cleanup();
+    }
+  });
+
+  it("shows nothing for another context", () => {
+    const { container } = show({ contextKey: "ctx-b", result: retry });
+    expect(container).toBeEmptyDOMElement();
+  });
+});
+
+describe("TransferProofStep under compact instructions", () => {
+  const change = () => screen.queryByRole("button", { name: changeWords.en.changeMethod });
+
+  it("leaves out the line the instructions already say, and keeps the button", () => {
+    const { container, onChangeMethod } = show({ change: true, compact: true });
+    expect(container.textContent).not.toContain(changeWords.en.ifTransferred);
+    expect(change()).not.toHaveAttribute("aria-describedby");
+    fireEvent.click(change()!);
+    expect(onChangeMethod).toHaveBeenCalledTimes(1);
+  });
+
+  it.each<[string, unknown]>([
+    ["left out", undefined],
+    ["a clear no", false],
+    ["a text, not a yes", "true"],
+  ])("keeps the line when compact is %s", (_, compact) => {
+    const { container } = show({ change: true, compact });
+    expect(container.textContent).toContain(changeWords.en.ifTransferred);
+    expect(change()).toHaveAccessibleDescription(changeWords.en.ifTransferred);
+  });
+
+  it("changes nothing else in the step", () => {
+    const { container } = show({ compact: true });
+    expect(container.textContent).toContain(words.en.awaiting);
+    expect(screen.getAllByRole("button")).toHaveLength(2);
   });
 });

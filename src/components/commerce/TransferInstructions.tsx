@@ -27,6 +27,7 @@ type Copy = {
   receipt: string;
   already: string;
   once: string;
+  onceThenUpload: string;
 };
 const copy: Record<SupportedLocale, Copy> = {
   "ar-EG": {
@@ -38,6 +39,7 @@ const copy: Record<SupportedLocale, Copy> = {
     receipt: "بعد التحويل ارفع إيصال نفس التحويل من هنا.",
     already: "لو حوّلت قبل كده، ارفع إيصال نفس التحويل من هنا.",
     once: "حوّل مرة واحدة بس. ما تحوّلش تاني للطلب ده.",
+    onceThenUpload: "حوّل مرة واحدة بس. لو حوّلت، ارفع الإيصال هنا.",
   },
   "ar-MSA": {
     title: { bank: "تعليمات التحويل البنكي", instapay: "تعليمات التحويل عبر إنستاباي" },
@@ -48,6 +50,7 @@ const copy: Record<SupportedLocale, Copy> = {
     receipt: "بعد التحويل ارفع إيصال التحويل نفسه من هنا.",
     already: "إذا كنت قد حوّلت من قبل، فارفع إيصال التحويل نفسه من هنا.",
     once: "حوّل مرة واحدة فقط. لا تحوّل مرة أخرى لهذا الطلب.",
+    onceThenUpload: "حوّل مرة واحدة فقط. إذا حوّلت، فارفع الإيصال هنا.",
   },
   "ar-Gulf": {
     title: { bank: "تعليمات التحويل البنكي", instapay: "تعليمات التحويل بإنستاباي" },
@@ -58,6 +61,7 @@ const copy: Record<SupportedLocale, Copy> = {
     receipt: "بعد التحويل ارفع إيصال نفس التحويل من هنا.",
     already: "لو حوّلت من قبل، ارفع إيصال نفس التحويل من هنا.",
     once: "حوّل مرة وحدة بس. لا تحوّل مرة ثانية لهذا الطلب.",
+    onceThenUpload: "حوّل مرة وحدة بس. لو حوّلت، ارفع الإيصال هنا.",
   },
   en: {
     title: { bank: "Bank transfer instructions", instapay: "InstaPay transfer instructions" },
@@ -68,6 +72,7 @@ const copy: Record<SupportedLocale, Copy> = {
     receipt: "After you transfer, upload the receipt of this same transfer here.",
     already: "If you already transferred, upload the receipt of that same transfer here.",
     once: "Transfer once only. Do not transfer again for this order.",
+    onceThenUpload: "Transfer once only. If you transferred, upload the receipt here.",
   },
 };
 
@@ -107,10 +112,16 @@ function read(result: unknown, contextKey: unknown): TransferInstructionsResult 
 export function TransferInstructions({
   contextKey,
   result,
+  compact = false,
 }: {
   /** The session context on screen now. */
   contextKey: string;
   result: TransferInstructionsResult;
+  /**
+   * Set to true, and only true, when the receipt upload sits right below: the three closing lines
+   * become one warning, so a phone does not show the same words twice. Off by default.
+   */
+  compact?: boolean;
 }) {
   const { locale } = useLocale();
   const id = useId();
@@ -159,9 +170,15 @@ export function TransferInstructions({
           </dd>
         </div>
       </dl>
-      <p>{text.receipt}</p>
-      <p>{text.already}</p>
-      <p className="font-semibold">{text.once}</p>
+      {compact === true ? (
+        <p className="font-semibold">{text.onceThenUpload}</p>
+      ) : (
+        <>
+          <p>{text.receipt}</p>
+          <p>{text.already}</p>
+          <p className="font-semibold">{text.once}</p>
+        </>
+      )}
     </section>
   );
 }
