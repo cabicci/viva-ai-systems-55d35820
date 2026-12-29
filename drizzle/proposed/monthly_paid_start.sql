@@ -8,7 +8,7 @@ DECLARE
   anchor text := ' v_end:=v_start+CASE WHEN o.duration_days IS NOT NULL THEN make_interval(days=>o.duration_days)';
   clause text;
   lock_step text := $before_start$
- -- Both direct and renewal orders read the same package's deferred terms.
+ -- Direct and renewal orders read the same package's unrevoked terms.
  -- Lock before either start calculation, including the existing renewal branch.
  IF o.start_rule IN ('confirmation','after_expiry') AND o.requested_start IS NULL
     AND o.package IN ('pro','pro_plus') AND o.billing_interval='month' AND o.duration_days IS NULL
@@ -35,15 +35,7 @@ $before_start$;
      ) END,
      (SELECT max(e.ends_at)
       FROM billing.commerce_entitlements e
-      JOIN billing.commerce_orders previous_order
-        ON previous_order.id=e.order_id AND previous_order.user_id=e.user_id
-      WHERE e.user_id=o.user_id AND e.package=o.package AND e.revoked_at IS NULL
-        AND e.starts_at>now() AND previous_order.confirmed_at<e.starts_at
-        AND previous_order.review_status='confirmed' AND previous_order.final_minor>0 AND previous_order.package=o.package
-        AND previous_order.start_rule IN ('confirmation','after_expiry') AND previous_order.billing_interval='month'
-        AND previous_order.method IN ('bank','instapay','wallet')
-        AND previous_order.duration_days IS NULL AND previous_order.group_id IS NULL
-        AND previous_order.requested_start IS NULL AND previous_order.commercial_purchase_id IS NULL)
+      WHERE e.user_id=o.user_id AND e.package=o.package AND e.revoked_at IS NULL)
    ) INTO v_start;
  END IF;
 $before_end$;
