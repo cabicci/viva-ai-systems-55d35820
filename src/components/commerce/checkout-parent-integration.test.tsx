@@ -21,6 +21,7 @@ const live = vi.hoisted(() => ({
   rpc: vi.fn(),
   session: vi.fn(),
 }));
+vi.mock("@/lib/commerce/purchase-policy", () => ({ PAID_PURCHASES_PAUSED: false }));
 vi.mock("@/components/site/Navbar", () => ({ Navbar: () => null }));
 vi.mock("@/components/site/Footer", () => ({ Footer: () => null }));
 vi.mock("@/components/site/LearningLines", () => ({ LineIntroduction: () => null }));

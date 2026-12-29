@@ -1,3 +1,4 @@
+import { PAID_PURCHASES_PAUSED } from "@/lib/commerce/purchase-policy";
 import { liveCheckoutSchema, livePortalSchema } from "./schemas";
 
 const headers = { "Cache-Control": "no-store" };
@@ -50,6 +51,12 @@ export async function handleLiveCheckout(request: Request): Promise<Response> {
   const parsed = liveCheckoutSchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success)
     return Response.json({ error: "INVALID_CHECKOUT_SELECTION" }, { status: 400, headers });
+  if (PAID_PURCHASES_PAUSED) {
+    return Response.json(
+      { error: "STRIPE_LIVE_CHECKOUT_DISABLED" },
+      { status: 503, headers },
+    );
+  }
   const { createLiveCheckout } = await import("./stripe-live");
   const result = await createLiveCheckout(user, parsed.data, origin, liveRuntime());
   return Response.json(result.body, { status: result.status, headers });

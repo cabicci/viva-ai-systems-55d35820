@@ -1,3 +1,5 @@
+import { PAID_PURCHASES_PAUSED } from "@/lib/commerce/purchase-policy";
+import { purchasePauseCopy } from "@/components/commerce/purchase-pause-copy";
 import { CheckoutPlanSummary } from "@/components/billing/CheckoutPlanSummary";
 import { useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
@@ -88,7 +90,9 @@ export function StripeCheckoutButtons({
             }}
           >
             <span className="min-w-0 whitespace-normal text-center leading-tight">
-              {t(period === "month" ? "pricing.cta.payMonthly" : "pricing.cta.payYearly")}
+              {PAID_PURCHASES_PAUSED
+                ? purchasePauseCopy(locale)[period]
+                : t(period === "month" ? "pricing.cta.payMonthly" : "pricing.cta.payYearly")}
             </span>
           </Button>
         ))}

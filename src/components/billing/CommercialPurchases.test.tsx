@@ -11,6 +11,7 @@ const mock = vi.hoisted(() => ({
   checkout: vi.fn(),
   command: vi.fn(),
 }));
+vi.mock("@/lib/commerce/purchase-policy", () => ({ PAID_PURCHASES_PAUSED: false }));
 vi.mock("@/lib/course-system/intake/client", () => ({ curriculumCatalogue: mock.catalogue }));
 vi.mock("@/lib/auth-context", () => ({ useAuth: () => ({ user: mock.user, loading: false }) }));
 vi.mock("@/lib/locale/locale-context", () => ({ useLocale: () => ({ locale: mock.locale }) }));

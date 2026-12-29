@@ -614,6 +614,46 @@ describe("commerce review, invitation and lifecycle edge cases", () => {
     const group = await command("create_group", { name: "Synthetic group" });
     return { group, rows: await command("import", { group_id: group.id, rows }) };
   }
+  it("keeps free acceptance available while refusing a paid import during a transfer pause", async () => {
+    const { group, rows } = await invite([recipient()]);
+    await db.exec(
+      "UPDATE billing.commerce_methods SET enabled=false WHERE code IN ('bank','instapay','wallet')",
+    );
+    await denied(
+      "import",
+      {
+        group_id: group.id,
+        rows: [recipient("other@example.test", { access_kind: "external" })],
+      },
+      /COMMERCE_METHOD_UNAVAILABLE/,
+    );
+    expect(await value("SELECT count(*)::int AS value FROM billing.commerce_orders")).toBe(0);
+    await caller(user);
+    await command("accept", { id: rows[0].id });
+    expect(await value("SELECT count(*)::int AS value FROM billing.commerce_entitlements")).toBe(1);
+  });
+  it("settles an already issued order after new transfers stop", async () => {
+    const o = await order();
+    await db.exec(
+      "UPDATE billing.commerce_methods SET enabled=false WHERE code IN ('bank','instapay','wallet')",
+    );
+    const id = randomUUID();
+    await db.exec("SELECT set_config('request.jwt.claim.role','service_role',false)");
+    await db.query("SELECT public.commerce_receipt($1,'attach',$2::jsonb)", [
+      user,
+      JSON.stringify({
+        id,
+        order_id: o.id,
+        storage_path: `${o.id}/${id}`,
+        mime: "image/png",
+        size_bytes: 100,
+        digest: "c".repeat(64),
+      }),
+    ]);
+    await pay(o);
+    expect(await value("SELECT count(*)::int AS value FROM billing.commerce_receipts")).toBe(1);
+    expect(await value("SELECT count(*)::int AS value FROM billing.commerce_entitlements")).toBe(1);
+  });
   it("queues sales review durably but waits for private storage, deduplicates and protects erasure", async () => {
     const o = await order(),
       id = randomUUID(),

@@ -11,6 +11,7 @@ import type { SupportedLocale } from "@/lib/locale/types";
 // Customer copy, translations and the checkout client are real here. Only the
 // account, catalogue, router and network are synthetic.
 const live = vi.hoisted(() => ({ locale: "en" as string, command: vi.fn(), transport: vi.fn() }));
+vi.mock("@/lib/commerce/purchase-policy", () => ({ PAID_PURCHASES_PAUSED: false }));
 vi.mock("@tanstack/react-start", () => ({ useServerFn: (fn: unknown) => fn }));
 vi.mock("@tanstack/react-router", () => ({
   Link: ({ children }: React.PropsWithChildren) => <a>{children}</a>,

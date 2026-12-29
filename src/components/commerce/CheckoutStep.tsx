@@ -30,6 +30,7 @@ export function CheckoutStep({
   disabled,
   locale,
   trigger,
+  pause,
   hideTrigger,
   returnFocusRef,
   children,
@@ -43,6 +44,7 @@ export function CheckoutStep({
   disabled: boolean;
   locale: string;
   trigger: ReactNode;
+  pause?: { title: string; notice: string };
   hideTrigger?: boolean;
   returnFocusRef?: RefObject<HTMLElement | null>;
   children: ReactNode;
@@ -84,12 +86,13 @@ export function CheckoutStep({
       >
         <DialogHeader className="pe-6 text-start sm:text-start">
           <DialogTitle>
-            {english ? "Complete checkout" : "إتمام الدفع"} — {title}
+            {pause?.title ?? (english ? "Complete checkout" : "إتمام الدفع")} — {title}
           </DialogTitle>
           <DialogDescription>
-            {english
-              ? "Review your selection, then choose a payment method."
-              : "راجع اختيارك، ثم اختر وسيلة الدفع."}
+            {pause?.notice ??
+              (english
+                ? "Review your selection, then choose a payment method."
+                : "راجع اختيارك، ثم اختر وسيلة الدفع.")}
           </DialogDescription>
         </DialogHeader>
         {summary && <div className="rounded-xl border bg-muted/30 p-3 text-sm">{summary}</div>}
