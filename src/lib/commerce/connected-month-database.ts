@@ -14,10 +14,14 @@ function section(text: string, begin: string, until: string) {
   return text.slice(start, end);
 }
 
-// No database URL or external storage. Use the repository's real role checks
-// with signed-in, admin-with-MFA, and service claims supplied by the test.
-export async function openDatabase(user: string, admin: string, other: string) {
-  const db = new PGlite();
+// Share the same schema and candidate in memory and on the disposable
+// PostgreSQL service. Only the native concurrency test supplies a connection.
+export async function openDatabase(
+  user: string,
+  admin: string,
+  other: string,
+  db: PGlite = new PGlite(),
+) {
   try {
     const [bootstrap, ...remaining] = accountDeletionSchemaSql(true);
     await db.exec(bootstrap);
@@ -53,7 +57,7 @@ export async function openDatabase(user: string, admin: string, other: string) {
     }
 
     // Same wrappers used by the published app. Omit unrelated vector import,
-    // index workers and downstream deletion routines from this in-memory DB.
+    // index workers and downstream deletion routines from this test DB.
     const consent = migration("0043_kids_ai_purpose_consent");
     await db.exec(
       section(
