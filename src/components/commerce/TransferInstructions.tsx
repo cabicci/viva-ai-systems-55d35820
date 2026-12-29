@@ -14,6 +14,8 @@ export type TransferInstructionsResult = {
   destination: string;
   /** The name the learner should see on the receiving side. */
   recipient: string;
+  /** The last moment to transfer, in Cairo time, ready to show. */
+  paymentUntilText: string;
 };
 
 type Copy = {
@@ -21,7 +23,9 @@ type Copy = {
   amount: string;
   destination: string;
   recipient: string;
+  until: string;
   receipt: string;
+  already: string;
   once: string;
 };
 const copy: Record<SupportedLocale, Copy> = {
@@ -30,7 +34,9 @@ const copy: Record<SupportedLocale, Copy> = {
     amount: "المبلغ",
     destination: "حوّل على",
     recipient: "اسم المستفيد",
-    receipt: "بعد التحويل ارفع إيصال نفس التحويل ده من صفحة الطلب.",
+    until: "آخر ميعاد للتحويل (بتوقيت القاهرة)",
+    receipt: "بعد التحويل ارفع إيصال نفس التحويل من هنا.",
+    already: "لو حوّلت قبل كده، ارفع إيصال نفس التحويل من هنا.",
     once: "حوّل مرة واحدة بس. ما تحوّلش تاني للطلب ده.",
   },
   "ar-MSA": {
@@ -38,7 +44,9 @@ const copy: Record<SupportedLocale, Copy> = {
     amount: "المبلغ",
     destination: "حوّل إلى",
     recipient: "اسم المستفيد",
-    receipt: "بعد التحويل ارفع إيصال التحويل نفسه من صفحة الطلب.",
+    until: "آخر موعد للتحويل (بتوقيت القاهرة)",
+    receipt: "بعد التحويل ارفع إيصال التحويل نفسه من هنا.",
+    already: "إذا كنت قد حوّلت من قبل، فارفع إيصال التحويل نفسه من هنا.",
     once: "حوّل مرة واحدة فقط. لا تحوّل مرة أخرى لهذا الطلب.",
   },
   "ar-Gulf": {
@@ -46,7 +54,9 @@ const copy: Record<SupportedLocale, Copy> = {
     amount: "المبلغ",
     destination: "حوّل على",
     recipient: "اسم المستفيد",
-    receipt: "بعد التحويل ارفع إيصال نفس التحويل من صفحة الطلب.",
+    until: "آخر موعد للتحويل (بتوقيت القاهرة)",
+    receipt: "بعد التحويل ارفع إيصال نفس التحويل من هنا.",
+    already: "لو حوّلت من قبل، ارفع إيصال نفس التحويل من هنا.",
     once: "حوّل مرة وحدة بس. لا تحوّل مرة ثانية لهذا الطلب.",
   },
   en: {
@@ -54,7 +64,9 @@ const copy: Record<SupportedLocale, Copy> = {
     amount: "Amount",
     destination: "Transfer to",
     recipient: "Recipient name",
-    receipt: "After you transfer, upload the receipt of this same transfer from the order page.",
+    until: "Transfer by (Cairo time)",
+    receipt: "After you transfer, upload the receipt of this same transfer here.",
+    already: "If you already transferred, upload the receipt of that same transfer here.",
     once: "Transfer once only. Do not transfer again for this order.",
   },
 };
@@ -62,27 +74,32 @@ const copy: Record<SupportedLocale, Copy> = {
 const LONGEST = 200;
 // Marks that turn the reading direction around, and other unseen control marks.
 const unseen = /[\p{Cc}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/u;
+// The two plain direction marks a number or date formatter puts around digits and currency.
+const formatterMarks = /[\u200e\u200f]/g;
 const isText = (value: unknown): value is string =>
   typeof value === "string" && value.trim() !== "";
 /** A value fit to show as it is: a short text with nothing unseen in it. */
 const isShown = (value: unknown): value is string =>
   isText(value) && value.length <= LONGEST && !unseen.test(value);
+/** The same, for a formatted amount or time: the formatter's own two marks may stay. */
+const isFormatted = (value: unknown): value is string =>
+  isText(value) && isShown(value.replace(formatterMarks, ""));
 
 function read(result: unknown, contextKey: unknown): TransferInstructionsResult | null {
   if (!isText(contextKey) || typeof result !== "object" || result === null) return null;
   const given = result as Partial<TransferInstructionsResult>;
   if (given.contextKey !== contextKey) return null;
   if (given.method !== "bank" && given.method !== "instapay") return null;
-  if (!isShown(given.amountText) || !isShown(given.destination) || !isShown(given.recipient)) {
-    return null;
-  }
+  if (!isFormatted(given.amountText) || !isFormatted(given.paymentUntilText)) return null;
+  if (!isShown(given.destination) || !isShown(given.recipient)) return null;
   return given as TransferInstructionsResult;
 }
 
 /**
  * Presentation only: once the transfer attempt is fixed, the learner reads what to transfer, where
- * to and to whom, how to hand in the receipt of that same transfer, and not to transfer twice. All
- * three values come from the trusted server as they are; none is written, guessed or completed
+ * to, to whom and until when, how to hand in the receipt of that same transfer here (also when it
+ * was made earlier), and not to transfer twice. It sits above the file choice. All
+ * four values come from the trusted server as they are; none is written, guessed or completed
  * here, nothing is copied for the learner and no payment is ordered. Each value keeps its own
  * reading direction, so digits never mix with the Arabic around them. An answer for another
  * context, or with any part missing or unfit to show, shows nothing at all.
@@ -135,8 +152,15 @@ export function TransferInstructions({
             <bdi className={value}>{shown.recipient}</bdi>
           </dd>
         </div>
+        <div className={row}>
+          <dt className={label}>{text.until}</dt>
+          <dd>
+            <bdi className={value}>{shown.paymentUntilText}</bdi>
+          </dd>
+        </div>
       </dl>
       <p>{text.receipt}</p>
+      <p>{text.already}</p>
       <p className="font-semibold">{text.once}</p>
     </section>
   );

@@ -12,6 +12,7 @@ const result: TransferInstructionsResult = {
   amountText: "00 SAMPLE",
   destination: "TEST-NOT-AN-ACCOUNT-00",
   recipient: "اسم تجريبي SAMPLE",
+  paymentUntilText: "SAMPLE DAY, 00:00",
 };
 const words = {
   "ar-EG": {
@@ -20,7 +21,9 @@ const words = {
     amount: "المبلغ",
     destination: "حوّل على",
     recipient: "اسم المستفيد",
-    receipt: "بعد التحويل ارفع إيصال نفس التحويل ده من صفحة الطلب.",
+    until: "آخر ميعاد للتحويل (بتوقيت القاهرة)",
+    receipt: "بعد التحويل ارفع إيصال نفس التحويل من هنا.",
+    already: "لو حوّلت قبل كده، ارفع إيصال نفس التحويل من هنا.",
     once: "حوّل مرة واحدة بس. ما تحوّلش تاني للطلب ده.",
   },
   "ar-MSA": {
@@ -29,7 +32,9 @@ const words = {
     amount: "المبلغ",
     destination: "حوّل إلى",
     recipient: "اسم المستفيد",
-    receipt: "بعد التحويل ارفع إيصال التحويل نفسه من صفحة الطلب.",
+    until: "آخر موعد للتحويل (بتوقيت القاهرة)",
+    receipt: "بعد التحويل ارفع إيصال التحويل نفسه من هنا.",
+    already: "إذا كنت قد حوّلت من قبل، فارفع إيصال التحويل نفسه من هنا.",
     once: "حوّل مرة واحدة فقط. لا تحوّل مرة أخرى لهذا الطلب.",
   },
   "ar-Gulf": {
@@ -38,7 +43,9 @@ const words = {
     amount: "المبلغ",
     destination: "حوّل على",
     recipient: "اسم المستفيد",
-    receipt: "بعد التحويل ارفع إيصال نفس التحويل من صفحة الطلب.",
+    until: "آخر موعد للتحويل (بتوقيت القاهرة)",
+    receipt: "بعد التحويل ارفع إيصال نفس التحويل من هنا.",
+    already: "لو حوّلت من قبل، ارفع إيصال نفس التحويل من هنا.",
     once: "حوّل مرة وحدة بس. لا تحوّل مرة ثانية لهذا الطلب.",
   },
   en: {
@@ -47,10 +54,20 @@ const words = {
     amount: "Amount",
     destination: "Transfer to",
     recipient: "Recipient name",
-    receipt: "After you transfer, upload the receipt of this same transfer from the order page.",
+    until: "Transfer by (Cairo time)",
+    receipt: "After you transfer, upload the receipt of this same transfer here.",
+    already: "If you already transferred, upload the receipt of that same transfer here.",
     once: "Transfer once only. Do not transfer again for this order.",
   },
 } satisfies Record<SupportedLocale, object>;
+
+// The formatter language each site language would most likely use; the choice is the parent's.
+const tags: Record<SupportedLocale, string> = {
+  "ar-EG": "ar-EG",
+  "ar-MSA": "ar",
+  "ar-Gulf": "ar-SA",
+  en: "en",
+};
 
 type Setup = { locale?: SupportedLocale; contextKey?: unknown; result?: unknown };
 function show(setup: Setup = {}) {
@@ -94,7 +111,10 @@ describe.each(SUPPORTED_LOCALES)("TransferInstructions in %s", (locale) => {
           result.destination +
           text.recipient +
           result.recipient +
+          text.until +
+          result.paymentUntilText +
           text.receipt +
+          text.already +
           text.once,
       );
     },
@@ -106,7 +126,9 @@ describe.each(SUPPORTED_LOCALES)("TransferInstructions in %s", (locale) => {
       text.amount,
       text.destination,
       text.recipient,
+      text.until,
     ]);
+    expect(under(text.until)).toHaveTextContent(result.paymentUntilText);
     expect(under(text.amount)).toHaveTextContent(result.amountText);
     expect(under(text.destination)).toHaveTextContent(result.destination);
     expect(under(text.recipient)).toHaveTextContent(result.recipient);
@@ -114,14 +136,46 @@ describe.each(SUPPORTED_LOCALES)("TransferInstructions in %s", (locale) => {
 
   it("keeps digits apart from the Arabic around them", () => {
     show({ locale });
-    for (const label of [text.amount, text.destination, text.recipient]) {
+    for (const label of [text.amount, text.destination, text.recipient, text.until]) {
       expect(under(label).tagName).toBe("BDI");
       expect(under(label).className).toContain("[unicode-bidi:isolate]");
     }
     expect(under(text.destination)).toHaveAttribute("dir", "ltr");
     expect(under(text.amount)).not.toHaveAttribute("dir");
     expect(under(text.recipient)).not.toHaveAttribute("dir");
+    expect(under(text.until)).not.toHaveAttribute("dir");
   });
+
+  it("says the last moment is in Cairo time, and asks for no second transfer", () => {
+    show({ locale });
+    expect(text.until).toMatch(/القاهرة|Cairo/);
+    expect(screen.getByText(text.already)).toBeInTheDocument();
+    expect(text.already).toMatch(/نفس التحويل|التحويل نفسه|that same transfer/);
+    expect(text.already).not.toMatch(/حوّل تاني|حوّل مرة|transfer again|another transfer/i);
+  });
+
+  it.each(["EGP", "USD"])(
+    "shows a real formatter's %s amount and Cairo time, marks kept",
+    (currency) => {
+      const amountText = new Intl.NumberFormat(tags[locale], {
+        style: "currency",
+        currency,
+      }).format(0);
+      const paymentUntilText = new Intl.DateTimeFormat(tags[locale], {
+        timeZone: "Africa/Cairo",
+        dateStyle: "medium",
+        timeStyle: "short",
+      }).format(new Date(Date.UTC(2000, 0, 1, 10, 0)));
+      const { container } = show({ locale, result: { ...result, amountText, paymentUntilText } });
+      expect(under(text.amount).textContent).toBe(amountText);
+      expect(under(text.until).textContent).toBe(paymentUntilText);
+      expect(container.textContent).toContain(amountText);
+      // What this formatter really gives: Arabic carries the right-to-left mark, English none.
+      expect(/[\u200e\u200f]/.test(amountText + paymentUntilText)).toBe(locale !== "en");
+      // Noon in Cairo for ten o'clock universal time on that winter day.
+      expect(paymentUntilText).toMatch(/12:00|١٢:٠٠/);
+    },
+  );
 
   it("says how to hand in the receipt of the same transfer, and not to transfer again", () => {
     show({ locale });
@@ -169,6 +223,23 @@ describe("TransferInstructions", () => {
       "a recipient with an unseen direction mark",
       { result: { ...result, recipient: "SAMPLE\u200f" } },
     ],
+    ["no last moment", { result: { ...result, paymentUntilText: undefined } }],
+    ["a blank last moment", { result: { ...result, paymentUntilText: " " } }],
+    [
+      "a last moment that is a date, not a text",
+      { result: { ...result, paymentUntilText: new Date(0) } },
+    ],
+    ["a last moment of marks only", { result: { ...result, paymentUntilText: "\u200f\u200e" } }],
+    ["an amount of marks only", { result: { ...result, amountText: "\u200f" } }],
+    [
+      "an amount that turns the reading direction around",
+      { result: { ...result, amountText: "00\u202e SAMPLE" } },
+    ],
+    [
+      "a last moment with an isolate mark",
+      { result: { ...result, paymentUntilText: "\u2067SAMPLE\u2069" } },
+    ],
+    ["a destination with a formatter's mark", { result: { ...result, destination: "\u200eTEST" } }],
     ["an amount with a line break", { result: { ...result, amountText: "00\nSAMPLE" } }],
     ["a destination too long to be one", { result: { ...result, destination: "T".repeat(201) } }],
   ])("shows no data at all for %s", (_, setup) => {
