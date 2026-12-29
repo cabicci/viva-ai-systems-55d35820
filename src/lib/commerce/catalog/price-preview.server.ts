@@ -14,8 +14,10 @@ export type PricePreviewAuthorized = PricePreviewPair & {
   name: string;
   /** Left out when the learner is the buyer. */
   beneficiaryName?: string;
-  /** The server's own text for the renewal date, when it has one. */
+  /** The server's own text for the renewal date only, when it has one; never an access date. */
   dateText?: string;
+  /** The server's own text for when a timed item is open; shown as a note under its name. */
+  accessText?: string;
 };
 
 /** The least of a quote line that is read here. */
@@ -267,15 +269,19 @@ function preview(input: PricePreviewInput): PricePreview | null {
   const notes: string[] = [];
   for (const [index, entry] of authorized.entries()) {
     if (!isText(entry.name)) return null;
-    const { beneficiaryName, dateText } = entry;
+    const { beneficiaryName, dateText, accessText } = entry;
     if (beneficiaryName !== undefined && !isText(beneficiaryName)) return null;
     if (dateText !== undefined && !isText(dateText)) return null;
+    if (accessText !== undefined && !isText(accessText)) return null;
     const label = beneficiaryName ? text.label(entry.name, beneficiaryName) : entry.name;
     const line = quote.lines[lineKeys.indexOf(chosen[index])];
+    // Access times belong to a timed item that is in the order; anywhere else they contradict it.
+    if (accessText !== undefined && (!line || line.term === "permanent")) return null;
     if (!line) {
       notes.push(text.excluded(label));
       continue;
     }
+    if (accessText !== undefined) notes.push(`${label}: ${accessText.trim()}`);
     const shown = {
       id: `preview-${index}`,
       name: label,

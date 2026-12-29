@@ -278,6 +278,118 @@ describe("pricePreview", () => {
     },
   );
 
+  describe("with the server's access text", () => {
+    const access = (
+      setups: Setup[],
+      texts: (string | undefined)[],
+      payments?: number,
+      more: Change = {},
+    ) =>
+      caseOf(setups, payments, {
+        ...more,
+        input: {
+          ...more.input,
+          authorized: [...setups, ...(more.left ?? [])].map((setup, index) => ({
+            ...named(setup),
+            ...(texts[index] === undefined ? {} : { accessText: texts[index] }),
+          })),
+        },
+      });
+
+    it("shows it as a note under the item's and the learner's names, each with its own", () => {
+      const preview = access(
+        [{ item: "a", who: "child-1" }, { item: "b", who: "child-1" }, { item: "a" }],
+        ["open from the first moment", "open from the second moment", "open for the buyer"],
+      )!;
+      expect(preview.lines).toEqual([
+        "Track a (Child One): open from the first moment",
+        "Track b (Child One): open from the second moment",
+        "Track a: open for the buyer",
+      ]);
+      // The renewal date's place keeps the renewal text only.
+      expect(preview.items.map((item) => item.dateText)).toEqual(
+        Array(3).fill("Set after activation"),
+      );
+      expect(JSON.stringify(preview.items)).not.toContain("open from");
+    });
+
+    it("notes only the items that carry one, and changes nothing for the others", () => {
+      const setups: Setup[] = [{ item: "a" }, { item: "b", bundleDiscountMinor: 500 }];
+      const without = caseOf(setups)!;
+      const preview = access(setups, [undefined, "open from the second moment"])!;
+      expect(preview.lines).toEqual([...without.lines, "Track b: open from the second moment"]);
+      expect(preview.items).toEqual(without.items);
+      expect(preview.dueNowText).toBe(without.dueNowText);
+    });
+
+    it("shows it for a timed exemption too, before the line that says it does not renew", () => {
+      const preview = access(
+        [
+          {
+            item: "a",
+            who: "child-1",
+            couponDiscountMinor: 10000,
+            renewalMinor: null,
+            afterCouponMinor: null,
+          },
+        ],
+        ["open from the first moment"],
+        1,
+      )!;
+      expect(preview.items).toEqual([]);
+      expect(preview.lines.slice(1)).toEqual([
+        "Track a (Child One): open from the first moment",
+        "Track a (Child One): an exemption that does not renew.",
+      ]);
+    });
+
+    it("keeps the renewal text the server sent in its own place beside it", () => {
+      const preview = pricePreview({
+        locale: "en",
+        quote: quoteOf([lineOf({ item: "a" }, 1)]),
+        authorized: [
+          { ...named({ item: "a" }), dateText: "the renewal text", accessText: "the access text" },
+        ],
+        excludedItems: [],
+        bundleChanged: false,
+      })!;
+      expect(preview.items[0].dateText).toBe("the renewal text");
+      expect(preview.lines).toEqual(["Track a: the access text"]);
+    });
+
+    it("drops blank space around it", () => {
+      expect(access(one, ["  open from the first moment \n"])!.lines).toEqual([
+        "Track a: open from the first moment",
+      ]);
+    });
+
+    it.each<[string, Setup[], (string | undefined)[], Change]>([
+      ["an empty text", one, [""], {}],
+      ["a text of blank space", one, [" \n "], {}],
+      ["a text that is no text", one, [7 as never], {}],
+      [
+        "a permanent course",
+        [{ item: "a", term: "permanent" }],
+        ["open from the first moment"],
+        {},
+      ],
+      [
+        "a permanent course beside a timed item",
+        [{ item: "a" }, { item: "b", term: "permanent" }],
+        [undefined, "open"],
+        {},
+      ],
+      [
+        "an item left out of the order",
+        one,
+        [undefined, "open from the first moment"],
+        { left: [{ item: "x" }] },
+      ],
+    ])("is null for %s", (_, setups, texts, change) => {
+      expect(access(setups, texts, undefined, change)).toBeNull();
+    });
+  });
+
   it("writes amounts to the smallest unit without rounding", () => {
     expect(caseOf([{ item: "a", originalMinor: 900719925474099 }])!.dueNowText).toBe(
       "EGP 9,007,199,254,740.99",
