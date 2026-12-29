@@ -14,35 +14,38 @@ const result: TransferStatusResult = {
 const words = {
   "ar-EG": {
     title: "حالة التحويل",
+    reviewTitle: "في انتظار مراجعة التحويل",
     bank: "الطريقة: تحويل بنكي",
     instapay: "الطريقة: إنستاباي",
     awaitingReceipt: "مستنيين ترفع صورة إيصال التحويل.",
-    inReview: "الإيصال وصل، وبنراجع وصول التحويل.لسه مفيش حاجة اتفعّلت، ومش محتاج تدفع تاني.",
+    inReview: "الإيصال وصل.لسه مفيش حاجة اتفعّلت، ومش محتاج تدفع تاني.",
     clearerReceipt: "محتاجين صورة أوضح لإيصال نفس التحويل.ما تحوّلش تاني.",
   },
   "ar-MSA": {
     title: "حالة التحويل",
+    reviewTitle: "في انتظار مراجعة التحويل",
     bank: "الطريقة: تحويل بنكي",
     instapay: "الطريقة: إنستاباي",
     awaitingReceipt: "ننتظر رفع صورة إيصال التحويل.",
-    inReview: "وصل الإيصال، ونراجع وصول التحويل.لم يُفعَّل شيء بعد، ولا حاجة إلى دفع آخر.",
+    inReview: "وصل الإيصال.لم يُفعَّل شيء بعد، ولا حاجة إلى دفع آخر.",
     clearerReceipt: "نحتاج صورة أوضح لإيصال التحويل نفسه.لا تحوّل مرة أخرى.",
   },
   "ar-Gulf": {
     title: "حالة التحويل",
+    reviewTitle: "في انتظار مراجعة التحويل",
     bank: "الطريقة: تحويل بنكي",
     instapay: "الطريقة: إنستاباي",
     awaitingReceipt: "ننتظر ترفع صورة إيصال التحويل.",
-    inReview: "وصل الإيصال، ونراجع وصول التحويل.للحين ما تفعّل شي، وما تحتاج تدفع مرة ثانية.",
+    inReview: "وصل الإيصال.للحين ما تفعّل شي، وما تحتاج تدفع مرة ثانية.",
     clearerReceipt: "نحتاج صورة أوضح لإيصال نفس التحويل.لا تحوّل مرة ثانية.",
   },
   en: {
     title: "Transfer status",
+    reviewTitle: "Awaiting transfer review",
     bank: "Method: Bank transfer",
     instapay: "Method: InstaPay",
     awaitingReceipt: "We are waiting for you to upload the transfer receipt.",
-    inReview:
-      "The receipt arrived, and we are checking that the transfer reached us.Nothing is activated yet, and you do not need to pay again.",
+    inReview: "The receipt arrived.Nothing is activated yet, and you do not need to pay again.",
     clearerReceipt:
       "We need a clearer picture of the receipt for the same transfer.Do not make another transfer.",
   },
@@ -76,11 +79,12 @@ describe.each(SUPPORTED_LOCALES)("TransferStatus in %s", (locale) => {
     "words '%s' for a transfer by %s, and nothing else",
     (status, method) => {
       const { container } = show({ locale, result: { ...result, status, method } });
-      const card = screen.getByRole("region", { name: text.title });
+      const title = status === "inReview" ? text.reviewTitle : text.title;
+      const card = screen.getByRole("region", { name: title });
       expect(card).toHaveAttribute("dir", LOCALE_META[locale].dir);
-      expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent(text.title);
+      expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent(title);
       expect(screen.getByRole("status").textContent).toBe(text[status]);
-      expect(container.textContent).toBe(text.title + text[method] + text[status]);
+      expect(container.textContent).toBe(title + text[method] + text[status]);
     },
   );
 
@@ -110,6 +114,24 @@ describe.each(SUPPORTED_LOCALES)("TransferStatus in %s", (locale) => {
     expect(screen.getByRole("status").textContent).toMatch(
       /same transfer|نفس التحويل|التحويل نفسه/,
     );
+  });
+
+  it("heads the review state with its own title and does not say it again underneath", () => {
+    const { again } = show({ locale, result: { ...result, status: "inReview" } });
+    const heading = screen.getByRole("heading", { level: 2 });
+    expect(heading.textContent).toBe(text.reviewTitle);
+    expect(screen.getAllByRole("heading")).toHaveLength(1);
+    const explained = screen.getByRole("status").textContent ?? "";
+    expect(explained).not.toContain(text.reviewTitle);
+    expect(explained).not.toMatch(/review|مراجعة|نراجع/i);
+    expect(explained).toMatch(/receipt arrived|الإيصال وصل|وصل الإيصال/);
+    expect(explained).toMatch(
+      /Nothing is activated yet|مفيش حاجة اتفعّلت|لم يُفعَّل شيء بعد|ما تفعّل شي/,
+    );
+    for (const status of ["awaitingReceipt", "clearerReceipt"] as const) {
+      again({ result: { ...result, status } });
+      expect(heading.textContent).toBe(text.title);
+    }
   });
 
   it("offers nothing to press, open or fill in", () => {

@@ -15,7 +15,8 @@ type Copy = {
   title: string;
   methodLabel: string;
   method: Record<TransferStatusResult["method"], string>;
-  status: Record<Status, { line: string; note?: string }>;
+  /** A state may carry its own heading; the line under it then does not say it again. */
+  status: Record<Status, { title?: string; line: string; note?: string }>;
 };
 const copy: Record<SupportedLocale, Copy> = {
   "ar-EG": {
@@ -25,7 +26,8 @@ const copy: Record<SupportedLocale, Copy> = {
     status: {
       awaitingReceipt: { line: "مستنيين ترفع صورة إيصال التحويل." },
       inReview: {
-        line: "الإيصال وصل، وبنراجع وصول التحويل.",
+        title: "في انتظار مراجعة التحويل",
+        line: "الإيصال وصل.",
         note: "لسه مفيش حاجة اتفعّلت، ومش محتاج تدفع تاني.",
       },
       clearerReceipt: {
@@ -41,7 +43,8 @@ const copy: Record<SupportedLocale, Copy> = {
     status: {
       awaitingReceipt: { line: "ننتظر رفع صورة إيصال التحويل." },
       inReview: {
-        line: "وصل الإيصال، ونراجع وصول التحويل.",
+        title: "في انتظار مراجعة التحويل",
+        line: "وصل الإيصال.",
         note: "لم يُفعَّل شيء بعد، ولا حاجة إلى دفع آخر.",
       },
       clearerReceipt: {
@@ -57,7 +60,8 @@ const copy: Record<SupportedLocale, Copy> = {
     status: {
       awaitingReceipt: { line: "ننتظر ترفع صورة إيصال التحويل." },
       inReview: {
-        line: "وصل الإيصال، ونراجع وصول التحويل.",
+        title: "في انتظار مراجعة التحويل",
+        line: "وصل الإيصال.",
         note: "للحين ما تفعّل شي، وما تحتاج تدفع مرة ثانية.",
       },
       clearerReceipt: {
@@ -73,7 +77,8 @@ const copy: Record<SupportedLocale, Copy> = {
     status: {
       awaitingReceipt: { line: "We are waiting for you to upload the transfer receipt." },
       inReview: {
-        line: "The receipt arrived, and we are checking that the transfer reached us.",
+        title: "Awaiting transfer review",
+        line: "The receipt arrived.",
         note: "Nothing is activated yet, and you do not need to pay again.",
       },
       clearerReceipt: {
@@ -109,7 +114,7 @@ export function TransferStatus({
   const { method, status } = result;
   if (typeof method !== "string" || !Object.hasOwn(text.method, method)) return null;
   if (typeof status !== "string" || !Object.hasOwn(text.status, status)) return null;
-  const { line, note } = text.status[status];
+  const { title = text.title, line, note } = text.status[status];
 
   return (
     <section
@@ -118,7 +123,7 @@ export function TransferStatus({
       className="min-w-0 space-y-2 rounded-xl border bg-muted/30 p-3 text-start text-sm [overflow-wrap:anywhere]"
     >
       <h2 id={`${id}-title`} className="text-base font-bold">
-        {text.title}
+        {title}
       </h2>
       <p className="text-muted-foreground">
         {text.methodLabel} {text.method[method]}
