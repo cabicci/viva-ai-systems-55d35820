@@ -10,25 +10,25 @@ const result: UnfinishedOrderNoticeResult = { contextKey: "ctx-a", status: "ownO
 const words = {
   "ar-EG": {
     title: "عندك طلب لسه ما خلصش",
-    line: "راجع حالة طلبك الأول قبل ما تدفع.",
+    line: "راجع حالة طلبك قبل ما تدفع.",
     review: "شوف حالة الطلب",
     opening: "بنفتح حالة الطلب…",
   },
   "ar-MSA": {
     title: "لديك طلب لم يكتمل بعد",
-    line: "راجع حالة طلبك الأول قبل أن تدفع.",
+    line: "راجع حالة طلبك أولًا قبل أن تدفع.",
     review: "اعرض حالة الطلب",
     opening: "جارٍ فتح حالة الطلب…",
   },
   "ar-Gulf": {
     title: "عندك طلب للحين ما خلص",
-    line: "راجع حالة طلبك الأول قبل ما تدفع.",
+    line: "راجع حالة طلبك قبل ما تدفع.",
     review: "شوف حالة الطلب",
     opening: "جاري فتح حالة الطلب…",
   },
   en: {
     title: "You have an order that is not finished yet",
-    line: "Check the status of your first order before you pay.",
+    line: "Check your order status before you pay.",
     review: "See the order status",
     opening: "Opening the order status…",
   },
