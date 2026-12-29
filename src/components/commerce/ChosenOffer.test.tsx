@@ -613,17 +613,17 @@ describe("ChosenOffer owned exclusions", () => {
     expect(removed()).toHaveLength(2);
   });
 
-  it.each([
+  it.each<[string, Shown]>([
     [
       "the beneficiary of a removed item",
       { ...base, excludedItems: [{ ...mine, beneficiaryName: "Child" }] },
     ],
     ["the name of a removed item", { ...base, excludedItems: [{ ...mine, name: "Other course" }] }],
     ["the server's word on the bundle", { ...base, excludedItems: [mine], bundleChanged: true }],
-  ] as const)("asks again when %s changes under the same reference", (_, next) => {
+  ])("asks again when %s changes under the same reference", (_, next) => {
     const send = start({ ...base, excludedItems: [mine] });
     fireEvent.click(box());
-    send(next as Shown);
+    send(next);
     expect(box()).not.toBeChecked();
     expectBlocked(confirm());
     fireEvent.click(box());
