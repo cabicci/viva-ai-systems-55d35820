@@ -15,7 +15,12 @@ const result: TransferProofResult = {
 const words = {
   "ar-EG": {
     title: "إيصال التحويل",
-    choose: "اختار صورة الإيصال",
+    choose: "اختار ملف الإيصال",
+    none: "لسه ما اخترتش ملف.",
+    closed: "مهلة رفع الإيصال للطلب ده انتهت.",
+    closedAsk: "حوّلت فعلًا؟",
+    notTransferred: "ما حوّلتش",
+    transferredHelp: "حوّلت فعلًا، محتاج مساعدة",
     hint: "PNG أو JPEG أو PDF، لحد ٥ ميجابايت.",
     chosen: "الملف المختار:",
     send: "ابعت الإيصال",
@@ -32,7 +37,12 @@ const words = {
   },
   "ar-MSA": {
     title: "إيصال التحويل",
-    choose: "اختر صورة الإيصال",
+    choose: "اختر ملف الإيصال",
+    none: "لم تختر ملفًا بعد.",
+    closed: "انتهت مهلة رفع الإيصال لهذا الطلب.",
+    closedAsk: "هل حوّلت بالفعل؟",
+    notTransferred: "لم أحوّل",
+    transferredHelp: "حوّلت بالفعل وأحتاج مساعدة",
     hint: "PNG أو JPEG أو PDF، حتى ٥ ميجابايت.",
     chosen: "الملف المختار:",
     send: "أرسل الإيصال",
@@ -49,7 +59,12 @@ const words = {
   },
   "ar-Gulf": {
     title: "إيصال التحويل",
-    choose: "اختر صورة الإيصال",
+    choose: "اختر ملف الإيصال",
+    none: "للحين ما اخترت ملف.",
+    closed: "مهلة رفع الإيصال لهذا الطلب انتهت.",
+    closedAsk: "حوّلت فعلًا؟",
+    notTransferred: "ما حوّلت",
+    transferredHelp: "حوّلت فعلًا، أحتاج مساعدة",
     hint: "PNG أو JPEG أو PDF، لين ٥ ميجابايت.",
     chosen: "الملف المختار:",
     send: "ارسل الإيصال",
@@ -66,7 +81,12 @@ const words = {
   },
   en: {
     title: "Transfer receipt",
-    choose: "Choose the receipt picture",
+    choose: "Choose the receipt file",
+    none: "No file chosen yet.",
+    closed: "The time to upload the receipt for this order has ended.",
+    closedAsk: "Did you make the transfer?",
+    notTransferred: "I did not transfer",
+    transferredHelp: "I did transfer and need help",
     hint: "PNG, JPEG or PDF, up to 5 MB.",
     chosen: "Chosen file:",
     send: "Send the receipt",
@@ -88,10 +108,18 @@ const words = {
 const made = (name = "made-up.png", type = "image/png", size = 64) =>
   new File([new Uint8Array(size)], name, { type });
 
-type Setup = { locale?: SupportedLocale; contextKey?: unknown; result?: unknown };
+type Setup = {
+  locale?: SupportedLocale;
+  contextKey?: unknown;
+  result?: unknown;
+  /** Which of the two optional answers the parent offers; both by default. */
+  offers?: readonly ("leave" | "help")[];
+};
 function show(setup: Setup = {}) {
   const onSubmit = vi.fn<(file: File) => void>();
   const onCheck = vi.fn<() => void>();
+  const onLeave = vi.fn<() => void>();
+  const onHelp = vi.fn<() => void>();
   const page = (now: Setup) => (
     <LocaleProvider effectiveLocale={now.locale ?? "en"}>
       <TransferProofStep
@@ -99,6 +127,8 @@ function show(setup: Setup = {}) {
         result={("result" in now ? now.result : result) as TransferProofResult}
         onSubmit={onSubmit}
         onCheck={onCheck}
+        onLeave={(now.offers ?? ["leave", "help"]).includes("leave") ? onLeave : undefined}
+        onHelp={(now.offers ?? ["leave", "help"]).includes("help") ? onHelp : undefined}
       />
     </LocaleProvider>
   );
@@ -106,6 +136,8 @@ function show(setup: Setup = {}) {
   return {
     onSubmit,
     onCheck,
+    onLeave,
+    onHelp,
     container: view.container,
     again: (next: Setup) => view.rerender(page({ ...setup, ...next })),
   };
@@ -115,7 +147,7 @@ const input = (container: HTMLElement) =>
 const choose = (container: HTMLElement, file: File | null) =>
   fireEvent.change(input(container), { target: { files: file ? [file] : [] } });
 const asking = ["awaitingReceipt", "clearerReceipt", "invalidFile", "replacementFailed"] as const;
-const notAsking = ["inReview", "uploading", "uploadUnconfirmed"] as const;
+const notAsking = ["inReview", "uploading", "uploadUnconfirmed", "receiptWindowClosed"] as const;
 
 afterEach(cleanup);
 
@@ -123,15 +155,92 @@ describe.each(SUPPORTED_LOCALES)("TransferProofStep in %s", (locale) => {
   const text = words[locale];
   const send = () => screen.getByRole("button", { name: text.send });
 
+  const pick = () => screen.getByRole("button", { name: text.choose });
+
   it("words the wait for a receipt with the transfer's own card, and asks for a file", () => {
     const { container } = show({ locale });
     expect(container.firstElementChild).toHaveAttribute("dir", LOCALE_META[locale].dir);
     expect(container.textContent).toContain(text.awaiting);
-    expect(screen.getByLabelText(text.choose)).toBe(input(container));
     expect(input(container)).toHaveAttribute("accept", "image/png,image/jpeg,application/pdf");
-    expect(input(container)).toHaveAccessibleDescription(text.hint);
+    expect(pick()).toHaveAccessibleDescription(`${text.hint} ${text.none}`);
+    expect(pick()).toHaveAttribute("aria-disabled", "false");
     expect(send()).toHaveAttribute("aria-disabled", "true");
-    expect(screen.getAllByRole("button")).toHaveLength(1);
+    expect(screen.getAllByRole("button")).toHaveLength(2);
+  });
+
+  it("opens the file dialog from a button in the learner's language, not the browser's", () => {
+    const { container } = show({ locale });
+    // The browser's own control, with its own words, is out of sight and out of the tab order.
+    expect(input(container)).not.toBeVisible();
+    expect(input(container)).toHaveAttribute("hidden");
+    expect(input(container)).toHaveAttribute("tabindex", "-1");
+    expect(screen.queryByLabelText(/./, { selector: "input" })).toBeNull();
+    const open = vi.spyOn(input(container), "click");
+    expect(pick().tagName).toBe("BUTTON");
+    expect(pick()).not.toHaveAttribute("tabindex", "-1");
+    expect(pick().className).toContain("min-h-11");
+    fireEvent.click(pick());
+    expect(open).toHaveBeenCalledTimes(1);
+    choose(container, made("made-up.jpg", "image/jpeg"));
+    expect(pick()).toHaveAccessibleDescription(`${text.hint} ${text.chosen} made-up.jpg`);
+  });
+
+  it("holds the choice and the send after the first press until the parent changes the state", () => {
+    const { container, onSubmit, again } = show({ locale });
+    const first = made("first-choice.png");
+    choose(container, first);
+    fireEvent.click(send());
+    const open = vi.spyOn(input(container), "click");
+    expect(pick()).toHaveAttribute("aria-disabled", "true");
+    expect(send()).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(pick());
+    expect(open).not.toHaveBeenCalled();
+    // Even a file pushed into the hidden control changes nothing now.
+    choose(container, made("second-choice.pdf", "application/pdf"));
+    expect(container.textContent).toContain("first-choice.png");
+    expect(container.textContent).not.toContain("second-choice.pdf");
+    fireEvent.click(send());
+    again({ locale, result });
+    fireEvent.click(send());
+    expect(onSubmit).toHaveBeenCalledExactlyOnceWith(first);
+    expect(container.textContent).toContain(text.sending);
+    again({ result: { ...result, status: "invalidFile" } });
+    expect(pick()).toHaveAttribute("aria-disabled", "false");
+    expect(container.textContent).toContain(text.none);
+  });
+
+  it("says the time for the receipt has ended, with no upload and no payment", () => {
+    const { container, onLeave, onHelp, onSubmit, onCheck } = show({
+      locale,
+      result: { ...result, status: "receiptWindowClosed" },
+    });
+    expect(screen.getByRole("region", { name: text.title })).toBeVisible();
+    expect(screen.getByRole("status").textContent).toBe(text.closed);
+    expect(input(container)).toBeNull();
+    expect(screen.getByRole("group", { name: text.closedAsk })).toBeVisible();
+    expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual([
+      text.notTransferred,
+      text.transferredHelp,
+    ]);
+    expect(container.textContent).toBe(
+      text.title + text.closed + text.closedAsk + text.notTransferred + text.transferredHelp,
+    );
+    fireEvent.click(screen.getByRole("button", { name: text.notTransferred }));
+    expect(onLeave.mock.calls).toEqual([[]]);
+    expect(onHelp).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: text.transferredHelp }));
+    expect(onHelp.mock.calls).toEqual([[]]);
+    expect(onLeave).toHaveBeenCalledTimes(1);
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(onCheck).not.toHaveBeenCalled();
+  });
+
+  it("does not ask the learner who made no transfer to pay or transfer now", () => {
+    const { container } = show({ locale, result: { ...result, status: "receiptWindowClosed" } });
+    const shown = container.textContent ?? "";
+    expect(shown).not.toMatch(/pay|transfer now|transfer again|new order|start again/i);
+    expect(shown).not.toMatch(/ادفع|تدفع|حوّل تاني|حوّل الآن|حوّل دلوقتي|طلب جديد|من جديد|ابدأ/);
+    expect(shown).not.toMatch(/[0-9٠-٩]/);
   });
 
   it("hands the chosen file to the parent once, and says it is being sent", () => {
@@ -295,16 +404,24 @@ describe("TransferProofStep", () => {
     expect(onSubmit).not.toHaveBeenCalled();
   });
 
-  it("lets the learner choose again after a send that changed nothing", () => {
-    const { container, onSubmit } = show();
-    choose(container, made("first-choice.png"));
-    fireEvent.click(send());
-    const second = made("second-choice.pdf", "application/pdf");
-    choose(container, second);
-    expect(send()).toHaveAttribute("aria-disabled", "false");
-    fireEvent.click(send());
-    expect(onSubmit).toHaveBeenLastCalledWith(second);
-    expect(onSubmit).toHaveBeenCalledTimes(2);
+  it.each<[string, Setup["offers"], string[]]>([
+    ["only leaving", ["leave"], [words.en.notTransferred]],
+    ["only help", ["help"], [words.en.transferredHelp]],
+    ["neither", [], []],
+  ])("offers what the parent gave after the time ended: %s", (_, offers, names) => {
+    const { container } = show({ offers, result: { ...result, status: "receiptWindowClosed" } });
+    expect(screen.queryAllByRole("button").map((button) => button.textContent)).toEqual(names);
+    expect(container.textContent).toContain(words.en.closed);
+    expect(screen.queryByRole("group") !== null).toBe(names.length > 0);
+  });
+
+  it("takes the size limit in its texts from the receipts' own limit", () => {
+    const megabytes = String(RECEIPT_LIMIT / 1048576);
+    const { container } = show();
+    expect(words.en.hint).toContain(`up to ${megabytes} MB`);
+    expect(container.textContent).toContain(words.en.hint);
+    choose(container, made("made-up.gif", "image/gif"));
+    expect(container.textContent).toContain(`up to ${megabytes} MB`);
   });
 
   it("clears the choice when the learner cancels the file dialog", () => {

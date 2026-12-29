@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { RECEIPT_LIMIT } from "@/lib/commerce/receipts";
 import { useLocale } from "@/lib/locale/locale-context";
@@ -15,82 +15,117 @@ export type TransferProofResult = Omit<TransferStatusResult, "status"> & {
     | "uploading"
     | "uploadUnconfirmed"
     | "invalidFile"
-    | "replacementFailed";
+    | "replacementFailed"
+    | "receiptWindowClosed";
   /** With a failed replacement only, and the parent's word alone: the earlier receipt is kept. */
   previousStored?: boolean;
 };
 
 type Copy = {
+  /** For the numbers in the texts. */
+  lang: string;
   title: string;
   choose: string;
-  hint: string;
+  /** `limit` is the size limit in megabytes, as text. */
+  hint: (limit: string) => string;
+  none: string;
   chosen: string;
   send: string;
-  unusable: string;
+  unusable: (limit: string) => string;
   sending: string;
   unconfirmed: string;
   check: string;
-  refused: string;
+  refused: (limit: string) => string;
   notReplaced: string;
   previousStored: string;
+  closed: string;
+  closedAsk: string;
+  notTransferred: string;
+  transferredHelp: string;
 };
 const copy: Record<SupportedLocale, Copy> = {
   "ar-EG": {
     title: "إيصال التحويل",
-    choose: "اختار صورة الإيصال",
-    hint: "PNG أو JPEG أو PDF، لحد ٥ ميجابايت.",
+    lang: "ar-EG",
+    choose: "اختار ملف الإيصال",
+    hint: (limit) => `PNG أو JPEG أو PDF، لحد ${limit} ميجابايت.`,
+    none: "لسه ما اخترتش ملف.",
     chosen: "الملف المختار:",
     send: "ابعت الإيصال",
-    unusable: "الملف ده ما ينفعش. اختار PNG أو JPEG أو PDF لحد ٥ ميجابايت.",
+    unusable: (limit) => `الملف ده ما ينفعش. اختار PNG أو JPEG أو PDF لحد ${limit} ميجابايت.`,
     sending: "بنبعت الإيصال.",
     unconfirmed: "مش متأكدين إن الإيصال وصل. ما تبعتوش تاني، وما تحوّلش تاني.",
     check: "راجع حالة الإيصال",
-    refused: "الملف اللي اتبعت ما اتقبلش. اختار PNG أو JPEG أو PDF لحد ٥ ميجابايت.",
+    refused: (limit) =>
+      `الملف اللي اتبعت ما اتقبلش. اختار PNG أو JPEG أو PDF لحد ${limit} ميجابايت.`,
     notReplaced: "ما قدرناش نبدّل الإيصال.",
     previousStored: "الإيصال السابق لسه محفوظ.",
+    closed: "مهلة رفع الإيصال للطلب ده انتهت.",
+    closedAsk: "حوّلت فعلًا؟",
+    notTransferred: "ما حوّلتش",
+    transferredHelp: "حوّلت فعلًا، محتاج مساعدة",
   },
   "ar-MSA": {
     title: "إيصال التحويل",
-    choose: "اختر صورة الإيصال",
-    hint: "PNG أو JPEG أو PDF، حتى ٥ ميجابايت.",
+    lang: "ar-EG",
+    choose: "اختر ملف الإيصال",
+    hint: (limit) => `PNG أو JPEG أو PDF، حتى ${limit} ميجابايت.`,
+    none: "لم تختر ملفًا بعد.",
     chosen: "الملف المختار:",
     send: "أرسل الإيصال",
-    unusable: "هذا الملف غير مناسب. اختر PNG أو JPEG أو PDF حتى ٥ ميجابايت.",
+    unusable: (limit) => `هذا الملف غير مناسب. اختر PNG أو JPEG أو PDF حتى ${limit} ميجابايت.`,
     sending: "جارٍ إرسال الإيصال.",
     unconfirmed: "لم نتأكد من وصول الإيصال. لا ترسله مرة أخرى، ولا تحوّل مرة أخرى.",
     check: "راجع حالة الإيصال",
-    refused: "لم يُقبل الملف المرسل. اختر PNG أو JPEG أو PDF حتى ٥ ميجابايت.",
+    refused: (limit) => `لم يُقبل الملف المرسل. اختر PNG أو JPEG أو PDF حتى ${limit} ميجابايت.`,
     notReplaced: "تعذّر استبدال الإيصال.",
     previousStored: "الإيصال السابق ما زال محفوظًا.",
+    closed: "انتهت مهلة رفع الإيصال لهذا الطلب.",
+    closedAsk: "هل حوّلت بالفعل؟",
+    notTransferred: "لم أحوّل",
+    transferredHelp: "حوّلت بالفعل وأحتاج مساعدة",
   },
   "ar-Gulf": {
     title: "إيصال التحويل",
-    choose: "اختر صورة الإيصال",
-    hint: "PNG أو JPEG أو PDF، لين ٥ ميجابايت.",
+    lang: "ar-EG",
+    choose: "اختر ملف الإيصال",
+    hint: (limit) => `PNG أو JPEG أو PDF، لين ${limit} ميجابايت.`,
+    none: "للحين ما اخترت ملف.",
     chosen: "الملف المختار:",
     send: "ارسل الإيصال",
-    unusable: "هذا الملف ما ينفع. اختر PNG أو JPEG أو PDF لين ٥ ميجابايت.",
+    unusable: (limit) => `هذا الملف ما ينفع. اختر PNG أو JPEG أو PDF لين ${limit} ميجابايت.`,
     sending: "نرسل الإيصال.",
     unconfirmed: "مو متأكدين إن الإيصال وصل. لا ترسله مرة ثانية، ولا تحوّل مرة ثانية.",
     check: "راجع حالة الإيصال",
-    refused: "الملف المرسل ما انقبل. اختر PNG أو JPEG أو PDF لين ٥ ميجابايت.",
+    refused: (limit) => `الملف المرسل ما انقبل. اختر PNG أو JPEG أو PDF لين ${limit} ميجابايت.`,
     notReplaced: "ما قدرنا نبدّل الإيصال.",
     previousStored: "الإيصال السابق للحين محفوظ.",
+    closed: "مهلة رفع الإيصال لهذا الطلب انتهت.",
+    closedAsk: "حوّلت فعلًا؟",
+    notTransferred: "ما حوّلت",
+    transferredHelp: "حوّلت فعلًا، أحتاج مساعدة",
   },
   en: {
     title: "Transfer receipt",
-    choose: "Choose the receipt picture",
-    hint: "PNG, JPEG or PDF, up to 5 MB.",
+    lang: "en-US",
+    choose: "Choose the receipt file",
+    hint: (limit) => `PNG, JPEG or PDF, up to ${limit} MB.`,
+    none: "No file chosen yet.",
     chosen: "Chosen file:",
     send: "Send the receipt",
-    unusable: "This file cannot be used. Choose a PNG, JPEG or PDF up to 5 MB.",
+    unusable: (limit) => `This file cannot be used. Choose a PNG, JPEG or PDF up to ${limit} MB.`,
     sending: "Sending the receipt.",
     unconfirmed:
       "We are not sure the receipt arrived. Do not send it again, and do not transfer again.",
     check: "Check the receipt status",
-    refused: "The file that was sent was not accepted. Choose a PNG, JPEG or PDF up to 5 MB.",
+    refused: (limit) =>
+      `The file that was sent was not accepted. Choose a PNG, JPEG or PDF up to ${limit} MB.`,
     notReplaced: "We could not replace the receipt.",
     previousStored: "The earlier receipt is still stored.",
+    closed: "The time to upload the receipt for this order has ended.",
+    closedAsk: "Did you make the transfer?",
+    notTransferred: "I did not transfer",
+    transferredHelp: "I did transfer and need help",
   },
 };
 
@@ -98,7 +133,13 @@ const RECEIPT_TYPES = ["image/png", "image/jpeg", "application/pdf"];
 const methods = ["bank", "instapay"];
 /** The states of the transfer itself, worded by TransferStatus; a receipt is asked for in two. */
 const transferStates = ["awaitingReceipt", "inReview", "clearerReceipt"];
-const sendingStates = ["uploading", "uploadUnconfirmed", "invalidFile", "replacementFailed"];
+const sendingStates = [
+  "uploading",
+  "uploadUnconfirmed",
+  "invalidFile",
+  "replacementFailed",
+  "receiptWindowClosed",
+];
 const askingStates = ["awaitingReceipt", "clearerReceipt", "invalidFile", "replacementFailed"];
 
 const isText = (value: unknown): value is string =>
@@ -107,31 +148,39 @@ const isText = (value: unknown): value is string =>
 const usable = (file: File) =>
   RECEIPT_TYPES.includes(file.type) && file.size >= 8 && file.size <= RECEIPT_LIMIT;
 
+/** The size limit in megabytes, from the one limit the receipts share, in the page's digits. */
+const limitOf = (text: Copy) =>
+  new Intl.NumberFormat(text.lang, { maximumFractionDigits: 1 }).format(RECEIPT_LIMIT / 1048576);
+const heldClass = "aria-disabled:cursor-not-allowed aria-disabled:opacity-50";
+
 const cardClass =
   "min-w-0 space-y-2 rounded-xl border bg-muted/30 p-3 text-start text-sm [overflow-wrap:anywhere]";
 
 /**
  * The choice of a file and its one send. Mounted anew for every context and state, so a file
- * chosen for another order or account, or before the last answer, is never kept.
+ * chosen for another order or account, or before the last answer, is never kept. After the send
+ * both the choice and the send are held until the parent changes the state, however long it takes.
  */
 function Picker({ text, onSubmit }: { text: Copy; onSubmit: (file: File) => void }) {
   const id = useId();
+  const input = useRef<HTMLInputElement>(null);
   const [file, setFile] = useState<File | null>(null);
   const [state, setState] = useState<"idle" | "unusable" | "sent">("idle");
+  const sent = state === "sent";
   const ready = file !== null && state === "idle";
+  const limit = limitOf(text);
 
   return (
     <div className={cardClass}>
-      <label htmlFor={`${id}-file`} className="block font-semibold">
-        {text.choose}
-      </label>
+      {/* The browser's own control is kept out of sight and reach: its words are not ours. */}
       <input
-        id={`${id}-file`}
+        ref={input}
+        hidden
+        tabIndex={-1}
         type="file"
         accept={RECEIPT_TYPES.join(",")}
-        aria-describedby={`${id}-hint`}
-        className="block w-full min-w-0 max-w-full text-sm file:me-3 file:min-h-11 file:rounded-md file:border file:bg-background file:px-3"
         onChange={(event) => {
+          if (sent) return;
           const chosen = event.currentTarget.files?.[0] ?? null;
           if (chosen !== null && !usable(chosen)) {
             setFile(null);
@@ -142,18 +191,34 @@ function Picker({ text, onSubmit }: { text: Copy; onSubmit: (file: File) => void
           }
         }}
       />
-      <p id={`${id}-hint`} className="text-muted-foreground">
-        {text.hint}
-      </p>
-      {file !== null && (
-        <p>
-          {text.chosen} <bdi className="font-medium">{file.name}</bdi>
-        </p>
-      )}
-      {/* Not `disabled`: the keyboard focus stays on it. One send per chosen file. */}
+      {/* Not `disabled`: the keyboard focus stays where it is. */}
       <Button
         type="button"
-        className="h-auto min-h-11 w-full whitespace-normal aria-disabled:cursor-not-allowed aria-disabled:opacity-50 sm:w-auto"
+        variant="outline"
+        className={`h-auto min-h-11 w-full whitespace-normal sm:w-auto ${heldClass}`}
+        aria-disabled={sent}
+        aria-describedby={`${id}-hint ${id}-chosen`}
+        onClick={() => {
+          if (!sent) input.current?.click();
+        }}
+      >
+        {text.choose}
+      </Button>
+      <p id={`${id}-hint`} className="text-muted-foreground">
+        {text.hint(limit)}
+      </p>
+      <p id={`${id}-chosen`}>
+        {file === null ? (
+          text.none
+        ) : (
+          <>
+            {text.chosen} <bdi className="font-medium">{file.name}</bdi>
+          </>
+        )}
+      </p>
+      <Button
+        type="button"
+        className={`h-auto min-h-11 w-full whitespace-normal sm:w-auto ${heldClass}`}
         aria-disabled={!ready}
         onClick={() => {
           if (!ready) return;
@@ -164,7 +229,7 @@ function Picker({ text, onSubmit }: { text: Copy; onSubmit: (file: File) => void
         {text.send}
       </Button>
       <p role="status" className={state === "unusable" ? "font-medium" : "text-muted-foreground"}>
-        {state === "unusable" ? text.unusable : state === "sent" ? text.sending : ""}
+        {state === "unusable" ? text.unusable(limit) : sent ? text.sending : ""}
       </p>
     </div>
   );
@@ -174,14 +239,18 @@ function Picker({ text, onSubmit }: { text: Copy; onSubmit: (file: File) => void
  * Presentation only: the step where a learner hands over the receipt of a manual transfer. It
  * reads no file and sends nothing itself: the chosen file goes to the parent once per press, and
  * every state comes from the parent. When the outcome of a send is in doubt, the only thing
- * offered is to check the receipt's status: no second send and no second transfer. An answer for
- * another context, or with a part missing or unknown, shows nothing at all.
+ * offered is to check the receipt's status: no second send and no second transfer. When the time
+ * for the receipt has ended there is nothing to send or pay: the learner may say that no transfer
+ * was made, or ask for help with one that was; neither asks for a payment. An answer for another
+ * context, or with a part missing or unknown, shows nothing at all.
  */
 export function TransferProofStep({
   contextKey,
   result,
   onSubmit,
   onCheck,
+  onLeave,
+  onHelp,
 }: {
   /** The session context on screen now. */
   contextKey: string;
@@ -190,6 +259,10 @@ export function TransferProofStep({
   onSubmit: (file: File) => void;
   /** Asked with nothing, when the learner wants the receipt's status read again. */
   onCheck: () => void;
+  /** Optional: asked with nothing when the learner says, after the time ended, that no transfer was made. */
+  onLeave?: () => void;
+  /** Optional: asked with nothing when the learner says a transfer was made and help is needed. */
+  onHelp?: () => void;
 }) {
   const { locale } = useLocale();
   const id = useId();
@@ -207,8 +280,10 @@ export function TransferProofStep({
       : status === "uploadUnconfirmed"
         ? text.unconfirmed
         : status === "invalidFile"
-          ? text.refused
-          : text.notReplaced;
+          ? text.refused(limitOf(text))
+          : status === "receiptWindowClosed"
+            ? text.closed
+            : text.notReplaced;
 
   return (
     <div dir={LOCALE_META[locale].dir} className="min-w-0 space-y-3">
@@ -242,6 +317,33 @@ export function TransferProofStep({
             >
               {text.check}
             </Button>
+          )}
+          {status === "receiptWindowClosed" && (onLeave || onHelp) && (
+            <div role="group" aria-labelledby={`${id}-ask`} className="space-y-2">
+              <p id={`${id}-ask`}>{text.closedAsk}</p>
+              <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
+                {onLeave && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="h-auto min-h-11 w-full whitespace-normal sm:w-auto"
+                    onClick={() => onLeave()}
+                  >
+                    {text.notTransferred}
+                  </Button>
+                )}
+                {onHelp && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="h-auto min-h-11 w-full whitespace-normal sm:w-auto"
+                    onClick={() => onHelp()}
+                  >
+                    {text.transferredHelp}
+                  </Button>
+                )}
+              </div>
+            </div>
           )}
         </section>
       )}
