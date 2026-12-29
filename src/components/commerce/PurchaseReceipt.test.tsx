@@ -17,7 +17,7 @@ const words = {
     paid: ["إيصال الشراء", "الدفع اتأكد.", "إجمالي المدفوع"],
     exempt: ["تأكيد الإعفاء", "الطلب ده معفي، وما اتدفعش فيه فلوس.", "الإجمالي"],
     invitation: ["تأكيد الدعوة", "الطلب ده بدعوة، وما اتدفعش فيه فلوس.", "الإجمالي"],
-    labels: ["التاريخ", "الرقم المرجعي"],
+    labels: ["التاريخ والوقت", "مرجع الطلب"],
     items: "اختياراتك",
     beneficiary: "لمين",
   },
@@ -25,7 +25,7 @@ const words = {
     paid: ["إيصال الشراء", "تم تأكيد الدفع.", "إجمالي المدفوع"],
     exempt: ["تأكيد الإعفاء", "هذا الطلب معفى، ولم يُدفع فيه أي مبلغ.", "الإجمالي"],
     invitation: ["تأكيد الدعوة", "هذا الطلب بدعوة، ولم يُدفع فيه أي مبلغ.", "الإجمالي"],
-    labels: ["التاريخ", "الرقم المرجعي"],
+    labels: ["التاريخ والوقت", "مرجع الطلب"],
     items: "اختياراتك",
     beneficiary: "المستفيد",
   },
@@ -33,7 +33,7 @@ const words = {
     paid: ["إيصال الشراء", "تأكد الدفع.", "إجمالي المدفوع"],
     exempt: ["تأكيد الإعفاء", "هذا الطلب معفى، وما اندفع فيه أي مبلغ.", "الإجمالي"],
     invitation: ["تأكيد الدعوة", "هذا الطلب بدعوة، وما اندفع فيه أي مبلغ.", "الإجمالي"],
-    labels: ["التاريخ", "الرقم المرجعي"],
+    labels: ["التاريخ والوقت", "مرجع الطلب"],
     items: "اختياراتك",
     beneficiary: "لمين",
   },
@@ -45,7 +45,7 @@ const words = {
       "This order came with an invitation. No money was paid for it.",
       "Total",
     ],
-    labels: ["Date", "Reference"],
+    labels: ["Date and time", "Order reference"],
     items: "Your choices",
     beneficiary: "For",
   },
@@ -481,4 +481,22 @@ describe("PurchaseReceipt net paid per item", () => {
     const { container } = render(view(several));
     expect(container.querySelector("a, button, input, select, textarea, form")).toBeNull();
   });
+});
+
+describe.each(SUPPORTED_LOCALES)("PurchaseReceipt reference and time labels in %s", (locale) => {
+  it.each(["paid", "exempt", "invitation"] as const)(
+    "names the order reference and the date and time on a %s order, values as given",
+    (kind) => {
+      const [time, reference] =
+        locale === "en" ? ["Date and time", "Order reference"] : ["التاريخ والوقت", "مرجع الطلب"];
+      render(view({ ...paid, kind, dateText: "day-and-hour-text" }, current, locale));
+      const terms = screen.getAllByRole("term").map((term) => term.textContent);
+      expect(terms.slice(0, 2)).toEqual([time, reference]);
+      expect(terms).not.toContain(locale === "en" ? "Reference" : "الرقم المرجعي");
+      expect(terms).not.toContain(locale === "en" ? "Date" : "التاريخ");
+      const values = screen.getAllByRole("definition").map((value) => value.textContent);
+      expect(values.slice(0, 2)).toEqual(["day-and-hour-text", "LAB-1"]);
+      expect(document.body.textContent).not.toContain("internal-order");
+    },
+  );
 });
