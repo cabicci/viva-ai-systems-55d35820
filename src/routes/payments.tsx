@@ -8,7 +8,6 @@ import { accessNoticeCommand } from "@/lib/commerce/access-notice.functions";
 import {
   commerceCopy,
   formatAmount,
-  accessState,
   paymentInstructions,
   commerceProductLabel,
 } from "@/lib/commerce/copy";
@@ -20,6 +19,8 @@ import { useAuth } from "@/lib/auth-context";
 import { Sidebar } from "@/components/dashboard/Sidebar";
 import { Button } from "@/components/ui/button";
 import { RedeemOffer } from "@/components/commerce/RedeemOffer";
+import { orderAccess } from "@/lib/commerce/order-access";
+import { AccessDates } from "@/components/commerce/AccessDates";
 import { ReceiptUpload, ReceiptView } from "@/components/commerce/ReceiptUpload";
 import { useUiString } from "@/lib/locale/use-ui-strings";
 export const Route = createFileRoute("/payments")({
@@ -40,7 +41,11 @@ export const Route = createFileRoute("/payments")({
       { name: "robots", content: "noindex, nofollow" },
     ],
   }),
-  validateSearch: parsePaymentSearch,
+  validateSearch: (raw: Record<string, unknown>): { order?: string; invalidOrder?: boolean } => {
+    const { order } = parsePaymentSearch(raw);
+    if (raw.order !== undefined && !order) return { invalidOrder: true };
+    return { order: order?.toLowerCase() };
+  },
   beforeLoad: ({ search }) => guardPaymentLink(requireAuthBeforeLoad, search.order, "customer"),
   component: PaymentRoute,
 });
@@ -66,7 +71,7 @@ function PaymentRoute() {
 }
 function Payments() {
   const t = useUiString();
-  const { order: targetOrderId } = Route.useSearch();
+  const { order: targetOrderId, invalidOrder } = Route.useSearch();
   const { locale } = useLocale(),
     w = commerceCopy(locale),
     { user } = useAuth(),
@@ -81,26 +86,40 @@ function Payments() {
         orders: Order[];
         entitlements: Entitlement[];
       },
-    enabled: !!user,
+    enabled: !!user && !invalidOrder,
   });
   const target = useQuery({
     queryKey: ["commerce-order", user?.id, targetOrderId],
-    queryFn: async () =>
-      (await command({
-        data: { action: "order", data: { id: targetOrderId } },
-      })) as unknown as Order,
+    queryFn: async () => {
+      try {
+        return (await command({
+          data: { action: "order", data: { id: targetOrderId } },
+        })) as unknown as Order | null;
+      } catch (error) {
+        if (error instanceof Error && error.message === "COMMERCE_ORDER_FORBIDDEN") return null;
+        throw error;
+      }
+    },
     enabled: !!user && !!targetOrderId,
   });
-  const orders = targetOrderId
-    ? target.data
-      ? [
-          {
-            ...target.data,
-            entitlement: rows.data?.entitlements.find((e) => e.order_id === targetOrderId),
-          },
-        ]
-      : []
-    : rows.data?.orders;
+  const requested = !!targetOrderId || !!invalidOrder;
+  // The order command also serves administrators. This page is for the buyer only.
+  const ownedTarget =
+    target.isSuccess && target.data?.id === targetOrderId && target.data?.user_id === user?.id
+      ? target.data
+      : null;
+  const mine = rows.isSuccess && user ? rows.data : undefined;
+  const visible = requested ? (ownedTarget ? [ownedTarget] : []) : (mine?.orders ?? []);
+  const orders = visible
+    .filter((order) => user && order.user_id === user.id)
+    .map((order) => {
+      const listed = requested ? mine?.orders.find((item) => item.id === order.id) : order;
+      const linked = { ...order, entitlement: listed?.entitlement };
+      return {
+        ...order,
+        entitlement: mine && user ? orderAccess(linked, mine.entitlements, user.id) : undefined,
+      };
+    });
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: ["commerce-my", user?.id] });
     void qc.invalidateQueries({ queryKey: ["user-subscription"] });
@@ -128,7 +147,7 @@ function Payments() {
           {w.package}
         </Link>
       </div>
-      {targetOrderId && (
+      {requested && (
         <Link
           to="/payments"
           search={{ locale, order: undefined }}
@@ -165,7 +184,7 @@ function Payments() {
       {(rows.isLoading || (targetOrderId && target.isLoading)) && (
         <p role="status">{t("payments.state.loading")}</p>
       )}
-      {!targetOrderId && (
+      {!requested && (
         <>
           <RedeemOffer />
           <MailPreferences />
@@ -175,29 +194,27 @@ function Payments() {
               <p>{t("payments.state.noEntitlements")}</p>
             )}
             <div className="grid gap-3 sm:grid-cols-2">
-              {rows.data?.entitlements.map((e) => (
-                <article key={e.id} className="rounded-xl border p-4">
-                  <strong>{e.package}</strong>
-                  <p>{w[accessState(e)]}</p>
-                  <p>
-                    {new Date(e.starts_at).toLocaleDateString()} —{" "}
-                    {new Date(e.ends_at).toLocaleDateString()}
-                  </p>
-                </article>
-              ))}
+              {mine?.entitlements
+                .filter((e) => e.user_id === user?.id)
+                .map((e) => (
+                  <article key={e.id} className="rounded-xl border p-4">
+                    <strong>{commerceProductLabel(e.package, locale)}</strong>
+                    <AccessDates access={e} locale={locale} />
+                  </article>
+                ))}
             </div>
           </section>
         </>
       )}
       <section className="space-y-4">
-        {!targetOrderId && rows.isSuccess && rows.data.orders.length === 0 && (
+        {!requested && rows.isSuccess && rows.data.orders.length === 0 && (
           <p>{t("payments.state.noOrders")}</p>
         )}
-        {targetOrderId && target.isSuccess && !target.data && (
+        {(invalidOrder || (targetOrderId && target.isSuccess && !ownedTarget)) && (
           <p role="status">{t("payments.state.requestedMissing")}</p>
         )}
-        {orders?.map((o) => (
-          <article key={o.id} className="rounded-xl border p-4 space-y-3">
+        {orders.map((o) => (
+          <article key={o.id} className="space-y-3 break-words rounded-xl border p-4">
             <h2 className="font-bold">
               <bdi>{o.reference}</bdi> · {commerceProductLabel(o.package, locale)}
             </h2>
@@ -207,6 +224,7 @@ function Payments() {
                 ? w.complimentary
                 : (w[o.review_status as "pending"] ?? o.review_status)}
             </p>
+            {o.entitlement && <AccessDates access={o.entitlement} locale={locale} />}
             <p>{o.review_reason}</p>
             {o.commercial_purchase && (
               <p>
@@ -269,7 +287,7 @@ function Payments() {
                 </Button>
               </>
             )}
-            <OrderReceipts id={o.id} />
+            {targetOrderId ? <ReceiptList order={o} /> : <OrderReceipts id={o.id} />}
             {o.review_status === "confirmed" && !o.commercial_purchase_id && (
               <p>
                 {w.noAutopay}{" "}
@@ -293,11 +311,18 @@ function OrderReceipts({ id }: { id: string }) {
       (await command({ data: { action: "order", data: { id } } })) as unknown as Order,
     enabled: !!user,
   });
+  if (!result.isSuccess || result.data?.id !== id || result.data.user_id !== user?.id) return null;
+  return <ReceiptList order={result.data} />;
+}
+
+function ReceiptList({ order }: { order: Order }) {
   return (
     <div className="flex gap-2">
-      {result.data?.receipts?.map((r) => (
-        <ReceiptView key={r.id} id={r.id} />
-      ))}
+      {order.receipts
+        ?.filter((receipt) => receipt.order_id === order.id)
+        .map((receipt) => (
+          <ReceiptView key={receipt.id} id={receipt.id} />
+        ))}
     </div>
   );
 }
