@@ -35,7 +35,7 @@ const words = {
     pictureAlone: "صورة الإيصال لوحدها مش إثبات إن الفلوس وصلت.",
     match: "طابق المبلغ والعملة والحركة الفريدة في الحساب قبل أي قرار.",
     termsHeld: "السعر والخصم الأصليين محفوظين للمراجعة دي.",
-    periodStart: "أي مدة في الطلب بتبدأ مع التفعيل، مش من وقت الإيصال ولا من وقت وصول المبلغ.",
+    periodStart: "مدة الاشتراك ما بتتحسبش من وقت الإيصال ولا من وقت وصول المبلغ.",
   },
   "ar-MSA": {
     title: "ملخص مراجعة التحويل",
@@ -55,7 +55,7 @@ const words = {
     pictureAlone: "صورة الإيصال وحدها لا تثبت وصول المال.",
     match: "طابق المبلغ والعملة والحركة الفريدة في الحساب قبل أي قرار.",
     termsHeld: "السعر والخصم الأصليان محفوظان لهذه المراجعة.",
-    periodStart: "أي مدة في الطلب تبدأ مع التفعيل، لا من وقت الإيصال ولا من وقت وصول المبلغ.",
+    periodStart: "مدة الاشتراك لا تُحسب من وقت الإيصال ولا من وقت وصول المبلغ.",
   },
   "ar-Gulf": {
     title: "ملخص مراجعة التحويل",
@@ -75,7 +75,7 @@ const words = {
     pictureAlone: "صورة الإيصال لحالها ما تثبت إن المبلغ وصل.",
     match: "طابق المبلغ والعملة والحركة الفريدة في الحساب قبل أي قرار.",
     termsHeld: "السعر والخصم الأصليين محفوظين لهذه المراجعة.",
-    periodStart: "أي مدة في الطلب تبدأ مع التفعيل، مو من وقت الإيصال ولا من وقت وصول المبلغ.",
+    periodStart: "مدة الاشتراك ما تنحسب من وقت الإيصال ولا من وقت وصول المبلغ.",
   },
   en: {
     title: "Transfer review summary",
@@ -97,7 +97,7 @@ const words = {
       "Match the amount, the currency and the unique entry in the account before any decision.",
     termsHeld: "The original price and discount are held for this review.",
     periodStart:
-      "Any period in the order starts at activation, not at the receipt time or the time the money arrived.",
+      "The subscription period is not counted from the receipt time or from the time the money arrived.",
   },
 } satisfies Record<SupportedLocale, object>;
 // The formatter language each site language would most likely use; the choice is the parent's.
@@ -305,10 +305,13 @@ describe.each(SUPPORTED_LOCALES)("TransferReviewSummary on matching and times, i
     expect(under(text.arrivalTime)).not.toHaveAttribute("dir");
   });
 
-  it("says any period starts at activation, and promises no date", () => {
+  it("says what the subscription period is not counted from, and promises no start", () => {
     show({ locale, result: { ...result, reviewState: "matched", arrivalTimeText: "ARRIVAL DAY" } });
     expect(screen.getByRole("note").textContent).toContain(text.periodStart);
-    expect(text.periodStart).toMatch(/مع التفعيل|at activation/);
+    expect(text.periodStart).toMatch(/وقت الإيصال|the receipt time/);
+    expect(text.periodStart).toMatch(/وقت وصول المبلغ|the money arrived/);
+    // With an earlier balance the start may differ, so no start is named at all.
+    expect(text.periodStart).not.toMatch(/تبدأ|بتبدأ|التفعيل|starts|activation/i);
     expect(`${text.periodStart} ${text.arrivalUnknown}`).not.toMatch(/[0-9٠-٩]/);
   });
 });

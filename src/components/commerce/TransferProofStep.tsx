@@ -65,7 +65,7 @@ const copy: Record<SupportedLocale, Copy> = {
       `الملف اللي اتبعت ما اتقبلش. اختار PNG أو JPEG أو PDF لحد ${limit} ميجابايت.`,
     notReplaced: "ما قدرناش نبدّل الإيصال.",
     retrySame:
-      "ما قدرناش نحفظ الصورة. ارفع نفس الملف تاني عشان يفضل وقت الرفع الأول محفوظ. ما تحوّلش تاني.",
+      "ما قدرناش نحفظ الإيصال. ارفع نفس الملف تاني عشان يفضل وقت الرفع الأول محفوظ. لو مش قادر ترفع نفس الملف، اطلب مساعدة. ما تحوّلش تاني.",
     previousStored: "الإيصال السابق لسه محفوظ.",
     closed: "مهلة رفع الإيصال للطلب ده انتهت.",
     closedAsk: "حوّلت فعلًا؟",
@@ -89,7 +89,7 @@ const copy: Record<SupportedLocale, Copy> = {
     refused: (limit) => `لم يُقبل الملف المرسل. اختر PNG أو JPEG أو PDF حتى ${limit} ميجابايت.`,
     notReplaced: "تعذّر استبدال الإيصال.",
     retrySame:
-      "تعذّر حفظ الصورة. ارفع الملف نفسه مرة أخرى ليبقى وقت الرفع الأول محفوظًا. لا تحوّل مرة أخرى.",
+      "تعذّر حفظ الإيصال. ارفع الملف نفسه مرة أخرى ليبقى وقت الرفع الأول محفوظًا. إذا تعذّر عليك رفع الملف نفسه فاطلب المساعدة. لا تحوّل مرة أخرى.",
     previousStored: "الإيصال السابق ما زال محفوظًا.",
     closed: "انتهت مهلة رفع الإيصال لهذا الطلب.",
     closedAsk: "هل حوّلت بالفعل؟",
@@ -113,7 +113,7 @@ const copy: Record<SupportedLocale, Copy> = {
     refused: (limit) => `الملف المرسل ما انقبل. اختر PNG أو JPEG أو PDF لين ${limit} ميجابايت.`,
     notReplaced: "ما قدرنا نبدّل الإيصال.",
     retrySame:
-      "ما قدرنا نحفظ الصورة. ارفع نفس الملف مرة ثانية عشان يبقى وقت الرفع الأول محفوظ. لا تحوّل مرة ثانية.",
+      "ما قدرنا نحفظ الإيصال. ارفع نفس الملف مرة ثانية عشان يبقى وقت الرفع الأول محفوظ. لو ما تقدر ترفع نفس الملف، اطلب مساعدة. لا تحوّل مرة ثانية.",
     previousStored: "الإيصال السابق للحين محفوظ.",
     closed: "مهلة رفع الإيصال لهذا الطلب انتهت.",
     closedAsk: "حوّلت فعلًا؟",
@@ -139,7 +139,7 @@ const copy: Record<SupportedLocale, Copy> = {
       `The file that was sent was not accepted. Choose a PNG, JPEG or PDF up to ${limit} MB.`,
     notReplaced: "We could not replace the receipt.",
     retrySame:
-      "We could not save the picture. Upload the same file again so the first upload time is kept. Do not transfer again.",
+      "We could not save the receipt. Upload the same file again so the first upload time is kept. If you cannot upload the same file, ask for help. Do not transfer again.",
     previousStored: "The earlier receipt is still stored.",
     closed: "The time to upload the receipt for this order has ended.",
     closedAsk: "Did you make the transfer?",

@@ -603,12 +603,12 @@ describe("TransferProofStep change of way", () => {
 
 const retryWords = {
   "ar-EG":
-    "ما قدرناش نحفظ الصورة. ارفع نفس الملف تاني عشان يفضل وقت الرفع الأول محفوظ. ما تحوّلش تاني.",
+    "ما قدرناش نحفظ الإيصال. ارفع نفس الملف تاني عشان يفضل وقت الرفع الأول محفوظ. لو مش قادر ترفع نفس الملف، اطلب مساعدة. ما تحوّلش تاني.",
   "ar-MSA":
-    "تعذّر حفظ الصورة. ارفع الملف نفسه مرة أخرى ليبقى وقت الرفع الأول محفوظًا. لا تحوّل مرة أخرى.",
+    "تعذّر حفظ الإيصال. ارفع الملف نفسه مرة أخرى ليبقى وقت الرفع الأول محفوظًا. إذا تعذّر عليك رفع الملف نفسه فاطلب المساعدة. لا تحوّل مرة أخرى.",
   "ar-Gulf":
-    "ما قدرنا نحفظ الصورة. ارفع نفس الملف مرة ثانية عشان يبقى وقت الرفع الأول محفوظ. لا تحوّل مرة ثانية.",
-  en: "We could not save the picture. Upload the same file again so the first upload time is kept. Do not transfer again.",
+    "ما قدرنا نحفظ الإيصال. ارفع نفس الملف مرة ثانية عشان يبقى وقت الرفع الأول محفوظ. لو ما تقدر ترفع نفس الملف، اطلب مساعدة. لا تحوّل مرة ثانية.",
+  en: "We could not save the receipt. Upload the same file again so the first upload time is kept. If you cannot upload the same file, ask for help. Do not transfer again.",
 } satisfies Record<SupportedLocale, string>;
 const retry = { ...result, status: "retrySameFile" } as TransferProofResult;
 
@@ -642,6 +642,16 @@ describe.each(SUPPORTED_LOCALES)(
         /[0-9٠-٩]|ادفع|الدفع|pay|خصم|discount|السعر|price|استرداد|refund/i,
       );
       expect(retryWords[locale]).toMatch(/ما تحوّلش تاني|لا تحوّل مرة|Do not transfer again/);
+    });
+
+    it("calls the file a receipt, not a picture, and sends one who cannot repeat it to help", () => {
+      expect(retryWords[locale]).toMatch(/نحفظ الإيصال|حفظ الإيصال|save the receipt/);
+      expect(retryWords[locale]).not.toMatch(/صورة|picture|image|photo/i);
+      expect(retryWords[locale]).toMatch(/اطلب مساعدة|فاطلب المساعدة|ask for help/);
+      // No word that another copy would be taken, or that any time would be changed.
+      expect(retryWords[locale]).not.toMatch(
+        /ملف تاني مختلف|نسخة|another copy|different file|هنعدّل|will be changed/i,
+      );
     });
   },
 );

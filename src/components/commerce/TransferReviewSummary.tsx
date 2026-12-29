@@ -65,7 +65,7 @@ const copy: Record<SupportedLocale, Copy> = {
     pictureAlone: "صورة الإيصال لوحدها مش إثبات إن الفلوس وصلت.",
     match: "طابق المبلغ والعملة والحركة الفريدة في الحساب قبل أي قرار.",
     termsHeld: "السعر والخصم الأصليين محفوظين للمراجعة دي.",
-    periodStart: "أي مدة في الطلب بتبدأ مع التفعيل، مش من وقت الإيصال ولا من وقت وصول المبلغ.",
+    periodStart: "مدة الاشتراك ما بتتحسبش من وقت الإيصال ولا من وقت وصول المبلغ.",
   },
   "ar-MSA": {
     title: "ملخص مراجعة التحويل",
@@ -86,7 +86,7 @@ const copy: Record<SupportedLocale, Copy> = {
     pictureAlone: "صورة الإيصال وحدها لا تثبت وصول المال.",
     match: "طابق المبلغ والعملة والحركة الفريدة في الحساب قبل أي قرار.",
     termsHeld: "السعر والخصم الأصليان محفوظان لهذه المراجعة.",
-    periodStart: "أي مدة في الطلب تبدأ مع التفعيل، لا من وقت الإيصال ولا من وقت وصول المبلغ.",
+    periodStart: "مدة الاشتراك لا تُحسب من وقت الإيصال ولا من وقت وصول المبلغ.",
   },
   "ar-Gulf": {
     title: "ملخص مراجعة التحويل",
@@ -107,7 +107,7 @@ const copy: Record<SupportedLocale, Copy> = {
     pictureAlone: "صورة الإيصال لحالها ما تثبت إن المبلغ وصل.",
     match: "طابق المبلغ والعملة والحركة الفريدة في الحساب قبل أي قرار.",
     termsHeld: "السعر والخصم الأصليين محفوظين لهذه المراجعة.",
-    periodStart: "أي مدة في الطلب تبدأ مع التفعيل، مو من وقت الإيصال ولا من وقت وصول المبلغ.",
+    periodStart: "مدة الاشتراك ما تنحسب من وقت الإيصال ولا من وقت وصول المبلغ.",
   },
   en: {
     title: "Transfer review summary",
@@ -130,7 +130,7 @@ const copy: Record<SupportedLocale, Copy> = {
       "Match the amount, the currency and the unique entry in the account before any decision.",
     termsHeld: "The original price and discount are held for this review.",
     periodStart:
-      "Any period in the order starts at activation, not at the receipt time or the time the money arrived.",
+      "The subscription period is not counted from the receipt time or from the time the money arrived.",
   },
 };
 
@@ -177,7 +177,8 @@ function read(result: unknown, contextKey: unknown, text: Copy) {
  * is nothing to press: no approval, no name, no link, no account number. It always reminds the
  * reviewer that a receipt picture alone does not prove money arrived, and what to match. A matched entry is
  * worded as still needing approval, the time the money arrived is its own value and never taken
- * from the receipt's, and any period is said to start at activation. It never says the order is
+ * from the receipt's, and the subscription period is said not to be counted from either of those times, with no
+ * start promised. It never says the order is
  * active or approved. An answer for another context, or with any part missing,
  * unknown or unfit to show, shows nothing at all.
  */
