@@ -1,3 +1,4 @@
+import { useEffect, useReducer } from "react";
 import type { Entitlement } from "@/lib/commerce/contracts";
 import { accessState, commerceCopy } from "@/lib/commerce/copy";
 import type { SupportedLocale } from "@/lib/locale/types";
@@ -34,8 +35,30 @@ export function AccessDates({ access, locale }: { access: Entitlement; locale: S
   const state = accessState(access);
   const start = new Date(access.starts_at);
   const end = new Date(access.ends_at);
+  const [, refreshLabel] = useReducer((tick: number) => tick + 1, 0);
+  const deadline =
+    state === "scheduled" ? start.getTime() : state === "active" ? end.getTime() : null;
+  const valid = start < end;
+
+  // The clock only refreshes the label for an existing right. Access stays server-controlled.
+  useEffect(() => {
+    if (!valid || deadline === null) return;
+    const target = deadline;
+    let timer: number;
+    function schedule() {
+      // A calendar month can exceed the browser's maximum timeout.
+      const delay = Math.min(2_147_483_647, Math.max(0, target - Date.now()));
+      timer = window.setTimeout(() => {
+        if (Date.now() < target) schedule();
+        else refreshLabel();
+      }, delay);
+    }
+    schedule();
+    return () => window.clearTimeout(timer);
+  }, [deadline, valid]);
+
   if (state === "revoked") return <p>{commerceCopy(locale).revoked}</p>;
-  if (!(start < end)) return null;
+  if (!valid) return null;
 
   function boundary(value: Date) {
     const timeZone = "Africa/Cairo";

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render } from "@testing-library/react";
+import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { Entitlement } from "@/lib/commerce/contracts";
 import { commerceCopy } from "@/lib/commerce/copy";
@@ -36,8 +36,7 @@ it.each([
 ] as const)("shows Cairo dates and state in %s", (locale, future, zone) => {
   vi.useFakeTimers();
   vi.setSystemTime(Date.parse(access.starts_at) - 1);
-  const view = () => <AccessDates access={access} locale={locale} />;
-  const page = render(view());
+  const page = render(<AccessDates access={access} locale={locale} />);
   expect(page.getByText(future)).toBeVisible();
   expect(page.container).toHaveTextContent(zone);
   const times = page.container.querySelectorAll("time");
@@ -50,13 +49,29 @@ it.each([
     expect(times[i].textContent).toContain(date.toLocaleDateString(language, options));
     expect(times[i].textContent).toContain(date.toLocaleTimeString(language, options));
   }
-  vi.setSystemTime(Date.parse(access.starts_at));
-  page.rerender(view());
+  act(() => {
+    vi.advanceTimersByTime(1);
+  });
   expect(page.queryByText(future)).toBeNull();
   expect(page.getByText(commerceCopy(locale).active)).toBeVisible();
-  vi.setSystemTime(Date.parse(access.ends_at));
-  page.rerender(view());
+  // The 28-day interval crosses the maximum delay of a single browser timer.
+  act(() => {
+    vi.advanceTimersByTime(Date.parse(access.ends_at) - Date.parse(access.starts_at) - 1);
+  });
+  expect(page.getByText(commerceCopy(locale).active)).toBeVisible();
+  act(() => {
+    vi.advanceTimersByTime(1);
+  });
   expect(page.getByText(commerceCopy(locale).expired)).toBeVisible();
+});
+
+it("cancels the pending boundary when the receipt closes", () => {
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+  vi.setSystemTime(Date.parse(access.starts_at) - 1);
+  const page = render(<AccessDates access={access} locale="en" />);
+  expect(vi.getTimerCount()).toBe(1);
+  page.unmount();
+  expect(vi.getTimerCount()).toBe(0);
 });
 
 it("uses only the buyer's unique entitlement for this confirmed order", () => {

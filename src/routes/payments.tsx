@@ -87,6 +87,8 @@ function Payments() {
         entitlements: Entitlement[];
       },
     enabled: !!user && !invalidOrder,
+    refetchOnMount: "always",
+    refetchOnWindowFocus: "always",
   });
   const target = useQuery({
     queryKey: ["commerce-order", user?.id, targetOrderId],
@@ -101,6 +103,8 @@ function Payments() {
       }
     },
     enabled: !!user && !!targetOrderId,
+    refetchOnMount: "always",
+    refetchOnWindowFocus: "always",
   });
   const requested = !!targetOrderId || !!invalidOrder;
   // The order command also serves administrators. This page is for the buyer only.
