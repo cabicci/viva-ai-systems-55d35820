@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -53,7 +53,7 @@ const copy: Record<
     cancel: string;
     saving: string;
     saved: string;
-    failed: string;
+    unconfirmed: string;
     invalid: string;
     reset: string;
   }
@@ -69,7 +69,7 @@ const copy: Record<
     cancel: "إلغاء",
     saving: "بنحفظ الاسم.",
     saved: "الاسم اتحفظ.",
-    failed: "الاسم ما اتحفظش. الاسم الظاهر هو آخر اسم محفوظ، وتقدر تحاول تاني.",
+    unconfirmed: "مش متأكدين إن الاسم اتحفظ. حدّث الصفحة عشان تتأكد من الاسم.",
     invalid: "صحّح الاسم: لحد ٤٨ حرف، ومن غير رموز تحكّم مخفية.",
     reset: "لو حفظته فاضي، الاسم هيرجع «مساري الخاص».",
   },
@@ -84,7 +84,7 @@ const copy: Record<
     cancel: "إلغاء",
     saving: "جارٍ حفظ الاسم.",
     saved: "تم حفظ الاسم.",
-    failed: "لم يُحفظ الاسم. الاسم الظاهر هو آخر اسم محفوظ، ويمكنك المحاولة مرة أخرى.",
+    unconfirmed: "لم نتأكد من حفظ الاسم. حدّث الصفحة للتأكد من الاسم.",
     invalid: "صحّح الاسم: ٤٨ حرفًا على الأكثر، ودون رموز تحكّم مخفية.",
     reset: "إن حفظته فارغًا، يعود الاسم إلى «مساري الخاص».",
   },
@@ -99,7 +99,7 @@ const copy: Record<
     cancel: "إلغاء",
     saving: "نحفظ الاسم.",
     saved: "الاسم انحفظ.",
-    failed: "الاسم ما انحفظ. الاسم الظاهر هو آخر اسم محفوظ، وتقدر تحاول مرة ثانية.",
+    unconfirmed: "مو متأكدين إن الاسم انحفظ. حدّث الصفحة عشان تتأكد من الاسم.",
     invalid: "صحّح الاسم: لين ٤٨ حرف، وبدون رموز تحكّم مخفية.",
     reset: "لو حفظته فاضي، الاسم يرجع «مساري الخاص».",
   },
@@ -114,9 +114,10 @@ const copy: Record<
     cancel: "Cancel",
     saving: "Saving the name.",
     saved: "The name was saved.",
-    failed: "The name was not saved. The name shown is the last saved one, and you can try again.",
+    unconfirmed:
+      "We could not confirm that the name was saved. Refresh the page to check the name.",
     invalid: "Fix the name: up to 48 characters, with no hidden control characters.",
-    reset: "Saved empty, the name goes back to “My own path”.",
+    reset: "If you save it empty, the name goes back to “My own path”.",
   },
 };
 
@@ -166,7 +167,7 @@ function readPath(path: unknown, contextKey: unknown, beneficiaryReference: unkn
   };
 }
 
-type Editing = { draft: string; state: "typing" | "saving" | "failed" };
+type Editing = { draft: string; state: "typing" | "saving" | "unconfirmed" };
 
 /**
  * Presentation only, after activation: one beneficiary's own path in the account, with a way into
@@ -190,7 +191,8 @@ export function ActivatedCoursePath({
    * Asked once per press with the path's reference, the version the name was read at, and the
    * trimmed name, or null to go back to the default. It is a save only when the answer is for
    * this very path, context and beneficiary, at the next version, with the name that was asked;
-   * anything else, a rejection included, leaves the last saved name in place.
+   * anything else, a rejection included, is not known to have failed either: the learner is asked
+   * to refresh the page and check the name.
    */
   onSaveName: (
     pathReference: string,
@@ -254,7 +256,9 @@ export function ActivatedCoursePath({
   }
   const epoch = useRef(turn.epoch);
   const busy = useRef(false);
-  useEffect(() => {
+  // In the layout phase, so an answer that lands right after the new screen is committed already
+  // finds the new turn and is dropped.
+  useLayoutEffect(() => {
     if (epoch.current !== turn.epoch) busy.current = false;
     epoch.current = turn.epoch;
   }, [turn.epoch]);
@@ -317,7 +321,7 @@ export function ActivatedCoursePath({
       setEditing(null);
       setNote("saved");
     } else {
-      setEditing((now) => (now ? { draft: now.draft, state: "failed" } : now));
+      setEditing((now) => (now ? { draft: now.draft, state: "unconfirmed" } : now));
     }
   };
 
@@ -397,8 +401,8 @@ export function ActivatedCoursePath({
       <p id={`${id}-state`} role="status" className="text-muted-foreground">
         {editing?.state === "saving"
           ? text.saving
-          : editing?.state === "failed"
-            ? text.failed
+          : editing?.state === "unconfirmed"
+            ? text.unconfirmed
             : editing && invalid
               ? text.invalid
               : editing && draftName === "" && current !== null

@@ -1,5 +1,7 @@
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { useLayoutEffect } from "react";
+import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { LocaleProvider } from "@/lib/locale/locale-context";
 import { LOCALE_META, SUPPORTED_LOCALES, type SupportedLocale } from "@/lib/locale/types";
@@ -22,7 +24,7 @@ const words = {
     cancel: "إلغاء",
     saving: "بنحفظ الاسم.",
     saved: "الاسم اتحفظ.",
-    failed: "الاسم ما اتحفظش. الاسم الظاهر هو آخر اسم محفوظ، وتقدر تحاول تاني.",
+    unconfirmed: "مش متأكدين إن الاسم اتحفظ. حدّث الصفحة عشان تتأكد من الاسم.",
     invalid: "صحّح الاسم: لحد ٤٨ حرف، ومن غير رموز تحكّم مخفية.",
     reset: "لو حفظته فاضي، الاسم هيرجع «مساري الخاص».",
   },
@@ -37,7 +39,7 @@ const words = {
     cancel: "إلغاء",
     saving: "جارٍ حفظ الاسم.",
     saved: "تم حفظ الاسم.",
-    failed: "لم يُحفظ الاسم. الاسم الظاهر هو آخر اسم محفوظ، ويمكنك المحاولة مرة أخرى.",
+    unconfirmed: "لم نتأكد من حفظ الاسم. حدّث الصفحة للتأكد من الاسم.",
     invalid: "صحّح الاسم: ٤٨ حرفًا على الأكثر، ودون رموز تحكّم مخفية.",
     reset: "إن حفظته فارغًا، يعود الاسم إلى «مساري الخاص».",
   },
@@ -52,7 +54,7 @@ const words = {
     cancel: "إلغاء",
     saving: "نحفظ الاسم.",
     saved: "الاسم انحفظ.",
-    failed: "الاسم ما انحفظ. الاسم الظاهر هو آخر اسم محفوظ، وتقدر تحاول مرة ثانية.",
+    unconfirmed: "مو متأكدين إن الاسم انحفظ. حدّث الصفحة عشان تتأكد من الاسم.",
     invalid: "صحّح الاسم: لين ٤٨ حرف، وبدون رموز تحكّم مخفية.",
     reset: "لو حفظته فاضي، الاسم يرجع «مساري الخاص».",
   },
@@ -67,9 +69,10 @@ const words = {
     cancel: "Cancel",
     saving: "Saving the name.",
     saved: "The name was saved.",
-    failed: "The name was not saved. The name shown is the last saved one, and you can try again.",
+    unconfirmed:
+      "We could not confirm that the name was saved. Refresh the page to check the name.",
     invalid: "Fix the name: up to 48 characters, with no hidden control characters.",
-    reset: "Saved empty, the name goes back to “My own path”.",
+    reset: "If you save it empty, the name goes back to “My own path”.",
   },
 } as const;
 
@@ -261,7 +264,7 @@ describe("ActivatedCoursePath", () => {
   });
 
   it.each(SUPPORTED_LOCALES)(
-    "keeps the last saved name when saving fails in %s",
+    "asks to refresh, and claims nothing, when a save is not confirmed in %s",
     async (locale) => {
       const text = words[locale];
       const { onSaveName, onOpenCourse } = show({
@@ -272,7 +275,7 @@ describe("ActivatedCoursePath", () => {
       await press(text.rename);
       fireEvent.change(field(locale), { target: { value: "New name" } });
       await press(text.save);
-      expect(screen.getByRole("status")).toHaveTextContent(text.failed);
+      expect(screen.getByRole("status")).toHaveTextContent(text.unconfirmed);
       expect(title()).toHaveTextContent("Old name");
       expect(field(locale)).toHaveValue("New name");
       // The curricula still open, and nothing is tried again unasked.
@@ -296,7 +299,7 @@ describe("ActivatedCoursePath", () => {
     const held = hold(onSaveName);
     await press(words.en.save);
     await end(held);
-    expect(screen.getByRole("status")).toHaveTextContent(words.en.failed);
+    expect(screen.getByRole("status")).toHaveTextContent(words.en.unconfirmed);
     expect(title()).toHaveTextContent(words.en.defaultName);
   });
 
@@ -445,7 +448,7 @@ describe("ActivatedCoursePath", () => {
     const held = hold(onSaveName);
     await press(words.en.save);
     await held.answer(answer);
-    expect(screen.getByRole("status")).toHaveTextContent(words.en.failed);
+    expect(screen.getByRole("status")).toHaveTextContent(words.en.unconfirmed);
     expect(title()).toHaveTextContent("Old name");
     expect(field()).toHaveValue("New name");
   });
@@ -514,7 +517,7 @@ describe("ActivatedCoursePath", () => {
     const { again, onSaveName } = show();
     onSaveName.mockResolvedValueOnce({ ok: false });
     await rename("Draft name");
-    expect(screen.getByRole("status")).toHaveTextContent(words.en.failed);
+    expect(screen.getByRole("status")).toHaveTextContent(words.en.unconfirmed);
     again(next);
     expect(screen.queryByRole("textbox")).toBeNull();
     expect(screen.getByRole("status")).toBeEmptyDOMElement();
@@ -578,6 +581,67 @@ describe("ActivatedCoursePath", () => {
     await old.answer(good("New name"));
     expect(title()).toHaveTextContent("Other");
     expect(screen.getByRole("status")).toBeEmptyDOMElement();
+  });
+
+  it.each(SUPPORTED_LOCALES)(
+    "does not call an unconfirmed save a failure, or the shown name the last one, in %s",
+    (locale) => {
+      const text = words[locale].unconfirmed;
+      expect(text).toMatch(/Refresh the page|حدّث الصفحة/);
+      expect(text).not.toMatch(/not saved|failed|last saved|try again/i);
+      expect(text).not.toMatch(/ما اتحفظش|لم يُحفظ|ما انحفظ|آخر اسم|فشل|حاول|تحاول/);
+    },
+  );
+
+  it("drops an answer that lands right after a newer context is on screen, before later effects", async () => {
+    // A real root without the test helper's batching, so the gap between the screen being
+    // committed and the ordinary effects running is really there. The old answer is released
+    // from inside that commit.
+    let settle: (answer: ActivatedCoursePathSaved) => void = () => {};
+    let release = false;
+    function Probe({ turn }: { turn: number }) {
+      useLayoutEffect(() => {
+        if (release && turn === 2) settle(good("New name"));
+      }, [turn]);
+      return null;
+    }
+    const onSaveName = vi.fn<Save>(() => new Promise((resolve) => (settle = resolve)));
+    const other = { ...base, reference: "p-2", beneficiaryReference: "b-2" };
+    const page = (turn: number) => (
+      <LocaleProvider effectiveLocale="en">
+        <ActivatedCoursePath
+          contextKey="ctx-a"
+          beneficiaryReference={turn === 1 ? "b-1" : "b-2"}
+          path={turn === 1 ? { ...base, savedName: "Old name" } : other}
+          onOpenCourse={() => {}}
+          onSaveName={onSaveName}
+        />
+        <Probe turn={turn} />
+      </LocaleProvider>
+    );
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    await act(async () => root.render(page(1)));
+    await press(words.en.rename);
+    type("New name");
+    await press(words.en.save);
+    expect(onSaveName).toHaveBeenCalledTimes(1);
+
+    const flag = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+    try {
+      flag.IS_REACT_ACT_ENVIRONMENT = false;
+      release = true;
+      root.render(page(2));
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      flag.IS_REACT_ACT_ENVIRONMENT = true;
+      expect(title()).toHaveTextContent(words.en.defaultName);
+      expect(host.textContent).not.toContain("New name");
+      expect(within(host).getByRole("status")).toBeEmptyDOMElement();
+    } finally {
+      flag.IS_REACT_ACT_ENVIRONMENT = true;
+      await act(async () => root.unmount());
+      host.remove();
+    }
   });
 
   it("shows names as text and lets long ones wrap on a narrow screen", () => {
