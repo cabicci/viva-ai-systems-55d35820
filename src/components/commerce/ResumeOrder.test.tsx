@@ -267,3 +267,213 @@ it("keeps nothing in the browser", async () => {
   await finish("resolve");
   expect(store).not.toHaveBeenCalled();
 });
+
+describe("too little time left to pay by card", () => {
+  const words = {
+    "ar-EG": {
+      short: "الوقت المتبقي مش كفاية للدفع بالكارت.",
+      until: "طلبك محفوظ لحد Until text",
+      kept: "طلبك محفوظ لحد موعده.",
+      notCharged: "ضغطة الدفع دي ما اتخصمش بسببها أي مبلغ.",
+    },
+    "ar-MSA": {
+      short: "الوقت المتبقي لا يكفي للدفع بالبطاقة.",
+      until: "طلبك محفوظ حتى Until text",
+      kept: "طلبك محفوظ حتى موعده.",
+      notCharged: "لم يُخصم أي مبلغ بسبب محاولة الدفع هذه.",
+    },
+    "ar-Gulf": {
+      short: "الوقت الباقي ما يكفي للدفع بالبطاقة.",
+      until: "طلبك محفوظ لين Until text",
+      kept: "طلبك محفوظ لين موعده.",
+      notCharged: "ما انخصم أي مبلغ بسبب محاولة الدفع هذي.",
+    },
+    en: {
+      short: "The time left is not enough to pay by card.",
+      until: "Your order is kept until Until text",
+      kept: "Your order is kept until its deadline.",
+      notCharged: "No amount was taken because of this payment attempt.",
+    },
+  } as const;
+  const short = (more: object = {}) => ({ ...own, paymentUntilText: "Until text", ...more });
+  const notice = () => screen.queryByRole("alert");
+  const expectBlocked = (locale: SupportedLocale = "en") => {
+    expect(notice()).toHaveTextContent(words[locale].short);
+    expect(screen.queryByRole("button")).toBeNull();
+  };
+
+  it.each(SUPPORTED_LOCALES)(
+    "stops the card and says until when the order is kept in %s",
+    (locale) => {
+      const text = words[locale];
+      const send = load({ cardWindowShort: short() }, locale);
+      expectBlocked(locale);
+      expect(notice()).toHaveTextContent(text.until);
+      expect(screen.getByText("Until text").tagName).toBe("BDI");
+      expect(notice()).not.toHaveTextContent(text.notCharged);
+      // No other way to pay and no longer deadline is promised.
+      expect(document.body.textContent).not.toMatch(/تحويل|تمديد|transfer|extend/i);
+
+      // Without a date: a plain sentence, and still no card.
+      for (const paymentUntilText of ["", "  ", undefined as unknown as string]) {
+        send({ cardWindowShort: short({ paymentUntilText }) });
+        expectBlocked(locale);
+        expect(notice()).toHaveTextContent(text.kept);
+      }
+      expect(onAction).not.toHaveBeenCalled();
+    },
+  );
+
+  it("stays stopped with a new permit, with none, and with a new request", () => {
+    const send = load({ cardWindowShort: short() });
+    for (const more of [
+      { permit: permit("p2") },
+      { permit: undefined },
+      { requestNumber: 2, replies: [reply("accepted", { requestNumber: 2 })] },
+      { attempts: [attempt("p1", true)], permit: permit("p2") },
+    ]) {
+      send({ cardWindowShort: short(), ...more });
+      expectBlocked();
+    }
+    // Missing the permit alone does not turn the sure finding into a wait.
+    send({ cardWindowShort: short(), permit: undefined });
+    expect(screen.queryByText("We are checking your order")).toBeNull();
+    expect(onAction).not.toHaveBeenCalled();
+  });
+
+  it("sets aside only the press the server refused, and says no amount was taken for it", async () => {
+    const send = load();
+    press();
+    await finish("reject");
+    expectStep(check);
+    send({ cardWindowShort: short({ refusedPermitId: "p1" }) });
+    expectBlocked();
+    expect(notice()).toHaveTextContent(words.en.notCharged);
+    expect(screen.queryByText("We are checking your order")).toBeNull();
+    // A new permit does not bring the card back.
+    send({ cardWindowShort: short({ refusedPermitId: "p1" }), permit: permit("p2") });
+    expectBlocked();
+    expect(onAction).toHaveBeenCalledTimes(1);
+  });
+
+  it("says nothing about an amount when no press was made on this screen", () => {
+    load({ cardWindowShort: short({ refusedPermitId: "p1" }) });
+    expectBlocked();
+    expect(notice()).not.toHaveTextContent(words.en.notCharged);
+  });
+
+  it("keeps waiting when the refused permit is not the one that was pressed", async () => {
+    const send = load();
+    press();
+    await finish("resolve");
+    for (const refusedPermitId of ["p2", "", undefined, 1 as unknown as string]) {
+      send({ cardWindowShort: short({ refusedPermitId }) });
+      expectStep(check);
+      expect(notice()).toBeNull();
+    }
+    send({ cardWindowShort: short({ refusedPermitId: "p2" }), permit: permit("p2") });
+    expectStep(check);
+    expect(notice()).toBeNull();
+  });
+
+  it("never sets aside an attempt on record, even for the refused permit", async () => {
+    const send = load({
+      attempts: [attempt("p1", false)],
+      cardWindowShort: short({ refusedPermitId: "p1" }),
+    });
+    expectStep(check);
+    expect(notice()).toBeNull();
+    // Pressed here and on record: still in doubt.
+    const again = load();
+    press();
+    await finish("reject");
+    again({ attempts: [attempt("p1", false)], cardWindowShort: short({ refusedPermitId: "p1" }) });
+    expectStep(check);
+    expect(notice()).toBeNull();
+    // Once the server is sure that it failed, the short time is what is left to say.
+    again({ attempts: [attempt("p1", true)], cardWindowShort: short({ refusedPermitId: "p1" }) });
+    expectBlocked();
+    expect(notice()).not.toHaveTextContent(words.en.notCharged);
+    void send;
+  });
+
+  it("puts another attempt in doubt before the short time", () => {
+    load({
+      attempts: [attempt("p0", false)],
+      permit: permit("p1"),
+      cardWindowShort: short({ refusedPermitId: "p1" }),
+    });
+    expectStep(check);
+    expect(notice()).toBeNull();
+  });
+
+  it.each([
+    ["active", learn],
+    ["expired", choose],
+    ["unavailable", choose],
+    ["stale", "Review the latest offer"],
+    ["busy", check],
+    [undefined, check],
+  ])("lets the reply %s come first", (outcome, step) => {
+    load({ replies: [reply(outcome)], cardWindowShort: short({ refusedPermitId: "p1" }) });
+    expectStep(step);
+    expect(notice()).toBeNull();
+  });
+
+  it("keeps an activation of an earlier request before the short time", () => {
+    load({
+      requestNumber: 2,
+      replies: [reply("active"), reply("accepted", { requestNumber: 2 })],
+      cardWindowShort: short(),
+    });
+    expectStep(learn);
+    expect(notice()).toBeNull();
+  });
+
+  it.each([
+    ["another order", { orderReference: "r2" }],
+    ["another family", { context: "f2" }],
+    ["no order", { orderReference: undefined }],
+  ])("ignores a finding about %s", async (_, other) => {
+    const send = load({ cardWindowShort: short(other) });
+    expectStep(pay);
+    expect(notice()).toBeNull();
+    // Its refused permit sets nothing aside here either.
+    press();
+    await finish("reject");
+    send({ cardWindowShort: short({ ...other, refusedPermitId: "p1" }) });
+    expectStep(check);
+    expect(notice()).toBeNull();
+  });
+
+  it("does not carry the finding over to another family's order", () => {
+    const f2 = { context: "f2" };
+    const send = load({ cardWindowShort: short() });
+    expectBlocked();
+    send({
+      ...f2,
+      replies: [reply("accepted", f2)],
+      permit: permit("p1", f2),
+      cardWindowShort: short(),
+    });
+    expectStep(pay);
+    expect(notice()).toBeNull();
+  });
+
+  it("does not bring the card back on this screen when a later state leaves the finding out", () => {
+    const send = load({ cardWindowShort: short() });
+    expectBlocked();
+    send();
+    expectBlocked();
+    expect(notice()).toHaveTextContent(words.en.until);
+    send({ permit: permit("p2") });
+    expectBlocked();
+    // Another family's order is not touched by it, and coming back finds it again.
+    const f2 = { context: "f2" };
+    send({ ...f2, replies: [reply("accepted", f2)], permit: permit("p1", f2) });
+    expectStep(pay);
+    // After a reload nothing is remembered: the parent passes the finding again.
+    load();
+    expectStep(pay);
+  });
+});
