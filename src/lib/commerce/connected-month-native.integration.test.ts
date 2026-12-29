@@ -9,7 +9,7 @@ import { parseCommand, type Order } from "./contracts";
 
 type Sql = ReturnType<typeof postgres>;
 const url = process.env.MONTH_NATIVE_DATABASE_URL;
-const students = [randomUUID(), randomUUID(), randomUUID(), randomUUID()];
+const students = [randomUUID(), randomUUID(), randomUUID(), randomUUID(), randomUUID()];
 const admins: string[] = [randomUUID(), randomUUID()];
 const until = new Date(Date.now() + 13 * 86400000).toISOString();
 const clients: Sql[] = [];
@@ -80,7 +80,7 @@ async function setup() {
   await openDatabase(students[0], admins[0], students[1], adapter as unknown as PGlite);
   await observer`INSERT INTO auth.users(id,email,email_confirmed_at)
     VALUES (${students[2]},'third@example.test',now()),(${students[3]},'fourth@example.test',now()),
-      (${admins[1]},'second-admin@example.test',now())`;
+      (${students[4]},'fifth@example.test',now()),(${admins[1]},'second-admin@example.test',now())`;
   await observer`INSERT INTO public.user_roles(user_id,role) VALUES (${admins[1]},'admin')`;
   await actor(observer, admins[0]);
   await command(observer, "configure_method", {
@@ -158,6 +158,8 @@ async function locks(student: string, first: number, next: number) {
     EXISTS(SELECT FROM held WHERE pid=${next} AND granted AND k=keys.month) AS next_month,
     EXISTS(SELECT FROM held WHERE pid=${next} AND granted
       AND k=hashtextextended('campaign-manual-time',0)) AS worker_lock,
+    EXISTS(SELECT FROM held WHERE pid=${first} AND granted
+      AND k=hashtextextended('campaign-manual-time',0)) AS first_worker_lock,
     ${first}::int=ANY(pg_blocking_pids(${next}::int)) AND EXISTS(
       SELECT FROM held w JOIN held h USING(k)
       WHERE w.pid=${next} AND NOT w.granted AND h.pid=${first} AND h.granted
@@ -277,7 +279,7 @@ async function runWorker() {
   return row.count;
 }
 
-async function awardRace(student: string) {
+async function awardRace(student: string, workerFirst = false) {
   await observer`BEGIN`;
   await actor(observer, student);
   const previous = await order(student, false);
@@ -299,16 +301,26 @@ async function awardRace(student: string) {
   const nextOrder = await order(student, false);
   await observer`COMMIT`;
 
-  const first = await begin(leader, admins[0]);
-  const next = await beginWorker(student);
+  // Keep the admin and service on their own connections in both directions.
+  const first = workerFirst ? await beginWorker(student) : await begin(leader, admins[0]);
+  const next = workerFirst ? await begin(leader, admins[0]) : await beginWorker(student);
+  const [holder, waiter] = workerFirst ? [follower, leader] : [leader, follower];
   expect(first !== next).toBe(true);
-  const confirmation = await command<{ id: string }>(leader, "confirm", payment(nextOrder));
-  expect(Boolean(confirmation.id)).toBe(true);
-  // The worker sees the original committed month. It must recheck the award after waiting.
+  const confirm = async () => {
+    const confirmation = await command<{ id: string }>(leader, "confirm", payment(nextOrder));
+    expect(Boolean(confirmation.id)).toBe(true);
+  };
+  const award = async () => {
+    const count = await runWorker();
+    if (workerFirst) expect(count, "0059 recorded the award before the purchase").toBe(1);
+    else expect(count, "The purchase already recorded the award").toBe(0);
+  };
+  const [start, follow] = workerFirst ? [award, confirm] : [confirm, award];
+  await start();
   let finished = false;
-  const waiting = runWorker()
+  const waiting = follow()
     .then(
-      (count) => ({ ok: true as const, count }),
+      () => ({ ok: true as const }),
       (error: unknown) => ({ ok: false as const, error }),
     )
     .finally(() => {
@@ -325,15 +337,26 @@ async function awardRace(student: string) {
       const result = await waiting;
       if (!result.ok) throw result.error;
     }
-    expect(witness.independent && witness.first_month, "Independent purchase witness").toBe(true);
-    expect(witness.worker_lock && witness.blocked, "0059 waits on this buyer").toBe(true);
-    await leader`COMMIT`;
+    if (workerFirst) {
+      expect(witness.independent && witness.first_worker_lock, "Independent 0059 witness").toBe(
+        true,
+      );
+      expect(witness.blocked, "The purchase waits on this buyer behind 0059").toBe(true);
+    } else {
+      expect(witness.independent && witness.first_month, "Independent purchase witness").toBe(true);
+      expect(witness.worker_lock && witness.blocked, "0059 waits on this buyer").toBe(true);
+    }
+    await holder`COMMIT`;
     const result = await waiting;
     if (!result.ok) throw result.error;
-    expect(result.count, "The purchase already recorded the award").toBe(0);
-    await follower`COMMIT`;
+    if (workerFirst) {
+      expect((await locks(student, first, next)).next_month, "Purchase holds the month lock").toBe(
+        true,
+      );
+    }
+    await waiter`COMMIT`;
   } finally {
-    await leader`ROLLBACK`;
+    await holder`ROLLBACK`;
     await waiting;
   }
 
@@ -405,6 +428,18 @@ suite("Native monthly transfer serialization", () => {
       checked("award", async () => {
         try {
           await awardRace(students[3]);
+        } finally {
+          await Promise.all(clients.map((sql) => sql`ROLLBACK`));
+        }
+      }),
+    25000,
+  );
+  it(
+    "serializes a purchase behind 0059 and preserves the paid balance exactly once",
+    () =>
+      checked("award-first", async () => {
+        try {
+          await awardRace(students[4], true);
         } finally {
           await Promise.all(clients.map((sql) => sql`ROLLBACK`));
         }
