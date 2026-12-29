@@ -11,6 +11,7 @@ const mock = vi.hoisted(() => ({
   checkout: vi.fn(),
   command: vi.fn(),
 }));
+vi.mock("@/lib/commerce/purchase-policy", () => ({ PAID_PURCHASES_PAUSED: false }));
 vi.mock("@/lib/course-system/intake/client", () => ({ curriculumCatalogue: mock.catalogue }));
 vi.mock("@/lib/auth-context", () => ({ useAuth: () => ({ user: mock.user, loading: false }) }));
 vi.mock("@/lib/locale/locale-context", () => ({ useLocale: () => ({ locale: mock.locale }) }));
@@ -171,6 +172,7 @@ describe("one-time commercial purchases", () => {
   it("binds lifetime purchase to the chosen curriculum and preserves the retry identity", async () => {
     setup();
     await screen.findByRole("option", { name: "Complete AI curriculum" });
+    expect(screen.getByText("Buy extra questions at any time.")).toBeVisible();
     expect(screen.getAllByRole("button", { name: "Continue to payment" })[0]).toBeDisabled();
     fireEvent.change(screen.getByLabelText("Choose one curriculum"), {
       target: { value: "ai-complete" },

@@ -1,3 +1,5 @@
+import { PAID_PURCHASES_PAUSED } from "@/lib/commerce/purchase-policy";
+import { purchasePauseCopy } from "@/components/commerce/purchase-pause-copy";
 import { CheckoutPlanSummary } from "@/components/billing/CheckoutPlanSummary";
 import { useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
@@ -36,6 +38,7 @@ export function StripeCheckoutButtons({
   const { locale } = useLocale();
   const t = useUiString();
   const kidsCopy = getKidsCheckoutCopy(locale);
+  const pause = PAID_PURCHASES_PAUSED ? purchasePauseCopy(locale) : undefined;
   const localeSearch = useLocaleLinkSearch();
   const marketCode = locale === "ar-EG" ? "EG" : "INTL";
 
@@ -79,6 +82,7 @@ export function StripeCheckoutButtons({
             type="button"
             variant={variant}
             size="lg"
+            className={pause ? "h-auto min-h-11 whitespace-normal px-3 py-2" : undefined}
             disabled={loading !== null || paymentBusy}
             onClick={(event) => {
               returnFocusRef.current = event.currentTarget;
@@ -88,7 +92,9 @@ export function StripeCheckoutButtons({
             }}
           >
             <span className="min-w-0 whitespace-normal text-center leading-tight">
-              {t(period === "month" ? "pricing.cta.payMonthly" : "pricing.cta.payYearly")}
+              {pause
+                ? pause[period]
+                : t(period === "month" ? "pricing.cta.payMonthly" : "pricing.cta.payYearly")}
             </span>
           </Button>
         ))}
@@ -118,12 +124,10 @@ export function StripeCheckoutButtons({
                   market={marketCode}
                   interval={pendingInterval}
                   allowance={t(
-                    plan === "pro"
-                      ? "pricing.compare.row.assistant.pro"
-                      : "pricing.compare.row.assistant.proPlus",
+                    plan === "pro" ? "pricing.pro.feature.4" : "pricing.proPlus.feature.4",
                   )}
                 />
-                <p>{kidsCopy.choice}</p>
+                <p>{pause?.kids ?? kidsCopy.choice}</p>
                 <Link
                   to="/kids/pricing"
                   search={localeSearch()}

@@ -1,3 +1,5 @@
+import { PAID_PURCHASES_PAUSED } from "@/lib/commerce/purchase-policy";
+import { purchasePauseCopy } from "@/components/commerce/purchase-pause-copy";
 import { CheckoutPlanSummary } from "@/components/billing/CheckoutPlanSummary";
 import { useRef, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
@@ -88,6 +90,9 @@ export function KidsCheckoutButtons({ market }: { market: "EG" | "INTL" }) {
           key={period}
           type="button"
           variant={period === "year" ? "outline" : "default"}
+          className={
+            PAID_PURCHASES_PAUSED ? "h-auto min-h-11 whitespace-normal px-3 py-2" : undefined
+          }
           disabled={pending || paymentBusy}
           onClick={(event) => {
             returnFocusRef.current = event.currentTarget;
@@ -96,7 +101,7 @@ export function KidsCheckoutButtons({ market }: { market: "EG" | "INTL" }) {
             setCheckoutOpen(true);
           }}
         >
-          {words[period]}
+          {PAID_PURCHASES_PAUSED ? purchasePauseCopy(locale)[period] : words[period]}
         </Button>
       ))}
       {selectedInterval && (

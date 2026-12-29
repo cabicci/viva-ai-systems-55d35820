@@ -9,6 +9,7 @@ const runtime = vi.hoisted(() => ({
   liveRuntime: vi.fn(),
 }));
 const scoped = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/commerce/purchase-policy", () => ({ PAID_PURCHASES_PAUSED: false }));
 vi.mock("@/lib/billing/live/runtime.server", () => runtime);
 vi.mock("@/lib/billing/live/scoped-checkout-intent", () => ({ createScopedCheckout: scoped }));
 

@@ -130,6 +130,116 @@ export function manualPurchaseDbCases(h: Harness) {
         0,
       );
     });
+    it("keeps full exemptions available while paid transfers are paused", async () => {
+      const subscription = { package: "pro", market: "EG", billing_interval: "month" };
+      const paid = { ...subscription, method: "instapay", key: randomUUID() };
+      const topup = { method: "instapay", key: randomUUID() };
+      const code = "FULLPAUSE";
+      await h.actor(h.user);
+      const original = await h.command("quote", subscription);
+      await h.actor(h.admin);
+      const offer = await h.command("simple_offer", {
+        ...subscription,
+        key: randomUUID(),
+        audience: "individual",
+        emails: ["member@example.test"],
+        percent: 100,
+        delivery: "coupon",
+        code,
+        locale: "en",
+        expected_price_minor: original.original_minor,
+      });
+      for (const method of ["instapay", "wallet"]) {
+        await h.command("configure_method", {
+          code: method,
+          enabled: true,
+          instructions: "Fixture only",
+          destination: "Fixture only",
+          currencies: ["EGP"],
+        });
+      }
+      // Bank is already closed when the two configured transfer methods are paused.
+      await h.value(
+        "UPDATE billing.commerce_methods SET enabled=false WHERE code='bank' RETURNING enabled v",
+      );
+      expect(
+        await h.value(`WITH paused AS (
+          UPDATE billing.commerce_methods SET enabled=false
+          WHERE code IN ('instapay','wallet') AND enabled RETURNING code
+        ) SELECT count(*)::int v FROM paused`),
+      ).toBe(2);
+
+      await h.actor(h.user);
+      const quote = await h.command("quote", subscription);
+      expect(quote.final_minor).toBeGreaterThan(0);
+      await expect(h.command("create_order", { ...paid, method: "admin" })).rejects.toThrow(
+        "COMMERCE_METHOD_UNAVAILABLE",
+      );
+      for (const method of ["instapay", "wallet", "bank"]) {
+        await expect(h.command("create_order", { ...paid, method })).rejects.toThrow(
+          "COMMERCE_METHOD_UNAVAILABLE",
+        );
+        await expect(order({ ...topup, method })).rejects.toThrow("COMMERCE_METHOD_UNAVAILABLE");
+      }
+      expect(
+        await h.value(
+          `SELECT NOT EXISTS (SELECT FROM billing.commerce_orders WHERE user_id=$1)
+             AND NOT EXISTS (SELECT FROM billing.commercial_purchases WHERE user_id=$1)
+             AND NOT EXISTS (SELECT FROM billing.commerce_payments WHERE user_id=$1)
+             AND NOT EXISTS (SELECT FROM billing.commerce_grants WHERE user_id=$1)
+             AND NOT EXISTS (SELECT FROM billing.commerce_entitlements WHERE user_id=$1)
+             AND billing.assistant_wallet_units($1,'account')=0 AS v`,
+          [h.user],
+        ),
+      ).toBe(true);
+
+      const redeem = { ...subscription, code, renewal: false };
+      expect(await h.command("quote", redeem)).toMatchObject({
+        offer_id: offer.id,
+        offer_kind: "complimentary",
+        final_minor: 0,
+        phone_required: true,
+      });
+      const free = await h.command("create_order", {
+        ...redeem,
+        method: "admin",
+        key: randomUUID(),
+        phone: "+201012345678",
+      });
+      expect(free).toMatchObject({
+        offer_id: offer.id,
+        method: "admin",
+        instructions_snapshot: { code: "admin", destination: "", instructions: "" },
+        original_minor: quote.original_minor,
+        final_minor: 0,
+        review_status: "confirmed",
+      });
+      expect(
+        await h.value(
+          `SELECT count(*)::int v FROM billing.commerce_grants g
+           JOIN billing.commerce_entitlements e ON e.grant_id=g.id
+           WHERE g.offer_order_id=$1 AND e.user_id=$2 AND e.package='pro'
+             AND e.revoked_at IS NULL AND e.starts_at<=now() AND e.ends_at>now()
+             AND NOT EXISTS (SELECT FROM billing.commerce_payments WHERE user_id=$2)`,
+          [free.id, h.user],
+        ),
+      ).toBe(1);
+
+      await h.actor(h.admin);
+      await h.value(
+        "UPDATE billing.commerce_methods SET enabled=true WHERE code='instapay' RETURNING enabled v",
+      );
+      await h.actor(h.user);
+      expect(await h.command("create_order", paid)).toMatchObject({
+        method: "instapay",
+        final_minor: quote.final_minor,
+        review_status: "awaiting_receipt",
+      });
+      expect(await order(topup)).toMatchObject({
+        method: "instapay",
+        review_status: "awaiting_receipt",
+      });
+    });
     it("uses only configured rails and rejects forged prices, foreign scope and the ordinary subscription shortcut", async () => {
       await expect(order({ method: "wallet" })).rejects.toThrow("UNAVAILABLE");
       await expect(order({ amount_minor: 1 })).rejects.toThrow("INVALID_SELECTION");

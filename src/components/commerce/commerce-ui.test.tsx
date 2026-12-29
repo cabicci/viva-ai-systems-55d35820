@@ -19,6 +19,7 @@ const mock = vi.hoisted(() => ({
   dispatch: vi.fn(),
   read: vi.fn(),
 }));
+vi.mock("@/lib/commerce/purchase-policy", () => ({ PAID_PURCHASES_PAUSED: false }));
 vi.mock("@tanstack/react-start", () => ({ useServerFn: (fn: unknown) => fn }));
 vi.mock("@/lib/commerce/access-notice.functions", () => ({ accessNoticeCommand: vi.fn() }));
 vi.mock("@/lib/auth-context", () => ({

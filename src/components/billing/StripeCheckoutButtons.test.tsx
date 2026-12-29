@@ -7,6 +7,7 @@ const mock = vi.hoisted(() => ({
   getSession: vi.fn(),
   command: vi.fn().mockResolvedValue([]),
 }));
+vi.mock("@/lib/commerce/purchase-policy", () => ({ PAID_PURCHASES_PAUSED: false }));
 vi.mock("@tanstack/react-start", () => ({ useServerFn: (fn: unknown) => fn }));
 vi.mock("@/lib/commerce/commerce.functions", () => ({ commerceCommand: mock.command }));
 vi.mock("@/integrations/supabase/client", () => ({

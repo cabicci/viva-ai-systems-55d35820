@@ -21,6 +21,7 @@ const live = vi.hoisted(() => ({
   rpc: vi.fn(),
   session: vi.fn(),
 }));
+vi.mock("@/lib/commerce/purchase-policy", () => ({ PAID_PURCHASES_PAUSED: false }));
 vi.mock("@/components/site/Navbar", () => ({ Navbar: () => null }));
 vi.mock("@/components/site/Footer", () => ({ Footer: () => null }));
 vi.mock("@/components/site/LearningLines", () => ({ LineIntroduction: () => null }));
@@ -1180,7 +1181,8 @@ describe("Leaving card checkout", () => {
     });
     fireEvent.click(pay);
     await ui.findByText("LAB-FREE");
-    expect(screen.getByRole("dialog").textContent).toContain(commerceCopy("en").confirmed);
+    expect(screen.getByRole("dialog").textContent).toContain("Free order confirmed");
+    expect(screen.getByRole("dialog").textContent).not.toContain(commerceCopy("en").confirmed);
     expect(ui.queryByRole("alert")).toBeNull();
     expect(live.command.mock.calls.map(([input]) => input.data.action)).toEqual([
       "methods",

@@ -5,6 +5,8 @@ import { Link } from "@tanstack/react-router";
 import { useLocale } from "@/lib/locale/locale-context";
 import { getUiString } from "@/lib/locale/ui-strings";
 import { commerceCommand } from "@/lib/commerce/commerce.functions";
+import { PAID_PURCHASES_PAUSED } from "@/lib/commerce/purchase-policy";
+import { purchasePauseCopy } from "./purchase-pause-copy";
 import { quoteDecision } from "@/lib/commerce/quote-decision";
 import { commerceCopy, formatAmount, paymentInstructions } from "@/lib/commerce/copy";
 import type {
@@ -85,6 +87,7 @@ export function PaymentMethods({
   const { locale } = useLocale(),
     w = commerceCopy(locale),
     s = offerCopy(locale);
+  const pause = PAID_PURCHASES_PAUSED ? purchasePauseCopy(locale) : undefined;
   const command = useServerFn(commerceCommand);
   const [methods, setMethods] = useState<PaymentMethod[]>([]),
     [requestedMethod, setMethod] = useState<string>(initialMethod),
@@ -115,7 +118,8 @@ export function PaymentMethods({
   const [requestKey, setRequestKey] = useState(() => crypto.randomUUID());
   const [renewal, setRenewal] = useState(false);
   const availableMethods = inventoryState === "ready" ? methods : [];
-  const manualInventoryUnavailable = requestedMethod !== "stripe" && inventoryState !== "ready";
+  const manualInventoryUnavailable =
+    !PAID_PURCHASES_PAUSED && requestedMethod !== "stripe" && inventoryState !== "ready";
   const method = manualInventoryUnavailable
     ? requestedMethod
     : effectivePaymentMethod(requestedMethod, availableMethods, market === "EG" ? "EGP" : "USD");
@@ -162,18 +166,22 @@ export function PaymentMethods({
   const quote = decision === "invalid" ? undefined : reviewed?.quote;
   const free = decision === "activate";
   const hasOfferCode = !!code.trim();
+  const canActivate = !oneTime && hasOfferCode && free;
+  const showCode = oneTime?.kind !== "lifetime_course" && (!pause || !oneTime);
   const automaticDiscount =
     hasOfferCode &&
     packageKey === "kids" &&
     quote?.automatic_discount === true &&
     quote.offer_id == null;
   const codedCardUnavailable =
+    !pause &&
     hasOfferCode &&
     method === "stripe" &&
     decision === "collect" &&
     quote?.live_stripe_available !== true;
   // An uncoded card goes directly to its server checkout. Other routes need a current quote.
   const confirmationBlocked =
+    (PAID_PURCHASES_PAUSED && !canActivate) ||
     decision === "invalid" ||
     manualInventoryUnavailable ||
     ((method !== "stripe" || hasOfferCode) && decision === "unquoted") ||
@@ -216,7 +224,7 @@ export function PaymentMethods({
     setRequestKey(crypto.randomUUID());
   }, [packageKey, market, interval, code, method, renewal, academicAssistant, oneTimeKey]);
   useEffect(() => {
-    if (!inventoryEnabled) return;
+    if (PAID_PURCHASES_PAUSED || !inventoryEnabled) return;
     let live = true;
     setInventoryState("pending");
     command({ data: { action: "methods", data: {} } })
@@ -383,7 +391,7 @@ export function PaymentMethods({
       )}
       {order.review_status === "confirmed" && order.final_minor === 0 ? (
         <p>
-          {w.confirmed} · {s.activation}
+          {locale === "en" ? "Free order confirmed" : "تم تأكيد الطلب مجانًا"} · {s.activation}
         </p>
       ) : (
         <>
@@ -410,12 +418,13 @@ export function PaymentMethods({
     </div>
   ) : (
     <div className="space-y-3">
-      {inventoryState === "pending" && (
+      {pause && !checkout && <p role="status">{pause.notice}</p>}
+      {!pause && inventoryState === "pending" && (
         <p role="status" aria-live="polite" className="text-sm text-muted-foreground">
           {inventoryCopy.loading}
         </p>
       )}
-      {inventoryState === "error" && (
+      {!pause && inventoryState === "error" && (
         <div role="alert" className="space-y-2 text-sm">
           <p>{inventoryCopy.error}</p>
           <Button
@@ -432,36 +441,38 @@ export function PaymentMethods({
         </div>
       )}
       <fieldset disabled={disabled || busy} className="space-y-3">
-        <label className="block text-sm font-semibold">
-          {w.methods}
-          <select
-            className="mt-1 min-h-11 w-full rounded-lg border bg-background p-2"
-            value={method}
-            onChange={(e) => {
-              if (disabled || actionInFlight.current) return;
-              setMethod(e.target.value);
-              setQuote(undefined);
-            }}
-            disabled={disabled || busy}
-          >
-            <option value="stripe">{stripeCardMethodLabel(locale)}</option>
-            {["instapay", "wallet", "bank"].map((code) => {
-              const configured = availableMethods.find((m) => m.code === code),
-                available = manualMethodAvailable(configured, market === "EG" ? "EGP" : "USD");
-              // Bank transfer is deferred until an administrator explicitly
-              // configures it for the customer's market.
-              if (code === "bank" && !available && method !== "bank") return null;
-              return (
-                <option value={code} key={code} disabled={!available}>
-                  {w[code as "instapay"]}
-                  {available ? "" : ` — ${w.unavailable}`}
-                </option>
-              );
-            })}
-            <option disabled>{w.paymob}</option>
-          </select>
-        </label>
-        {checkout && method !== "stripe" && !free && decision !== "invalid" && (
+        {!pause && (
+          <label className="block text-sm font-semibold">
+            {w.methods}
+            <select
+              className="mt-1 min-h-11 w-full rounded-lg border bg-background p-2"
+              value={method}
+              onChange={(e) => {
+                if (disabled || actionInFlight.current) return;
+                setMethod(e.target.value);
+                setQuote(undefined);
+              }}
+              disabled={disabled || busy}
+            >
+              <option value="stripe">{stripeCardMethodLabel(locale)}</option>
+              {["instapay", "wallet", "bank"].map((code) => {
+                const configured = availableMethods.find((m) => m.code === code),
+                  available = manualMethodAvailable(configured, market === "EG" ? "EGP" : "USD");
+                // Bank transfer is deferred until an administrator explicitly
+                // configures it for the customer's market.
+                if (code === "bank" && !available && method !== "bank") return null;
+                return (
+                  <option value={code} key={code} disabled={!available}>
+                    {w[code as "instapay"]}
+                    {available ? "" : ` — ${w.unavailable}`}
+                  </option>
+                );
+              })}
+              <option disabled>{w.paymob}</option>
+            </select>
+          </label>
+        )}
+        {!pause && checkout && method !== "stripe" && !free && decision !== "invalid" && (
           <p className="text-sm text-muted-foreground">{w.receiptNote}</p>
         )}
         {decision === "invalid" && (
@@ -469,10 +480,11 @@ export function PaymentMethods({
             {w.error}
           </p>
         )}
-        {oneTime?.kind !== "lifetime_course" && (
+        {showCode && (
           <>
+            {pause && <p className="text-sm">{pause.codeHint}</p>}
             <label className="block">
-              {w.code}
+              {pause ? s.code : w.code}
               <input
                 className="min-h-11 w-full rounded border bg-background p-2"
                 value={code}
@@ -483,7 +495,7 @@ export function PaymentMethods({
                 maxLength={64}
               />
             </label>
-            {(method !== "stripe" || hasOfferCode) && (
+            {(pause || method !== "stripe" || hasOfferCode) && (
               <Button
                 type="button"
                 variant="outline"
@@ -500,7 +512,7 @@ export function PaymentMethods({
                 <strong>{formatAmount(quote.final_minor, quote.currency, locale)}</strong>
               </p>
             )}
-            {quote?.phone_required && (
+            {quote?.phone_required && (!pause || canActivate) && (
               <OfferPhone
                 value={phone}
                 onChange={(value) => {
@@ -515,7 +527,7 @@ export function PaymentMethods({
             {automaticDiscount && (
               <p role="status">{getUiString(locale, "commerce.coupon.automaticBetter")}</p>
             )}
-            {!oneTime && method !== "stripe" && (
+            {!pause && !oneTime && method !== "stripe" && (
               <>
                 <label className="flex gap-2 items-center min-h-11">
                   <input
@@ -530,7 +542,7 @@ export function PaymentMethods({
             )}
           </>
         )}
-        {oneTime?.kind === "lifetime_course" && method !== "stripe" && (
+        {!showCode && (pause || method !== "stripe") && (
           <Button
             type="button"
             variant="outline"
@@ -540,19 +552,21 @@ export function PaymentMethods({
             {w.quote}
           </Button>
         )}
-        {oneTime?.kind === "lifetime_course" && quote && (
+        {!showCode && quote && (
           <p>
             {w.amount}: {formatAmount(quote.final_minor, quote.currency, locale)}
           </p>
         )}
-        <Button
-          type="button"
-          disabled={disabled || busy || confirmationBlocked}
-          onClick={() => void runAction(proceed)}
-        >
-          {children}
-        </Button>
-        {method === "stripe" && !free && decision !== "invalid" && (
+        {(!pause || canActivate) && (
+          <Button
+            type="button"
+            disabled={disabled || busy || confirmationBlocked}
+            onClick={() => void runAction(proceed)}
+          >
+            {pause?.activate ?? children}
+          </Button>
+        )}
+        {!pause && method === "stripe" && !free && decision !== "invalid" && (
           <StripeCheckoutTrust showLinkHelp />
         )}
       </fieldset>
@@ -580,7 +594,8 @@ export function PaymentMethods({
       }}
       busy={busy}
       disabled={busy || disabled}
-      trigger={children}
+      trigger={pause?.review ?? children}
+      pause={pause}
     >
       <UncertainCardNotice card={card} />
       {paymentContent}

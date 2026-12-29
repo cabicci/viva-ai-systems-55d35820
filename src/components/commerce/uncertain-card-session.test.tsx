@@ -31,6 +31,7 @@ const live = vi.hoisted(() => ({
   transport: vi.fn(),
   assign: vi.fn(),
 }));
+vi.mock("@/lib/commerce/purchase-policy", () => ({ PAID_PURCHASES_PAUSED: false }));
 vi.mock("@tanstack/react-router", () => ({
   createRootRouteWithContext: () => (options: object) => ({
     options,
