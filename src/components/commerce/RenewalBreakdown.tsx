@@ -40,10 +40,10 @@ const copy: Record<
     paymentTitle: "ملخص الدفع",
     updating: "بنحدّث الملخص، استنى لحظة.",
     error: "ماقدرناش نعرض الملخص دلوقتي.",
-    dueNow: "هتدفع دلوقتي",
+    dueNow: "إجمالي الطلب",
     later: "التجديد بعد كده",
     access: "مدة الوصول",
-    separate: "مبالغ التجديد مش جزء من اللي هتدفعه دلوقتي.",
+    separate: "مبالغ التجديد خارج إجمالي الطلب.",
     date: "موعد التجديد",
     price: "سعر التجديد",
     newPrice: "السعر الجديد",
@@ -61,10 +61,10 @@ const copy: Record<
     paymentTitle: "ملخص الدفع",
     updating: "جارٍ تحديث الملخص، يُرجى الانتظار.",
     error: "تعذّر عرض الملخص الآن.",
-    dueNow: "ستدفع الآن",
+    dueNow: "إجمالي الطلب",
     later: "التجديد لاحقًا",
     access: "مدة الوصول",
-    separate: "مبالغ التجديد ليست جزءًا مما ستدفعه الآن.",
+    separate: "مبالغ التجديد خارج إجمالي الطلب.",
     date: "موعد التجديد",
     price: "سعر التجديد",
     newPrice: "السعر الجديد",
@@ -82,10 +82,10 @@ const copy: Record<
     paymentTitle: "ملخص الدفع",
     updating: "نحدّث الملخص الحين، انتظر لحظة.",
     error: "ما قدرنا نعرض الملخص الحين.",
-    dueNow: "بتدفع الحين",
+    dueNow: "إجمالي الطلب",
     later: "التجديد بعدين",
     access: "مدة الوصول",
-    separate: "مبالغ التجديد مو جزء من اللي بتدفعه الحين.",
+    separate: "مبالغ التجديد خارج إجمالي الطلب.",
     date: "موعد التجديد",
     price: "سعر التجديد",
     newPrice: "السعر الجديد",
@@ -103,10 +103,10 @@ const copy: Record<
     paymentTitle: "Payment summary",
     updating: "Updating the summary, one moment.",
     error: "We could not show the summary right now.",
-    dueNow: "You pay now",
+    dueNow: "Order total",
     later: "Later renewals",
     access: "Length of access",
-    separate: "Renewal amounts are not part of what you pay now.",
+    separate: "Renewal amounts are outside the order total.",
     date: "Renewal date",
     price: "Renewal price",
     newPrice: "New price",
@@ -133,8 +133,9 @@ export function RenewalBreakdown({
 }: {
   /** Anything but "ready" hides all amounts, so an old summary is never left on screen. */
   state: "ready" | "updating" | "error";
-  /** Ready discount texts, shown just above what is paid now. */
+  /** Ready discount texts, shown just above the order total; a line may say it does not apply. */
   discountLines?: readonly string[];
+  /** The order total, ready to show; always shown when ready, whatever the discount lines say. */
   dueNowText: string;
   items: readonly RenewalBreakdownItem[];
 }) {

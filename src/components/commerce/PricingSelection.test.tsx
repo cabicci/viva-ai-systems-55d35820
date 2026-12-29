@@ -501,7 +501,7 @@ it("keeps the summary while the path is being named, since the name changes no a
   expectShown();
 });
 
-it("reads in order: choice, discount, what is paid now, renewal, review", () => {
+it("reads in order: choice, discount, order total, renewal, review", () => {
   show({ trackIds: ["A"] });
   reply(tracksChoice(["A"]), { lines: ["discount-one", "discount-two"] });
   const text = panel().textContent ?? "";
@@ -511,7 +511,7 @@ it("reads in order: choice, discount, what is paid now, renewal, review", () => 
     "Payment and renewal summary",
     "discount-one",
     "discount-two",
-    "You pay now: due-now",
+    "Order total: due-now",
     "Later renewals",
     "Renewal price: later-price",
     "Review your choice",

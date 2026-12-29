@@ -30,9 +30,9 @@ const words: Record<
     title: "ملخص الدفع والتجديد",
     updating: "بنحدّث الملخص، استنى لحظة.",
     error: "ماقدرناش نعرض الملخص دلوقتي.",
-    dueNow: "هتدفع دلوقتي",
+    dueNow: "إجمالي الطلب",
     later: "التجديد بعد كده",
-    separate: "مبالغ التجديد مش جزء من اللي هتدفعه دلوقتي.",
+    separate: "مبالغ التجديد خارج إجمالي الطلب.",
     date: "موعد التجديد",
     price: "سعر التجديد",
     newPrice: "السعر الجديد",
@@ -46,9 +46,9 @@ const words: Record<
     title: "ملخص الدفع والتجديد",
     updating: "جارٍ تحديث الملخص، يُرجى الانتظار.",
     error: "تعذّر عرض الملخص الآن.",
-    dueNow: "ستدفع الآن",
+    dueNow: "إجمالي الطلب",
     later: "التجديد لاحقًا",
-    separate: "مبالغ التجديد ليست جزءًا مما ستدفعه الآن.",
+    separate: "مبالغ التجديد خارج إجمالي الطلب.",
     date: "موعد التجديد",
     price: "سعر التجديد",
     newPrice: "السعر الجديد",
@@ -62,9 +62,9 @@ const words: Record<
     title: "ملخص الدفع والتجديد",
     updating: "نحدّث الملخص الحين، انتظر لحظة.",
     error: "ما قدرنا نعرض الملخص الحين.",
-    dueNow: "بتدفع الحين",
+    dueNow: "إجمالي الطلب",
     later: "التجديد بعدين",
-    separate: "مبالغ التجديد مو جزء من اللي بتدفعه الحين.",
+    separate: "مبالغ التجديد خارج إجمالي الطلب.",
     date: "موعد التجديد",
     price: "سعر التجديد",
     newPrice: "السعر الجديد",
@@ -78,9 +78,9 @@ const words: Record<
     title: "Payment and renewal summary",
     updating: "Updating the summary, one moment.",
     error: "We could not show the summary right now.",
-    dueNow: "You pay now",
+    dueNow: "Order total",
     later: "Later renewals",
-    separate: "Renewal amounts are not part of what you pay now.",
+    separate: "Renewal amounts are outside the order total.",
     date: "Renewal date",
     price: "Renewal price",
     newPrice: "New price",
@@ -167,7 +167,7 @@ function expectShown(locale: SupportedLocale, props: Props) {
 describe.each(SUPPORTED_LOCALES)("renewal breakdown in %s", (locale) => {
   const w = words[locale];
 
-  it("separates what is paid now from each later renewal", () => {
+  it("separates the order total from each later renewal", () => {
     render(view(locale, ready));
     expectShown(locale, ready);
     expect(screen.getByRole("status").textContent).toBe(`${w.dueNow}: total-now`);
@@ -213,7 +213,7 @@ describe.each(SUPPORTED_LOCALES)("renewal breakdown in %s", (locale) => {
     expectShown(locale, ready);
   });
 
-  it("puts the discounts once, right above what is paid now, and hides them with it", () => {
+  it("puts the discounts once, right above the order total, and hides them with it", () => {
     const props = { ...ready, discountLines: ["discount-one", "discount-two"] };
     const { rerender } = render(view(locale, props));
     expectShown(locale, props);
@@ -314,4 +314,45 @@ it("offers no action", () => {
   render(view("en", ready));
   for (const role of ["button", "link", "checkbox", "textbox"])
     expect(screen.queryByRole(role)).toBeNull();
+});
+
+describe.each(SUPPORTED_LOCALES)("order total on the review screen in %s", (locale) => {
+  const totalLabel = locale === "en" ? "Order total" : "إجمالي الطلب";
+  const total = () => screen.getByRole("status").textContent;
+
+  it.each<[string, Partial<Props>]>([
+    ["no discount line", {}],
+    ["a discount line", { discountLines: ["discount-one"] }],
+    ["a discount line that says it does not apply", { discountLines: ["discount-not-applied"] }],
+    ["nothing that renews", { items: [item("p", "permanent")] }],
+    ["no items at all", { items: [] }],
+  ])("always shows the order total, by that name, with %s", (_, more) => {
+    render(view(locale, { ...ready, ...more }));
+    expect(total()).toBe(`${totalLabel}: total-now`);
+    for (const line of more.discountLines ?? []) expect(screen.getByText(line)).toBeTruthy();
+  });
+
+  it("says renewal amounts are outside the order total, only when something renews", () => {
+    const outside =
+      locale === "en"
+        ? "Renewal amounts are outside the order total."
+        : "مبالغ التجديد خارج إجمالي الطلب.";
+    const { rerender } = render(view(locale, ready));
+    expect(screen.getByText(outside)).toBeTruthy();
+    rerender(view(locale, { ...ready, items: [item("s", "stopped"), item("p", "permanent")] }));
+    expect(screen.queryByText(outside)).toBeNull();
+  });
+
+  it("does not say a payment happens or happened, in the total or the renewal note", () => {
+    const { container } = render(view(locale, { ...ready, discountLines: ["discount-one"] }));
+    const text = container.textContent ?? "";
+    expect(text).not.toMatch(/you pay|pay now|paid|charged/i);
+    expect(text).not.toMatch(/هتدفع|ستدفع|بتدفع|اتدفع|تم الدفع|اتخصم|دفعت/);
+  });
+
+  it("shows the total as given and works nothing out from the discount text", () => {
+    render(view(locale, { ...ready, dueNowText: "total-as-sent", discountLines: ["was 9 now 5"] }));
+    expect(total()).toBe(`${totalLabel}: total-as-sent`);
+    expect(screen.getByText("was 9 now 5")).toBeTruthy();
+  });
 });
