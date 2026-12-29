@@ -57,6 +57,12 @@ const phrases = {
     "الكوبون مو متاح لهالاختيار، أو انتهى وقته أو استخداماته.",
     "This coupon is unavailable for this selection, expired or fully used.",
   ],
+  unknownResult: [
+    "مش قادرين نتأكد من النتيجة. راجع حالة الطلب قبل ما تكرره.",
+    "تعذّر التأكد من النتيجة. راجع حالة الطلب قبل تكراره.",
+    "ما قدرنا نتأكد من النتيجة. راجع حالة الطلب قبل ما تكرّره.",
+    "We couldn’t confirm the result. Check the request status before trying again.",
+  ],
   retryError: [
     "الطلب محفوظ ببيانات مختلفة. حدّث الصفحة قبل المحاولة تاني.",
     "الطلب محفوظ ببيانات مختلفة. حدّث الصفحة قبل إعادة المحاولة.",
@@ -73,6 +79,7 @@ export function offerCopy(locale: SupportedLocale) {
 export function offerError(error: unknown, locale: SupportedLocale, fallback: string) {
   const message = error instanceof Error ? error.message : String(error),
     w = offerCopy(locale);
+  if (message === "COMMERCE_UNAVAILABLE") return w.unknownResult;
   if (/COMMERCE_PHONE_REQUIRED/.test(message)) return w.phoneError;
   if (/COMMERCE_OFFER_ALREADY_USED|COMMERCE_OFFER_LIMIT/.test(message)) return w.usedError;
   if (/COMMERCE_PRICE_CHANGED/.test(message)) return w.priceChanged;
