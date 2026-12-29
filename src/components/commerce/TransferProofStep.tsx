@@ -21,6 +21,11 @@ export type TransferProofResult = Omit<TransferStatusResult, "status"> & {
     | "retrySameFile";
   /** With a failed replacement only, and the parent's word alone: the earlier receipt is kept. */
   previousStored?: boolean;
+  /**
+   * With `retrySameFile` only, and the parent's word alone: the file that arrived was not the
+   * first one. Only a clear yes counts; nothing is worked out from a file's name or content.
+   */
+  originalFileMismatch?: boolean;
 };
 
 type Copy = {
@@ -40,6 +45,9 @@ type Copy = {
   refused: (limit: string) => string;
   notReplaced: string;
   retrySame: string;
+  fileMismatch: string;
+  /** Closes both lines above, said once. */
+  retryHelp: string;
   previousStored: string;
   closed: string;
   closedAsk: string;
@@ -64,8 +72,9 @@ const copy: Record<SupportedLocale, Copy> = {
     refused: (limit) =>
       `الملف اللي اتبعت ما اتقبلش. اختار PNG أو JPEG أو PDF لحد ${limit} ميجابايت.`,
     notReplaced: "ما قدرناش نبدّل الإيصال.",
-    retrySame:
-      "ما قدرناش نحفظ الإيصال. ارفع نفس الملف تاني عشان يفضل وقت الرفع الأول محفوظ. لو مش قادر ترفع نفس الملف، اطلب مساعدة. ما تحوّلش تاني.",
+    retrySame: "ما قدرناش نحفظ الإيصال. ارفع نفس الملف تاني عشان يفضل وقت الرفع الأول محفوظ.",
+    fileMismatch: "الملف اللي وصل مختلف عن الأول. ارفع نفس الملف الأصلي.",
+    retryHelp: "لو الملف مش معاك، اطلب مساعدة. ما تحوّلش تاني.",
     previousStored: "الإيصال السابق لسه محفوظ.",
     closed: "مهلة رفع الإيصال للطلب ده انتهت.",
     closedAsk: "حوّلت فعلًا؟",
@@ -88,8 +97,9 @@ const copy: Record<SupportedLocale, Copy> = {
     check: "راجع حالة الإيصال",
     refused: (limit) => `لم يُقبل الملف المرسل. اختر PNG أو JPEG أو PDF حتى ${limit} ميجابايت.`,
     notReplaced: "تعذّر استبدال الإيصال.",
-    retrySame:
-      "تعذّر حفظ الإيصال. ارفع الملف نفسه مرة أخرى ليبقى وقت الرفع الأول محفوظًا. إذا تعذّر عليك رفع الملف نفسه فاطلب المساعدة. لا تحوّل مرة أخرى.",
+    retrySame: "تعذّر حفظ الإيصال. ارفع الملف نفسه مرة أخرى ليبقى وقت الرفع الأول محفوظًا.",
+    fileMismatch: "الملف الذي وصل مختلف عن الأول. ارفع الملف الأصلي نفسه.",
+    retryHelp: "إذا لم يكن الملف معك فاطلب المساعدة. لا تحوّل مرة أخرى.",
     previousStored: "الإيصال السابق ما زال محفوظًا.",
     closed: "انتهت مهلة رفع الإيصال لهذا الطلب.",
     closedAsk: "هل حوّلت بالفعل؟",
@@ -112,8 +122,9 @@ const copy: Record<SupportedLocale, Copy> = {
     check: "راجع حالة الإيصال",
     refused: (limit) => `الملف المرسل ما انقبل. اختر PNG أو JPEG أو PDF لين ${limit} ميجابايت.`,
     notReplaced: "ما قدرنا نبدّل الإيصال.",
-    retrySame:
-      "ما قدرنا نحفظ الإيصال. ارفع نفس الملف مرة ثانية عشان يبقى وقت الرفع الأول محفوظ. لو ما تقدر ترفع نفس الملف، اطلب مساعدة. لا تحوّل مرة ثانية.",
+    retrySame: "ما قدرنا نحفظ الإيصال. ارفع نفس الملف مرة ثانية عشان يبقى وقت الرفع الأول محفوظ.",
+    fileMismatch: "الملف اللي وصل مختلف عن الأول. ارفع نفس الملف الأصلي.",
+    retryHelp: "لو الملف مو معك، اطلب مساعدة. لا تحوّل مرة ثانية.",
     previousStored: "الإيصال السابق للحين محفوظ.",
     closed: "مهلة رفع الإيصال لهذا الطلب انتهت.",
     closedAsk: "حوّلت فعلًا؟",
@@ -139,7 +150,10 @@ const copy: Record<SupportedLocale, Copy> = {
       `The file that was sent was not accepted. Choose a PNG, JPEG or PDF up to ${limit} MB.`,
     notReplaced: "We could not replace the receipt.",
     retrySame:
-      "We could not save the receipt. Upload the same file again so the first upload time is kept. If you cannot upload the same file, ask for help. Do not transfer again.",
+      "We could not save the receipt. Upload the same file again so the first upload time is kept.",
+    fileMismatch:
+      "The file that arrived is different from the first one. Upload the same original file.",
+    retryHelp: "If you do not have the file, ask for help. Do not transfer again.",
     previousStored: "The earlier receipt is still stored.",
     closed: "The time to upload the receipt for this order has ended.",
     closedAsk: "Did you make the transfer?",
@@ -359,6 +373,7 @@ export function TransferProofStep({
   if (typeof status !== "string") return null;
   const ofTransfer = transferStates.includes(status);
   if (!ofTransfer && !sendingStates.includes(status)) return null;
+  const mismatch = status === "retrySameFile" && result.originalFileMismatch === true;
   const message =
     status === "uploading"
       ? text.sending
@@ -369,7 +384,7 @@ export function TransferProofStep({
           : status === "receiptWindowClosed"
             ? text.closed
             : status === "retrySameFile"
-              ? text.retrySame
+              ? `${mismatch ? text.fileMismatch : text.retrySame} ${text.retryHelp}`
               : text.notReplaced;
 
   return (
@@ -436,7 +451,7 @@ export function TransferProofStep({
       )}
       {askingStates.includes(status) && (
         <Picker
-          key={`${contextKey}\n${status}`}
+          key={`${contextKey}\n${status}\n${mismatch}`}
           text={text}
           onSubmit={onSubmit}
           onChangeMethod={status === "awaitingReceipt" ? onChangeMethod : undefined}

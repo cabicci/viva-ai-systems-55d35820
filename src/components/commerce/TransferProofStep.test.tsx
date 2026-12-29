@@ -603,12 +603,12 @@ describe("TransferProofStep change of way", () => {
 
 const retryWords = {
   "ar-EG":
-    "ما قدرناش نحفظ الإيصال. ارفع نفس الملف تاني عشان يفضل وقت الرفع الأول محفوظ. لو مش قادر ترفع نفس الملف، اطلب مساعدة. ما تحوّلش تاني.",
+    "ما قدرناش نحفظ الإيصال. ارفع نفس الملف تاني عشان يفضل وقت الرفع الأول محفوظ. لو الملف مش معاك، اطلب مساعدة. ما تحوّلش تاني.",
   "ar-MSA":
-    "تعذّر حفظ الإيصال. ارفع الملف نفسه مرة أخرى ليبقى وقت الرفع الأول محفوظًا. إذا تعذّر عليك رفع الملف نفسه فاطلب المساعدة. لا تحوّل مرة أخرى.",
+    "تعذّر حفظ الإيصال. ارفع الملف نفسه مرة أخرى ليبقى وقت الرفع الأول محفوظًا. إذا لم يكن الملف معك فاطلب المساعدة. لا تحوّل مرة أخرى.",
   "ar-Gulf":
-    "ما قدرنا نحفظ الإيصال. ارفع نفس الملف مرة ثانية عشان يبقى وقت الرفع الأول محفوظ. لو ما تقدر ترفع نفس الملف، اطلب مساعدة. لا تحوّل مرة ثانية.",
-  en: "We could not save the receipt. Upload the same file again so the first upload time is kept. If you cannot upload the same file, ask for help. Do not transfer again.",
+    "ما قدرنا نحفظ الإيصال. ارفع نفس الملف مرة ثانية عشان يبقى وقت الرفع الأول محفوظ. لو الملف مو معك، اطلب مساعدة. لا تحوّل مرة ثانية.",
+  en: "We could not save the receipt. Upload the same file again so the first upload time is kept. If you do not have the file, ask for help. Do not transfer again.",
 } satisfies Record<SupportedLocale, string>;
 const retry = { ...result, status: "retrySameFile" } as TransferProofResult;
 
@@ -648,6 +648,9 @@ describe.each(SUPPORTED_LOCALES)(
       expect(retryWords[locale]).toMatch(/نحفظ الإيصال|حفظ الإيصال|save the receipt/);
       expect(retryWords[locale]).not.toMatch(/صورة|picture|image|photo/i);
       expect(retryWords[locale]).toMatch(/اطلب مساعدة|فاطلب المساعدة|ask for help/);
+      expect(retryWords[locale]).toMatch(
+        /الملف مش معاك|لم يكن الملف معك|الملف مو معك|do not have the file/,
+      );
       // No word that another copy would be taken, or that any time would be changed.
       expect(retryWords[locale]).not.toMatch(
         /ملف تاني مختلف|نسخة|another copy|different file|هنعدّل|will be changed/i,
@@ -722,5 +725,104 @@ describe("TransferProofStep under compact instructions", () => {
     const { container } = show({ compact: true });
     expect(container.textContent).toContain(words.en.awaiting);
     expect(screen.getAllByRole("button")).toHaveLength(2);
+  });
+});
+
+const mismatchWords = {
+  "ar-EG":
+    "الملف اللي وصل مختلف عن الأول. ارفع نفس الملف الأصلي. لو الملف مش معاك، اطلب مساعدة. ما تحوّلش تاني.",
+  "ar-MSA":
+    "الملف الذي وصل مختلف عن الأول. ارفع الملف الأصلي نفسه. إذا لم يكن الملف معك فاطلب المساعدة. لا تحوّل مرة أخرى.",
+  "ar-Gulf":
+    "الملف اللي وصل مختلف عن الأول. ارفع نفس الملف الأصلي. لو الملف مو معك، اطلب مساعدة. لا تحوّل مرة ثانية.",
+  en: "The file that arrived is different from the first one. Upload the same original file. If you do not have the file, ask for help. Do not transfer again.",
+} satisfies Record<SupportedLocale, string>;
+const mismatched = { ...retry, originalFileMismatch: true } as TransferProofResult;
+
+describe.each(SUPPORTED_LOCALES)(
+  "TransferProofStep told the file was a different one, in %s",
+  (locale) => {
+    const text = words[locale];
+    const firstLine = (whole: string) => whole.slice(0, whole.indexOf(".") + 1);
+
+    it("says so in place of the failed-save line, and says the shared guidance once", () => {
+      const { container } = show({ locale, change: true, result: mismatched });
+      const shown = container.textContent ?? "";
+      expect(shown).toContain(mismatchWords[locale]);
+      expect(shown).not.toContain(firstLine(retryWords[locale]));
+      expect(shown.split(firstLine(mismatchWords[locale]))).toHaveLength(2);
+      expect(shown.split(/ما تحوّلش تاني|لا تحوّل مرة|Do not transfer again/)).toHaveLength(2);
+      expect(shown.split(/اطلب مساعدة|فاطلب المساعدة|ask for help/)).toHaveLength(2);
+      expect(screen.getAllByRole("status")[0]).toHaveTextContent(mismatchWords[locale]);
+    });
+
+    it("still offers only the file choice and its one send", () => {
+      const { container, onSubmit, onLeave, onHelp, onChangeMethod } = show({
+        locale,
+        change: true,
+        result: mismatched,
+      });
+      expect(screen.getAllByRole("button").map((each) => each.textContent)).toEqual([
+        text.choose,
+        text.send,
+      ]);
+      const file = made();
+      choose(container, file);
+      fireEvent.click(screen.getByRole("button", { name: text.send }));
+      expect(onSubmit).toHaveBeenCalledExactlyOnceWith(file);
+      for (const told of [onLeave, onHelp, onChangeMethod]) expect(told).not.toHaveBeenCalled();
+    });
+
+    it("promises nothing about times, proof, price or another copy", () => {
+      expect(mismatchWords[locale]).not.toMatch(
+        /[0-9٠-٩]|وقت|time|خصم|discount|السعر|price|ادفع|pay|نسخة|another copy|هنقبل|accept/i,
+      );
+    });
+  },
+);
+
+describe("TransferProofStep told the file was a different one", () => {
+  it.each<[string, unknown]>([
+    ["left out", undefined],
+    ["a clear no", false],
+    ["a text, not a yes", "true"],
+    ["a number", 1],
+  ])("keeps the failed-save line when the word is %s", (_, originalFileMismatch) => {
+    const { container } = show({ result: { ...retry, originalFileMismatch } });
+    expect(container.textContent).toContain(retryWords.en);
+    expect(container.textContent).not.toContain("different from the first one");
+  });
+
+  it("works nothing out from the chosen file's name", () => {
+    const { container } = show({ result: retry });
+    choose(container, made("another-name.pdf", "application/pdf"));
+    expect(container.textContent).toContain(retryWords.en);
+    expect(container.textContent).not.toContain("different from the first one");
+  });
+
+  it.each([...asking, ...notAsking])("ignores the word in the '%s' state", (status) => {
+    const { container } = show({ result: { ...result, status, originalFileMismatch: true } });
+    expect(container.textContent).not.toContain("different from the first one");
+    expect(container).not.toBeEmptyDOMElement();
+  });
+
+  it("shows nothing for another context", () => {
+    const { container } = show({ contextKey: "ctx-b", result: mismatched });
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it("opens the file choice again when the word arrives after a send", () => {
+    const { container, again, onSubmit } = show({ result: retry });
+    choose(container, made());
+    const send = screen.getByRole("button", { name: words.en.send });
+    send.focus();
+    fireEvent.click(send);
+    again({ result: mismatched });
+    expect(container.textContent).toContain(mismatchWords.en);
+    expect(container.textContent).toContain(words.en.none);
+    expect(screen.getByRole("button", { name: words.en.choose })).toHaveFocus();
+    choose(container, made());
+    fireEvent.click(screen.getByRole("button", { name: words.en.send }));
+    expect(onSubmit).toHaveBeenCalledTimes(2);
   });
 });
