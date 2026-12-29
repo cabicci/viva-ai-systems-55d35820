@@ -1,0 +1,53 @@
+name: Verify catalog quotes and per-beneficiary discounts
+on:
+  push:
+    branches: [lab/catalog-quotes-1387]
+permissions:
+  contents: read
+jobs:
+  quote:
+    if: github.repository == 'cabicci/viva-ai-systems-55d35820' && github.event.created && !github.event.deleted && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Check source and scope
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "f64e87d02d0895a97329cd1a7f2250e9aadb7aaf"
+          test "$(git diff --name-only HEAD^ HEAD | LC_ALL=C sort | paste -sd, -)" = ".github/workflows/catalog-quotes-1387.yml,src/lib/commerce/catalog/quote.test.ts,src/lib/commerce/catalog/quote.ts"
+          git diff --check HEAD^ HEAD
+          test ! -e .env && test ! -e .env.local
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: "1.5.0"
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - name: Typecheck and exercise only the synthetic quote fixtures without network
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -m 700 "$RUNNER_TEMP/catalog-home"
+          tool="$(find "$RUNNER_TOOL_CACHE/node" -type f -path '*/24.*/x64/bin/node' | sort -V | tail -n 1)"
+          test -x "$tool" && test "$(id -u)" -ne 0
+          export PATH="$(dirname "$tool"):$PATH"
+          sudo -n /usr/bin/unshare --net -- /usr/bin/setpriv \
+            --reuid="$(id -u)" --regid="$(id -g)" --clear-groups --no-new-privs \
+            /usr/bin/env -i HOME="$RUNNER_TEMP/catalog-home" TMPDIR="$RUNNER_TEMP/catalog-home" \
+              PATH="$PATH" CI=true TZ=UTC /bin/bash -eu -o pipefail <<'OFFLINE'
+          test "$(id -u)" -ne 0
+          test "$(/usr/sbin/ip -o link show | cut -d: -f2 | tr -d ' ')" = lo
+          cd src/lib/commerce/catalog
+          printf '%s\n' '{"compilerOptions":{"target":"es2022","module":"esnext","moduleResolution":"bundler","skipLibCheck":true,"noEmit":true,"strict":true},"include":["quote*.ts"]}' > tsconfig.check.json
+          node ../../../../node_modules/typescript/bin/tsc -p tsconfig.check.json
+          cd ../../../..
+          node node_modules/vitest/vitest.mjs run src/lib/commerce/catalog/quote.test.ts --reporter=verbose --reporter=json --outputFile.json="$HOME/quote.json"
+          node - <<'CHECK'
+          const r = JSON.parse(require("node:fs").readFileSync(process.env.HOME + "/quote.json","utf8"))
+          if (!r.success || r.numTotalTests !== 19 || r.numPassedTests !== 19) process.exit(1)
+          console.log("Verified",r.numPassedTests,"quote tests")
+          CHECK
+          OFFLINE
