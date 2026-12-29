@@ -32,6 +32,7 @@ export function CheckoutStep({
   trigger,
   hideTrigger,
   returnFocusRef,
+  wording,
   children,
 }: {
   title: string;
@@ -45,6 +46,11 @@ export function CheckoutStep({
   trigger: ReactNode;
   hideTrigger?: boolean;
   returnFocusRef?: RefObject<HTMLElement | null>;
+  /**
+   * For a step that comes before paying: `title` then stands alone and nothing here mentions
+   * checkout, a payment method or packages. Left out, the checkout wording is used.
+   */
+  wording?: { description: string; closeLabel: string };
   children: ReactNode;
 }) {
   const english = locale === "en";
@@ -66,7 +72,7 @@ export function CheckoutStep({
         dir={english ? "ltr" : "rtl"}
         overlayClassName="z-[103]"
         className="z-[104] max-h-[85dvh] w-[calc(100%_-_2rem)] overflow-y-auto rounded-2xl text-start"
-        closeLabel={english ? "Back to packages" : "العودة إلى الباقات"}
+        closeLabel={wording?.closeLabel ?? (english ? "Back to packages" : "العودة إلى الباقات")}
         closeDisabled={busy}
         closeButtonClassName={english ? undefined : "left-4 right-auto"}
         onEscapeKeyDown={(event) => {
@@ -84,12 +90,19 @@ export function CheckoutStep({
       >
         <DialogHeader className="pe-6 text-start sm:text-start">
           <DialogTitle>
-            {english ? "Complete checkout" : "إتمام الدفع"} — {title}
+            {wording ? (
+              title
+            ) : (
+              <>
+                {english ? "Complete checkout" : "إتمام الدفع"} — {title}
+              </>
+            )}
           </DialogTitle>
           <DialogDescription>
-            {english
-              ? "Review your selection, then choose a payment method."
-              : "راجع اختيارك، ثم اختر وسيلة الدفع."}
+            {wording?.description ??
+              (english
+                ? "Review your selection, then choose a payment method."
+                : "راجع اختيارك، ثم اختر وسيلة الدفع.")}
           </DialogDescription>
         </DialogHeader>
         {summary && <div className="rounded-xl border bg-muted/30 p-3 text-sm">{summary}</div>}
