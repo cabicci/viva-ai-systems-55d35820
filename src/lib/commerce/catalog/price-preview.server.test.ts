@@ -249,26 +249,26 @@ describe("pricePreview", () => {
   it.each([
     [
       "ar-EG",
-      "خصم المجموعة اتغير عن اللي اتعرض قبل كده. الخصم دلوقتي: ٢٠٫٠٠ EGP",
-      "خصم المجموعة اتغير عن اللي اتعرض قبل كده، ومابقاش ساري على الطلب ده.",
+      "خصم المجموعة محسوب من غير المناهج المملوكة بالفعل: ٢٠٫٠٠ EGP",
+      "بعد استبعاد المناهج المملوكة بالفعل، خصم المجموعة مش ساري على الطلب ده.",
     ],
     [
       "ar-MSA",
-      "تغيّر خصم المجموعة عمّا عُرض من قبل. الخصم الآن: ٢٠٫٠٠ EGP",
-      "تغيّر خصم المجموعة عمّا عُرض من قبل، ولم يعد ساريًا على هذا الطلب.",
+      "خصم المجموعة محسوب بعد استبعاد المناهج المملوكة بالفعل: ٢٠٫٠٠ EGP",
+      "بعد استبعاد المناهج المملوكة بالفعل، لا يسري خصم المجموعة على هذا الطلب.",
     ],
     [
       "ar-Gulf",
-      "خصم المجموعة تغيّر عن اللي انعرض قبل. الخصم الحين: ٢٠٫٠٠ EGP",
-      "خصم المجموعة تغيّر عن اللي انعرض قبل، وما عاد ساري على هالطلب.",
+      "خصم المجموعة محسوب بدون المناهج المملوكة من قبل: ٢٠٫٠٠ EGP",
+      "بعد استبعاد المناهج المملوكة من قبل، خصم المجموعة ما يسري على هالطلب.",
     ],
     [
       "en",
-      "The bundle discount changed from what was shown before. It is now: EGP 20.00",
-      "The bundle discount changed from what was shown before and no longer applies to this order.",
+      "Bundle discount, counted without the courses already owned: EGP 20.00",
+      "With the courses already owned left out, the bundle discount does not apply to this order.",
     ],
   ] as const)(
-    "says the bundle discount changed in %s, with what it is now",
+    "says in %s that the bundle discount leaves out what is already owned",
     (locale, now, gone) => {
       const input = { locale, bundleChanged: true };
       expect(
