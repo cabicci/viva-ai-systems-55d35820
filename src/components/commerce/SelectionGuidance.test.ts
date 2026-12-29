@@ -18,7 +18,7 @@ describe("selectionGuidance", () => {
   it.each(all)("%s %s is one short, finished message", (_locale, _state, text) => {
     expect(text.trim()).toBe(text);
     expect(text.length).toBeGreaterThan(20);
-    expect(text.length).toBeLessThanOrEqual(120);
+    expect(text.length).toBeLessThanOrEqual(140);
     expect(text).toMatch(/\.$/);
     expect(text).not.toMatch(/[{}<>]/);
   });
@@ -37,25 +37,34 @@ describe("selectionGuidance", () => {
     expect(selectionGuidance["ar-EG"].invalid).toContain("رموز تحكّم");
   });
 
-  it("says a change that was not saved gave way to a newer or different edit", () => {
-    expect(selectionGuidance.en.stale).toMatch(/not saved.*newer or different/);
-    expect(selectionGuidance["ar-EG"].stale).toMatch(/ما اتحفظش.*أحدث أو مختلف/);
-    expect(selectionGuidance["ar-MSA"].stale).toMatch(/لم يُحفظ.*أحدث أو مختلف/);
-    expect(selectionGuidance["ar-Gulf"].stale).toMatch(/ما انحفظ.*أحدث أو مختلف/);
+  it("says a change was not saved and what to do, without claiming a stored name is on screen", () => {
+    expect(selectionGuidance.en.stale).toBe(
+      "This change was not saved. Change the name and review your choice again.",
+    );
+    expect(selectionGuidance["ar-EG"].stale).toBe(
+      "التغيير ده ما اتحفظش. غيّر الاسم وراجع اختيارك تاني.",
+    );
+    expect(selectionGuidance["ar-MSA"].stale).toMatch(/لم يُحفظ.*غيّر الاسم وراجع اختيارك/);
+    expect(selectionGuidance["ar-Gulf"].stale).toMatch(/ما انحفظ.*غيّر الاسم وراجع اختيارك/);
+    for (const locale of SUPPORTED_LOCALES) {
+      expect(selectionGuidance[locale].stale).not.toMatch(
+        /current name|newer|الاسم الحالي|أحدث|المحفوظ/i,
+      );
+    }
   });
 
-  it("says when a name is kept, and that the purchase is not affected", () => {
+  it("keeps a name only when all that is left is one learner's, and leaves the purchase alone", () => {
     expect(selectionGuidance.en.ineligible).toMatch(
-      /at least two courses for one learner.*not affected/,
+      /all that is left in the order is for one learner, with two courses or more.*not affected/,
     );
     expect(selectionGuidance["ar-EG"].ineligible).toMatch(
-      /منهجين على الأقل لنفس المستفيد.*الشراء مش متأثر/,
+      /كل اللي فاضل في الطلب لمستفيد واحد وفيه منهجين على الأقل.*الشراء مش متأثر/,
     );
     expect(selectionGuidance["ar-MSA"].ineligible).toMatch(
-      /منهجان على الأقل لمستفيد واحد.*الشراء لا يتأثر/,
+      /كل ما بقي في الطلب لمستفيد واحد وفيه منهجان على الأقل.*الشراء لا يتأثر/,
     );
     expect(selectionGuidance["ar-Gulf"].ineligible).toMatch(
-      /منهجين على الأقل لنفس المستفيد.*الشراء ما يتأثر/,
+      /كل اللي باقي في الطلب لمستفيد واحد وفيه منهجين على الأقل.*الشراء ما يتأثر/,
     );
   });
 
