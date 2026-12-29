@@ -15,6 +15,11 @@ export type TransferReviewSummaryResult = {
   amountText: string;
   /** When the receipt was received, ready to show, its time zone included. */
   receiptTimeText: string;
+  /**
+   * Optional: when the money arrived, as the server alone says, ready to show. It is a time of its
+   * own, apart from the receipt's; left out, the summary says it is not confirmed yet.
+   */
+  arrivalTimeText?: string | null;
   /** The last moment to upload the receipt, ready to show, its time zone included. */
   cutoffText: string;
   /** Where the review stands, as the server says; nothing is worked out here. */
@@ -30,12 +35,15 @@ type Copy = {
   method: string;
   methods: Record<TransferReviewMethod, string>;
   receiptTime: string;
+  arrivalTime: string;
+  arrivalUnknown: string;
   cutoff: string;
   state: string;
   states: Record<TransferReviewState, string>;
   pictureAlone: string;
   match: string;
   termsHeld: string;
+  periodStart: string;
 };
 const copy: Record<SupportedLocale, Copy> = {
   "ar-EG": {
@@ -45,12 +53,19 @@ const copy: Record<SupportedLocale, Copy> = {
     method: "طريقة التحويل",
     methods: { bank: "تحويل بنكي", instapay: "إنستاباي" },
     receiptTime: "وقت استلام الإيصال",
+    arrivalTime: "وقت وصول المبلغ",
+    arrivalUnknown: "وقت وصول المبلغ لسه مش مؤكّد",
     cutoff: "آخر ميعاد لرفع الإيصال",
     state: "موقف المراجعة",
-    states: { needsMatch: "محتاج مطابقة", ambiguous: "المطابقة مش واضحة", matched: "تمت المطابقة" },
+    states: {
+      needsMatch: "محتاج مطابقة",
+      ambiguous: "المطابقة مش واضحة",
+      matched: "الحركة مطابقة، ولسه محتاجة اعتماد",
+    },
     pictureAlone: "صورة الإيصال لوحدها مش إثبات إن الفلوس وصلت.",
     match: "طابق المبلغ والعملة والحركة الفريدة في الحساب قبل أي قرار.",
     termsHeld: "السعر والخصم الأصليين محفوظين للمراجعة دي.",
+    periodStart: "أي مدة في الطلب بتبدأ مع التفعيل، مش من وقت الإيصال ولا من وقت وصول المبلغ.",
   },
   "ar-MSA": {
     title: "ملخص مراجعة التحويل",
@@ -59,16 +74,19 @@ const copy: Record<SupportedLocale, Copy> = {
     method: "طريقة التحويل",
     methods: { bank: "تحويل بنكي", instapay: "إنستاباي" },
     receiptTime: "وقت استلام الإيصال",
+    arrivalTime: "وقت وصول المبلغ",
+    arrivalUnknown: "وقت وصول المبلغ غير مؤكد بعد",
     cutoff: "آخر موعد لرفع الإيصال",
     state: "حالة المراجعة",
     states: {
       needsMatch: "بحاجة إلى مطابقة",
       ambiguous: "المطابقة غير واضحة",
-      matched: "تمت المطابقة",
+      matched: "الحركة مطابقة، وما زالت بحاجة إلى اعتماد",
     },
     pictureAlone: "صورة الإيصال وحدها لا تثبت وصول المال.",
     match: "طابق المبلغ والعملة والحركة الفريدة في الحساب قبل أي قرار.",
     termsHeld: "السعر والخصم الأصليان محفوظان لهذه المراجعة.",
+    periodStart: "أي مدة في الطلب تبدأ مع التفعيل، لا من وقت الإيصال ولا من وقت وصول المبلغ.",
   },
   "ar-Gulf": {
     title: "ملخص مراجعة التحويل",
@@ -77,12 +95,19 @@ const copy: Record<SupportedLocale, Copy> = {
     method: "طريقة التحويل",
     methods: { bank: "تحويل بنكي", instapay: "إنستاباي" },
     receiptTime: "وقت استلام الإيصال",
+    arrivalTime: "وقت وصول المبلغ",
+    arrivalUnknown: "وقت وصول المبلغ للحين مو مؤكد",
     cutoff: "آخر موعد لرفع الإيصال",
     state: "حالة المراجعة",
-    states: { needsMatch: "يحتاج مطابقة", ambiguous: "المطابقة مو واضحة", matched: "تمت المطابقة" },
+    states: {
+      needsMatch: "يحتاج مطابقة",
+      ambiguous: "المطابقة مو واضحة",
+      matched: "الحركة مطابقة، وللحين تحتاج اعتماد",
+    },
     pictureAlone: "صورة الإيصال لحالها ما تثبت إن المبلغ وصل.",
     match: "طابق المبلغ والعملة والحركة الفريدة في الحساب قبل أي قرار.",
     termsHeld: "السعر والخصم الأصليين محفوظين لهذه المراجعة.",
+    periodStart: "أي مدة في الطلب تبدأ مع التفعيل، مو من وقت الإيصال ولا من وقت وصول المبلغ.",
   },
   en: {
     title: "Transfer review summary",
@@ -91,13 +116,21 @@ const copy: Record<SupportedLocale, Copy> = {
     method: "Transfer method",
     methods: { bank: "Bank transfer", instapay: "InstaPay" },
     receiptTime: "Receipt received at",
+    arrivalTime: "Money arrived at",
+    arrivalUnknown: "The time the money arrived is not confirmed yet",
     cutoff: "Upload the receipt by",
     state: "Review state",
-    states: { needsMatch: "Needs matching", ambiguous: "Match unclear", matched: "Matched" },
+    states: {
+      needsMatch: "Needs matching",
+      ambiguous: "Match unclear",
+      matched: "The entry matches and still needs approval",
+    },
     pictureAlone: "The receipt picture alone does not prove the money arrived.",
     match:
       "Match the amount, the currency and the unique entry in the account before any decision.",
     termsHeld: "The original price and discount are held for this review.",
+    periodStart:
+      "Any period in the order starts at activation, not at the receipt time or the time the money arrived.",
   },
 };
 
@@ -115,6 +148,8 @@ const isShown = (value: unknown): value is string =>
 const isFormatted = (value: unknown): value is string =>
   isText(value) && isShown(value.replace(formatterMarks, ""));
 
+const isBlank = (value: unknown) => typeof value === "string" && value.trim() === "";
+
 function read(result: unknown, contextKey: unknown, text: Copy) {
   if (!isText(contextKey) || typeof result !== "object" || result === null) return null;
   const given = result as Partial<TransferReviewSummaryResult>;
@@ -126,15 +161,24 @@ function read(result: unknown, contextKey: unknown, text: Copy) {
   if (typeof given.originalTermsHeld !== "boolean") return null;
   if (!isShown(given.orderText) || !isFormatted(given.amountText)) return null;
   if (!isFormatted(given.receiptTimeText) || !isFormatted(given.cutoffText)) return null;
-  return given as TransferReviewSummaryResult;
+  // Left out or blank, the arrival is simply not confirmed; anything else must be fit to show.
+  const arrival = given.arrivalTimeText;
+  const arrivalGiven = arrival !== undefined && arrival !== null && !isBlank(arrival);
+  if (arrivalGiven && !isFormatted(arrival)) return null;
+  return {
+    ...(given as TransferReviewSummaryResult),
+    arrivalTimeText: arrivalGiven ? arrival : null,
+  };
 }
 
 /**
  * Presentation only, for an authorised reviewer: what the server says about one transfer under
  * review. Every value is shown as it came; nothing is worked out, read or called here, and there
  * is nothing to press: no approval, no name, no link, no account number. It always reminds the
- * reviewer that a receipt picture alone does not prove money arrived, and what to match. It never
- * says the order is active or approved. An answer for another context, or with any part missing,
+ * reviewer that a receipt picture alone does not prove money arrived, and what to match. A matched entry is
+ * worded as still needing approval, the time the money arrived is its own value and never taken
+ * from the receipt's, and any period is said to start at activation. It never says the order is
+ * active or approved. An answer for another context, or with any part missing,
  * unknown or unfit to show, shows nothing at all.
  */
 export function TransferReviewSummary({
@@ -158,6 +202,7 @@ export function TransferReviewSummary({
     [text.amount, shown.amountText, undefined],
     [text.method, text.methods[shown.method], undefined],
     [text.receiptTime, shown.receiptTimeText, undefined],
+    [text.arrivalTime, shown.arrivalTimeText ?? text.arrivalUnknown, undefined],
     [text.cutoff, shown.cutoffText, undefined],
     [text.state, text.states[shown.reviewState], undefined],
   ];
@@ -186,6 +231,7 @@ export function TransferReviewSummary({
       <div role="note" className="space-y-1 rounded-md border border-dashed p-3">
         <p className="font-semibold">{text.pictureAlone}</p>
         <p>{text.match}</p>
+        <p>{text.periodStart}</p>
       </div>
       {shown.originalTermsHeld && <p>{text.termsHeld}</p>}
     </section>

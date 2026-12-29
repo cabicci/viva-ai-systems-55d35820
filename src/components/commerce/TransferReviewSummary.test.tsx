@@ -25,14 +25,17 @@ const words = {
     bank: "تحويل بنكي",
     instapay: "إنستاباي",
     receiptTime: "وقت استلام الإيصال",
+    arrivalTime: "وقت وصول المبلغ",
+    arrivalUnknown: "وقت وصول المبلغ لسه مش مؤكّد",
     cutoff: "آخر ميعاد لرفع الإيصال",
     state: "موقف المراجعة",
     needsMatch: "محتاج مطابقة",
     ambiguous: "المطابقة مش واضحة",
-    matched: "تمت المطابقة",
+    matched: "الحركة مطابقة، ولسه محتاجة اعتماد",
     pictureAlone: "صورة الإيصال لوحدها مش إثبات إن الفلوس وصلت.",
     match: "طابق المبلغ والعملة والحركة الفريدة في الحساب قبل أي قرار.",
     termsHeld: "السعر والخصم الأصليين محفوظين للمراجعة دي.",
+    periodStart: "أي مدة في الطلب بتبدأ مع التفعيل، مش من وقت الإيصال ولا من وقت وصول المبلغ.",
   },
   "ar-MSA": {
     title: "ملخص مراجعة التحويل",
@@ -42,14 +45,17 @@ const words = {
     bank: "تحويل بنكي",
     instapay: "إنستاباي",
     receiptTime: "وقت استلام الإيصال",
+    arrivalTime: "وقت وصول المبلغ",
+    arrivalUnknown: "وقت وصول المبلغ غير مؤكد بعد",
     cutoff: "آخر موعد لرفع الإيصال",
     state: "حالة المراجعة",
     needsMatch: "بحاجة إلى مطابقة",
     ambiguous: "المطابقة غير واضحة",
-    matched: "تمت المطابقة",
+    matched: "الحركة مطابقة، وما زالت بحاجة إلى اعتماد",
     pictureAlone: "صورة الإيصال وحدها لا تثبت وصول المال.",
     match: "طابق المبلغ والعملة والحركة الفريدة في الحساب قبل أي قرار.",
     termsHeld: "السعر والخصم الأصليان محفوظان لهذه المراجعة.",
+    periodStart: "أي مدة في الطلب تبدأ مع التفعيل، لا من وقت الإيصال ولا من وقت وصول المبلغ.",
   },
   "ar-Gulf": {
     title: "ملخص مراجعة التحويل",
@@ -59,14 +65,17 @@ const words = {
     bank: "تحويل بنكي",
     instapay: "إنستاباي",
     receiptTime: "وقت استلام الإيصال",
+    arrivalTime: "وقت وصول المبلغ",
+    arrivalUnknown: "وقت وصول المبلغ للحين مو مؤكد",
     cutoff: "آخر موعد لرفع الإيصال",
     state: "حالة المراجعة",
     needsMatch: "يحتاج مطابقة",
     ambiguous: "المطابقة مو واضحة",
-    matched: "تمت المطابقة",
+    matched: "الحركة مطابقة، وللحين تحتاج اعتماد",
     pictureAlone: "صورة الإيصال لحالها ما تثبت إن المبلغ وصل.",
     match: "طابق المبلغ والعملة والحركة الفريدة في الحساب قبل أي قرار.",
     termsHeld: "السعر والخصم الأصليين محفوظين لهذه المراجعة.",
+    periodStart: "أي مدة في الطلب تبدأ مع التفعيل، مو من وقت الإيصال ولا من وقت وصول المبلغ.",
   },
   en: {
     title: "Transfer review summary",
@@ -76,15 +85,19 @@ const words = {
     bank: "Bank transfer",
     instapay: "InstaPay",
     receiptTime: "Receipt received at",
+    arrivalTime: "Money arrived at",
+    arrivalUnknown: "The time the money arrived is not confirmed yet",
     cutoff: "Upload the receipt by",
     state: "Review state",
     needsMatch: "Needs matching",
     ambiguous: "Match unclear",
-    matched: "Matched",
+    matched: "The entry matches and still needs approval",
     pictureAlone: "The receipt picture alone does not prove the money arrived.",
     match:
       "Match the amount, the currency and the unique entry in the account before any decision.",
     termsHeld: "The original price and discount are held for this review.",
+    periodStart:
+      "Any period in the order starts at activation, not at the receipt time or the time the money arrived.",
   },
 } satisfies Record<SupportedLocale, object>;
 // The formatter language each site language would most likely use; the choice is the parent's.
@@ -131,6 +144,7 @@ describe.each(SUPPORTED_LOCALES)("TransferReviewSummary in %s", (locale) => {
       text.amount,
       text.method,
       text.receiptTime,
+      text.arrivalTime,
       text.cutoff,
       text.state,
     ]);
@@ -140,7 +154,9 @@ describe.each(SUPPORTED_LOCALES)("TransferReviewSummary in %s", (locale) => {
     expect(under(text.receiptTime).textContent).toBe(result.receiptTimeText);
     expect(under(text.cutoff).textContent).toBe(result.cutoffText);
     expect(under(text.state).textContent).toBe(text.needsMatch);
-    expect(screen.getByRole("note").textContent).toBe(text.pictureAlone + text.match);
+    expect(screen.getByRole("note").textContent).toBe(
+      text.pictureAlone + text.match + text.periodStart,
+    );
     expect(container.textContent).not.toContain(text.termsHeld);
   });
 
@@ -150,7 +166,9 @@ describe.each(SUPPORTED_LOCALES)("TransferReviewSummary in %s", (locale) => {
       show({ locale, result: { ...result, reviewState, method: "instapay" } });
       expect(under(text.state).textContent).toBe(text[reviewState]);
       expect(under(text.method).textContent).toBe(text.instapay);
-      expect(screen.getByRole("note").textContent).toBe(text.pictureAlone + text.match);
+      expect(screen.getByRole("note").textContent).toBe(
+        text.pictureAlone + text.match + text.periodStart,
+      );
     },
   );
 
@@ -164,7 +182,7 @@ describe.each(SUPPORTED_LOCALES)("TransferReviewSummary in %s", (locale) => {
   it("claims no activation or approval, and names no zone or account of its own", () => {
     const own = Object.values(text).join(" ");
     expect(own).not.toMatch(
-      /[0-9٠-٩@]|القاهرة|Cairo|توقيت|approved|activated|active|اتفعّل|مفعّل|تم التفعيل|اعتماد|موافق|IBAN|EGP|USD/i,
+      /[0-9٠-٩@]|القاهرة|Cairo|توقيت|approved|activated|is active|اتفعّل|مفعّل|تم التفعيل|تم الاعتماد|موافق|IBAN|EGP|USD/i,
     );
   });
 
@@ -259,5 +277,72 @@ describe("TransferReviewSummary", () => {
     expect(
       container.querySelector(".truncate, .whitespace-nowrap, [class*='w-['], .overflow-hidden"),
     ).toBeNull();
+  });
+});
+
+describe.each(SUPPORTED_LOCALES)("TransferReviewSummary on matching and times, in %s", (locale) => {
+  const text = words[locale];
+
+  it("words a matched entry as still needing approval, and no other state mentions approval", () => {
+    show({ locale, result: { ...result, reviewState: "matched" } });
+    expect(under(text.state).textContent).toBe(text.matched);
+    expect(text.matched).toMatch(
+      /محتاجة اعتماد|بحاجة إلى اعتماد|تحتاج اعتماد|still needs approval/,
+    );
+    expect(`${text.needsMatch} ${text.ambiguous}`).not.toMatch(/اعتماد|approv/i);
+  });
+
+  it("says the money's arrival is not confirmed when the server gives no time for it", () => {
+    show({ locale });
+    expect(under(text.arrivalTime).textContent).toBe(text.arrivalUnknown);
+    expect(under(text.receiptTime).textContent).toBe(result.receiptTimeText);
+  });
+
+  it("shows the arrival time as given, apart from the receipt's", () => {
+    show({ locale, result: { ...result, arrivalTimeText: "\u200fARRIVAL DAY\u200f, 00:00" } });
+    expect(under(text.arrivalTime).textContent).toBe("\u200fARRIVAL DAY\u200f, 00:00");
+    expect(under(text.receiptTime).textContent).toBe(result.receiptTimeText);
+    expect(under(text.arrivalTime)).not.toHaveAttribute("dir");
+  });
+
+  it("says any period starts at activation, and promises no date", () => {
+    show({ locale, result: { ...result, reviewState: "matched", arrivalTimeText: "ARRIVAL DAY" } });
+    expect(screen.getByRole("note").textContent).toContain(text.periodStart);
+    expect(text.periodStart).toMatch(/مع التفعيل|at activation/);
+    expect(`${text.periodStart} ${text.arrivalUnknown}`).not.toMatch(/[0-9٠-٩]/);
+  });
+});
+
+describe("TransferReviewSummary arrival time", () => {
+  it.each<[string, unknown]>([
+    ["left out", undefined],
+    ["null", null],
+    ["empty", ""],
+    ["blank", "   "],
+  ])("is not confirmed when %s, whatever the state and the other times", (_, arrivalTimeText) => {
+    for (const reviewState of ["needsMatch", "ambiguous", "matched"] as const) {
+      show({ result: { ...result, reviewState, arrivalTimeText } });
+      expect(under(words.en.arrivalTime).textContent).toBe(words.en.arrivalUnknown);
+      expect(under(words.en.state).textContent).toBe(words.en[reviewState]);
+      cleanup();
+    }
+  });
+
+  it.each<[string, unknown]>([
+    ["a number", 0],
+    ["a date", new Date(0)],
+    ["a yes", true],
+    ["marks only", "\u200f\u200e"],
+    ["turned around", "A\u202eB"],
+    ["with a line break", "A\nB"],
+    ["too long to be a time", "A".repeat(201)],
+  ])("hides the whole summary when it is given as %s", (_, arrivalTimeText) => {
+    const { container } = show({ result: { ...result, arrivalTimeText } });
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it("still offers nothing to press", () => {
+    const { container } = show({ result: { ...result, arrivalTimeText: "ARRIVAL DAY" } });
+    expect(container.querySelector("a, button, form, input, select, textarea")).toBeNull();
   });
 });
