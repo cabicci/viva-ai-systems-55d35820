@@ -52,10 +52,7 @@ export async function handleLiveCheckout(request: Request): Promise<Response> {
   if (!parsed.success)
     return Response.json({ error: "INVALID_CHECKOUT_SELECTION" }, { status: 400, headers });
   if (PAID_PURCHASES_PAUSED) {
-    return Response.json(
-      { error: "STRIPE_LIVE_CHECKOUT_DISABLED" },
-      { status: 503, headers },
-    );
+    return Response.json({ error: "STRIPE_LIVE_CHECKOUT_DISABLED" }, { status: 503, headers });
   }
   const { createLiveCheckout } = await import("./stripe-live");
   const result = await createLiveCheckout(user, parsed.data, origin, liveRuntime());
