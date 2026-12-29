@@ -4,7 +4,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { LocaleProvider } from "@/lib/locale/locale-context";
 import { LOCALE_META, SUPPORTED_LOCALES, type SupportedLocale } from "@/lib/locale/types";
 import type { ChosenOfferData } from "./ChosenOffer";
-import { CourseOrderView, type CourseOrderResult } from "./CourseOrderView";
+import {
+  CourseOrderView,
+  type CourseOrderRecovery,
+  type CourseOrderResult,
+} from "./CourseOrderView";
 import type {
   CourseConfirmReply,
   CourseResumeState,
@@ -113,6 +117,9 @@ type Setup = {
   readNumber?: number;
   result?: unknown;
   beneficiaries?: CourseSelectionBeneficiary[];
+  recovery?: unknown;
+  canRetry?: boolean;
+  canHelp?: boolean;
 };
 function show(setup: Setup = {}) {
   const onReview = vi.fn<(request: CourseReviewRequest) => Promise<CourseReviewReply>>(
@@ -125,6 +132,8 @@ function show(setup: Setup = {}) {
   const onOrderAction = vi.fn<
     (action: OrderResponseAction, target: ResumeOrderTarget) => Promise<void>
   >(async () => {});
+  const onRetryRead = vi.fn<() => Promise<void>>(async () => {});
+  const onHelp = vi.fn<() => void>();
   const page = (now: Setup) => (
     <LocaleProvider effectiveLocale={now.locale ?? "en"}>
       <CourseOrderView
@@ -138,6 +147,9 @@ function show(setup: Setup = {}) {
         onConfirm={onConfirm}
         onResume={onResume}
         onOrderAction={onOrderAction}
+        recovery={now.recovery as CourseOrderRecovery | undefined}
+        onRetryRead={now.canRetry ? onRetryRead : undefined}
+        onHelp={now.canHelp ? onHelp : undefined}
       />
     </LocaleProvider>
   );
@@ -148,6 +160,8 @@ function show(setup: Setup = {}) {
     onConfirm,
     onResume,
     onOrderAction,
+    onRetryRead,
+    onHelp,
     container: view.container,
     again: (next: Setup) => {
       last = { ...last, ...next };
@@ -598,5 +612,320 @@ describe("CourseOrderView", () => {
     again({ context: "family-a" });
     expect(isChoosing()).toBe(true);
     expect(screen.queryByText(words.en.checking)).toBeNull();
+  });
+});
+
+describe("CourseOrderView recovery after a lost confirmation", () => {
+  const recoveryWords = {
+    "ar-EG": {
+      waiting: "طلبك وصل ولسه مستني. مش محتاج تبعت أو تأكد تاني.",
+      failed: "معرفناش نقرا حالة طلبك دلوقتي. تقدر تجرّب تاني.",
+      unconfirmed: "لسه مش قادرين نأكد حالة طلبك. مش محتاج تبعت أو تأكد تاني.",
+      hidden: "مش هنقدر نعرض تفاصيل الطلب ده هنا.",
+      accepted: "طلبك اتقبل. تفاصيله لسه ما وصلتش هنا.",
+      cancelled: "الطلب ده اتلغى.",
+      until: "مستني لحد: Expiry text",
+      retry: "شوف حالة الطلب",
+      help: "تواصل معانا",
+    },
+    "ar-MSA": {
+      waiting: "وصل طلبك وما زال قيد الانتظار. لا حاجة إلى الإرسال أو التأكيد مرة أخرى.",
+      failed: "تعذّرت قراءة حالة طلبك الآن. يمكنك المحاولة مرة أخرى.",
+      unconfirmed: "لا يمكننا تأكيد حالة طلبك بعد. لا حاجة إلى الإرسال أو التأكيد مرة أخرى.",
+      hidden: "لا يمكن عرض تفاصيل هذا الطلب هنا.",
+      accepted: "قُبل طلبك. لم تصل تفاصيله إلى هنا بعد.",
+      cancelled: "أُلغي هذا الطلب.",
+      until: "قيد الانتظار حتى: Expiry text",
+      retry: "عرض حالة الطلب",
+      help: "تواصل معنا",
+    },
+    "ar-Gulf": {
+      waiting: "طلبك وصل ولسا ينتظر. ما تحتاج ترسل أو تأكد مرة ثانية.",
+      failed: "ما قدرنا نقرا حالة طلبك الحين. تقدر تجرّب مرة ثانية.",
+      unconfirmed: "للحين ما نقدر نأكد حالة طلبك. ما تحتاج ترسل أو تأكد مرة ثانية.",
+      hidden: "ما نقدر نعرض تفاصيل هالطلب هنا.",
+      accepted: "طلبك انقبل. تفاصيله للحين ما وصلت هنا.",
+      cancelled: "هالطلب انلغى.",
+      until: "ينتظر لين: Expiry text",
+      retry: "شوف حالة الطلب",
+      help: "تواصل معنا",
+    },
+    en: {
+      waiting:
+        "Your order arrived and is still waiting. There is no need to send or confirm again.",
+      failed: "We could not read where your order stands now. You can try again.",
+      unconfirmed:
+        "We cannot confirm where your order stands yet. There is no need to send or confirm again.",
+      hidden: "The details of this order cannot be shown here.",
+      accepted: "Your order was accepted. Its details have not arrived here yet.",
+      cancelled: "This order was cancelled.",
+      until: "Waiting until: Expiry text",
+      retry: "Check the order status",
+      help: "Contact us",
+    },
+  } as const;
+  const en = recoveryWords.en;
+  const statuses = ["waiting", "failed", "unconfirmed", "hidden", "accepted", "cancelled"] as const;
+  const recoveryOf = (readNumber: number, status: string = "waiting", more: object = {}) => ({
+    sessionKey: "session-a",
+    context: "family-a",
+    offerReference: "offer-a",
+    readNumber,
+    status,
+    ...more,
+  });
+  /** Confirms with a lost reply, on a screen that offers reading again and help. */
+  const lose = async (setup: Setup = {}) => {
+    const shown = show({ canRetry: true, canHelp: true, ...setup });
+    const held = hold(shown.onConfirm);
+    await chooseAndAsk(setup.locale ?? "en");
+    await act(async () => {
+      fireEvent.click(
+        within(dialog()!)
+          .getAllByRole("button")
+          .find((button) => button.hasAttribute("aria-disabled"))!,
+      );
+    });
+    await held.reject();
+    return shown;
+  };
+  const retryButton = (locale: SupportedLocale = "en") =>
+    screen.queryByRole("button", { name: recoveryWords[locale].retry });
+
+  it.each(SUPPORTED_LOCALES)(
+    "says each state plainly, with no order and no way to pay, in %s",
+    async (locale) => {
+      const text = recoveryWords[locale];
+      const { again, container, onOrderAction, onReview, onConfirm } = await lose({ locale });
+      // Before any read: the plain wait, and the learner's own way to read.
+      expect(seen(container)).toBe(words[locale].checking + text.retry);
+      expect(new Set(statuses.map((status) => text[status])).size).toBe(statuses.length);
+
+      let readNumber = 0;
+      for (const status of statuses) {
+        readNumber += 1;
+        again({
+          readNumber,
+          recovery: recoveryOf(readNumber, status, { expiresText: "Expiry text" }),
+        });
+        const note = screen.getByRole("status");
+        expect(note).toHaveTextContent(text[status]);
+        expect(note).toHaveAttribute("dir", LOCALE_META[locale].dir);
+        // The time shows for a waiting order only.
+        if (status === "waiting") {
+          expect(note).toHaveTextContent(text.until);
+          expect(screen.getByText("Expiry text").tagName).toBe("BDI");
+        } else {
+          expect(seen(container)).not.toContain("Expiry text");
+        }
+        const names = screen.queryAllByRole("button").map((b) => b.textContent);
+        expect(names).toEqual(
+          status === "hidden" ? [text.help] : status === "cancelled" ? [] : [text.retry],
+        );
+        expect(dialog()).toBeNull();
+        expect(isChoosing()).toBe(false);
+        expect(seen(container)).not.toMatch(/Total text|Price text|Child One|Course A/);
+      }
+      expect(onOrderAction).not.toHaveBeenCalled();
+      expect(onReview).toHaveBeenCalledTimes(1);
+      expect(onConfirm).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("shows no time for a waiting order that has none", async () => {
+    const { again, container } = await lose();
+    for (const expiresText of [undefined, "", "  ", 5]) {
+      again({ readNumber: 1, recovery: recoveryOf(1, "waiting", { expiresText }) });
+      expect(seen(container)).toBe(en.waiting + en.retry);
+    }
+  });
+
+  it("asks for one read per press, and takes no new press until it settles", async () => {
+    const { onRetryRead, onReview, onConfirm, onOrderAction } = await lose();
+    let settle: () => void = () => {};
+    onRetryRead.mockImplementationOnce(() => new Promise<void>((resolve) => (settle = resolve)));
+    const button = retryButton()!;
+    await act(async () => {
+      fireEvent.click(button);
+      fireEvent.click(button);
+    });
+    await press(en.retry);
+    expect(onRetryRead).toHaveBeenCalledTimes(1);
+    expect(button).toHaveAttribute("aria-disabled", "true");
+    expect(button).not.toBeDisabled();
+
+    await act(async () => settle());
+    expect(button).toHaveAttribute("aria-disabled", "false");
+    await press(en.retry);
+    expect(onRetryRead).toHaveBeenCalledTimes(2);
+    // Reading again creates, confirms and pays nothing.
+    expect(onReview).toHaveBeenCalledTimes(1);
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+    expect(onOrderAction).not.toHaveBeenCalled();
+  });
+
+  it("goes from a failed read to a good one by the learner's presses", async () => {
+    const { again, onRetryRead, container } = await lose();
+    onRetryRead.mockRejectedValueOnce(new Error("lost"));
+    await press(en.retry);
+    again({ readNumber: 1, recovery: recoveryOf(1, "failed") });
+    expect(seen(container)).toBe(en.failed + en.retry);
+    expect(retryButton()).toHaveAttribute("aria-disabled", "false");
+
+    await press(en.retry);
+    expect(onRetryRead).toHaveBeenCalledTimes(2);
+    // The newer read is out: what the older one said goes at once.
+    again({ readNumber: 2 });
+    expect(seen(container)).toBe(words.en.checking + en.retry);
+    again({ recovery: recoveryOf(2, "waiting", { expiresText: "Expiry text" }) });
+    expect(seen(container)).toBe(en.waiting + en.until + en.retry);
+  });
+
+  it("drops the earlier read's time when the next read fails", async () => {
+    const { again, container } = await lose();
+    again({ readNumber: 1, recovery: recoveryOf(1, "waiting", { expiresText: "Expiry text" }) });
+    expect(seen(container)).toContain("Expiry text");
+    again({ readNumber: 2, recovery: recoveryOf(2, "failed", { expiresText: "Expiry text" }) });
+    expect(seen(container)).toBe(en.failed + en.retry);
+  });
+
+  it("does not take a read that began before the confirmation ended", async () => {
+    const shown = show({ canRetry: true, readNumber: 1 });
+    await chooseAndAsk();
+    const held = hold(shown.onConfirm);
+    await press(parts.confirm);
+    // Read 1 is out while the confirmation is; its answer comes after the confirmation is lost.
+    shown.again({ recovery: recoveryOf(1, "cancelled") });
+    expect(dialog()).not.toBeNull();
+    expect(retryButton()).toBeNull();
+    await held.reject();
+    expect(seen(shown.container)).toBe(words.en.checking + en.retry);
+    shown.again({ recovery: recoveryOf(1, "accepted") });
+    expect(seen(shown.container)).toBe(words.en.checking + en.retry);
+    shown.again({ readNumber: 2, recovery: recoveryOf(2, "accepted") });
+    expect(seen(shown.container)).toBe(en.accepted + en.retry);
+  });
+
+  it.each([
+    ["another session", { sessionKey: "session-b" }],
+    ["another family", { context: "family-b" }],
+    ["another offer", { offerReference: "offer-b" }],
+    ["no offer", { offerReference: undefined }],
+    ["an older read", { readNumber: 1 }],
+    ["a read that was never made", { readNumber: 3 }],
+    ["a damaged read number", { readNumber: "2" }],
+    ["an unknown state", { status: "paid" }],
+    ["a state from the object's own parts", { status: "toString" }],
+    ["no state", { status: undefined }],
+  ])("keeps the plain wait on a recovery for %s", async (_, more) => {
+    const { again, container } = await lose();
+    again({ readNumber: 2, recovery: recoveryOf(2, "accepted", more) });
+    expect(seen(container)).toBe(words.en.checking + en.retry);
+  });
+
+  it("offers no reading again without the parent's way to do it, and no help without the parent's", async () => {
+    const { again, container } = await lose({ canRetry: false, canHelp: false });
+    expect(seen(container)).toBe(words.en.checking);
+    again({ readNumber: 1, recovery: recoveryOf(1, "hidden") });
+    expect(seen(container)).toBe(en.hidden);
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it("passes the parent's help for a hidden order, and nothing about the order", async () => {
+    const { again, onHelp, onRetryRead } = await lose();
+    again({ readNumber: 1, recovery: recoveryOf(1, "hidden") });
+    await press(en.help);
+    expect(onHelp).toHaveBeenCalledExactlyOnceWith(expect.anything());
+    expect(onRetryRead).not.toHaveBeenCalled();
+  });
+
+  it("puts a sound order of the offer before the recovery, whatever its state", async () => {
+    for (const outcome of ["accepted", "active", "expired", undefined]) {
+      cleanup();
+      const { again, container } = await lose();
+      again({ readNumber: 1, recovery: recoveryOf(1, "cancelled") });
+      expect(seen(container)).toBe(en.cancelled);
+      // Both come with the newest read: the order is shown.
+      const state = stateOf("order-a", "family-a", {
+        replies: [{ orderReference: "order-a", context: "family-a", requestNumber: 1, outcome }],
+      });
+      again({ readNumber: 2, recovery: recoveryOf(2, "waiting"), result: orderOf(2, { state }) });
+      expect(seen(container)).not.toContain(en.waiting);
+      expect(screen.queryByText(en.cancelled)).toBeNull();
+      expect(screen.queryByText(words.en.checking)).toBeNull();
+      expect(container.querySelector("[hidden]")).toBeNull();
+      // And it stays when the recovery alone comes again.
+      again({ readNumber: 3, recovery: recoveryOf(3, "cancelled") });
+      expect(seen(container)).toBe(words.en.checking);
+    }
+  });
+
+  it("keeps the recovery when the order that comes is from an older read or another offer", async () => {
+    const { again, container } = await lose();
+    again({ readNumber: 2, recovery: recoveryOf(2, "accepted"), result: orderOf(1) });
+    expect(seen(container)).toBe(en.accepted + en.retry);
+    again({ result: orderOf(2, { offerReference: "offer-b" }) });
+    expect(seen(container)).toBe(en.accepted + en.retry);
+    expect(screen.queryByRole("button", { name: parts.pay })).toBeNull();
+  });
+
+  it("returns to the choice only by the server's explicit 'none', not by a recovery", async () => {
+    const { again, container } = await lose();
+    for (const status of ["cancelled", "failed", "unconfirmed"]) {
+      again({ readNumber: 1, recovery: recoveryOf(1, status) });
+      expect(isChoosing()).toBe(false);
+    }
+    await act(async () => {
+      again({ readNumber: 2, recovery: recoveryOf(2, "cancelled"), result: noneOf(2) });
+    });
+    expect(isChoosing()).toBe(true);
+    expect(screen.getAllByText(parts.stale)).toHaveLength(1);
+    expect(seen(container)).not.toContain(en.cancelled);
+    expect(retryButton()).toBeNull();
+  });
+
+  it.each([
+    ["the account", { sessionKey: "session-b" }, { sessionKey: "session-a" }],
+    ["the family", { context: "family-b" }, { context: "family-a" }],
+  ])("drops the recovery when %s changes, even after it changes back", async (_, away, back) => {
+    const { again, container, onRetryRead } = await lose();
+    let settle: () => void = () => {};
+    onRetryRead.mockImplementationOnce(() => new Promise<void>((resolve) => (settle = resolve)));
+    await press(en.retry);
+    again({ readNumber: 1, recovery: recoveryOf(1, "accepted") });
+    expect(seen(container)).toContain(en.accepted);
+
+    again(away);
+    expect(seen(container)).not.toContain(en.accepted);
+    expect(retryButton()).toBeNull();
+    expect(isChoosing()).toBe(true);
+    again(back);
+    expect(seen(container)).not.toContain(en.accepted);
+    expect(isChoosing()).toBe(true);
+    again({ readNumber: 2, recovery: recoveryOf(2, "accepted") });
+    expect(seen(container)).not.toContain(en.accepted);
+    // The old read settles late and changes nothing.
+    await act(async () => settle());
+    expect(isChoosing()).toBe(true);
+    expect(onRetryRead).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers no recovery before a confirmation, for a resumed order, or beside an order", async () => {
+    const first = show({ canRetry: true, readNumber: 1, recovery: recoveryOf(1, "accepted") });
+    expect(isChoosing()).toBe(true);
+    expect(retryButton()).toBeNull();
+    expect(seen(first.container)).not.toContain(en.accepted);
+
+    cleanup();
+    const resumed = show({ canRetry: true });
+    resumed.onReview.mockResolvedValueOnce({ kind: "resume", state: "accepted" });
+    await chooseAndAsk();
+    resumed.again({ readNumber: 1, recovery: recoveryOf(1, "cancelled") });
+    expect(seen(resumed.container)).toBe(words.en.checking);
+
+    cleanup();
+    const ordered = show({ canRetry: true, readNumber: 1, result: orderOf(1) });
+    ordered.again({ readNumber: 2, recovery: recoveryOf(2, "cancelled") });
+    expect(seen(ordered.container)).toBe(words.en.checking);
   });
 });

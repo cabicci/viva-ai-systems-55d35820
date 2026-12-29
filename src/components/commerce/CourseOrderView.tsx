@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Button } from "@/components/ui/button";
 import { useLocale } from "@/lib/locale/locale-context";
 import { LOCALE_META, type SupportedLocale } from "@/lib/locale/types";
 import {
@@ -33,12 +34,100 @@ export type CourseOrderResult = {
   | { kind: "none"; offerReference: string }
 );
 
-const copy: Record<SupportedLocale, { checking: string }> = {
-  "ar-EG": { checking: "بنتأكد من حالة طلبك. مش محتاج تبعت أو تأكد تاني." },
-  "ar-MSA": { checking: "نتحقق من حالة طلبك. لا حاجة إلى الإرسال أو التأكيد مرة أخرى." },
-  "ar-Gulf": { checking: "نتأكد من حالة طلبك. ما تحتاج ترسل أو تأكد مرة ثانية." },
+/**
+ * What the parent's newest read says about the offer whose confirmation is awaited, while no
+ * order of it can be shown yet. It never brings an order, a permit or a way to pay.
+ */
+export type CourseOrderRecovery = {
+  sessionKey: string;
+  context: string;
+  /** The offer that was confirmed from this screen. */
+  offerReference: string;
+  /** The number of the parent's read that brought it; it has to begin after the confirmation ended. */
+  readNumber: number;
+  status: CourseOrderRecoveryStatus;
+  /** For "waiting" only: until when, as a ready text. */
+  expiresText?: string;
+};
+export type CourseOrderRecoveryStatus =
+  /** On record and not decided yet. */
+  | "waiting"
+  /** The read itself did not work. */
+  | "failed"
+  /** The server cannot say either way now. */
+  | "unconfirmed"
+  /** There is something, and its details may not be shown here. */
+  | "hidden"
+  /** Accepted, with the order itself still to come by `result`. */
+  | "accepted"
+  /** Cancelled, as the server's explicit word. */
+  | "cancelled";
+
+type Copy = {
+  checking: string;
+  recovery: Record<CourseOrderRecoveryStatus, string>;
+  until: string;
+  retry: string;
+  help: string;
+};
+const copy: Record<SupportedLocale, Copy> = {
+  "ar-EG": {
+    checking: "بنتأكد من حالة طلبك. مش محتاج تبعت أو تأكد تاني.",
+    recovery: {
+      waiting: "طلبك وصل ولسه مستني. مش محتاج تبعت أو تأكد تاني.",
+      failed: "معرفناش نقرا حالة طلبك دلوقتي. تقدر تجرّب تاني.",
+      unconfirmed: "لسه مش قادرين نأكد حالة طلبك. مش محتاج تبعت أو تأكد تاني.",
+      hidden: "مش هنقدر نعرض تفاصيل الطلب ده هنا.",
+      accepted: "طلبك اتقبل. تفاصيله لسه ما وصلتش هنا.",
+      cancelled: "الطلب ده اتلغى.",
+    },
+    until: "مستني لحد",
+    retry: "شوف حالة الطلب",
+    help: "تواصل معانا",
+  },
+  "ar-MSA": {
+    checking: "نتحقق من حالة طلبك. لا حاجة إلى الإرسال أو التأكيد مرة أخرى.",
+    recovery: {
+      waiting: "وصل طلبك وما زال قيد الانتظار. لا حاجة إلى الإرسال أو التأكيد مرة أخرى.",
+      failed: "تعذّرت قراءة حالة طلبك الآن. يمكنك المحاولة مرة أخرى.",
+      unconfirmed: "لا يمكننا تأكيد حالة طلبك بعد. لا حاجة إلى الإرسال أو التأكيد مرة أخرى.",
+      hidden: "لا يمكن عرض تفاصيل هذا الطلب هنا.",
+      accepted: "قُبل طلبك. لم تصل تفاصيله إلى هنا بعد.",
+      cancelled: "أُلغي هذا الطلب.",
+    },
+    until: "قيد الانتظار حتى",
+    retry: "عرض حالة الطلب",
+    help: "تواصل معنا",
+  },
+  "ar-Gulf": {
+    checking: "نتأكد من حالة طلبك. ما تحتاج ترسل أو تأكد مرة ثانية.",
+    recovery: {
+      waiting: "طلبك وصل ولسا ينتظر. ما تحتاج ترسل أو تأكد مرة ثانية.",
+      failed: "ما قدرنا نقرا حالة طلبك الحين. تقدر تجرّب مرة ثانية.",
+      unconfirmed: "للحين ما نقدر نأكد حالة طلبك. ما تحتاج ترسل أو تأكد مرة ثانية.",
+      hidden: "ما نقدر نعرض تفاصيل هالطلب هنا.",
+      accepted: "طلبك انقبل. تفاصيله للحين ما وصلت هنا.",
+      cancelled: "هالطلب انلغى.",
+    },
+    until: "ينتظر لين",
+    retry: "شوف حالة الطلب",
+    help: "تواصل معنا",
+  },
   en: {
     checking: "We are checking where your order stands. There is no need to send or confirm again.",
+    recovery: {
+      waiting:
+        "Your order arrived and is still waiting. There is no need to send or confirm again.",
+      failed: "We could not read where your order stands now. You can try again.",
+      unconfirmed:
+        "We cannot confirm where your order stands yet. There is no need to send or confirm again.",
+      hidden: "The details of this order cannot be shown here.",
+      accepted: "Your order was accepted. Its details have not arrived here yet.",
+      cancelled: "This order was cancelled.",
+    },
+    until: "Waiting until",
+    retry: "Check the order status",
+    help: "Contact us",
   },
 };
 
@@ -106,6 +195,31 @@ function readResult(
   return { kind: "order", readNumber: data.readNumber, state: state as ResumeOrderState };
 }
 
+/**
+ * The recovery as it may be shown now, or nothing. The same guards as for a result, and it has to
+ * be about the awaited offer, from a read that began after its confirmation ended.
+ */
+function readRecovery(
+  recovery: unknown,
+  now: { sessionKey: string; context: string; readNumber: number },
+  after: number,
+  expecting: Expecting | null,
+): { status: CourseOrderRecoveryStatus; expires?: string } | null {
+  if (expecting?.from !== "confirm") return null;
+  if (typeof recovery !== "object" || recovery === null) return null;
+  const data = recovery as Partial<Record<keyof CourseOrderRecovery, unknown>>;
+  if (!isText(now.sessionKey) || !isText(now.context)) return null;
+  if (data.sessionKey !== now.sessionKey || data.context !== now.context) return null;
+  if (!isCount(data.readNumber) || data.readNumber !== now.readNumber) return null;
+  if (data.readNumber <= after || data.readNumber <= expecting.since) return null;
+  if (data.offerReference !== expecting.offerReference) return null;
+  const status = data.status as CourseOrderRecoveryStatus;
+  if (typeof status !== "string" || !Object.hasOwn(copy.en.recovery, status)) return null;
+  return status === "waiting" && isText(data.expiresText)
+    ? { status, expires: data.expiresText.trim() }
+    : { status };
+}
+
 /** Changes the lists the review reads, so it closes its offer; it is never drawn. */
 const CLOSING_TRACK: CourseSelectionTrack = { id: "", name: "", courses: [] };
 
@@ -127,6 +241,9 @@ export function CourseOrderView({
   onConfirm,
   onResume,
   onOrderAction,
+  recovery,
+  onRetryRead,
+  onHelp,
 }: {
   /** The outside session; a new value starts over. */
   sessionKey: string;
@@ -150,6 +267,18 @@ export function CourseOrderView({
   onResume: (state: CourseResumeState) => void;
   /** The steps of the order on screen, exactly as ResumeOrder asks for them. */
   onOrderAction: (action: OrderResponseAction, target: ResumeOrderTarget) => Promise<void>;
+  /**
+   * While a confirmation from here is awaited and no order of it has come: what the newest read
+   * says about that offer. A sound order in `result` always comes first.
+   */
+  recovery?: CourseOrderRecovery;
+  /**
+   * The learner asks to read the order's state again: one read per press, and no new press until
+   * it settles. It creates and pays nothing. Without it no such step is offered.
+   */
+  onRetryRead?: () => Promise<void>;
+  /** The parent's own way to help, offered when the details may not be shown. */
+  onHelp?: () => void;
 }) {
   const { locale } = useLocale();
   const text = copy[locale];
@@ -196,6 +325,35 @@ export function CourseOrderView({
   const isOrderCurrent = shownOrder !== null && shownOrder.readNumber === readNumber;
   const isAwaited = isCurrent && shownOrder === null && expecting !== null;
   const isChecking = isAwaited || (shownOrder !== null && !isOrderCurrent);
+
+  const isOfferAwaited = isAwaited && expecting?.from === "confirm";
+  const recovered = isOfferAwaited
+    ? readRecovery(recovery, { sessionKey, context, readNumber }, turn.after, expecting)
+    : null;
+  // A hidden or cancelled order has nothing more to read from here.
+  const canRetry =
+    isOfferAwaited &&
+    onRetryRead !== undefined &&
+    recovered?.status !== "hidden" &&
+    recovered?.status !== "cancelled";
+  // One read per press; a press while one is out is not another read.
+  const [reading, setReading] = useState<number | null>(null);
+  const isReading = useRef<number | null>(null);
+  const retry = async () => {
+    const mine = round.current;
+    if (!onRetryRead || isReading.current === mine) return;
+    isReading.current = mine;
+    setReading(mine);
+    try {
+      await onRetryRead();
+    } catch {
+      // The parent's next read says what happened; nothing is concluded from this.
+    } finally {
+      // A read asked for before a change of account or family frees nothing after it.
+      if (isReading.current === mine) isReading.current = null;
+      setReading((now) => (now === mine ? null : now));
+    }
+  };
 
   const round = useRef(turn.round);
   const top = useRef(turn.top);
@@ -246,19 +404,47 @@ export function CourseOrderView({
     await onOrderAction(action, target);
   };
 
-  const isOfferAwaited = isAwaited && expecting?.from === "confirm";
   return (
     <div dir={LOCALE_META[locale].dir} className="min-w-0 text-start">
       {isChecking && (
-        <p
-          ref={note}
-          tabIndex={-1}
-          role="status"
-          dir={LOCALE_META[locale].dir}
-          className="rounded-xl border bg-muted/30 p-3 text-sm [overflow-wrap:anywhere]"
-        >
-          {text.checking}
-        </p>
+        <div className="space-y-3 text-sm [overflow-wrap:anywhere]">
+          <p
+            ref={note}
+            tabIndex={-1}
+            role="status"
+            dir={LOCALE_META[locale].dir}
+            className="space-y-1 rounded-xl border bg-muted/30 p-3"
+          >
+            {recovered ? text.recovery[recovered.status] : text.checking}
+            {recovered?.expires !== undefined && (
+              <span className="block text-muted-foreground">
+                {text.until}: <bdi>{recovered.expires}</bdi>
+              </span>
+            )}
+          </p>
+          {canRetry && (
+            // Not `disabled`: that would drop the keyboard focus.
+            <Button
+              type="button"
+              variant="outline"
+              aria-disabled={reading === turn.round}
+              className="h-auto min-h-11 w-full whitespace-normal aria-disabled:cursor-not-allowed aria-disabled:text-muted-foreground"
+              onClick={() => void retry()}
+            >
+              {text.retry}
+            </Button>
+          )}
+          {isOfferAwaited && recovered?.status === "hidden" && onHelp && (
+            <Button
+              type="button"
+              variant="outline"
+              className="h-auto min-h-11 w-full whitespace-normal"
+              onClick={onHelp}
+            >
+              {text.help}
+            </Button>
+          )}
+        </div>
       )}
       {shownOrder ? (
         // Kept while a newer read is out, so a permit used here is not offered a second time.
