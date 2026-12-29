@@ -2,7 +2,7 @@ import { useId } from "react";
 import { Button } from "@/components/ui/button";
 import { LOCALE_META, type SupportedLocale } from "@/lib/locale/types";
 
-/** A discount the server holds for coming renewals; whether it is due is the server's word. */
+/** A discount the server holds for a new subscription to the same plan; whether it is due is the server's word. */
 export type SavedRenewalCredit = {
   /** The session context this credit was read for. */
   contextKey: string;
@@ -24,19 +24,20 @@ type Copy = {
   busy: string;
 };
 const arabicPlan = { month: "الشهرية", year: "السنوية" };
+/** One, two, a few, many: the Arabic count of payments, the same in the three registers. */
+const arabicPayments = (payments: number, count: string, one: string) =>
+  payments === 1
+    ? one
+    : payments === 2
+      ? "دفعتين"
+      : `${count} ${payments <= 10 ? "دفعات" : "دفعة"}`;
 const copy: Record<SupportedLocale, Copy> = {
   "ar-EG": {
     lang: "ar-EG",
     percent: (number) => `${number}٪`,
-    title: "خصم محفوظ ليك على التجديد",
+    title: "ليك خصم محفوظ",
     line: (percent, payments, count, term) =>
-      `خصم ${percent} على ${
-        payments === 1
-          ? "دفعة واحدة جاية"
-          : payments === 2
-            ? "دفعتين جايين"
-            : `${count} ${payments <= 10 ? "دفعات" : "دفعة"} جاية`
-      } من باقتك ${arabicPlan[term]}.`,
+      `خصم ${percent} على ${arabicPayments(payments, count, "دفعة واحدة")} لو اشتركت من جديد في نفس الباقة ${arabicPlan[term]}.`,
     note: "دي مراجعة بس: مش بتفعّل التجديد ومش بتدفع حاجة.",
     review: "راجع السعر الحالي قبل الموافقة",
     busy: "بنجهّز المراجعة.",
@@ -44,15 +45,9 @@ const copy: Record<SupportedLocale, Copy> = {
   "ar-MSA": {
     lang: "ar-EG",
     percent: (number) => `${number}٪`,
-    title: "خصم محفوظ لك على التجديد",
+    title: "لك خصم محفوظ",
     line: (percent, payments, count, term) =>
-      `خصم ${percent} على ${
-        payments === 1
-          ? "دفعة واحدة قادمة"
-          : payments === 2
-            ? "دفعتين قادمتين"
-            : `${count} ${payments <= 10 ? "دفعات" : "دفعة"} قادمة`
-      } من باقتك ${arabicPlan[term]}.`,
+      `خصم ${percent} على ${arabicPayments(payments, count, "دفعة واحدة")} إن اشتركت من جديد في الباقة ${arabicPlan[term]} نفسها.`,
     note: "هذه مراجعة فقط: لا تفعّل التجديد ولا تدفع شيئًا.",
     review: "راجع السعر الحالي قبل الموافقة",
     busy: "جارٍ تجهيز المراجعة.",
@@ -60,15 +55,9 @@ const copy: Record<SupportedLocale, Copy> = {
   "ar-Gulf": {
     lang: "ar-EG",
     percent: (number) => `${number}٪`,
-    title: "خصم محفوظ لك على التجديد",
+    title: "لك خصم محفوظ",
     line: (percent, payments, count, term) =>
-      `خصم ${percent} على ${
-        payments === 1
-          ? "دفعة وحدة جاية"
-          : payments === 2
-            ? "دفعتين جايات"
-            : `${count} ${payments <= 10 ? "دفعات" : "دفعة"} جاية`
-      } من باقتك ${arabicPlan[term]}.`,
+      `خصم ${percent} على ${arabicPayments(payments, count, "دفعة وحدة")} لو اشتركت من جديد في نفس الباقة ${arabicPlan[term]}.`,
     note: "هذي مراجعة بس: ما تفعّل التجديد وما تدفع شي.",
     review: "راجع السعر الحالي قبل الموافقة",
     busy: "نجهّز المراجعة.",
@@ -76,9 +65,9 @@ const copy: Record<SupportedLocale, Copy> = {
   en: {
     lang: "en-US",
     percent: (number) => `${number}%`,
-    title: "A discount saved for your renewal",
+    title: "You have a saved discount",
     line: (percent, payments, count, term) =>
-      `${percent} off ${payments === 1 ? "the next payment" : `the next ${count} payments`} of your ${
+      `${percent} off ${payments === 1 ? "one payment" : `${count} payments`} if you subscribe again to the same ${
         term === "year" ? "yearly" : "monthly"
       } plan.`,
     note: "This is a review only: it does not turn renewal on and takes no payment.",
@@ -109,8 +98,8 @@ function percentOf(bps: number, text: Copy): string {
 }
 
 /**
- * Presentation only: tells a learner that a discount is held for coming renewals, and offers a
- * look at the current price. It applies nothing, turns nothing on and takes no payment; no code,
+ * Presentation only: tells a learner that a discount is held for subscribing again to the same
+ * plan, and offers a look at the current price. It does not suggest the old renewal comes back. It applies nothing, turns nothing on and takes no payment; no code,
  * reference or amount is shown. Anything missing, unsound or read for another context hides it.
  */
 export function SavedRenewalDiscount({

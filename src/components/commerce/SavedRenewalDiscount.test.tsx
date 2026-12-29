@@ -41,29 +41,29 @@ describe("SavedRenewalDiscount", () => {
   it.each([
     [
       "ar-EG",
-      "خصم محفوظ ليك على التجديد",
-      "خصم ١٠٪ على ٣ دفعات جاية من باقتك الشهرية.",
+      "ليك خصم محفوظ",
+      "خصم ١٠٪ على ٣ دفعات لو اشتركت من جديد في نفس الباقة الشهرية.",
       "دي مراجعة بس: مش بتفعّل التجديد ومش بتدفع حاجة.",
       "راجع السعر الحالي قبل الموافقة",
     ],
     [
       "ar-MSA",
-      "خصم محفوظ لك على التجديد",
-      "خصم ١٠٪ على ٣ دفعات قادمة من باقتك الشهرية.",
+      "لك خصم محفوظ",
+      "خصم ١٠٪ على ٣ دفعات إن اشتركت من جديد في الباقة الشهرية نفسها.",
       "هذه مراجعة فقط: لا تفعّل التجديد ولا تدفع شيئًا.",
       "راجع السعر الحالي قبل الموافقة",
     ],
     [
       "ar-Gulf",
-      "خصم محفوظ لك على التجديد",
-      "خصم ١٠٪ على ٣ دفعات جاية من باقتك الشهرية.",
+      "لك خصم محفوظ",
+      "خصم ١٠٪ على ٣ دفعات لو اشتركت من جديد في نفس الباقة الشهرية.",
       "هذي مراجعة بس: ما تفعّل التجديد وما تدفع شي.",
       "راجع السعر الحالي قبل الموافقة",
     ],
     [
       "en",
-      "A discount saved for your renewal",
-      "10% off the next 3 payments of your monthly plan.",
+      "You have a saved discount",
+      "10% off 3 payments if you subscribe again to the same monthly plan.",
       "This is a review only: it does not turn renewal on and takes no payment.",
       "Review the current price before agreeing",
     ],
@@ -93,7 +93,7 @@ describe("SavedRenewalDiscount", () => {
     [9999, "99.99%", "٩٩٫٩٩٪"],
   ])("writes %i basis points exactly, to two decimals at most", (bps, english, arabic) => {
     const { container, again } = show({ credit: { ...credit, bps } });
-    expect(shown(container)).toContain(`${english} off the next`);
+    expect(shown(container)).toContain(`${english} off 3 payments if you subscribe again`);
     again({ locale: "ar-EG" });
     expect(shown(container)).toContain(`خصم ${arabic} على`);
   });
@@ -102,34 +102,34 @@ describe("SavedRenewalDiscount", () => {
     [
       1,
       "month",
-      "the next payment of your monthly plan",
-      "دفعة واحدة جاية من باقتك الشهرية",
-      "دفعة واحدة قادمة",
-      "دفعة وحدة جاية",
+      "off one payment if you subscribe again to the same monthly plan",
+      "على دفعة واحدة لو اشتركت من جديد في نفس الباقة الشهرية",
+      "على دفعة واحدة إن اشتركت من جديد في الباقة الشهرية نفسها",
+      "على دفعة وحدة لو اشتركت من جديد في نفس الباقة الشهرية",
     ],
     [
       2,
       "year",
-      "the next 2 payments of your yearly plan",
-      "دفعتين جايين من باقتك السنوية",
-      "دفعتين قادمتين",
-      "دفعتين جايات",
+      "off 2 payments if you subscribe again to the same yearly plan",
+      "على دفعتين لو اشتركت من جديد في نفس الباقة السنوية",
+      "على دفعتين إن اشتركت من جديد في الباقة السنوية نفسها",
+      "على دفعتين لو اشتركت من جديد في نفس الباقة السنوية.",
     ],
     [
       10,
       "month",
-      "the next 10 payments of your monthly plan",
-      "١٠ دفعات جاية من باقتك الشهرية",
-      "١٠ دفعات قادمة",
-      "١٠ دفعات جاية",
+      "off 10 payments if you subscribe again to the same monthly plan",
+      "على ١٠ دفعات لو اشتركت من جديد في نفس الباقة الشهرية",
+      "على ١٠ دفعات إن اشتركت",
+      "على ١٠ دفعات لو اشتركت",
     ],
     [
       11,
       "year",
-      "the next 11 payments of your yearly plan",
-      "١١ دفعة جاية من باقتك السنوية",
-      "١١ دفعة قادمة",
-      "١١ دفعة جاية",
+      "off 11 payments if you subscribe again to the same yearly plan",
+      "على ١١ دفعة لو اشتركت من جديد في نفس الباقة السنوية",
+      "على ١١ دفعة إن اشتركت",
+      "على ١١ دفعة لو اشتركت",
     ],
   ] as const)(
     "counts %i payments of a %s plan in each language",
@@ -210,6 +210,17 @@ describe("SavedRenewalDiscount", () => {
     expect(container).toBeEmptyDOMElement();
     expect(onReview).not.toHaveBeenCalled();
   });
+
+  it.each(SUPPORTED_LOCALES)(
+    "speaks of subscribing again and never suggests the old renewal comes back, in %s",
+    (locale) => {
+      const { container } = show({ locale, credit: { ...credit, payments: 2 } });
+      expect(screen.getByRole("heading", { level: 2 }).textContent).not.toMatch(/renew|تجديد/i);
+      const text = shown(container);
+      expect(text).toMatch(/subscribe again to the same|اشتركت من جديد في/);
+      expect(text).not.toMatch(/next|coming|your renewal|جاية|جايين|قادمة|باقتك|تجديدك/);
+    },
+  );
 
   it.each(SUPPORTED_LOCALES)(
     "shows no code, reference, amount or promise of payment in %s",
