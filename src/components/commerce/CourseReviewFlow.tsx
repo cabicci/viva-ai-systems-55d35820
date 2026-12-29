@@ -16,10 +16,11 @@ import { OwnedCoursesNotice, type OwnedCourseItem } from "./OwnedCoursesNotice";
 
 export type CourseReviewRequest = CourseSelectionReview & {
   /**
-   * A random UUID (version 4) that names no one. It stays the same for the same selection and
-   * coupon, so asking again after a plain failure or a lost answer repeats it with a higher
-   * `attempt`; any other selection or coupon has a key of its own. Only a `stale` answer from
-   * the server ends a key: the next review of that selection carries a new one.
+   * A random UUID (version 4) that names no one. It stays the same for the same pairs of
+   * curriculum and beneficiary with the same coupon, in whatever order they were chosen, so asking
+   * again after a plain failure or a lost answer repeats it with a higher `attempt`. Path names
+   * are no part of it. Only a `stale` answer from the server ends a key: the next review of those
+   * pairs carries a new one.
    */
   requestKey: string;
   /** Counts from 1 for each `requestKey`. */
@@ -31,8 +32,13 @@ export type CourseReviewRequest = CourseSelectionReview & {
 /** The server's word that the offer ended or changed and that nothing was recorded. */
 export type CourseStaleReply = { kind: "stale" };
 
+/** Where an order that was confirmed before stands now; it carries no names and no amounts. */
+export type CourseResumeState = "accepted" | "active" | "pending";
+
 export type CourseReviewReply =
   | { kind: "offer"; offer: ChosenOfferData }
+  /** This key was confirmed before: nothing is offered, asked or confirmed again. */
+  | { kind: "resume"; state: CourseResumeState }
   | { kind: "owned"; items: OwnedCourseItem[] }
   | { kind: "invalid_coupon" | "unavailable" | "review" }
   | CourseStaleReply
@@ -59,6 +65,8 @@ const copy: Record<
     showOffer: string;
     waiting: string;
     stale: string;
+    accepted: string;
+    active: string;
   }
 > = {
   "ar-EG": {
@@ -69,6 +77,8 @@ const copy: Record<
     showOffer: "اعرض الطلب",
     waiting: "طلبك مستني التحقق. مش محتاج تبعته تاني.",
     stale: "العرض اتغيّر أو انتهى، ومفيش حاجة اتسجلت. اطلب المراجعة تاني علشان تشوف العرض الجديد.",
+    accepted: "طلبك اتأكد قبل كده، وباقي خطوة الدفع.",
+    active: "اختيارك متفعّل بالفعل. مفيش حاجة مطلوبة منك هنا.",
   },
   "ar-MSA": {
     couponLabel: "رمز الخصم (اختياري)",
@@ -78,6 +88,8 @@ const copy: Record<
     showOffer: "اعرض الطلب",
     waiting: "طلبك في انتظار التحقق. لا حاجة إلى إرساله مرة أخرى.",
     stale: "تغيّر العرض أو انتهى، ولم يُسجَّل شيء. اطلب المراجعة مرة أخرى لترى العرض الجديد.",
+    accepted: "تم تأكيد طلبك من قبل، وبقيت خطوة الدفع.",
+    active: "اختيارك مفعَّل بالفعل. لا شيء مطلوب منك هنا.",
   },
   "ar-Gulf": {
     couponLabel: "كود الخصم (اختياري)",
@@ -87,6 +99,8 @@ const copy: Record<
     showOffer: "اعرض الطلب",
     waiting: "طلبك ينتظر التحقق. ما تحتاج ترسله مرة ثانية.",
     stale: "العرض تغيّر أو انتهى، وما انسجّل شي. اطلب المراجعة مرة ثانية عشان تشوف العرض الجديد.",
+    accepted: "طلبك تأكّد من قبل، وباقي خطوة الدفع.",
+    active: "اختيارك مفعّل من قبل. ما فيه شي مطلوب منك هنا.",
   },
   en: {
     couponLabel: "Discount code (optional)",
@@ -98,13 +112,16 @@ const copy: Record<
     waiting: "Your order is waiting to be verified. There is no need to send it again.",
     stale:
       "The offer changed or ended, and nothing was recorded. Ask for the review again to see the new one.",
+    accepted: "Your order was confirmed before, and the payment step is still to come.",
+    active: "Your choice is already active. Nothing is needed from you here.",
   },
 };
 
 type Outcome =
   | { kind: "offer"; offer: ChosenOfferData }
   | { kind: "owned"; items: OwnedCourseItem[] }
-  | { kind: "invalid_coupon" | "unavailable" | "review" | "stale" };
+  | { kind: "invalid_coupon" | "unavailable" | "review" | "stale" }
+  | { kind: "resume"; state: CourseResumeState };
 
 const isText = (value: unknown): value is string =>
   typeof value === "string" && value.trim() !== "";
@@ -125,7 +142,17 @@ const isOwnedList = (items: unknown): items is OwnedCourseItem[] =>
 /** Only a reply of a known shape is an answer; anything else is no clear answer at all. */
 function readOutcome(reply: unknown): Outcome | null {
   if (typeof reply !== "object" || reply === null) return null;
-  const { kind, offer, items } = reply as { kind?: unknown; offer?: unknown; items?: unknown };
+  const { kind, offer, items, state } = reply as {
+    kind?: unknown;
+    offer?: unknown;
+    items?: unknown;
+    state?: unknown;
+  };
+  if (kind === "resume") {
+    return state === "accepted" || state === "active" || state === "pending"
+      ? { kind, state }
+      : null;
+  }
   if (kind === "invalid_coupon" || kind === "unavailable" || kind === "review") return { kind };
   if (kind === "stale") return { kind };
   if (kind === "owned") return isOwnedList(items) ? { kind, items } : null;
@@ -174,6 +201,12 @@ type Props = {
    * is an unknown outcome and waits for the server.
    */
   onConfirm: (reference: string) => Promise<CourseConfirmReply>;
+  /**
+   * Hands the next step to the parent page when the review finds an order confirmed before. Called
+   * once, with the state alone, and only for an answer to the request now on screen in this
+   * session; nothing is sent again.
+   */
+  onResume: (state: CourseResumeState) => void;
 };
 
 /**
@@ -184,7 +217,7 @@ export function CourseReviewFlow(props: Props) {
   return <Flow key={props.sessionKey} {...props} />;
 }
 
-function Flow({ tracks, beneficiaries, pendingOffer, onReview, onConfirm }: Props) {
+function Flow({ tracks, beneficiaries, pendingOffer, onReview, onConfirm, onResume }: Props) {
   const { locale } = useLocale();
   const text = copy[locale];
   const id = useId();
@@ -199,6 +232,8 @@ function Flow({ tracks, beneficiaries, pendingOffer, onReview, onConfirm }: Prop
     null,
   );
   const [open, setOpen] = useState(false);
+  // An order confirmed before this mount: the screen shows where it stands and nothing else.
+  const [resumed, setResumed] = useState<CourseResumeState | null>(null);
 
   const turn = useRef(0);
   const asked = useRef(false);
@@ -207,12 +242,18 @@ function Flow({ tracks, beneficiaries, pendingOffer, onReview, onConfirm }: Prop
   const returnFocus = useRef<HTMLElement | null>(null);
   const showButton = useRef<HTMLButtonElement>(null);
   const staleNote = useRef<HTMLParagraphElement>(null);
+  const resumeNote = useRef<HTMLParagraphElement>(null);
   const [staleFocus, setStaleFocus] = useState(0);
 
   const lists = JSON.stringify([tracks, beneficiaries]);
+  const hasPending = pendingOffer !== undefined;
+  // New lists or another order waiting outdate an answer still on its way.
   useEffect(() => {
     turn.current += 1;
-  }, [lists]);
+  }, [lists, hasPending]);
+  useEffect(() => {
+    if (resumed !== null) resumeNote.current?.focus();
+  }, [resumed]);
   useEffect(() => {
     alive.current = true;
     return () => {
@@ -233,18 +274,18 @@ function Flow({ tracks, beneficiaries, pendingOffer, onReview, onConfirm }: Prop
     if (sent) setSent({ ...sent, offer: null });
   }
   // The parent's waiting order replaces whatever was here; when it goes, nothing old comes back.
-  const hasPending = pendingOffer !== undefined;
   const [hadPending, setHadPending] = useState(hasPending);
   if (hadPending !== hasPending) {
     setHadPending(hasPending);
     setAnswer(null);
     setSent(null);
+    setResumed(null);
     if (!hasPending) setOpen(false);
   }
 
   const outcome = answer?.outcome ?? null;
   const fresh = outcome?.kind === "offer" ? outcome.offer : null;
-  const isBlocked = hasPending || sent !== null;
+  const isBlocked = hasPending || sent !== null || resumed !== null;
   // While the confirmation is out, the offer stays as it was read; the wait shows it as pending.
   const isWaiting = hasPending || sent?.waiting === true || (sent !== null && sent.offer === null);
   const offer: ChosenOfferData | null =
@@ -284,7 +325,11 @@ function Flow({ tracks, beneficiaries, pendingOffer, onReview, onConfirm }: Prop
     // Nothing is sent while an order waits, whatever is still on screen.
     if (isBlocked) return { ok: false };
     const couponCode = coupon.trim();
-    const signature = JSON.stringify([selection, couponCode]);
+    // The pairs alone, in one order: a path name or the order of choosing makes no new request.
+    const pairs = selection.choices
+      .map((choice) => JSON.stringify([choice.beneficiaryId, choice.itemId]))
+      .sort();
+    const signature = JSON.stringify([pairs, couponCode]);
     let known = requests.current.get(signature);
     if (!known) {
       const key = newRequestKey();
@@ -308,10 +353,17 @@ function Flow({ tracks, beneficiaries, pendingOffer, onReview, onConfirm }: Prop
     if ((reply as { ok?: unknown } | null)?.ok === false) return { ok: false };
     const next = readOutcome(reply);
     if (!next) throw new Error("unclear review answer");
-    // The server ended this key, whenever its word arrives.
-    if (next.kind === "stale") requests.current.delete(signature);
+    // The server ended this key, whenever its word arrives; a newer key of the same pairs stays.
+    if (next.kind === "stale" && requests.current.get(signature)?.key === known.key) {
+      requests.current.delete(signature);
+    }
     // Late for what is on screen now: the selection has moved on and ignores this too.
     if (!alive.current || turn.current !== mine) return { ok: true };
+    if (next.kind === "resume") {
+      setResumed(next.state);
+      onResume(next.state);
+      return { ok: true };
+    }
     setAnswer({ signature, outcome: next });
     if (next.kind === "stale") return { ok: false };
     if (next.kind === "offer" && next.offer.status === "pending") {
@@ -371,9 +423,14 @@ function Flow({ tracks, beneficiaries, pendingOffer, onReview, onConfirm }: Prop
 
   return (
     <div dir={LOCALE_META[locale].dir} className="min-w-0 space-y-4 text-start text-sm">
-      {isWaiting ? (
-        <p role="status" className="rounded-xl border bg-muted/30 p-3 [overflow-wrap:anywhere]">
-          {text.waiting}
+      {isWaiting || resumed !== null ? (
+        <p
+          ref={resumeNote}
+          tabIndex={-1}
+          role="status"
+          className="rounded-xl border bg-muted/30 p-3 [overflow-wrap:anywhere]"
+        >
+          {hasPending || resumed === null || resumed === "pending" ? text.waiting : text[resumed]}
         </p>
       ) : (
         <>

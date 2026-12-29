@@ -8,6 +8,7 @@ import {
   COUPON_CODE_MAX_LENGTH,
   CourseReviewFlow,
   type CourseConfirmReply,
+  type CourseResumeState,
   type CoursePendingOffer,
   type CourseReviewReply,
   type CourseReviewRequest,
@@ -23,6 +24,8 @@ const words = {
     showOffer: "اعرض الطلب",
     waiting: "طلبك مستني التحقق. مش محتاج تبعته تاني.",
     stale: "العرض اتغيّر أو انتهى، ومفيش حاجة اتسجلت. اطلب المراجعة تاني علشان تشوف العرض الجديد.",
+    accepted: "طلبك اتأكد قبل كده، وباقي خطوة الدفع.",
+    active: "اختيارك متفعّل بالفعل. مفيش حاجة مطلوبة منك هنا.",
     ask: "راجع الطلب",
   },
   "ar-MSA": {
@@ -33,6 +36,8 @@ const words = {
     showOffer: "اعرض الطلب",
     waiting: "طلبك في انتظار التحقق. لا حاجة إلى إرساله مرة أخرى.",
     stale: "تغيّر العرض أو انتهى، ولم يُسجَّل شيء. اطلب المراجعة مرة أخرى لترى العرض الجديد.",
+    accepted: "تم تأكيد طلبك من قبل، وبقيت خطوة الدفع.",
+    active: "اختيارك مفعَّل بالفعل. لا شيء مطلوب منك هنا.",
     ask: "راجع الطلب",
   },
   "ar-Gulf": {
@@ -43,6 +48,8 @@ const words = {
     showOffer: "اعرض الطلب",
     waiting: "طلبك ينتظر التحقق. ما تحتاج ترسله مرة ثانية.",
     stale: "العرض تغيّر أو انتهى، وما انسجّل شي. اطلب المراجعة مرة ثانية عشان تشوف العرض الجديد.",
+    accepted: "طلبك تأكّد من قبل، وباقي خطوة الدفع.",
+    active: "اختيارك مفعّل من قبل. ما فيه شي مطلوب منك هنا.",
     ask: "راجع الطلب",
   },
   en: {
@@ -55,6 +62,8 @@ const words = {
     waiting: "Your order is waiting to be verified. There is no need to send it again.",
     stale:
       "The offer changed or ended, and nothing was recorded. Ask for the review again to see the new one.",
+    accepted: "Your order was confirmed before, and the payment step is still to come.",
+    active: "Your choice is already active. Nothing is needed from you here.",
     ask: "Review the order",
   },
 } as const;
@@ -118,6 +127,7 @@ type Setup = {
 function show(setup: Setup = {}) {
   const onReview = vi.fn<Review>(async () => ({ kind: "offer", offer: offerOf("ref-a") }));
   const onConfirm = vi.fn<Confirm>(async () => ({ recorded: true }));
+  const onResume = vi.fn<(state: CourseResumeState) => void>();
   const page = (now: Setup) => (
     <LocaleProvider effectiveLocale={now.locale ?? "en"}>
       <CourseReviewFlow
@@ -127,6 +137,7 @@ function show(setup: Setup = {}) {
         pendingOffer={now.pendingOffer}
         onReview={onReview}
         onConfirm={onConfirm}
+        onResume={onResume}
       />
     </LocaleProvider>
   );
@@ -134,6 +145,7 @@ function show(setup: Setup = {}) {
   return {
     onReview,
     onConfirm,
+    onResume,
     container: view.container,
     again: (next: Setup) => view.rerender(page({ ...setup, ...next })),
   };
@@ -848,6 +860,194 @@ describe("CourseReviewFlow", () => {
       expect(dialog()).toBeNull();
       expect(screen.queryByRole("button", { name: words.en.showOffer })).toBeNull();
       expect(screen.queryByText(/Total text/)).toBeNull();
+    });
+  });
+
+  describe("an order that was confirmed before", () => {
+    const states: CourseResumeState[] = ["accepted", "active", "pending"];
+    const cases = SUPPORTED_LOCALES.flatMap((locale) =>
+      states.map((state) => [locale, state] as const),
+    );
+    const noteOf = (locale: SupportedLocale, state: CourseResumeState) =>
+      state === "pending" ? words[locale].waiting : words[locale][state];
+
+    it.each(cases)("shows only where it stands in %s when it is %s", async (locale, state) => {
+      const { onReview, onConfirm, onResume, container } = show({ locale });
+      choose("Child One", "Course A");
+      choose("Child One", "Course C");
+      fireEvent.change(coupon(locale), { target: { value: "CODE-A" } });
+      onReview.mockResolvedValueOnce({ kind: "resume", state });
+      await ask(locale);
+
+      const note = screen.getByRole("status");
+      expect(note).toHaveTextContent(noteOf(locale, state));
+      expect(note).toHaveFocus();
+      // The state alone: no name, number, offer, choice or way to send anything again.
+      expect(container.textContent).toBe(noteOf(locale, state));
+      expect(container.textContent).not.toMatch(/\d/);
+      expect(container.querySelector("input, button, a, [role=dialog]")).toBeNull();
+      expect(dialog()).toBeNull();
+      expect(onResume).toHaveBeenCalledTimes(1);
+      expect(onResume).toHaveBeenCalledWith(state);
+      expect(onResume.mock.calls[0]).toHaveLength(1);
+      expect(onReview).toHaveBeenCalledTimes(1);
+      expect(onConfirm).not.toHaveBeenCalled();
+    });
+
+    it("tells an accepted order from an active one without speaking of a charge", async () => {
+      expect(words.en.accepted).toMatch(/payment step is still to come/);
+      expect(words.en.active).not.toMatch(/pa(y|id)|charge|collect/i);
+      expect(words["ar-EG"].active).not.toMatch(/دفع|تحصيل|خصم/);
+      expect(words["ar-MSA"].active).not.toMatch(/دفع|تحصيل|خصم/);
+      expect(words["ar-Gulf"].active).not.toMatch(/دفع|تحصيل|خصم/);
+    });
+
+    it("stays as it is through later changes of the lists, and hands over once", async () => {
+      const { onReview, onResume, again, container } = show();
+      choose("Child One", "Course A");
+      onReview.mockResolvedValueOnce({ kind: "resume", state: "accepted" });
+      await ask();
+      again({ beneficiaries: [one] });
+      again({ beneficiaries: [one, two] });
+      expect(container.textContent).toBe(words.en.accepted);
+      expect(onResume).toHaveBeenCalledTimes(1);
+      expect(onReview).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      ["the selection changed", () => choose("Child One", "Course B")],
+      ["the coupon changed", () => typeCoupon("CODE-B")],
+      [
+        "the family changed",
+        (view: ReturnType<typeof show>) => view.again({ beneficiaries: [one] }),
+      ],
+      [
+        "the family changed and changed back",
+        (view: ReturnType<typeof show>) => {
+          view.again({ beneficiaries: [one] });
+          view.again({ beneficiaries: [one, two] });
+        },
+      ],
+      [
+        "the session changed",
+        (view: ReturnType<typeof show>) => view.again({ sessionKey: "session-b" }),
+      ],
+      [
+        "another order started waiting",
+        (view: ReturnType<typeof show>) => view.again({ pendingOffer: pendingOf("ref-p") }),
+      ],
+      [
+        "another order waited and was settled",
+        (view: ReturnType<typeof show>) => {
+          view.again({ pendingOffer: pendingOf("ref-p") });
+          view.again({ pendingOffer: undefined });
+        },
+      ],
+    ])("ignores a resume answer that comes after %s", async (_, change) => {
+      const view = show();
+      choose("Child One", "Course A");
+      const old = hold(view.onReview);
+      await ask();
+      change(view);
+      await old.answer({ kind: "resume", state: "accepted" });
+      expect(view.onResume).not.toHaveBeenCalled();
+      expect(screen.queryByText(words.en.accepted)).toBeNull();
+      expect(screen.queryByText(words.en.active)).toBeNull();
+    });
+
+    it("gives way to the parent's waiting order and comes back with nothing old", async () => {
+      const { onReview, onResume, again } = show();
+      choose("Child One", "Course A");
+      onReview.mockResolvedValueOnce({ kind: "resume", state: "active" });
+      await ask();
+      again({ pendingOffer: pendingOf("ref-p") });
+      expect(screen.getByRole("status")).toHaveTextContent(words.en.waiting);
+      expect(screen.queryByText(words.en.active)).toBeNull();
+      again({ pendingOffer: undefined });
+      expect(screen.queryByText(words.en.active)).toBeNull();
+      expect(screen.queryByText(words.en.waiting)).toBeNull();
+      expect(screen.getAllByRole("checkbox").length).toBeGreaterThan(0);
+      expect(onResume).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      ["without a state", { kind: "resume" }],
+      ["with an unknown state", { kind: "resume", state: "paid" }],
+    ])("treats a resume answer %s as no clear answer", async (_, reply) => {
+      const { onReview, onResume } = show();
+      onReview.mockResolvedValueOnce(reply as CourseReviewReply);
+      choose("Child One", "Course A");
+      await ask();
+      expect(screen.getByText(parts.unclear)).toBeInTheDocument();
+      expect(onResume).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("what makes a request key", () => {
+    it("keeps the key when only the path name changes", async () => {
+      const { onReview } = show();
+      onReview.mockResolvedValue({ ok: false });
+      choose("Child One", "Course A");
+      choose("Child One", "Course C");
+      await ask();
+      fireEvent.change(within(person("Child One")).getByRole("textbox"), {
+        target: { value: "Path One" },
+      });
+      await ask();
+      fireEvent.change(within(person("Child One")).getByRole("textbox"), {
+        target: { value: "Another name" },
+      });
+      await ask();
+      const sent = onReview.mock.calls.map(([call]) => call);
+      expect(sent.map((call) => call.requestKey)).toEqual(Array(3).fill(sent[0].requestKey));
+      expect(sent.map((call) => call.attempt)).toEqual([1, 2, 3]);
+      expect(sent.map((call) => call.paths[0].name)).toEqual([
+        undefined,
+        "Path One",
+        "Another name",
+      ]);
+      for (const call of sent) expect(call.requestKey).not.toMatch(/Path|Another|name/i);
+    });
+
+    it("keeps the key whatever the order of choosing", async () => {
+      const { onReview } = show();
+      onReview.mockResolvedValue({ ok: false });
+      choose("Child Two", "Course C");
+      choose("Child One", "Course A");
+      await ask();
+      choose("Child Two", "Course C");
+      choose("Child One", "Course A");
+      choose("Child One", "Course A");
+      choose("Child Two", "Course C");
+      await ask();
+      expect(request(onReview).requestKey).toBe(request(onReview, 0).requestKey);
+      expect(request(onReview).attempt).toBe(2);
+    });
+
+    it("does not end a newer key when an old stale answer arrives late", async () => {
+      const { onReview } = show();
+      choose("Child One", "Course A");
+      const first = hold(onReview);
+      await ask();
+      // The coupon goes and comes back: the same request may be asked again while the first waits.
+      typeCoupon("CODE-B");
+      typeCoupon("");
+      onReview.mockResolvedValueOnce({ kind: "stale" });
+      await ask();
+      onReview.mockResolvedValueOnce({ ok: false });
+      await ask();
+      await first.answer({ kind: "stale" });
+      onReview.mockResolvedValueOnce({ ok: false });
+      await ask();
+      const keys = onReview.mock.calls.map(([call]) => [call.requestKey, call.attempt]);
+      const [old, fresh] = [keys[0][0], keys[2][0]];
+      expect(fresh).not.toBe(old);
+      expect(keys).toEqual([
+        [old, 1],
+        [old, 2],
+        [fresh, 1],
+        [fresh, 2],
+      ]);
     });
   });
 });
