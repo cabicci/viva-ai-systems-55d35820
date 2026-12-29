@@ -42,6 +42,8 @@ type Copy = {
   closedAsk: string;
   notTransferred: string;
   transferredHelp: string;
+  changeMethod: string;
+  ifTransferred: string;
 };
 const copy: Record<SupportedLocale, Copy> = {
   "ar-EG": {
@@ -64,6 +66,8 @@ const copy: Record<SupportedLocale, Copy> = {
     closedAsk: "حوّلت فعلًا؟",
     notTransferred: "ما حوّلتش",
     transferredHelp: "حوّلت فعلًا، محتاج مساعدة",
+    changeMethod: "ما حوّلتش وعايز أغيّر الطريقة",
+    ifTransferred: "لو حوّلت فعلًا، ارفع إيصال نفس التحويل من هنا، وما تحوّلش تاني.",
   },
   "ar-MSA": {
     title: "إيصال التحويل",
@@ -84,6 +88,8 @@ const copy: Record<SupportedLocale, Copy> = {
     closedAsk: "هل حوّلت بالفعل؟",
     notTransferred: "لم أحوّل",
     transferredHelp: "حوّلت بالفعل وأحتاج مساعدة",
+    changeMethod: "لم أحوّل وأريد تغيير الطريقة",
+    ifTransferred: "إذا كنت قد حوّلت بالفعل، فارفع إيصال التحويل نفسه من هنا، ولا تحوّل مرة أخرى.",
   },
   "ar-Gulf": {
     title: "إيصال التحويل",
@@ -104,6 +110,8 @@ const copy: Record<SupportedLocale, Copy> = {
     closedAsk: "حوّلت فعلًا؟",
     notTransferred: "ما حوّلت",
     transferredHelp: "حوّلت فعلًا، أحتاج مساعدة",
+    changeMethod: "ما حوّلت وأبي أغيّر الطريقة",
+    ifTransferred: "لو حوّلت فعلًا، ارفع إيصال نفس التحويل من هنا، ولا تحوّل مرة ثانية.",
   },
   en: {
     title: "Transfer receipt",
@@ -126,6 +134,9 @@ const copy: Record<SupportedLocale, Copy> = {
     closedAsk: "Did you make the transfer?",
     notTransferred: "I did not transfer",
     transferredHelp: "I did transfer and need help",
+    changeMethod: "I did not transfer and want to change the payment method",
+    ifTransferred:
+      "If you did transfer, upload the receipt of that same transfer here, and do not transfer again.",
   },
 };
 
@@ -161,11 +172,21 @@ const cardClass =
  * chosen for another order or account, or before the last answer, is never kept. After the send
  * both the choice and the send are held until the parent changes the state, however long it takes.
  */
-function Picker({ text, onSubmit }: { text: Copy; onSubmit: (file: File) => void }) {
+function Picker({
+  text,
+  onSubmit,
+  onChangeMethod,
+}: {
+  text: Copy;
+  onSubmit: (file: File) => void;
+  /** Given only while a first receipt is awaited; asked once, and only before a file is chosen. */
+  onChangeMethod?: () => void;
+}) {
   const id = useId();
   const input = useRef<HTMLInputElement>(null);
   const [file, setFile] = useState<File | null>(null);
   const [state, setState] = useState<"idle" | "unusable" | "sent">("idle");
+  const [asked, setAsked] = useState(false);
   const sent = state === "sent";
   const ready = file !== null && state === "idle";
   const limit = limitOf(text);
@@ -231,6 +252,26 @@ function Picker({ text, onSubmit }: { text: Copy; onSubmit: (file: File) => void
       <p role="status" className={state === "unusable" ? "font-medium" : "text-muted-foreground"}>
         {state === "unusable" ? text.unusable(limit) : sent ? text.sending : ""}
       </p>
+      {onChangeMethod && file === null && !sent && (
+        <div className="space-y-2 border-t pt-2">
+          <p id={`${id}-if`}>{text.ifTransferred}</p>
+          {/* It only asks the parent to show its confirmation; nothing is changed or sent here. */}
+          <Button
+            type="button"
+            variant="outline"
+            className={`h-auto min-h-11 w-full whitespace-normal sm:w-auto ${heldClass}`}
+            aria-disabled={asked}
+            aria-describedby={`${id}-if`}
+            onClick={() => {
+              if (asked) return;
+              setAsked(true);
+              onChangeMethod();
+            }}
+          >
+            {text.changeMethod}
+          </Button>
+        </div>
+      )}
     </div>
   );
 }
@@ -251,6 +292,7 @@ export function TransferProofStep({
   onCheck,
   onLeave,
   onHelp,
+  onChangeMethod,
 }: {
   /** The session context on screen now. */
   contextKey: string;
@@ -263,6 +305,12 @@ export function TransferProofStep({
   onLeave?: () => void;
   /** Optional: asked with nothing when the learner says a transfer was made and help is needed. */
   onHelp?: () => void;
+  /**
+   * Optional: asked with nothing, once, when a learner who is still to hand in a first receipt
+   * says no transfer was made and another way is wanted. It asks the parent to show its
+   * confirmation only; nothing is changed here.
+   */
+  onChangeMethod?: () => void;
 }) {
   const { locale } = useLocale();
   const id = useId();
@@ -348,7 +396,12 @@ export function TransferProofStep({
         </section>
       )}
       {askingStates.includes(status) && (
-        <Picker key={`${contextKey}\n${status}`} text={text} onSubmit={onSubmit} />
+        <Picker
+          key={`${contextKey}\n${status}`}
+          text={text}
+          onSubmit={onSubmit}
+          onChangeMethod={status === "awaitingReceipt" ? onChangeMethod : undefined}
+        />
       )}
     </div>
   );

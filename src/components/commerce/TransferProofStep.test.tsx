@@ -114,12 +114,15 @@ type Setup = {
   result?: unknown;
   /** Which of the two optional answers the parent offers; both by default. */
   offers?: readonly ("leave" | "help")[];
+  /** Whether the parent offers a change of way; not by default. */
+  change?: boolean;
 };
 function show(setup: Setup = {}) {
   const onSubmit = vi.fn<(file: File) => void>();
   const onCheck = vi.fn<() => void>();
   const onLeave = vi.fn<() => void>();
   const onHelp = vi.fn<() => void>();
+  const onChangeMethod = vi.fn<() => void>();
   const page = (now: Setup) => (
     <LocaleProvider effectiveLocale={now.locale ?? "en"}>
       <TransferProofStep
@@ -129,6 +132,7 @@ function show(setup: Setup = {}) {
         onCheck={onCheck}
         onLeave={(now.offers ?? ["leave", "help"]).includes("leave") ? onLeave : undefined}
         onHelp={(now.offers ?? ["leave", "help"]).includes("help") ? onHelp : undefined}
+        onChangeMethod={now.change ? onChangeMethod : undefined}
       />
     </LocaleProvider>
   );
@@ -138,6 +142,7 @@ function show(setup: Setup = {}) {
     onCheck,
     onLeave,
     onHelp,
+    onChangeMethod,
     container: view.container,
     again: (next: Setup) => view.rerender(page({ ...setup, ...next })),
   };
@@ -460,5 +465,136 @@ describe("TransferProofStep", () => {
       container.querySelector(".whitespace-nowrap, .truncate, [class*='w-['], [class*='min-w-[']"),
     ).toBeNull();
     expect(send().className).toContain("min-h-11");
+  });
+});
+
+const changeWords = {
+  "ar-EG": {
+    changeMethod: "ما حوّلتش وعايز أغيّر الطريقة",
+    ifTransferred: "لو حوّلت فعلًا، ارفع إيصال نفس التحويل من هنا، وما تحوّلش تاني.",
+  },
+  "ar-MSA": {
+    changeMethod: "لم أحوّل وأريد تغيير الطريقة",
+    ifTransferred: "إذا كنت قد حوّلت بالفعل، فارفع إيصال التحويل نفسه من هنا، ولا تحوّل مرة أخرى.",
+  },
+  "ar-Gulf": {
+    changeMethod: "ما حوّلت وأبي أغيّر الطريقة",
+    ifTransferred: "لو حوّلت فعلًا، ارفع إيصال نفس التحويل من هنا، ولا تحوّل مرة ثانية.",
+  },
+  en: {
+    changeMethod: "I did not transfer and want to change the payment method",
+    ifTransferred:
+      "If you did transfer, upload the receipt of that same transfer here, and do not transfer again.",
+  },
+} satisfies Record<SupportedLocale, object>;
+
+describe.each(SUPPORTED_LOCALES)("TransferProofStep change of way in %s", (locale) => {
+  const text = changeWords[locale];
+  const change = () => screen.queryByRole("button", { name: text.changeMethod });
+
+  it("offers it while a first receipt is awaited, and tells one who transferred what to do", () => {
+    const { onChangeMethod, onSubmit, onLeave } = show({ locale, change: true });
+    expect(change()).toHaveAccessibleDescription(text.ifTransferred);
+    expect(change()).toHaveAttribute("aria-disabled", "false");
+    expect(change()!.className).toContain("min-h-11");
+    expect(change()!.className).toContain("whitespace-normal");
+    expect(screen.getAllByRole("button")).toHaveLength(3);
+    for (const told of [onChangeMethod, onSubmit, onLeave]) expect(told).not.toHaveBeenCalled();
+  });
+
+  it("asks the parent once, and changes or sends nothing itself", () => {
+    const { onChangeMethod, onSubmit, onLeave, onHelp, onCheck } = show({ locale, change: true });
+    fireEvent.click(change()!);
+    fireEvent.click(change()!);
+    expect(onChangeMethod).toHaveBeenCalledTimes(1);
+    expect(onChangeMethod).toHaveBeenCalledWith();
+    expect(change()).toHaveAttribute("aria-disabled", "true");
+    for (const told of [onSubmit, onLeave, onHelp, onCheck]) expect(told).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: words[locale].choose })).toHaveAttribute(
+      "aria-disabled",
+      "false",
+    );
+  });
+
+  it("goes away once a file is chosen, and the receipt can still be sent", () => {
+    const { container, onChangeMethod, onSubmit } = show({ locale, change: true });
+    const file = made("sample.png", "image/png");
+    choose(container, file);
+    expect(change()).toBeNull();
+    expect(container.textContent).not.toContain(text.ifTransferred);
+    fireEvent.click(screen.getByRole("button", { name: words[locale].send }));
+    expect(onSubmit).toHaveBeenCalledExactlyOnceWith(file);
+    expect(change()).toBeNull();
+    expect(onChangeMethod).not.toHaveBeenCalled();
+  });
+
+  it("says nothing of paying, and promises no money back", () => {
+    expect(`${text.changeMethod} ${text.ifTransferred}`).not.toMatch(
+      /[0-9٠-٩]|refund|money back|pay now|استرداد|استرجاع|ادفع/i,
+    );
+    expect(text.ifTransferred).toMatch(/نفس التحويل|التحويل نفسه|that same transfer/);
+  });
+});
+
+describe("TransferProofStep change of way", () => {
+  const text = changeWords.en;
+  const change = () => screen.queryByRole("button", { name: text.changeMethod });
+
+  it("is not there unless the parent offers it", () => {
+    const { container } = show();
+    expect(change()).toBeNull();
+    expect(container.textContent).not.toContain(text.ifTransferred);
+  });
+
+  it.each([...asking.filter((status) => status !== "awaitingReceipt"), ...notAsking])(
+    "is not offered in the '%s' state",
+    (status) => {
+      const { container } = show({ change: true, result: { ...result, status } });
+      expect(change()).toBeNull();
+      expect(container.textContent).not.toContain(text.ifTransferred);
+    },
+  );
+
+  it.each<[string, Setup]>([
+    ["an answer for another context", { result: { ...result, contextKey: "ctx-b" } }],
+    ["a context that changed under it", { contextKey: "ctx-b" }],
+    ["a way it does not know", { result: { ...result, method: "card" } }],
+  ])("is not offered for %s", (_, setup) => {
+    const { container } = show({ change: true, ...setup });
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it("comes back when the chosen file is taken away or was not usable", () => {
+    const { container, onChangeMethod } = show({ change: true });
+    choose(container, made("sample.pdf", "application/pdf"));
+    expect(change()).toBeNull();
+    choose(container, null);
+    expect(change()).toBeInTheDocument();
+    choose(container, made("sample.txt", "text/plain"));
+    expect(change()).toBeInTheDocument();
+    expect(onChangeMethod).not.toHaveBeenCalled();
+  });
+
+  it("forgets the press when the context or the state changes", () => {
+    const { again, onChangeMethod } = show({ change: true });
+    fireEvent.click(change()!);
+    again({ result: { ...result, status: "clearerReceipt" } });
+    expect(change()).toBeNull();
+    again({ result });
+    expect(change()).toHaveAttribute("aria-disabled", "false");
+    fireEvent.click(change()!);
+    again({ contextKey: "ctx-b", result: { ...result, contextKey: "ctx-b" } });
+    expect(change()).toHaveAttribute("aria-disabled", "false");
+    expect(onChangeMethod).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the answers for an ended time as they were", () => {
+    const { onLeave, onChangeMethod } = show({
+      change: true,
+      result: { ...result, status: "receiptWindowClosed" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: words.en.notTransferred }));
+    expect(onLeave).toHaveBeenCalledTimes(1);
+    expect(onChangeMethod).not.toHaveBeenCalled();
   });
 });

@@ -13,25 +13,25 @@ export type OrderTransferMethod = Exclude<OrderMethod, "card">;
 type Copy = { until: string; noUntil: string; start: string; starting: string };
 const copy: Record<SupportedLocale, Copy> = {
   "ar-EG": {
-    until: "آخر ميعاد لرفع الإيصال (بتوقيت القاهرة)",
+    until: "آخر ميعاد لرفع الإيصال",
     noUntil: "ميعاد رفع الإيصال مش ظاهر دلوقتي، فمش هينفع تبدأ التحويل.",
     start: "اعرض بيانات التحويل",
     starting: "بنجهّز بيانات التحويل…",
   },
   "ar-MSA": {
-    until: "آخر موعد لرفع الإيصال (بتوقيت القاهرة)",
+    until: "آخر موعد لرفع الإيصال",
     noUntil: "موعد رفع الإيصال غير متاح الآن، لذلك لا يمكن بدء التحويل.",
     start: "اعرض بيانات التحويل",
     starting: "جارٍ تجهيز بيانات التحويل…",
   },
   "ar-Gulf": {
-    until: "آخر موعد لرفع الإيصال (بتوقيت القاهرة)",
+    until: "آخر موعد لرفع الإيصال",
     noUntil: "موعد رفع الإيصال مو متاح الحين، فما تقدر تبدأ التحويل.",
     start: "اعرض بيانات التحويل",
     starting: "جاري تجهيز بيانات التحويل…",
   },
   en: {
-    until: "Upload the receipt by (Cairo time)",
+    until: "Upload the receipt by",
     noUntil: "The receipt deadline is not available now, so the transfer cannot be started.",
     start: "Show the transfer details",
     starting: "Getting the transfer details…",
@@ -83,7 +83,7 @@ export function OrderMethodStep({
   result: OrderMethodChoiceResult;
   /** Anything but a clear no holds the whole step, the card screen included. */
   disabled: boolean;
-  /** The last moment to upload the receipt, in Cairo time, ready to show. */
+  /** The last moment to upload the receipt, ready to show, its time zone included. */
   paymentUntilText: string;
   /** Asked once, with the transfer way, when the learner asks for the transfer details. */
   onStart: (method: OrderTransferMethod) => void;
