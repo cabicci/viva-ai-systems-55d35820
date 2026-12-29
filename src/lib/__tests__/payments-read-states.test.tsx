@@ -3,6 +3,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { getUiString } from "@/lib/locale/ui-strings";
 import type { SupportedLocale } from "@/lib/locale/types";
+import { commerceCopy } from "@/lib/commerce/copy";
+import type { Entitlement, Order } from "@/lib/commerce/contracts";
 const state = vi.hoisted(() => ({
   Page: undefined as ComponentType | undefined,
   locale: "en" as SupportedLocale,
@@ -150,4 +152,99 @@ it("explains a successful requested-order read that returns no available order",
   setup();
   expect(screen.getByRole("status")).toHaveTextContent("The requested order was not found");
   expect(state.command).not.toHaveBeenCalled();
+});
+
+function confirmedOrder(changes: Partial<Order> = {}, entitlements: Entitlement[] = []) {
+  const order = {
+    id: "monthly-order",
+    reference: "SAMPLE-MONTH",
+    user_id: "synthetic-user",
+    review_status: "confirmed",
+    package: "pro",
+    billing_interval: "month",
+    method: "instapay",
+    final_minor: 12300,
+    currency: "EGP",
+    group_id: null,
+    ...changes,
+  };
+  state.order = order.id;
+  state.target = { ...state.target, isSuccess: true, data: order };
+  state.rows = { ...state.rows, isSuccess: true, data: { orders: [order], entitlements } };
+}
+
+it.each([
+  ["ar-EG", "بيانات اشتراكك مش ظاهرة دلوقتي. اضغط تحديث، ولو فضلت المشكلة تواصل مع الدعم."],
+  ["ar-MSA", "لا تظهر بيانات اشتراكك حاليًا. اضغط على تحديث، وإذا استمرت المشكلة فتواصل مع الدعم."],
+  ["ar-Gulf", "بيانات اشتراكك ما تظهر الحين. اضغط تحديث، وإذا استمرت المشكلة تواصل مع الدعم."],
+  [
+    "en",
+    "Your subscription details are unavailable right now. Select Refresh. If the problem continues, contact support.",
+  ],
+] as const)("offers refresh and support for a missing monthly right in %s", (locale, message) => {
+  state.locale = locale;
+  confirmedOrder();
+  const page = setup();
+  const w = commerceCopy(locale);
+  expect(screen.getByText(message)).toBeVisible();
+  expect(message).toContain(w.refresh);
+  expect(screen.getByRole("button", { name: w.refresh })).toBeVisible();
+  expect(screen.getByRole("link", { name: getUiString(locale, "nav.contact") })).toHaveAttribute(
+    "href",
+    "/contact",
+  );
+  expect(page.container.querySelector("time")).toBeNull();
+  expect(screen.queryByText(w.paidWait)).toBeNull();
+  expect(screen.getByRole("article")).not.toHaveTextContent(/دعوة|الدعوة|invitation/i);
+});
+
+it("shows the same help without dates if two rights match the order", () => {
+  const rights = ["first", "second"].map<Entitlement>((id) => ({
+    id,
+    order_id: "monthly-order",
+    user_id: "synthetic-user",
+    package: "pro_plus",
+    grant_id: null,
+    starts_at: "2031-01-01T10:00:00Z",
+    ends_at: "2031-02-01T10:00:00Z",
+    revoked_at: null,
+  }));
+  confirmedOrder({ package: "pro_plus" }, rights);
+  const page = setup();
+  expect(screen.getByText(commerceCopy("en").subscriptionDetailsUnavailable)).toBeVisible();
+  expect(page.container.querySelector("time")).toBeNull();
+});
+
+it.each([
+  { package: "kids" },
+  { group_id: "invitation-group" },
+  { package: "academic" },
+  { package: "technical" },
+  { final_minor: 0 },
+  { method: "admin" },
+  { billing_interval: "year" },
+  { commercial_purchase_id: "one-time" },
+  { review_status: "refunded" },
+] satisfies Partial<Order>[])(
+  "does not diagnose an individual monthly purchase for %j",
+  (changes) => {
+    confirmedOrder(changes);
+    setup();
+    const w = commerceCopy("en");
+    expect(screen.getByText("SAMPLE-MONTH")).toBeVisible();
+    expect(screen.queryByText(w.subscriptionDetailsUnavailable)).toBeNull();
+    expect(screen.queryByText(w.paidWait)).toBeNull();
+    if (changes.package === "kids") {
+      expect(screen.getByRole("link", { name: w.kids })).toHaveAttribute("href", "/kids/family");
+    }
+  },
+);
+
+it.each(["isLoading", "isError"])("waits for a successful list read during %s", (flag) => {
+  confirmedOrder();
+  state.rows = { ...state.rows, isSuccess: false, [flag]: true };
+  setup();
+  expect(screen.getByText("SAMPLE-MONTH")).toBeVisible();
+  expect(screen.queryByText(commerceCopy("en").subscriptionDetailsUnavailable)).toBeNull();
+  expect(screen.queryByText(commerceCopy("en").paidWait)).toBeNull();
 });

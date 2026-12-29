@@ -248,15 +248,32 @@ function Payments() {
             {o.review_status === "confirmed" &&
               !o.entitlement &&
               !o.commercial_purchase_id &&
+              !o.commercial_purchase &&
+              o.group_id === null &&
+              (o.package === "pro" || o.package === "pro_plus") &&
+              o.billing_interval === "month" &&
+              o.method !== "admin" &&
+              o.final_minor > 0 &&
               rows.isSuccess && (
-                <p>
-                  {w.paidWait}
-                  {o.package === "kids" && (
-                    <Link to="/kids/family" search={{ locale }} className="block underline">
-                      {w.kids}
-                    </Link>
-                  )}
-                </p>
+                <div>
+                  <p>{w.subscriptionDetailsUnavailable}</p>
+                  <Link
+                    to="/contact"
+                    search={{ locale }}
+                    className="inline-flex min-h-11 items-center font-bold text-primary underline"
+                  >
+                    {t("nav.contact")}
+                  </Link>
+                </div>
+              )}
+            {o.review_status === "confirmed" &&
+              o.package === "kids" &&
+              !o.entitlement &&
+              !o.commercial_purchase_id &&
+              rows.isSuccess && (
+                <Link to="/kids/family" search={{ locale }} className="block underline">
+                  {w.kids}
+                </Link>
               )}
             {o.review_status === "confirmed" && o.package === "academic" && (
               <Link to="/academic" search={{ locale }} className="block underline">
