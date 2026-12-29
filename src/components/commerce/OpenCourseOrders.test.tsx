@@ -13,7 +13,7 @@ const words = {
     empty: "مفيش طلبات مستنية منك حاجة.",
     accepted: "طلب مقبول",
     pending: "طلب بنراجعه",
-    until: "الدفع متاح لحد",
+    until: "مهلة الطلب لحد",
     open: "افتح الطلب",
     opening: "بنفتح الطلب، استنى لحظة.",
     openFailed: "الطلب ما اتفتحش. تقدر تجرّب تاني.",
@@ -28,7 +28,7 @@ const words = {
     empty: "لا توجد طلبات تنتظر منك شيئًا.",
     accepted: "طلب مقبول",
     pending: "طلب قيد المراجعة",
-    until: "الدفع متاح حتى",
+    until: "مهلة الطلب حتى",
     open: "افتح الطلب",
     opening: "نفتح الطلب، يُرجى الانتظار.",
     openFailed: "لم يُفتح الطلب. يمكنك المحاولة مرة أخرى.",
@@ -43,7 +43,7 @@ const words = {
     empty: "ما فيه طلبات تنتظر منك شي.",
     accepted: "طلب مقبول",
     pending: "طلب نراجعه",
-    until: "الدفع متاح لين",
+    until: "مهلة الطلب لين",
     open: "افتح الطلب",
     opening: "نفتح الطلب، انتظر لحظة.",
     openFailed: "الطلب ما انفتح. تقدر تجرّب مرة ثانية.",
@@ -58,7 +58,7 @@ const words = {
     empty: "No order is waiting for you.",
     accepted: "Accepted order",
     pending: "Order under review",
-    until: "Payment is open until",
+    until: "Order held until",
     open: "Open the order",
     opening: "Opening the order, one moment.",
     openFailed: "The order did not open. You can try again.",
@@ -174,6 +174,9 @@ describe("OpenCourseOrders", () => {
     expect(items[1]).toHaveTextContent("Amount two");
     expect(items[1]).not.toHaveTextContent(text.until);
     expect(container.textContent).not.toContain("Until two");
+    // The time is how long the order is held, not a promise that paying is still possible.
+    expect(container.textContent).not.toMatch(/الدفع متاح|Payment is open/);
+    expect(container.textContent?.split(text.until)).toHaveLength(2);
     for (const value of ["Time one", "Until one", "Amount one", "Time two", "Amount two"]) {
       expect(screen.getByText(value).tagName).toBe("BDI");
     }
