@@ -16,9 +16,10 @@ import { OwnedCoursesNotice, type OwnedCourseItem } from "./OwnedCoursesNotice";
 
 export type CourseReviewRequest = CourseSelectionReview & {
   /**
-   * The same for the same selection, coupon and lists within one mount, and new for anything
-   * else: asking again after a plain failure, or coming back to an earlier selection, repeats the
-   * key with a higher `attempt`. A neutral label, unique to this mount; it names no one.
+   * A random UUID (version 4) that names no one. It stays the same for the same selection and
+   * coupon, so asking again after a plain failure or a lost answer repeats it with a higher
+   * `attempt`; any other selection or coupon has a key of its own. Only a `stale` answer from
+   * the server ends a key: the next review of that selection carries a new one.
    */
   requestKey: string;
   /** Counts from 1 for each `requestKey`. */
@@ -27,15 +28,19 @@ export type CourseReviewRequest = CourseSelectionReview & {
   couponCode?: string;
 };
 
+/** The server's word that the offer ended or changed and that nothing was recorded. */
+export type CourseStaleReply = { kind: "stale" };
+
 export type CourseReviewReply =
   | { kind: "offer"; offer: ChosenOfferData }
   | { kind: "owned"; items: OwnedCourseItem[] }
   | { kind: "invalid_coupon" | "unavailable" | "review" }
+  | CourseStaleReply
   /** Nothing was looked at; the learner may ask again by hand. */
   | { ok: false };
 
-/** `false` only when the server is certain nothing was recorded; anything else waits. */
-export type CourseConfirmReply = { recorded: boolean };
+/** `false` only when the server is certain nothing was recorded; anything unclear waits. */
+export type CourseConfirmReply = { recorded: boolean } | CourseStaleReply;
 
 /** An offer the server already holds; it can be read but not confirmed again. */
 export type CoursePendingOffer = Extract<ChosenOfferData, { reference: string }> & {
@@ -53,6 +58,7 @@ const copy: Record<
     review: string;
     showOffer: string;
     waiting: string;
+    stale: string;
   }
 > = {
   "ar-EG": {
@@ -62,6 +68,7 @@ const copy: Record<
     review: "اختيارك محتاج مراجعة قبل ما نعرضه عليك. مفيش حاجة مطلوبة منك دلوقتي.",
     showOffer: "اعرض الطلب",
     waiting: "طلبك مستني التحقق. مش محتاج تبعته تاني.",
+    stale: "العرض اتغيّر أو انتهى، ومفيش حاجة اتسجلت. اطلب المراجعة تاني علشان تشوف العرض الجديد.",
   },
   "ar-MSA": {
     couponLabel: "رمز الخصم (اختياري)",
@@ -70,6 +77,7 @@ const copy: Record<
     review: "اختيارك يحتاج إلى مراجعة قبل عرضه عليك. لا شيء مطلوب منك الآن.",
     showOffer: "اعرض الطلب",
     waiting: "طلبك في انتظار التحقق. لا حاجة إلى إرساله مرة أخرى.",
+    stale: "تغيّر العرض أو انتهى، ولم يُسجَّل شيء. اطلب المراجعة مرة أخرى لترى العرض الجديد.",
   },
   "ar-Gulf": {
     couponLabel: "كود الخصم (اختياري)",
@@ -78,6 +86,7 @@ const copy: Record<
     review: "اختيارك يحتاج مراجعة قبل ما نعرضه عليك. ما فيه شي مطلوب منك الحين.",
     showOffer: "اعرض الطلب",
     waiting: "طلبك ينتظر التحقق. ما تحتاج ترسله مرة ثانية.",
+    stale: "العرض تغيّر أو انتهى، وما انسجّل شي. اطلب المراجعة مرة ثانية عشان تشوف العرض الجديد.",
   },
   en: {
     couponLabel: "Discount code (optional)",
@@ -87,34 +96,57 @@ const copy: Record<
     review: "Your choice needs a review before we can show it. Nothing is needed from you now.",
     showOffer: "Show the order",
     waiting: "Your order is waiting to be verified. There is no need to send it again.",
+    stale:
+      "The offer changed or ended, and nothing was recorded. Ask for the review again to see the new one.",
   },
 };
 
 type Outcome =
   | { kind: "offer"; offer: ChosenOfferData }
   | { kind: "owned"; items: OwnedCourseItem[] }
-  | { kind: "invalid_coupon" | "unavailable" | "review" };
+  | { kind: "invalid_coupon" | "unavailable" | "review" | "stale" };
+
+const isText = (value: unknown): value is string =>
+  typeof value === "string" && value.trim() !== "";
+/** The same test the notice applies: a list with a gap is no ground for saying anything is owned. */
+const isOwnedList = (items: unknown): items is OwnedCourseItem[] =>
+  Array.isArray(items) &&
+  items.length > 0 &&
+  items.every(
+    (item) =>
+      typeof item === "object" &&
+      item !== null &&
+      isText(item.id) &&
+      isText(item.name) &&
+      (item.beneficiaryName === undefined || typeof item.beneficiaryName === "string"),
+  ) &&
+  new Set(items.map((item) => item.id)).size === items.length;
 
 /** Only a reply of a known shape is an answer; anything else is no clear answer at all. */
 function readOutcome(reply: unknown): Outcome | null {
   if (typeof reply !== "object" || reply === null) return null;
   const { kind, offer, items } = reply as { kind?: unknown; offer?: unknown; items?: unknown };
   if (kind === "invalid_coupon" || kind === "unavailable" || kind === "review") return { kind };
-  if (kind === "owned") {
-    return Array.isArray(items) && items.length > 0 ? { kind, items } : null;
-  }
+  if (kind === "stale") return { kind };
+  if (kind === "owned") return isOwnedList(items) ? { kind, items } : null;
   if (kind !== "offer" || typeof offer !== "object" || offer === null) return null;
   const { status, reference } = offer as { status?: unknown; reference?: unknown };
   if (status === "unavailable") return { kind, offer: { status } };
   const known = status === "review" || status === "exempt" || status === "pending";
-  if (!known || typeof reference !== "string" || reference.trim() === "") return null;
+  if (!known || !isText(reference)) return null;
   return { kind, offer: offer as ChosenOfferData };
 }
 
-const newMountKey = () =>
-  typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
-    ? crypto.randomUUID()
-    : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+/** From the platform's own generator or not at all: a guessable key is worse than none. */
+function newRequestKey(): string | null {
+  try {
+    const key = globalThis.crypto.randomUUID();
+    return UUID_V4.test(key) ? key : null;
+  } catch {
+    return null;
+  }
+}
 
 type Props = {
   /**
@@ -124,16 +156,22 @@ type Props = {
   sessionKey: string;
   tracks: readonly CourseSelectionTrack[];
   beneficiaries: readonly CourseSelectionBeneficiary[];
-  /** The server's word that an order is already waiting; nothing can be chosen or sent then. */
+  /**
+   * The server's word that an order is already waiting; nothing can be chosen or sent then.
+   * When it is taken away again, the server has settled it: the screen is free and starts with
+   * no offer at all.
+   */
   pendingOffer?: CoursePendingOffer;
   /**
    * Asks the server what the selection comes to. Reject, or answer in another shape, when it is
    * not clear whether the request was looked at: the same selection is then not asked again.
+   * An offer that is already `pending` closes the screen like `pendingOffer`.
    */
   onReview: (request: CourseReviewRequest) => Promise<CourseReviewReply>;
   /**
    * Confirms the offer on screen by its reference, once. `{ recorded: false }` lets the learner
-   * confirm again; a rejection or any other answer is an unknown outcome and waits for the server.
+   * confirm again and `{ kind: "stale" }` asks for a new review; a rejection or any other answer
+   * is an unknown outcome and waits for the server.
    */
   onConfirm: (reference: string) => Promise<CourseConfirmReply>;
 };
@@ -150,14 +188,16 @@ function Flow({ tracks, beneficiaries, pendingOffer, onReview, onConfirm }: Prop
   const { locale } = useLocale();
   const text = copy[locale];
   const id = useId();
-  const [mountKey] = useState(newMountKey);
   const [value, setValue] = useState<CourseSelectionValue>({ choices: [] });
   const [coupon, setCoupon] = useState("");
-  // Remounting the selection frees its button after a change it cannot see: the coupon.
+  // Remounting the selection frees its button after a change it cannot see.
   const [selectionRound, setSelectionRound] = useState(0);
-  const [answer, setAnswer] = useState<{ lists: string; outcome: Outcome } | null>(null);
-  // The offer whose confirmation is out or of unknown result; it outlives every other change.
-  const [sent, setSent] = useState<{ offer: ChosenOfferData; waiting: boolean } | null>(null);
+  const [answer, setAnswer] = useState<{ signature: string; outcome: Outcome } | null>(null);
+  // A confirmation that is out or of unknown result. It blocks choosing and sending until the
+  // server speaks again; its details go for good once the lists change under it.
+  const [sent, setSent] = useState<{ offer: ChosenOfferData | null; waiting: boolean } | null>(
+    null,
+  );
   const [open, setOpen] = useState(false);
 
   const turn = useRef(0);
@@ -166,6 +206,8 @@ function Flow({ tracks, beneficiaries, pendingOffer, onReview, onConfirm }: Prop
   const requests = useRef(new Map<string, { key: string; attempts: number }>());
   const returnFocus = useRef<HTMLElement | null>(null);
   const showButton = useRef<HTMLButtonElement>(null);
+  const staleNote = useRef<HTMLParagraphElement>(null);
+  const [staleFocus, setStaleFocus] = useState(0);
 
   const lists = JSON.stringify([tracks, beneficiaries]);
   useEffect(() => {
@@ -177,22 +219,38 @@ function Flow({ tracks, beneficiaries, pendingOffer, onReview, onConfirm }: Prop
       alive.current = false;
     };
   }, []);
+  useEffect(() => {
+    if (staleFocus > 0) staleNote.current?.focus();
+  }, [staleFocus]);
 
-  // A change of the lists ends what was answered under them, even if they change back.
+  // A change of the lists ends what was answered or shown under them, even if they change back:
+  // names and details of someone who may no longer be allowed must not stay or return.
   const [seenLists, setSeenLists] = useState(lists);
   if (seenLists !== lists) {
     setSeenLists(lists);
     setAnswer(null);
     setOpen(false);
+    if (sent) setSent({ ...sent, offer: null });
   }
-  // An answer stands only for the lists it was given under.
-  const outcome = answer?.lists === lists ? answer.outcome : null;
+  // The parent's waiting order replaces whatever was here; when it goes, nothing old comes back.
+  const hasPending = pendingOffer !== undefined;
+  const [hadPending, setHadPending] = useState(hasPending);
+  if (hadPending !== hasPending) {
+    setHadPending(hasPending);
+    setAnswer(null);
+    setSent(null);
+    if (!hasPending) setOpen(false);
+  }
+
+  const outcome = answer?.outcome ?? null;
   const fresh = outcome?.kind === "offer" ? outcome.offer : null;
-  const isWaiting = pendingOffer !== undefined || sent?.waiting === true;
+  const isBlocked = hasPending || sent !== null;
+  // While the confirmation is out, the offer stays as it was read; the wait shows it as pending.
+  const isWaiting = hasPending || sent?.waiting === true || (sent !== null && sent.offer === null);
   const offer: ChosenOfferData | null =
     pendingOffer ??
     (sent
-      ? sent.waiting && sent.offer.status !== "unavailable"
+      ? sent.waiting && sent.offer !== null && sent.offer.status !== "unavailable"
         ? { ...sent.offer, status: "pending" }
         : sent.offer
       : fresh);
@@ -211,24 +269,31 @@ function Flow({ tracks, beneficiaries, pendingOffer, onReview, onConfirm }: Prop
     setAnswer(null);
     setOpen(false);
   };
+  const freeSelection = () => {
+    if (!asked.current) return;
+    asked.current = false;
+    setSelectionRound((round) => round + 1);
+  };
   const changeCoupon = (next: string) => {
     forget();
     setCoupon(next.slice(0, COUPON_CODE_MAX_LENGTH));
-    if (asked.current) {
-      asked.current = false;
-      setSelectionRound((round) => round + 1);
-    }
+    freeSelection();
   };
 
   const review = async (selection: CourseSelectionReview) => {
+    // Nothing is sent while an order waits, whatever is still on screen.
+    if (isBlocked) return { ok: false };
     const couponCode = coupon.trim();
-    const signature = JSON.stringify([selection, couponCode, lists]);
-    const known = requests.current.get(signature) ?? {
-      key: `${mountKey}:${requests.current.size + 1}`,
-      attempts: 0,
-    };
+    const signature = JSON.stringify([selection, couponCode]);
+    let known = requests.current.get(signature);
+    if (!known) {
+      const key = newRequestKey();
+      // Without a key the request cannot be told from a new one later, so it does not go.
+      if (key === null) return { ok: false };
+      known = { key, attempts: 0 };
+      requests.current.set(signature, known);
+    }
     known.attempts += 1;
-    requests.current.set(signature, known);
     asked.current = true;
     const pressed = document.activeElement;
     const mine = (turn.current += 1);
@@ -243,37 +308,58 @@ function Flow({ tracks, beneficiaries, pendingOffer, onReview, onConfirm }: Prop
     if ((reply as { ok?: unknown } | null)?.ok === false) return { ok: false };
     const next = readOutcome(reply);
     if (!next) throw new Error("unclear review answer");
+    // The server ended this key, whenever its word arrives.
+    if (next.kind === "stale") requests.current.delete(signature);
     // Late for what is on screen now: the selection has moved on and ignores this too.
     if (!alive.current || turn.current !== mine) return { ok: true };
+    setAnswer({ signature, outcome: next });
+    if (next.kind === "stale") return { ok: false };
+    if (next.kind === "offer" && next.offer.status === "pending") {
+      setSent({ offer: next.offer, waiting: true });
+    }
     returnFocus.current =
       pressed instanceof HTMLElement && pressed !== document.body ? pressed : null;
-    setAnswer({ lists, outcome: next });
     setOpen(next.kind === "offer");
     return { ok: true };
   };
 
   const confirm = async (reference: string) => {
     const shown = offer;
+    const signature = answer?.signature;
     const canConfirm =
       shown !== null &&
-      !isWaiting &&
-      sent === null &&
+      !isBlocked &&
+      signature !== undefined &&
       (shown.status === "review" || shown.status === "exempt") &&
       shown.reference === reference;
     // Not the offer on screen: certain that nothing was sent, so nothing was recorded.
     if (!canConfirm) throw new Error("not the offer on screen");
     setSent({ offer: shown, waiting: false });
-    let recorded: unknown;
+    let reply: { recorded?: unknown; kind?: unknown } | null | undefined;
     try {
-      recorded = (await onConfirm(reference))?.recorded;
+      reply = await onConfirm(reference);
     } catch {
-      recorded = undefined;
+      reply = undefined;
     }
-    if (recorded === false) {
+    if (reply?.kind === "stale") {
+      // Ended without a record: the offer and its key go, the choice and the coupon stay.
+      requests.current.delete(signature);
+      if (alive.current) {
+        turn.current += 1;
+        setSent(null);
+        setOpen(false);
+        setAnswer({ signature, outcome: { kind: "stale" } });
+        freeSelection();
+        setStaleFocus((count) => count + 1);
+      }
+      throw new Error("stale offer");
+    }
+    if (reply?.recorded === false) {
       if (alive.current) setSent(null);
       throw new Error("not recorded");
     }
-    if (alive.current) setSent({ offer: shown, waiting: true });
+    // Recorded or unknown: wait. Details dropped meanwhile stay dropped.
+    if (alive.current) setSent((now) => (now ? { ...now, waiting: true } : now));
   };
 
   const message =
@@ -322,6 +408,11 @@ function Flow({ tracks, beneficiaries, pendingOffer, onReview, onConfirm }: Prop
             onReview={review}
           />
           <div aria-live="polite" className="space-y-3 [overflow-wrap:anywhere]">
+            {outcome?.kind === "stale" && (
+              <p ref={staleNote} tabIndex={-1} className="rounded-xl border bg-muted/30 p-3">
+                {text.stale}
+              </p>
+            )}
             {message && <p className="rounded-xl border bg-muted/30 p-3">{message}</p>}
             {outcome?.kind === "owned" && <OwnedCoursesNotice items={outcome.items} />}
           </div>

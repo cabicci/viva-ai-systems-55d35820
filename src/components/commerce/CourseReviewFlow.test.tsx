@@ -22,6 +22,7 @@ const words = {
     review: "اختيارك محتاج مراجعة قبل ما نعرضه عليك. مفيش حاجة مطلوبة منك دلوقتي.",
     showOffer: "اعرض الطلب",
     waiting: "طلبك مستني التحقق. مش محتاج تبعته تاني.",
+    stale: "العرض اتغيّر أو انتهى، ومفيش حاجة اتسجلت. اطلب المراجعة تاني علشان تشوف العرض الجديد.",
     ask: "راجع الطلب",
   },
   "ar-MSA": {
@@ -31,6 +32,7 @@ const words = {
     review: "اختيارك يحتاج إلى مراجعة قبل عرضه عليك. لا شيء مطلوب منك الآن.",
     showOffer: "اعرض الطلب",
     waiting: "طلبك في انتظار التحقق. لا حاجة إلى إرساله مرة أخرى.",
+    stale: "تغيّر العرض أو انتهى، ولم يُسجَّل شيء. اطلب المراجعة مرة أخرى لترى العرض الجديد.",
     ask: "راجع الطلب",
   },
   "ar-Gulf": {
@@ -40,6 +42,7 @@ const words = {
     review: "اختيارك يحتاج مراجعة قبل ما نعرضه عليك. ما فيه شي مطلوب منك الحين.",
     showOffer: "اعرض الطلب",
     waiting: "طلبك ينتظر التحقق. ما تحتاج ترسله مرة ثانية.",
+    stale: "العرض تغيّر أو انتهى، وما انسجّل شي. اطلب المراجعة مرة ثانية عشان تشوف العرض الجديد.",
     ask: "راجع الطلب",
   },
   en: {
@@ -50,6 +53,8 @@ const words = {
     review: "Your choice needs a review before we can show it. Nothing is needed from you now.",
     showOffer: "Show the order",
     waiting: "Your order is waiting to be verified. There is no need to send it again.",
+    stale:
+      "The offer changed or ended, and nothing was recorded. Ask for the review again to see the new one.",
     ask: "Review the order",
   },
 } as const;
@@ -171,7 +176,10 @@ const press = async (name: string) => {
 };
 const request = (spy: ReturnType<typeof vi.fn<Review>>, index = -1) => spy.mock.calls.at(index)![0];
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 describe("CourseReviewFlow", () => {
   it.each(SUPPORTED_LOCALES)("goes from a selection to the offer in %s", async (locale) => {
@@ -453,6 +461,14 @@ describe("CourseReviewFlow", () => {
     expect(screen.getByText(words.en.waiting)).toBeInTheDocument();
     expect(screen.queryByRole("checkbox")).toBeNull();
     expect(onConfirm).toHaveBeenCalledTimes(1);
+    // What was read before the change is gone for good, and the wait stays.
+    expect(dialog()).toBeNull();
+    expect(screen.queryByRole("button", { name: words.en.showOffer })).toBeNull();
+    again({ beneficiaries: [one, two] });
+    expect(screen.getByText(words.en.waiting)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: words.en.showOffer })).toBeNull();
+    expect(screen.queryByText(/Total text|Child One/)).toBeNull();
+    expect(screen.queryByRole("checkbox")).toBeNull();
   });
 
   it("lets the learner confirm again only when nothing was recorded", async () => {
@@ -540,6 +556,20 @@ describe("CourseReviewFlow", () => {
       { kind: "offer", offer: { status: "active", reference: "x" } },
     ],
     ["an owned answer without items", { kind: "owned", items: [] }],
+    [
+      "an owned answer with a nameless item",
+      { kind: "owned", items: [{ id: "o-1", name: "Course A" }, { id: "o-2" }] },
+    ],
+    [
+      "an owned answer with a repeated id",
+      {
+        kind: "owned",
+        items: [
+          { id: "o-1", name: "Course A" },
+          { id: "o-1", name: "Course B" },
+        ],
+      },
+    ],
     ["nothing", undefined],
   ])("treats %s as no clear answer and does not ask again", async (_, reply) => {
     const { onReview } = show();
@@ -548,6 +578,8 @@ describe("CourseReviewFlow", () => {
     await ask();
     expect(screen.getByText(parts.unclear)).toBeInTheDocument();
     expect(dialog()).toBeNull();
+    expect(screen.queryByRole("region", { name: parts.owned })).toBeNull();
+    expect(screen.queryAllByRole("listitem")).toHaveLength(1);
     expect(askButton()).toHaveAttribute("aria-disabled", "true");
     await ask();
     expect(onReview).toHaveBeenCalledTimes(1);
@@ -570,5 +602,252 @@ describe("CourseReviewFlow", () => {
     expect(onReview).not.toHaveBeenCalled();
     expect(onConfirm).not.toHaveBeenCalled();
     expect(container.querySelector("a, form, [type=submit]")).toBeNull();
+  });
+
+  describe("an offer the server calls stale", () => {
+    const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+    it.each(SUPPORTED_LOCALES)(
+      "asks for a new review by hand, with a new key, in %s",
+      async (locale) => {
+        const text = words[locale];
+        const { onReview } = show({ locale });
+        choose("Child One", "Course A");
+        fireEvent.change(coupon(locale), { target: { value: "CODE-A" } });
+        onReview.mockResolvedValueOnce({ kind: "stale" });
+        await ask(locale);
+        expect(screen.getByText(text.stale)).toBeInTheDocument();
+        expect(dialog()).toBeNull();
+        expect(coupon(locale)).toHaveValue("CODE-A");
+        expect(
+          within(person("Child One")).getByRole("checkbox", { name: "Course A" }),
+        ).toBeChecked();
+        expect(askButton(locale)).toHaveAttribute("aria-disabled", "false");
+        // Not by itself.
+        expect(onReview).toHaveBeenCalledTimes(1);
+
+        await ask(locale);
+        const [ended, next] = [request(onReview, 0), request(onReview, 1)];
+        expect(next.requestKey).not.toBe(ended.requestKey);
+        expect(next).toEqual({ ...ended, requestKey: next.requestKey, attempt: 1 });
+        expect(screen.queryByText(text.stale)).toBeNull();
+        expect(within(dialog()!).getByText("Total text ref-a")).toBeInTheDocument();
+      },
+    );
+
+    it.each(SUPPORTED_LOCALES)(
+      "drops a stale offer at confirmation and keeps the choice in %s",
+      async (locale) => {
+        const text = words[locale];
+        const { onReview, onConfirm } = show({ locale });
+        choose("Child One", "Course A");
+        fireEvent.change(coupon(locale), { target: { value: "CODE-A" } });
+        await ask(locale);
+        onConfirm.mockResolvedValueOnce({ kind: "stale" });
+        const confirmButton = within(dialog()!)
+          .getAllByRole("button")
+          .find((button) => button.hasAttribute("aria-disabled"))!;
+        await act(async () => {
+          fireEvent.click(confirmButton);
+        });
+        expect(dialog()).toBeNull();
+        expect(screen.queryByRole("button", { name: text.showOffer })).toBeNull();
+        expect(screen.queryByText(text.waiting)).toBeNull();
+        expect(screen.queryByText(/Total text/)).toBeNull();
+        expect(screen.getByText(text.stale)).toHaveFocus();
+        expect(coupon(locale)).toHaveValue("CODE-A");
+        expect(
+          within(person("Child One")).getByRole("checkbox", { name: "Course A" }),
+        ).toBeChecked();
+        expect(onConfirm).toHaveBeenCalledTimes(1);
+        expect(onReview).toHaveBeenCalledTimes(1);
+
+        onReview.mockResolvedValueOnce({ kind: "offer", offer: offerOf("ref-new") });
+        expect(askButton(locale)).toHaveAttribute("aria-disabled", "false");
+        await ask(locale);
+        expect(request(onReview).requestKey).not.toBe(request(onReview, 0).requestKey);
+        expect(request(onReview).attempt).toBe(1);
+        expect(within(dialog()!).getByText("Total text ref-new")).toBeInTheDocument();
+        const newConfirm = within(dialog()!)
+          .getAllByRole("button")
+          .find((button) => button.hasAttribute("aria-disabled"))!;
+        await act(async () => {
+          fireEvent.click(newConfirm);
+        });
+        expect(onConfirm).toHaveBeenLastCalledWith("ref-new");
+        expect(screen.getByText(text.waiting)).toBeInTheDocument();
+      },
+    );
+
+    it("ends the key even when the stale answer arrives late", async () => {
+      const { onReview } = show();
+      onReview.mockResolvedValue({ kind: "review" });
+      choose("Child One", "Course A");
+      const old = hold(onReview);
+      await ask();
+      choose("Child One", "Course B");
+      await old.answer({ kind: "stale" });
+      expect(screen.queryByText(words.en.stale)).toBeNull();
+      choose("Child One", "Course B");
+      await ask();
+      expect(request(onReview).requestKey).not.toBe(request(onReview, 0).requestKey);
+    });
+
+    it("uses a random version 4 key of the platform for each selection", async () => {
+      const dice = vi.spyOn(Math, "random");
+      const { onReview } = show();
+      onReview.mockResolvedValue({ kind: "review" });
+      choose("Child One", "Course A");
+      await ask();
+      choose("Child One", "Course B");
+      await ask();
+      const keys = onReview.mock.calls.map(([sent]) => sent.requestKey);
+      expect(keys[0]).toMatch(UUID_V4);
+      expect(keys[1]).toMatch(UUID_V4);
+      expect(keys[0]).not.toBe(keys[1]);
+      expect(dice).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      [
+        "throws",
+        () => {
+          throw new Error("no generator");
+        },
+      ],
+      ["gives something else", () => "not-a-key"],
+    ])("sends nothing when the key generator %s", async (_, broken) => {
+      vi.spyOn(globalThis.crypto, "randomUUID").mockImplementation(broken as never);
+      const { onReview } = show();
+      choose("Child One", "Course A");
+      await ask();
+      expect(onReview).not.toHaveBeenCalled();
+      expect(dialog()).toBeNull();
+      expect(screen.getByText(parts.failed)).toBeInTheDocument();
+    });
+  });
+
+  describe("what must not stay or come back", () => {
+    it("hides the offer for good when the family changes while the confirmation is out", async () => {
+      const { onConfirm, again } = show();
+      choose("Child One", "Course A");
+      await ask();
+      const held = hold(onConfirm);
+      await press(parts.confirm);
+      again({ beneficiaries: [one] });
+      expect(dialog()).toBeNull();
+      expect(screen.getByText(words.en.waiting)).toBeInTheDocument();
+      expect(screen.queryByRole("checkbox")).toBeNull();
+      expect(screen.queryByRole("button", { name: words.en.showOffer })).toBeNull();
+
+      again({ beneficiaries: [one, two] });
+      await held.answer({ recorded: true });
+      expect(screen.getByText(words.en.waiting)).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: words.en.showOffer })).toBeNull();
+      expect(screen.queryByText(/Total text|Child One/)).toBeNull();
+      expect(screen.queryByRole("checkbox")).toBeNull();
+      expect(onConfirm).toHaveBeenCalledTimes(1);
+    });
+
+    it("frees the screen without the old offer when that confirmation was not recorded", async () => {
+      const { onConfirm, onReview, again } = show();
+      choose("Child One", "Course A");
+      await ask();
+      const held = hold(onConfirm);
+      await press(parts.confirm);
+      again({ beneficiaries: [one] });
+      await held.answer({ recorded: false });
+      expect(screen.queryByText(words.en.waiting)).toBeNull();
+      expect(dialog()).toBeNull();
+      expect(screen.queryByRole("button", { name: words.en.showOffer })).toBeNull();
+      expect(within(person("Child One")).getByRole("checkbox", { name: "Course A" })).toBeChecked();
+      await ask();
+      expect(onReview).toHaveBeenCalledTimes(2);
+    });
+
+    it.each(SUPPORTED_LOCALES)(
+      "closes the screen on a pending answer to the review in %s",
+      async (locale) => {
+        const text = words[locale];
+        const { onReview, onConfirm } = show({ locale });
+        onReview.mockResolvedValueOnce({ kind: "offer", offer: pendingOf("ref-p") });
+        choose("Child One", "Course A");
+        await ask(locale);
+        expect(screen.getByText(text.waiting)).toBeInTheDocument();
+        expect(screen.queryByRole("checkbox")).toBeNull();
+        expect(screen.queryByRole("textbox")).toBeNull();
+        expect(screen.queryByRole("button", { name: text.ask })).toBeNull();
+        expect(within(dialog()!).getByText("Total text ref-p")).toBeInTheDocument();
+        expect(
+          within(dialog()!)
+            .getAllByRole("button")
+            .some((button) => button.hasAttribute("aria-disabled")),
+        ).toBe(false);
+        expect(onReview).toHaveBeenCalledTimes(1);
+        expect(onConfirm).not.toHaveBeenCalled();
+      },
+    );
+
+    it("brings no old offer back when the parent's waiting order goes away", async () => {
+      const { again, onReview } = show();
+      choose("Child One", "Course A");
+      await ask();
+      await press(parts.back);
+      again({ pendingOffer: pendingOf("ref-p") });
+      again({ pendingOffer: undefined });
+      expect(dialog()).toBeNull();
+      expect(screen.queryByRole("button", { name: words.en.showOffer })).toBeNull();
+      expect(screen.queryByText(words.en.waiting)).toBeNull();
+      expect(screen.queryByText(/Total text/)).toBeNull();
+      expect(within(person("Child One")).getByRole("checkbox", { name: "Course A" })).toBeChecked();
+      await ask();
+      expect(onReview).toHaveBeenCalledTimes(2);
+    });
+
+    it("ends its own wait when the parent's waiting order came and went", async () => {
+      const { again, onConfirm } = show();
+      choose("Child One", "Course A");
+      await ask();
+      const held = hold(onConfirm);
+      await press(parts.confirm);
+      await held.reject();
+      expect(screen.getByText(words.en.waiting)).toBeInTheDocument();
+      again({ pendingOffer: pendingOf("ref-p") });
+      expect(screen.getByText(words.en.waiting)).toBeInTheDocument();
+      again({ pendingOffer: undefined });
+      expect(screen.queryByText(words.en.waiting)).toBeNull();
+      expect(dialog()).toBeNull();
+      expect(screen.queryByRole("button", { name: words.en.showOffer })).toBeNull();
+      expect(screen.getAllByRole("checkbox").length).toBeGreaterThan(0);
+    });
+
+    it("shows no child's name from an old answer once the eligibility is withdrawn", async () => {
+      const { onReview, again, container } = show();
+      onReview.mockResolvedValueOnce({
+        kind: "owned",
+        items: [{ id: "o-1", name: "Course C", beneficiaryName: "Owned For Two" }],
+      });
+      choose("Child Two", "Course C");
+      await ask();
+      expect(container.textContent).toContain("Owned For Two");
+      again({ beneficiaries: [one, { ...two, eligibleItemIds: [] }] });
+      expect(container.textContent).not.toContain("Owned For Two");
+      expect(screen.queryByRole("region", { name: parts.owned })).toBeNull();
+      again({ beneficiaries: [one, two] });
+      expect(container.textContent).not.toContain("Owned For Two");
+    });
+
+    it("takes the offer's names away with the eligibility, even when it returns", async () => {
+      const { again } = show();
+      choose("Child One", "Course A");
+      await ask();
+      expect(within(dialog()!).getByText("Child One")).toBeInTheDocument();
+      again({ beneficiaries: [{ ...one, eligibleItemIds: [] }, two] });
+      expect(dialog()).toBeNull();
+      again({ beneficiaries: [one, two] });
+      expect(dialog()).toBeNull();
+      expect(screen.queryByRole("button", { name: words.en.showOffer })).toBeNull();
+      expect(screen.queryByText(/Total text/)).toBeNull();
+    });
   });
 });
