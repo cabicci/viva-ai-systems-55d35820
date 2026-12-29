@@ -14,7 +14,7 @@ export type TransferInstructionsResult = {
   destination: string;
   /** The name the learner should see on the receiving side. */
   recipient: string;
-  /** The last moment to transfer, in Cairo time, ready to show. */
+  /** The last moment to upload the receipt, in Cairo time, ready to show. */
   paymentUntilText: string;
 };
 
@@ -34,7 +34,7 @@ const copy: Record<SupportedLocale, Copy> = {
     amount: "المبلغ",
     destination: "حوّل على",
     recipient: "اسم المستفيد",
-    until: "آخر ميعاد للتحويل (بتوقيت القاهرة)",
+    until: "آخر ميعاد لرفع الإيصال (بتوقيت القاهرة)",
     receipt: "بعد التحويل ارفع إيصال نفس التحويل من هنا.",
     already: "لو حوّلت قبل كده، ارفع إيصال نفس التحويل من هنا.",
     once: "حوّل مرة واحدة بس. ما تحوّلش تاني للطلب ده.",
@@ -44,7 +44,7 @@ const copy: Record<SupportedLocale, Copy> = {
     amount: "المبلغ",
     destination: "حوّل إلى",
     recipient: "اسم المستفيد",
-    until: "آخر موعد للتحويل (بتوقيت القاهرة)",
+    until: "آخر موعد لرفع الإيصال (بتوقيت القاهرة)",
     receipt: "بعد التحويل ارفع إيصال التحويل نفسه من هنا.",
     already: "إذا كنت قد حوّلت من قبل، فارفع إيصال التحويل نفسه من هنا.",
     once: "حوّل مرة واحدة فقط. لا تحوّل مرة أخرى لهذا الطلب.",
@@ -54,7 +54,7 @@ const copy: Record<SupportedLocale, Copy> = {
     amount: "المبلغ",
     destination: "حوّل على",
     recipient: "اسم المستفيد",
-    until: "آخر موعد للتحويل (بتوقيت القاهرة)",
+    until: "آخر موعد لرفع الإيصال (بتوقيت القاهرة)",
     receipt: "بعد التحويل ارفع إيصال نفس التحويل من هنا.",
     already: "لو حوّلت من قبل، ارفع إيصال نفس التحويل من هنا.",
     once: "حوّل مرة وحدة بس. لا تحوّل مرة ثانية لهذا الطلب.",
@@ -64,7 +64,7 @@ const copy: Record<SupportedLocale, Copy> = {
     amount: "Amount",
     destination: "Transfer to",
     recipient: "Recipient name",
-    until: "Transfer by (Cairo time)",
+    until: "Upload the receipt by (Cairo time)",
     receipt: "After you transfer, upload the receipt of this same transfer here.",
     already: "If you already transferred, upload the receipt of that same transfer here.",
     once: "Transfer once only. Do not transfer again for this order.",
@@ -97,7 +97,7 @@ function read(result: unknown, contextKey: unknown): TransferInstructionsResult 
 
 /**
  * Presentation only: once the transfer attempt is fixed, the learner reads what to transfer, where
- * to, to whom and until when, how to hand in the receipt of that same transfer here (also when it
+ * to, to whom, until when the receipt may be uploaded, how to hand in the receipt of that same transfer here (also when it
  * was made earlier), and not to transfer twice. It sits above the file choice. All
  * four values come from the trusted server as they are; none is written, guessed or completed
  * here, nothing is copied for the learner and no payment is ordered. Each value keeps its own

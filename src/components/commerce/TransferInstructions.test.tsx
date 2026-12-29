@@ -21,7 +21,7 @@ const words = {
     amount: "المبلغ",
     destination: "حوّل على",
     recipient: "اسم المستفيد",
-    until: "آخر ميعاد للتحويل (بتوقيت القاهرة)",
+    until: "آخر ميعاد لرفع الإيصال (بتوقيت القاهرة)",
     receipt: "بعد التحويل ارفع إيصال نفس التحويل من هنا.",
     already: "لو حوّلت قبل كده، ارفع إيصال نفس التحويل من هنا.",
     once: "حوّل مرة واحدة بس. ما تحوّلش تاني للطلب ده.",
@@ -32,7 +32,7 @@ const words = {
     amount: "المبلغ",
     destination: "حوّل إلى",
     recipient: "اسم المستفيد",
-    until: "آخر موعد للتحويل (بتوقيت القاهرة)",
+    until: "آخر موعد لرفع الإيصال (بتوقيت القاهرة)",
     receipt: "بعد التحويل ارفع إيصال التحويل نفسه من هنا.",
     already: "إذا كنت قد حوّلت من قبل، فارفع إيصال التحويل نفسه من هنا.",
     once: "حوّل مرة واحدة فقط. لا تحوّل مرة أخرى لهذا الطلب.",
@@ -43,7 +43,7 @@ const words = {
     amount: "المبلغ",
     destination: "حوّل على",
     recipient: "اسم المستفيد",
-    until: "آخر موعد للتحويل (بتوقيت القاهرة)",
+    until: "آخر موعد لرفع الإيصال (بتوقيت القاهرة)",
     receipt: "بعد التحويل ارفع إيصال نفس التحويل من هنا.",
     already: "لو حوّلت من قبل، ارفع إيصال نفس التحويل من هنا.",
     once: "حوّل مرة وحدة بس. لا تحوّل مرة ثانية لهذا الطلب.",
@@ -54,7 +54,7 @@ const words = {
     amount: "Amount",
     destination: "Transfer to",
     recipient: "Recipient name",
-    until: "Transfer by (Cairo time)",
+    until: "Upload the receipt by (Cairo time)",
     receipt: "After you transfer, upload the receipt of this same transfer here.",
     already: "If you already transferred, upload the receipt of that same transfer here.",
     once: "Transfer once only. Do not transfer again for this order.",
@@ -146,9 +146,10 @@ describe.each(SUPPORTED_LOCALES)("TransferInstructions in %s", (locale) => {
     expect(under(text.until)).not.toHaveAttribute("dir");
   });
 
-  it("says the last moment is in Cairo time, and asks for no second transfer", () => {
+  it("says the last moment to upload the receipt is in Cairo time, and asks for no second transfer", () => {
     show({ locale });
     expect(text.until).toMatch(/القاهرة|Cairo/);
+    expect(text.until).toMatch(/لرفع الإيصال|Upload the receipt/);
     expect(screen.getByText(text.already)).toBeInTheDocument();
     expect(text.already).toMatch(/نفس التحويل|التحويل نفسه|that same transfer/);
     expect(text.already).not.toMatch(/حوّل تاني|حوّل مرة|transfer again|another transfer/i);
