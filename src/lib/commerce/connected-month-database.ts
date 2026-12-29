@@ -89,8 +89,39 @@ export async function openDatabase(user: string, admin: string, other: string) {
       billing.campaign_prior_assistant_sources(uuid,text,text,uuid,timestamptz)
       FROM PUBLIC,anon,authenticated,service_role`);
     await db.exec(migration("0080_admin_session_mfa"));
+    const bridge = source("supabase/migrations/20260728140000_public_billing_rpc_bridge.sql");
+    const readBridge = "CREATE OR REPLACE FUNCTION public.get_entitlement_snapshot(";
+    if (!bridge.includes(readBridge)) throw new Error("Billing read bridge missing");
+    await db.exec(bridge.slice(bridge.indexOf(readBridge)));
     await db.exec("UPDATE billing.commerce_control SET enabled=true, access_enabled=true");
+    // Compare the unmodified starting point before applying the candidate.
     await reportTestSchema(db);
+    // Rehearse restoration without changing orders: preserve the installed
+    // writer and compare owner, ACL, identity and body after replacement.
+    const writer = async () =>
+      (
+        await db.query<{ id: number; owner: number; grants: string; body: string }>(
+          `SELECT oid::int AS id,proowner::int AS owner,proacl::text AS grants,
+       pg_get_functiondef(oid) AS body FROM pg_proc
+       WHERE oid='billing.commerce_subscription_activate(uuid)'::regprocedure`,
+        )
+      ).rows[0];
+    const before = await writer();
+    const candidate = source("drizzle/proposed/monthly_paid_start.sql");
+    await db.exec(candidate);
+    const patched = await writer();
+    const same = (a: typeof before, b: typeof before) =>
+      a.id === b.id && a.owner === b.owner && a.grants === b.grants;
+    if (!same(before, patched) || before.body === patched.body)
+      throw new Error("Writer identity or change mismatch");
+    await db.exec("SAVEPOINT restore_writer");
+    await db.exec(before.body);
+    const restored = await writer();
+    if (!same(before, restored) || before.body !== restored.body)
+      throw new Error("Cannot restore the original writer");
+    await db.exec("ROLLBACK TO SAVEPOINT restore_writer; RELEASE SAVEPOINT restore_writer");
+    if ((await writer()).body !== patched.body)
+      throw new Error("Candidate not restored after rollback exercise");
     return db;
   } catch (error) {
     await db.close();

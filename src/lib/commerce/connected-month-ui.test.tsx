@@ -9,7 +9,7 @@ import { getUiString } from "@/lib/locale/ui-strings";
 import { getKidsCheckoutCopy } from "@/lib/kids/checkout-copy";
 import { Route as PricingRoute } from "@/routes/pricing";
 import { Route as PaymentsRoute } from "@/routes/payments";
-import { readCommerceReceipt } from "./commerce.functions";
+import { resolveObjectURL } from "node:buffer";
 import type { Entitlement, Order, Quote } from "./contracts";
 import { commerceCopy, formatAmount } from "./copy";
 import { openMonth, type MonthLab } from "./connected-month-fixture";
@@ -329,8 +329,7 @@ async function journey(lab: MonthLab) {
       currency: quote.currency,
       receipts: [{ id: receiptId, order_id: order.id }],
     });
-    const downloaded = await readCommerceReceipt({ data: { id: receiptId } });
-    expect(downloaded).toEqual({ mime: "image/png", base64: syntheticPng.toString("base64") });
+
     expect(compact(article.textContent!)).toContain(compact(amount));
     expect(article).toHaveTextContent(w.confirmed);
     expect(receipt.queryByLabelText(w.receipt)).toBeNull();
@@ -365,7 +364,26 @@ async function journey(lab: MonthLab) {
     );
     expect(allocations.rows).toEqual([{ amount_minor: quote.final_minor }]);
     expect(transport.blocked).not.toHaveBeenCalled();
+    fireEvent.click(receipt.getByRole("button", { name: w.viewReceipt }));
+    const preview = within(await account.findByRole("dialog"));
+    const image = await preview.findByAltText(w.receipt);
+    const url = image.getAttribute("src")!;
+    expect(url).toMatch(/^blob:/);
+    const displayed = resolveObjectURL(url);
+    expect(displayed?.type).toBe("image/png");
+    expect(Buffer.from(await displayed!.arrayBuffer())).toEqual(syntheticPng);
+    expect(transport.receipt).toHaveBeenLastCalledWith("commerce_receipt", {
+      p_actor: lab.user,
+      p_action: "read",
+      p_data: { id: receiptId },
+    });
     account.unmount();
+    expect(resolveObjectURL(url)).toBeUndefined();
+    await lab.actor(lab.other);
+    await expect(lab.command("order", { id: order.id })).rejects.toThrow(
+      /COMMERCE_ORDER_FORBIDDEN/,
+    );
+    await lab.actor(lab.user);
     await verifyAfter(lab, order.id);
   } catch (error) {
     throw transport.failures[0] ?? error;

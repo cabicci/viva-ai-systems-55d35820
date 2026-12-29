@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect } from "vitest";
-import { parseCommand } from "./contracts";
+import { parseCommand, type Order } from "./contracts";
 import { openDatabase } from "./connected-month-database";
 
 export type MonthLab = Awaited<ReturnType<typeof openMonth>>;
@@ -29,8 +29,7 @@ export async function openMonth(free: boolean) {
     await db.exec("SAVEPOINT month_rpc");
     try {
       await db.exec("SET LOCAL ROLE " + role);
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any -- Same heterogeneous jsonb responses as commerce-db.integration.test.ts.
-      const { rows } = await db.query<{ result: any }>(sql, params);
+      const { rows } = await db.query<{ result: unknown }>(sql, params);
       await db.exec("RESET ROLE; RELEASE SAVEPOINT month_rpc");
       return rows[0].result;
     } catch (error) {
@@ -38,12 +37,12 @@ export async function openMonth(free: boolean) {
       throw error;
     }
   }
-  const command = (action: string, data: Record<string, unknown> = {}) => {
+  const command = <T = unknown>(action: string, data: Record<string, unknown> = {}) => {
     const parsed = parseCommand({ action, data });
     return rpc("authenticated", "SELECT public.commerce_command($1,$2::jsonb) AS result", [
       parsed.action,
       JSON.stringify(parsed.data),
-    ]);
+    ]) as Promise<T>;
   };
   async function receipt(action: string, data: Record<string, unknown>) {
     await actor(user, true);
@@ -68,7 +67,9 @@ export async function openMonth(free: boolean) {
       destination: "Synthetic fixture",
     });
     if (free) {
-      campaignEnd = new Date(Date.now() + 13 * 86400000).toISOString();
+      // Keep the free period short so the test can observe the transition
+      // on the database clock without rewriting any payment or campaign dates.
+      campaignEnd = new Date(Date.now() + 3500).toISOString();
       await rpc(
         "authenticated",
         "SELECT public.free_access_window_command('create',$1::jsonb) AS result",
@@ -97,7 +98,7 @@ export async function openMonth(free: boolean) {
   const received = new Date().toISOString();
   let paymentId: string | undefined;
   async function confirm(orderId: string) {
-    const order = await command("order", { id: orderId });
+    const order = await command<Order>("order", { id: orderId });
     expect(order).toMatchObject({ id: orderId, method: "instapay", currency: "EGP" });
     expect(order.final_minor).toBeGreaterThan(0);
     const payload = {
@@ -117,7 +118,7 @@ export async function openMonth(free: boolean) {
         await expect(command("confirm", payload)).rejects.toThrow(/COMMERCE_ADMIN_REQUIRED/);
       }
       await actor(admin);
-      const payment = await command("confirm", payload);
+      const payment = await command<{ id: string }>("confirm", payload);
       expect(payment.id).toBeTruthy();
       paymentId ??= payment.id;
       expect(payment.id).toBe(paymentId);

@@ -40,7 +40,6 @@ for (const name of [
   "FileReader",
   "DOMParser",
   "File",
-  "Blob",
 ])
   vi.stubGlobal(name, view[name]);
 for (const name of ["getComputedStyle", "requestAnimationFrame", "cancelAnimationFrame"]) {

@@ -104,6 +104,14 @@ async function access(lab: MonthLab, student: string, state: State, diagnose = f
             ARRAY(SELECT source_key FROM billing.assistant_source_specs($1,'ai','ai',NULL,now())) AS sources`,
     [student, lesson],
   );
+  const bridged = await one<{ verdict: { allowed: boolean }; snapshot: unknown }>(
+    lab,
+    "SELECT public.evaluate_access($1,'lesson',$2) AS verdict, public.get_entitlement_snapshot($1) AS snapshot",
+    [student, lesson],
+    "service_role",
+  );
+  expect(bridged.verdict).toEqual(decision);
+  expect(bridged.snapshot).toBeTruthy();
   verify(decision.allowed).toBe(state !== "closed");
   if (state === "campaign") verify(decision.source).toBe("scheduled_free_access");
   verify(card).toMatchObject({ card_id: "creator", admin_review: false });
@@ -198,7 +206,20 @@ export async function verifyBefore(lab: MonthLab) {
   });
 }
 
+async function checkNoExtraTime(lab: MonthLab) {
+  await lab.actor(lab.user, true);
+  const row = await one<{ award: { awarded: number } }>(
+    lab,
+    "SELECT public.award_campaign_manual_time() AS award",
+    [],
+    "service_role",
+  );
+  expect(row.award.awarded).toBe(0);
+  await lab.actor(lab.user);
+}
+
 export async function verifyAfter(lab: MonthLab, orderId: string) {
+  let entitlement = "";
   await isolated(lab, async () => {
     // Inspect the original entitlement before simulating any boundary.
     const grant = await one<{ id: string; start_ok: boolean; end_ok: boolean; in_force: boolean }>(
@@ -218,9 +239,8 @@ export async function verifyAfter(lab: MonthLab, orderId: string) {
       .soft(grant.in_force, "Entitlement in force before clock shift")
       .toBe(lab.campaignEnd === null);
 
-    // In the disposable transaction only, move both boundaries to the same fixed PostgreSQL now().
-    // Preserve the actual grant length even when the original date assertion failed.
     if (lab.campaignEnd !== null) {
+      await checkNoExtraTime(lab);
       const window = await one<{ active: boolean }>(
         lab,
         `SELECT starts_at <= now() AND now() < ends_at AS active
@@ -231,21 +251,30 @@ export async function verifyAfter(lab: MonthLab, orderId: string) {
       expect.soft(window.active, "Free campaign still active").toBe(true);
       const before = await access(lab, lab.user, "campaign", true);
       expect.soft(before.some((key) => key.startsWith("free-window:"))).toBe(true);
-      await lab.actor(lab.user);
-      await one(
-        lab,
-        `UPDATE billing.free_access_windows SET ends_at=now()
-          WHERE enabled AND 'platform'=ANY(targets) AND starts_at<now() AND ends_at=$1
-          RETURNING id`,
-        [lab.campaignEnd],
-      );
-      await one(
-        lab,
-        `UPDATE billing.commerce_entitlements SET starts_at=now(), ends_at=now()+(ends_at-starts_at)
-          WHERE id=$1 RETURNING id`,
-        [grant.id],
-      );
+      expect.soft(await balance(lab), "Only the campaign allowance before paid start").toBe(100);
     }
+    entitlement = grant.id;
+  });
+
+  if (lab.campaignEnd !== null) {
+    // PostgreSQL now() is constant inside each transaction. Observe the real
+    // rollover in another transaction on this disposable in-memory DB.
+    await new Promise((resolve) =>
+      setTimeout(resolve, Math.max(0, Date.parse(lab.campaignEnd!) - Date.now() + 100)),
+    );
+    await lab.db.exec("COMMIT; BEGIN");
+    await lab.actor(lab.user);
+    await checkNoExtraTime(lab);
+    const unchanged = await one<{ ok: boolean }>(
+      lab,
+      "SELECT starts_at=$2::timestamptz AND ends_at=starts_at + interval '1 month' AS ok FROM billing.commerce_entitlements WHERE id=$1",
+      [entitlement, lab.campaignEnd],
+    );
+    expect(unchanged.ok).toBe(true);
+  }
+
+  await isolated(lab, async () => {
+    const grant = { id: entitlement };
     const source = "commerce:" + grant.id;
     const sources = await access(lab, lab.user, "paid");
     expect(sources).toContain(source);
