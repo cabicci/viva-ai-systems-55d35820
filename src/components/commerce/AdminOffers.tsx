@@ -6,7 +6,7 @@ import { Link } from "@tanstack/react-router";
 import { commerceCommand, dispatchCommerceInvitations } from "@/lib/commerce/commerce.functions";
 import { useLocale } from "@/lib/locale/locale-context";
 import { SUPPORTED_LOCALES, LOCALE_META } from "@/lib/locale/types";
-import { commerceCopy, formatAmount } from "@/lib/commerce/copy";
+import { commerceCopy, formatAmount, invitationDispatchError } from "@/lib/commerce/copy";
 import { adminOfferCopy, offerError } from "@/lib/commerce/admin-offer-copy";
 import { simpleOfferSchema, type SimpleOfferInput } from "@/lib/commerce/offer-input";
 import { dayInput, instant } from "@/lib/commerce/admin-ui";
@@ -198,16 +198,26 @@ export function AdminOffers({
     setSending(true);
     setError("");
     setMessage("");
+    let prepared = false;
     try {
       const queued = (await run("send_offer_invitations", { id: offer.id })) as
         | { group_id: string }
         | undefined;
       if (!queued) return;
-      setMessage(s.queued);
+      prepared = true;
       const result = await dispatch({ data: { groupId: queued.group_id } });
       setMessage(`${s.sent}: ${result.accepted}. ${s.nextBatch}`);
     } catch (err) {
-      setError(offerError(err, locale, s.queued));
+      const accessDenied =
+        err instanceof Error &&
+        ["INVITATION_MFA_REQUIRED", "INVITATION_FORBIDDEN", "INVITATION_SESSION_EXPIRED"].includes(
+          err.message,
+        );
+      setError(
+        prepared || accessDenied
+          ? invitationDispatchError(err, w)
+          : offerError(err, locale, w.error),
+      );
     } finally {
       setSending(false);
       sendLock.current = false;

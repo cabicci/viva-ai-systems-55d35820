@@ -88,6 +88,11 @@ const en = {
   errorReport: "Download validation report",
   send: "Queue selected invitations",
   dispatch: "Send next batch",
+  dispatchMfa:
+    "Complete two-step verification in your account in another tab, then return here and click send.",
+  dispatchDenied: "This account cannot send invitation batches.",
+  dispatchExpired: "Your session expired. Sign in again to send invitations.",
+  dispatchUnknown: "Delivery could not be confirmed. Check invitation status before trying again.",
   pause: "Pause",
   resume: "Resume",
   mailPreview: "Preview invitation",
@@ -264,6 +269,10 @@ const ar: Record<keyof typeof en, string> = {
   errorReport: "تحميل تقرير التحقق",
   send: "تجهيز الدعوات المحددة للإرسال",
   dispatch: "إرسال الدفعة التالية",
+  dispatchMfa: "أكمل التحقق بخطوتين من حسابك في تبويب آخر، ثم عد إلى هنا واضغط على الإرسال.",
+  dispatchDenied: "ليس لهذا الحساب صلاحية إرسال دفعات الدعوات.",
+  dispatchExpired: "انتهت جلستك. سجّل الدخول مجددًا لإرسال الدعوات.",
+  dispatchUnknown: "تعذّر تأكيد الإرسال. راجع حالة الدعوات قبل المحاولة مجددًا.",
   pause: "إيقاف",
   resume: "استئناف",
   mailPreview: "معاينة رسالة الدعوة",
@@ -361,6 +370,11 @@ export function commerceCopy(locale: SupportedLocale): CommerceCopy {
   if (locale === "ar-EG")
     return {
       ...ar,
+      dispatchMfa:
+        "افتح حسابك في تبويب تاني وأكّد دخولك بخطوتين، وبعدها ارجع هنا واضغط على الإرسال.",
+      dispatchDenied: "الحساب ده مالوش صلاحية إرسال دفعات الدعوات.",
+      dispatchExpired: "الجلسة خلصت. سجّل دخولك تاني عشان تبعت الدعوات.",
+      dispatchUnknown: "ما قدرناش نتأكد من الإرسال. راجع حالة الدعوات قبل ما تحاول تاني.",
       continue: "كمّل",
       quote: "راجع السعر",
       sendConfirmationMail: "ابعت إيميل تأكيد الدفع",
@@ -386,6 +400,10 @@ export function commerceCopy(locale: SupportedLocale): CommerceCopy {
   if (locale === "ar-Gulf")
     return {
       ...ar,
+      dispatchMfa: "كمّل التحقق بخطوتين من حسابك في تبويب ثاني، بعدها ارجع هنا واضغط على الإرسال.",
+      dispatchDenied: "حسابك ما عنده صلاحية إرسال دفعات الدعوات.",
+      dispatchExpired: "انتهت جلستك. سجّل دخولك من جديد عشان ترسل الدعوات.",
+      dispatchUnknown: "ما قدرنا نتأكد من الإرسال. راجع حالة الدعوات قبل ما تحاول مرة ثانية.",
       continue: "تابع",
       sendConfirmationMail: "أرسل إيميل تأكيد الدفع",
       confirmationMailAccepted:
@@ -425,6 +443,19 @@ export function accessState(row: {
       : new Date(row.starts_at) > new Date()
         ? "scheduled"
         : "active";
+}
+
+export function invitationDispatchError(error: unknown, w: CommerceCopy) {
+  switch (error instanceof Error ? error.message : "") {
+    case "INVITATION_MFA_REQUIRED":
+      return w.dispatchMfa;
+    case "INVITATION_FORBIDDEN":
+      return w.dispatchDenied;
+    case "INVITATION_SESSION_EXPIRED":
+      return w.dispatchExpired;
+    default:
+      return w.dispatchUnknown;
+  }
 }
 
 export function deliveryLabel(status: string | undefined, w: CommerceCopy) {

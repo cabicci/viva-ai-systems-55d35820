@@ -495,7 +495,7 @@ describe("commerce journeys", () => {
 });
 
 describe("simple administrator offers", () => {
-  function setup(locale: "ar-EG" | "ar-MSA" | "ar-Gulf" | "en") {
+  function setup(locale: "ar-EG" | "ar-MSA" | "ar-Gulf" | "en", fixture: AdminData = empty) {
     const run = vi.fn().mockImplementation(async (action: string, p: Record<string, unknown>) =>
       action === "simple_offer"
         ? {
@@ -539,12 +539,79 @@ describe("simple administrator offers", () => {
         client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
       >
         <LocaleProvider initialLocale={locale}>
-          <AdminOffers data={empty} run={run} busy={false} />
+          <AdminOffers data={fixture} run={run} busy={false} />
         </LocaleProvider>
       </QueryClientProvider>,
     );
     return { run, s: adminOfferCopy(locale), w: commerceCopy(locale) };
   }
+  it("shows a rejected offer before dispatch without claiming a delivery attempt", async () => {
+    const { s, w, run } = setup("en", {
+      ...empty,
+      offers: [
+        {
+          id: "00000000-0000-4000-8000-000000000006",
+          code: "EXPIRED",
+          package: "pro",
+          kind: "percent",
+          value_minor: 15,
+          renewals: false,
+          valid_until: null,
+          enabled: true,
+          delivery_mode: "invitation",
+        },
+      ],
+    });
+    run.mockRejectedValueOnce(new Error("COMMERCE_INVITATION_EXPIRED"));
+    fireEvent.click(screen.getByRole("button", { name: s.send }));
+    await screen.findByText(s.invalidOffer);
+    expect(screen.queryByText(w.dispatchUnknown)).toBeNull();
+    expect(screen.queryByText(s.queued)).toBeNull();
+    expect(mock.dispatch).not.toHaveBeenCalled();
+  });
+  it.each(["ar-EG", "ar-MSA", "ar-Gulf", "en"] as const)(
+    "retains the offer and waits for a manual send after verification in %s",
+    async (locale) => {
+      const offer = {
+        id: "00000000-0000-4000-8000-000000000007",
+        code: "EXAMPLE",
+        package: "pro",
+        kind: "percent",
+        value_minor: 20,
+        renewals: false,
+        valid_until: null,
+        enabled: true,
+        delivery_mode: "invitation",
+      } as const;
+      const { s, w, run } = setup(locale, { ...empty, offers: [offer] });
+      const send = screen.getByRole("button", { name: s.send });
+      run.mockRejectedValueOnce(new Error("INVITATION_MFA_REQUIRED"));
+      fireEvent.click(send);
+      await screen.findByText(w.dispatchMfa);
+      expect(mock.dispatch).not.toHaveBeenCalled();
+      expect(screen.queryByText(w.saved)).toBeNull();
+      expect(send).toBeEnabled();
+      mock.dispatch.mockRejectedValueOnce(new Error("INVITATION_MFA_REQUIRED"));
+      fireEvent.click(send);
+      await screen.findByText(w.dispatchMfa);
+      expect(screen.queryByText(s.queued)).toBeNull();
+      expect(mock.dispatch).toHaveBeenCalledTimes(1);
+      expect(screen.getByText(offer.code)).toBeVisible();
+      mock.dispatch.mockRejectedValueOnce(new Error("INVITATION_FORBIDDEN"));
+      fireEvent.click(send);
+      await screen.findByText(w.dispatchDenied);
+      expect(screen.queryByText(w.dispatchMfa)).toBeNull();
+      mock.dispatch.mockRejectedValueOnce(new Error("internal-test-message"));
+      fireEvent.click(send);
+      await screen.findByText(w.dispatchUnknown);
+      expect(screen.queryByText("internal-test-message")).toBeNull();
+      mock.dispatch.mockResolvedValueOnce({ accepted: 1, claimed: 1, pending: 0 });
+      fireEvent.click(send);
+      await screen.findByText(s.sent + ": 1. " + s.nextBatch);
+      expect(mock.dispatch).toHaveBeenCalledTimes(4);
+      expect(screen.queryByText(w.dispatchUnknown)).toBeNull();
+    },
+  );
   it("saves a reviewed repeating coupon with its explicit month count", async () => {
     const { run, s } = setup("en");
     await screen.findByRole("option", { name: /Pro.*169/ });
@@ -709,3 +776,53 @@ describe("simple administrator offers", () => {
     expect(screen.queryByText(w.receiptNote)).toBeNull();
   });
 });
+
+it.each(["ar-EG", "ar-MSA", "ar-Gulf", "en"] as const)(
+  "retains the group and waits for a manual send after verification in %s",
+  async (locale) => {
+    const w = commerceCopy(locale);
+    const run = vi.fn(async () => []);
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <LocaleProvider initialLocale={locale}>
+          <AdminGroups data={empty} w={w} run={run} busy={false} />
+        </LocaleProvider>
+      </QueryClientProvider>,
+    );
+    const selector = screen.getByRole("combobox", { name: w.groupName });
+    fireEvent.change(selector, { target: { value: empty.groups[0].id } });
+    const send = screen.getByRole("button", { name: w.dispatch });
+    const messages = [
+      ["INVITATION_MFA_REQUIRED", w.dispatchMfa],
+      ["INVITATION_FORBIDDEN", w.dispatchDenied],
+      ["INVITATION_SESSION_EXPIRED", w.dispatchExpired],
+      ["internal-test-message", w.dispatchUnknown],
+    ] as const;
+    expect(new Set(messages.map(([, message]) => message)).size).toBe(4);
+    for (const [code, message] of messages) {
+      mock.dispatch.mockRejectedValueOnce(new Error(code));
+      fireEvent.click(send);
+      await screen.findByText(message);
+      expect(screen.queryByText(code)).toBeNull();
+      expect(selector).toHaveValue(empty.groups[0].id);
+    }
+    expect(mock.dispatch).toHaveBeenCalledTimes(4);
+    let finish!: () => void;
+    mock.dispatch.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve({ accepted: 1, claimed: 1, pending: 0 });
+        }),
+    );
+    fireEvent.click(send);
+    expect(send).toBeDisabled();
+    expect(selector).toBeDisabled();
+    finish();
+    await waitFor(() => expect(selector).toBeEnabled());
+    expect(screen.queryByText(w.dispatchUnknown)).toBeNull();
+    await waitFor(() => expect(send).toBeEnabled());
+    expect(mock.dispatch).toHaveBeenCalledTimes(5);
+    expect(mock.dispatch).toHaveBeenLastCalledWith({ data: { groupId: empty.groups[0].id } });
+    expect(run).not.toHaveBeenCalled();
+  },
+);
