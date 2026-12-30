@@ -138,13 +138,69 @@ export async function openDatabase(
       a.id === b.id && a.owner === b.owner && a.grants === b.grants;
     if (!same(before, patched) || before.body === patched.body)
       throw new Error("Writer identity or change mismatch");
+    const rollback = source("drizzle/proposed/monthly_paid_start.rollback.sql");
+    const state = async () =>
+      (
+        await db.query<{ snapshot: string }>(
+          `SELECT jsonb_agg(jsonb_build_array(oid,proowner,proacl,pg_get_functiondef(oid))
+                  ORDER BY oid)::text AS snapshot
+           FROM pg_proc WHERE oid IN ('billing.commerce_subscription_activate(uuid)'::regprocedure,
+              to_regprocedure($1))`,
+          [helper],
+        )
+      ).rows[0].snapshot;
+    const helperBody = (
+      await db.query<{ body: string }>("SELECT pg_get_functiondef(to_regprocedure($1)) AS body", [
+        helper,
+      ])
+    ).rows[0].body;
+    const reject = async (change: string, expected: string) => {
+      await db.exec("SAVEPOINT fixture_change");
+      await db.exec(change);
+      const changed = await state();
+      await db.exec("SAVEPOINT attempt_return");
+      let rejected = false;
+      try {
+        await db.exec(rollback);
+      } catch (error) {
+        const { code, message } = error as { code?: string; message?: string };
+        rejected = expected === "2BP01" ? code === expected : message === expected;
+        await db.exec("ROLLBACK TO SAVEPOINT attempt_return");
+      }
+      if (!rejected || (await state()) !== changed)
+        throw new Error("Monthly return did not fail closed: " + expected);
+      await db.exec("ROLLBACK TO SAVEPOINT fixture_change; RELEASE SAVEPOINT fixture_change");
+    };
+    await reject(before.body, "MONTH_RETURN_INCOMPLETE");
+    await reject("DROP FUNCTION " + helper, "MONTH_RETURN_INCOMPLETE");
+    await reject(patched.body.replace("DECLARE ", "DECLARE  "), "MONTH_RETURN_WRITER_BODY");
+    await reject(helperBody.replace("DECLARE ", "DECLARE  "), "MONTH_RETURN_HELPER_BODY");
+    await reject(
+      "ALTER FUNCTION " + helper + " SET search_path TO public",
+      "MONTH_RETURN_HELPER_ATTRIBUTES",
+    );
+    await reject(
+      "ALTER FUNCTION billing.commerce_subscription_activate(uuid) SET search_path TO billing",
+      "MONTH_RETURN_WRITER_ATTRIBUTES",
+    );
+    // A dependency blocks DROP after the writer was restored. Both functions must survive.
+    await reject(
+      `CREATE TEMP VIEW month_dependency AS
+        SELECT billing.monthly_book_due_freeze(NULL::uuid,'pro') IS NULL AS probe`,
+      "2BP01",
+    );
     await db.exec("SAVEPOINT restore_writer");
-    await db.exec(before.body);
-    await db.exec("DROP FUNCTION billing.monthly_book_due_freeze(uuid,text)");
-    if (!(await absent())) throw new Error("Freeze helper survived restoration");
-    const restored = await writer();
-    if (!same(before, restored) || before.body !== restored.body)
-      throw new Error("Cannot restore the original writer");
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await db.exec(rollback);
+      if (!(await absent())) throw new Error("Freeze helper survived restoration");
+      const restored = await writer();
+      if (!same(before, restored) || before.body !== restored.body)
+        throw new Error("Cannot restore the original writer");
+    }
+    await db.exec(candidate);
+    const reapplied = await writer();
+    if (!same(patched, reapplied) || reapplied.body !== patched.body || (await absent()))
+      throw new Error("Monthly candidate could not be applied again");
     await db.exec("ROLLBACK TO SAVEPOINT restore_writer; RELEASE SAVEPOINT restore_writer");
     if ((await writer()).body !== patched.body || (await absent()))
       throw new Error("Candidate not restored after rollback exercise");
