@@ -82,7 +82,7 @@ BEGIN
      OR (job.proconfig IS DISTINCT FROM ARRAY['search_path=""']
          AND job.proconfig IS DISTINCT FROM ARRAY['search_path='])
      OR job.provolatile<>'v' OR job.proisstrict OR job.proparallel<>'u' OR job.proleakproof
-     OR job.prosupport<>0 OR job_hash<>'09cec7bd86fb1087443c912efd31a8b19fc9e2591e261eb4d5dbfc2b09917273'
+     OR job.prosupport<>0 OR job_hash<>'bb7fefd58e1ba04c1a8b79b3c8cfbb53eb74ea1b0502fb527c6df6dcdc00259e'
   THEN RAISE EXCEPTION 'MONTH_WORKER_MISMATCH'; END IF;
   job_src:=$worker$
 DECLARE candidate record; window_row billing.free_access_windows%ROWTYPE; term_ids uuid[];
