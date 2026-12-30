@@ -27,7 +27,8 @@ CREATE TABLE billing.package_selections (
 CREATE TABLE billing.package_selection_lines (
   source_line uuid PRIMARY KEY REFERENCES billing.package_line_terms(source_line),
   selection_id uuid NOT NULL REFERENCES billing.package_selections(id),
-  course_versions jsonb NOT NULL
+  course_versions jsonb NOT NULL,
+  UNIQUE(selection_id,source_line)
 );
 CREATE INDEX package_selection_by_id ON billing.package_selection_lines(selection_id);
 CREATE TABLE billing.package_path_labels (

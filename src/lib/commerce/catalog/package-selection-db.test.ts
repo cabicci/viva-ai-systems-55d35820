@@ -140,6 +140,7 @@ describe("one private selection from the current catalogue", () => {
     await db.exec(read("editor"));
     await db.exec(read("selection"));
     await db.exec(read("pricing"));
+    await db.exec(read("balances"));
     await db.exec(`INSERT INTO curriculum_private.courses(area,id,active_version) VALUES
  ('academic','AC-FUTURE',repeat('a',64)),('technical','TECH-NEW',repeat('b',64));
  INSERT INTO curriculum_private.versions SELECT area,id,active_version FROM curriculum_private.courses WHERE id IN ('AC-FUTURE','TECH-NEW');`);
@@ -439,6 +440,195 @@ describe("one private selection from the current catalogue", () => {
       }),
     20000,
   );
+  it("keeps the Cairo anniversary and queues early extensions after one union of free time", () =>
+    isolated(async () => {
+      const dates = async (start: string, term: string, pauses: string, repeat: string) =>
+        (
+          await db.query(
+            `WITH first_span AS (
+         SELECT * FROM billing.package_term_span(NULL,NULL,NULL,$2,$1::timestamptz,$3::tstzmultirange)
+       )
+       SELECT to_char(s.starts_at AT TIME ZONE 'Africa/Cairo','YYYY-MM-DD HH24:MI') AS opened,
+         to_char(s.ends_at AT TIME ZONE 'Africa/Cairo','YYYY-MM-DD HH24:MI') AS first_end,
+         to_char(n.starts_at AT TIME ZONE 'Africa/Cairo','YYYY-MM-DD HH24:MI') AS added,
+         to_char(n.ends_at AT TIME ZONE 'Africa/Cairo','YYYY-MM-DD HH24:MI') AS last_end
+       FROM first_span s CROSS JOIN LATERAL billing.package_term_span(
+         s.ends_at,s.anchor_at,s.months,$4,$1::timestamptz,$3::tstzmultirange) n`,
+            [start + " 10:00+02", term, pauses, repeat],
+          )
+        ).rows[0];
+      expect(await dates("2027-01-31", "month", "{}", "month")).toMatchObject({
+        first_end: "2027-02-28 10:00",
+        added: "2027-02-28 10:00",
+        last_end: "2027-03-31 10:00",
+      });
+      expect(await dates("2028-02-29", "year", "{}", "year")).toMatchObject({
+        first_end: "2029-02-28 10:00",
+        last_end: "2030-02-28 10:00",
+      });
+      const overlap =
+        "{[2027-01-29 10:00+02,2027-02-08 10:00+02),[2027-02-03 10:00+02,2027-02-13 10:00+02)}";
+      expect(await dates("2027-01-10", "month", overlap, "month")).toEqual({
+        opened: "2027-01-10 10:00",
+        first_end: "2027-02-25 10:00",
+        added: "2027-02-25 10:00",
+        last_end: "2027-03-25 10:00",
+      });
+      expect(
+        await dates("2027-01-20", "month", "{[2027-01-19 10:00+02,2027-02-04 10:00+02)}", "month"),
+      ).toMatchObject({
+        opened: "2027-02-04 10:00",
+        first_end: "2027-03-07 10:00",
+        last_end: "2027-04-07 10:00",
+      });
+    }));
+  it("clips the old version when disabled, uses line IDs and freezes only fully covered question scopes", () =>
+    isolated(async () => {
+      await db.exec(`
+        WITH campaign AS (
+          INSERT INTO billing.free_access_windows(title,targets,starts_at,ends_at,enabled,assistant_questions,created_at,updated_at)
+          VALUES ('Edited',ARRAY['platform'],'2027-01-01 10:00+02','2027-02-20 10:00+02',false,0,'2027-01-01 10:00+02','2027-02-05 10:00+02')
+          RETURNING *
+        )
+        INSERT INTO billing.free_access_window_audit(window_id,actor,action,details,created_at)
+          SELECT c.id,NULL,'update',jsonb_build_object('before',to_jsonb(c)||jsonb_build_object(
+          'enabled',true,'updated_at',c.created_at),'after',to_jsonb(c)),c.updated_at FROM campaign c;
+        INSERT INTO billing.free_access_windows(title,targets,starts_at,ends_at,enabled,assistant_questions,created_at,updated_at)
+          VALUES ('Line',ARRAY['line:ai'],'2027-02-03 10:00+02','2027-02-10 10:00+02',true,5,'2027-01-01','2027-01-01'),
+          ('Course',ARRAY['curriculum:academic:AC-FUTURE'],'2027-02-04 10:00+02','2027-02-11 10:00+02',true,8,'2027-01-01','2027-01-01');`);
+      const includes = async (scopes: string[], questions: boolean, at: string) =>
+        (
+          await db.query<{ yes: boolean }>(
+            "SELECT billing.package_coverage(ARRAY(SELECT jsonb_array_elements_text($1::jsonb)),$2) @> $3::timestamptz AS yes",
+            [JSON.stringify(scopes), questions, at + " 10:00+02"],
+          )
+        ).rows[0].yes;
+      expect(await includes(["academic"], false, "2027-02-04")).toBe(true);
+      expect(await includes(["academic"], false, "2027-02-05")).toBe(false);
+      expect(await includes(["academic"], true, "2027-02-04")).toBe(false);
+      expect(await includes([car], true, "2027-02-05")).toBe(true);
+      expect(await includes(["ai"], true, "2027-02-08")).toBe(true);
+      expect(await includes(["ai", "academic"], true, "2027-02-08")).toBe(false);
+      expect(await includes(["ai", car], true, "2027-02-08")).toBe(true);
+    }));
+  // Test-only trusted boundary. No production import, RPC or public button.
+  const activate = (sid: string) =>
+    db.query(
+      "INSERT INTO billing.package_activations(selection_id,source_line,evidence_id,activated_at) SELECT selection_id,source_line,gen_random_uuid(),'2001-01-01'::timestamptz FROM billing.package_chosen_terms WHERE selection_id=$1",
+      [sid],
+    );
+  const periods = async (actor: string = user, recipient: string = user) =>
+    (
+      await db.query<{
+        scope_key: string;
+        cycle: number;
+        questions: number;
+        starts_at: Date | null;
+        ends_at: Date | null;
+        paused: boolean;
+        permanent: boolean;
+      }>("SELECT * FROM billing.package_periods($1,$2) ORDER BY scope_key,starts_at,cycle", [
+        actor,
+        recipient,
+      ])
+    ).rows;
+  const confirm = async (choices: PackageChoice[]) => {
+    const sid = randomUUID();
+    await accept(sid, confirmedTerms(await review(choices)));
+    return sid;
+  };
+  it(
+    "requires the exact confirmed line, grants once, queues the next month, and isolates accounts",
+    () =>
+      isolated(async () => {
+        const item = await seed(["ai", "academic"]);
+        const first = await confirm([item]);
+        const second = await confirm([item]);
+        expect(await periods()).toEqual([]);
+        await expect(
+          isolated(() =>
+            db.query(
+              "INSERT INTO billing.package_activations(selection_id,source_line,evidence_id) SELECT $1,source_line,gen_random_uuid() FROM billing.package_chosen_terms WHERE selection_id=$2",
+              [second, first],
+            ),
+          ),
+        ).rejects.toThrow("WRONG_SELECTION_LINE");
+        await activate(first);
+        const original = await periods();
+        expect(original).toHaveLength(3);
+        expect(original.filter((x) => x.questions > 0).map((x) => x.questions)).toEqual([20]);
+        expect(new Date(original[0].starts_at!).getUTCFullYear()).toBeGreaterThan(2001);
+        expect(await periods(sibling)).toEqual([]);
+        expect(await periods(sibling, user)).toEqual([]);
+        await expect(isolated(() => activate(first))).rejects.toThrow(/duplicate key/);
+        expect(await periods()).toEqual(original);
+        await activate(second);
+        const twice = await periods();
+        expect(twice).toHaveLength(6);
+        for (const key of original.map((x) => x.scope_key)) {
+          const rows = twice.filter((x) => x.scope_key === key);
+          expect(rows[0].ends_at).toEqual(rows[1].starts_at);
+        }
+        await expect(isolated(() => db.exec(read("balances.rollback")))).rejects.toThrow(
+          "PRESERVE_BALANCES",
+        );
+      }),
+    20000,
+  );
+  it(
+    "rejects even a permitted unrelated beneficiary at monthly and yearly price confirmation",
+    () =>
+      isolated(async () => {
+        for (const term of ["month", "year"] as const) {
+          const choice = await seed(["academic"], [], "schedule", [
+            packagePrice("EGP", term, "60"),
+          ]);
+          const proof = confirmedTerms(await review([choice])).map((x) => ({
+            ...x,
+            beneficiaryId: sibling,
+          }));
+          await expect(
+            isolated(() =>
+              db.query(
+                "SELECT billing.confirm_package_price($1,$2,'EG',ARRAY[$2::uuid,$3::uuid],$4::jsonb)",
+                [randomUUID(), user, sibling, JSON.stringify(proof)],
+              ),
+            ),
+          ).rejects.toThrow("INVALID_BENEFICIARY");
+        }
+        expect(await selected()).toEqual([]);
+      }),
+    20000,
+  );
+  it(
+    "splits a joint annual package, keeps questions separate and never freezes a permanent course",
+    () =>
+      isolated(async () => {
+        const joint = await seed(["ai", "academic"], [], "schedule", [
+          packagePrice("EGP", "year", "500"),
+        ]);
+        const course = await seed([], [tech]);
+        const sid = await confirm([joint, course]);
+        await db.exec(`INSERT INTO billing.free_access_windows(title,targets,starts_at,ends_at,enabled,assistant_questions)
+       VALUES ('One line',ARRAY['line:academic','curriculum:technical:TECH-NEW'],now()-interval '1 day',now()+interval '10 days',true,0)`);
+        await activate(sid);
+        const rows = await periods();
+        expect(rows).toHaveLength(15);
+        expect(rows.find((x) => x.scope_key === "academic")).toMatchObject({ paused: true });
+        expect(rows.find((x) => x.scope_key === "ai")).toMatchObject({ paused: false });
+        expect(rows.find((x) => x.scope_key === tech)).toMatchObject({
+          permanent: true,
+          ends_at: null,
+          paused: false,
+        });
+        const allowance = rows.filter((x) => x.questions > 0);
+        expect(allowance.map((x) => x.cycle)).toEqual(Array.from({ length: 12 }, (_, i) => i + 1));
+        expect(allowance.every((x) => x.questions === 20 && !x.paused)).toBe(true);
+        await expect(review([course])).rejects.toThrow("already_owned");
+        expect(await periods()).toEqual(rows);
+      }),
+    20000,
+  );
   it("keeps the new reader and writer private and reverses an unused installation", () =>
     isolated(async () => {
       expect(
@@ -448,6 +638,7 @@ describe("one private selection from the current catalogue", () => {
           )
         ).rows,
       ).toEqual([{ read: false, write: false, rename: false }]);
+      await db.exec(read("balances.rollback"));
       await db.exec(read("pricing.rollback"));
       await db.exec(read("selection.rollback"));
       await db.exec(read("editor.rollback"));

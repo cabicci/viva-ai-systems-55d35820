@@ -27,6 +27,40 @@ CREATE TABLE billing.package_confirmed_prices (
 ALTER TABLE billing.package_deals ENABLE ROW LEVEL SECURITY;
 ALTER TABLE billing.package_confirmed_prices ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON billing.package_deals,billing.package_confirmed_prices FROM PUBLIC,anon,authenticated,service_role;
+-- A confirmed price never starts a service by itself. Only an independent
+-- activation for the same selection AND line can create a balance. No client,
+-- service-role grant or public activation command is installed.
+CREATE TABLE billing.package_activations (
+ source_line uuid PRIMARY KEY,
+ selection_id uuid NOT NULL REFERENCES billing.package_confirmed_prices(selection_id),
+ evidence_id uuid UNIQUE NOT NULL,
+ activated_at timestamptz NOT NULL,
+ FOREIGN KEY(selection_id,source_line) REFERENCES billing.package_selection_lines(selection_id,source_line)
+);
+ALTER TABLE billing.package_activations ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON billing.package_activations FROM PUBLIC,anon,authenticated,service_role;
+CREATE TRIGGER immutable_package_activations BEFORE UPDATE OR DELETE OR TRUNCATE ON billing.package_activations
+ FOR EACH STATEMENT EXECUTE FUNCTION billing.package_editor_immutable();
+
+CREATE FUNCTION billing.package_recipient_ok(principal uuid,recipient uuid,doc jsonb)
+RETURNS boolean LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $who$
+DECLARE
+ has_kids boolean;
+ has_other boolean;
+BEGIN
+ IF principal IS NULL OR recipient IS NULL OR doc IS NULL OR billing.commercial_account_allowed(principal) IS NOT TRUE
+ THEN RETURN false; END IF;
+ SELECT coalesce(bool_or(area='kids'),false),coalesce(bool_or(area<>'kids'),false)
+ INTO has_kids,has_other FROM (
+   SELECT jsonb_array_elements_text(doc->'lines') AS area
+   UNION ALL SELECT billing.campaign_target_line(c) FROM jsonb_array_elements_text(doc->'courses') c
+ ) parts;
+ IF principal=recipient THEN RETURN NOT has_kids; END IF;
+ IF has_other THEN RETURN false; END IF;
+ RETURN curriculum_private.child_allowed(principal,recipient) IS TRUE;
+END $who$;
+REVOKE ALL ON FUNCTION billing.package_recipient_ok(uuid,uuid,jsonb) FROM PUBLIC,anon,authenticated,service_role;
+
 CREATE INDEX package_redemption_count ON billing.package_confirmed_prices(coupon_id) WHERE coupon_id IS NOT NULL;
 CREATE TRIGGER immutable_package_deals BEFORE UPDATE OR DELETE OR TRUNCATE ON billing.package_deals
  FOR EACH STATEMENT EXECUTE FUNCTION billing.package_editor_immutable();
@@ -59,6 +93,10 @@ BEGIN
  END IF;
  -- Legacy AI paths are published by free_access_targets from the lesson
  -- catalogue. Full legacy ownership covers a path, never the reverse.
+ IF EXISTS (
+   SELECT FROM billing.package_activations a JOIN billing.package_chosen_terms t USING(selection_id,source_line)
+    WHERE t.beneficiary=recipient AND t.term='permanent' AND t.document->'courses' ? target
+ ) THEN RETURN true; END IF;
  IF target LIKE 'ai:%' THEN
    IF NOT EXISTS (SELECT FROM billing.commerce_lesson_catalog l WHERE l.path_id=course_id)
    THEN RAISE EXCEPTION 'COURSE_UNAVAILABLE'; END IF;
@@ -72,6 +110,31 @@ END $owned$;
 REVOKE ALL ON FUNCTION billing.package_owned(uuid,uuid,text) FROM PUBLIC,anon,authenticated,service_role;
 
 -- Caller passes only authorized lines, never client-supplied prices or a client clock.
+CREATE FUNCTION billing.package_validate_activation() RETURNS trigger
+LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $activate$
+DECLARE
+ owner_id uuid;
+ terms billing.package_chosen_terms%ROWTYPE;
+BEGIN
+ SELECT buyer INTO owner_id FROM billing.package_selections WHERE id=NEW.selection_id;
+ SELECT * INTO terms FROM billing.package_chosen_terms
+   WHERE selection_id=NEW.selection_id AND source_line=NEW.source_line;
+ IF NOT FOUND THEN RAISE EXCEPTION 'WRONG_SELECTION_LINE'; END IF;
+ PERFORM pg_advisory_xact_lock(215,hashtext(terms.beneficiary::text));
+ IF billing.package_recipient_ok(owner_id,terms.beneficiary,terms.document) IS NOT TRUE
+ THEN RAISE EXCEPTION 'INVALID_BENEFICIARY'; END IF;
+ IF terms.term='permanent' AND EXISTS (
+   SELECT FROM jsonb_array_elements_text(terms.document->'courses') c
+   WHERE billing.package_owned(owner_id,terms.beneficiary,c))
+ THEN RAISE EXCEPTION 'ALREADY_OWNED'; END IF;
+ NEW.activated_at:=statement_timestamp();
+ IF NEW.activated_at<terms.pinned_at THEN RAISE EXCEPTION 'INVALID_ACTIVATION_TIME'; END IF;
+ RETURN NEW;
+END $activate$;
+REVOKE ALL ON FUNCTION billing.package_validate_activation() FROM PUBLIC,anon,authenticated,service_role;
+CREATE TRIGGER validate_package_activation BEFORE INSERT ON billing.package_activations
+ FOR EACH ROW EXECUTE FUNCTION billing.package_validate_activation();
+
 CREATE FUNCTION billing.package_pricing_context(principal uuid, permitted uuid[], region_code text, choices jsonb, entered_code text)
 RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $context$
 DECLARE
@@ -153,6 +216,8 @@ BEGIN
  FOR line IN SELECT * FROM jsonb_array_elements(proof) LOOP
    SELECT * INTO STRICT terms FROM billing.package_chosen_terms WHERE selection_id=sid
       AND beneficiary=(line->>'beneficiaryId')::uuid AND package_id=(line->>'packageId')::uuid;
+   IF billing.package_recipient_ok(principal,terms.beneficiary,terms.document) IS NOT TRUE
+   THEN RAISE EXCEPTION 'INVALID_BENEFICIARY'; END IF;
    IF terms.term='permanent' AND EXISTS (
       SELECT FROM jsonb_array_elements_text(terms.document->'courses') c
       WHERE billing.package_owned(principal,terms.beneficiary,c))
