@@ -1,23 +1,28 @@
--- Book only this buyer's due pause before reading the next start. The periodic
--- worker (0059) owns its own batch, role check and global lock. Both paths
--- share the buyer lock, recheck the window and use the same one-time record.
--- The connected tests compare their dates and award records in both orders.
-CREATE FUNCTION billing.monthly_book_due_freeze(p_user uuid,p_package text) RETURNS void
+-- Private proposal only. Apply as one transaction. Both callers share the
+-- locked booking and ledger. A worker iteration may book only its own window.
+CREATE FUNCTION billing.monthly_book_due_freeze(p_user uuid,p_package text,p_window uuid DEFAULT NULL) RETURNS integer
 LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $due$
 DECLARE candidate record; window_row billing.free_access_windows%ROWTYPE; term_ids uuid[];
  first_term uuid; last_term uuid; frozen_from timestamptz; first_end timestamptz; original_end timestamptz;
- paused_for interval;
+ shifts interval[]; awarded integer:=0;
 BEGIN
  PERFORM billing.commercial_lock(p_user);
  FOR candidate IN
   SELECT DISTINCT w.id AS window_id,e.user_id,e.package
   FROM billing.free_access_windows w
   JOIN billing.commerce_entitlements e ON e.starts_at<w.ends_at AND e.ends_at>w.starts_at
-   AND e.starts_at<=now() AND e.ends_at>now() AND e.revoked_at IS NULL
+   AND e.starts_at<=now() AND e.revoked_at IS NULL
   JOIN billing.commerce_orders o ON o.id=e.order_id AND o.user_id=e.user_id
-  WHERE e.user_id=p_user AND e.package=p_package
+  WHERE e.user_id=p_user AND e.package=p_package AND (p_window IS NULL OR p_window=w.id)
     AND w.enabled AND w.stripe_renewal_eligible AND w.starts_at<=now()
    AND o.confirmed_at IS NOT NULL AND o.confirmed_at<w.ends_at AND o.review_status='confirmed' AND o.final_minor>0
+   AND (e.ends_at>now() OR (now()<w.ends_at AND e.package IN ('pro','pro_plus')
+        AND billing.campaign_matches(w.targets,'ai') AND o.billing_interval='month' AND o.duration_days IS NULL AND o.final_minor>0
+    AND o.method IN ('bank','instapay','wallet') AND o.group_id IS NULL AND o.commercial_purchase_id IS NULL
+    AND o.start_rule IN ('confirmation','after_expiry') AND o.requested_start IS NULL
+    AND (o.start_rule='after_expiry' OR NOT o.discount_term_renewal)
+    AND NOT EXISTS(SELECT FROM billing.commerce_invitations i WHERE i.order_id=o.id)))
+   AND o.confirmed_at<=now() AND greatest(w.starts_at,e.starts_at,o.confirmed_at)<least(w.ends_at,e.ends_at)
    AND billing.commercial_account_allowed(e.user_id)
    AND NOT EXISTS(SELECT 1 FROM billing.campaign_manual_time_awards a
     WHERE a.user_id=e.user_id AND a.package=e.package AND (a.window_id=w.id
@@ -31,49 +36,66 @@ BEGIN
     AND a.package=candidate.package AND (a.window_id=window_row.id
       OR (a.freeze_from<window_row.ends_at AND window_row.starts_at<a.freeze_until)))
   THEN CONTINUE; END IF;
-  -- Move the boundaries between already paid contiguous terms as well as the
-  -- final expiry, keeping each term's purchased days and its content grants.
+  -- Recover an expired balance only inside a still-open AI-wide window.
+  -- Preserve 0059 for terms that are still current, including adjacent windows.
   WITH RECURSIVE paid AS (
-   SELECT e.id,e.starts_at,e.ends_at,o.confirmed_at FROM billing.commerce_entitlements e
+   SELECT e.id,e.starts_at,e.ends_at,o.confirmed_at,
+    (o.billing_interval='month' AND o.duration_days IS NULL AND o.final_minor>0
+    AND o.method IN ('bank','instapay','wallet') AND o.group_id IS NULL AND o.commercial_purchase_id IS NULL
+    AND o.start_rule IN ('confirmation','after_expiry') AND o.requested_start IS NULL
+    AND (o.start_rule='after_expiry' OR NOT o.discount_term_renewal)
+    AND NOT EXISTS(SELECT FROM billing.commerce_invitations i WHERE i.order_id=o.id)) AS monthly,
+    row_number() OVER (ORDER BY e.starts_at,e.id) AS seq
+   FROM billing.commerce_entitlements e
    JOIN billing.commerce_orders o ON o.id=e.order_id AND o.user_id=e.user_id
    WHERE e.user_id=candidate.user_id AND e.package=candidate.package AND e.revoked_at IS NULL
     AND o.confirmed_at IS NOT NULL AND o.review_status='confirmed' AND o.final_minor>0
   ), first AS (
-   SELECT * FROM paid WHERE starts_at<=now() AND ends_at>now()
+   SELECT *,greatest(window_row.starts_at,starts_at,confirmed_at) AS pause_at FROM paid
+   WHERE starts_at<=now() AND confirmed_at<=now()
+    AND (ends_at>now() OR (monthly AND now()<window_row.ends_at AND candidate.package IN ('pro','pro_plus')
+         AND billing.campaign_matches(window_row.targets,'ai')))
     AND greatest(window_row.starts_at,starts_at,confirmed_at)<least(window_row.ends_at,ends_at)
-   ORDER BY starts_at,id LIMIT 1
+   ORDER BY seq LIMIT 1
   ), chain AS (
-   SELECT id,starts_at,ends_at FROM first
-   UNION
-   SELECT p.id,p.starts_at,p.ends_at FROM chain c JOIN paid p ON p.starts_at=c.ends_at
+   SELECT id,seq,ends_at,window_row.ends_at-pause_at AS delay,monthly AND now()<window_row.ends_at
+     AND candidate.package IN ('pro','pro_plus') AND billing.campaign_matches(window_row.targets,'ai')
+     AS bridge_gap FROM first
+   UNION ALL
+   -- A prior reservation at the end of the offer absorbs the gap. Move it
+   -- only by the remaining overlap and keep its entire paid duration.
+   SELECT p.id,p.seq,p.ends_at,c.ends_at+c.delay-p.starts_at,c.bridge_gap
+   FROM chain c JOIN paid p ON p.seq=c.seq+1
+   WHERE p.starts_at=c.ends_at OR (c.bridge_gap AND p.starts_at>c.ends_at AND p.starts_at<c.ends_at+c.delay)
   )
-  SELECT ARRAY(SELECT id FROM chain ORDER BY starts_at,id),
-   (SELECT id FROM first),
-   (SELECT greatest(window_row.starts_at,starts_at,confirmed_at) FROM first),
-   (SELECT ends_at FROM first),
-   (SELECT id FROM chain ORDER BY ends_at DESC,id LIMIT 1),
-   (SELECT max(ends_at) FROM chain)
-   INTO term_ids,first_term,frozen_from,first_end,last_term,original_end;
+  SELECT ARRAY(SELECT id FROM chain ORDER BY seq),ARRAY(SELECT delay FROM chain ORDER BY seq),
+   (SELECT id FROM first),(SELECT pause_at FROM first),(SELECT ends_at FROM first),
+   (SELECT id FROM chain ORDER BY seq DESC LIMIT 1),(SELECT max(ends_at) FROM chain)
+   INTO term_ids,shifts,first_term,frozen_from,first_end,last_term,original_end;
   IF first_term IS NULL THEN CONTINUE; END IF;
-  paused_for:=window_row.ends_at-frozen_from;
   INSERT INTO billing.campaign_manual_time_awards(
    window_id,entitlement_id,user_id,package,old_end,new_end,freeze_from,freeze_until,frozen_end,frozen_entitlement_id
   ) VALUES(window_row.id,last_term,candidate.user_id,candidate.package,original_end,
-    original_end+paused_for,frozen_from,window_row.ends_at,first_end,first_term)
+    original_end+shifts[cardinality(shifts)],frozen_from,window_row.ends_at,first_end,first_term)
   ON CONFLICT DO NOTHING;
   IF NOT FOUND THEN CONTINUE; END IF;
-  UPDATE billing.commerce_entitlements SET
-   starts_at=CASE WHEN id=first_term THEN starts_at ELSE starts_at+paused_for END,
-   ends_at=ends_at+paused_for
-  WHERE id=ANY(term_ids);
+  UPDATE billing.commerce_entitlements e SET
+   starts_at=CASE WHEN e.id=first_term THEN e.starts_at ELSE e.starts_at+q.delay END,
+   ends_at=e.ends_at+q.delay
+  FROM unnest(term_ids,shifts) AS q(id,delay) WHERE e.id=q.id;
+  awarded:=awarded+1;
  END LOOP;
+ RETURN awarded;
 END $due$;
-REVOKE ALL ON FUNCTION billing.monthly_book_due_freeze(uuid,text) FROM PUBLIC,anon,authenticated,service_role;
+REVOKE ALL ON FUNCTION billing.monthly_book_due_freeze(uuid,text,uuid) FROM PUBLIC,anon,authenticated,service_role;
 
 -- Proposed correction to the existing subscription writer after 0030 and 0075.
 -- Keep the function identity, owner, ACLs and the original duration calculation.
 DO $monthly_paid_start$
 DECLARE
+  job pg_catalog.pg_proc%ROWTYPE;
+  job_hash text;
+  job_src text;
   target regprocedure := 'billing.commerce_subscription_activate(uuid)'::regprocedure;
   definition text := pg_catalog.pg_get_functiondef(target);
   start_anchor text := ' v_start:=CASE o.start_rule WHEN ''date'' THEN greatest(o.requested_start,now()) ELSE now() END;';
@@ -115,7 +137,7 @@ $before_end$;
 BEGIN
   IF NOT EXISTS (
     SELECT FROM pg_catalog.pg_proc w JOIN pg_catalog.pg_proc h
-      ON h.oid='billing.monthly_book_due_freeze(uuid,text)'::regprocedure
+      ON h.oid='billing.monthly_book_due_freeze(uuid,text,uuid)'::regprocedure
     WHERE w.oid=target AND w.prosecdef AND w.proowner=h.proowner AND NOT h.prosecdef
       AND NOT EXISTS (SELECT FROM pg_catalog.aclexplode(h.proacl) a
                       WHERE a.privilege_type='EXECUTE' AND a.grantee<>h.proowner)
@@ -142,6 +164,56 @@ BEGIN
       RAISE EXCEPTION 'Unexpected subscription activation definition';
     END IF;
   END LOOP;
+  SELECT * INTO STRICT job FROM pg_catalog.pg_proc
+   WHERE oid='public.award_campaign_manual_time()'::regprocedure;
+  job_hash:=pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
+    pg_catalog.replace(job.prosrc,E'\r\n',E'\n'),'UTF8')),'hex');
+  IF job.proowner<>current_user::regrole::oid OR NOT job.prosecdef
+     OR job.prorettype<>'jsonb'::regtype OR job.prokind<>'f' OR job.proretset
+     OR job.prolang<>(SELECT oid FROM pg_catalog.pg_language WHERE lanname='plpgsql')
+     OR (job.proconfig IS DISTINCT FROM ARRAY['search_path=""']
+         AND job.proconfig IS DISTINCT FROM ARRAY['search_path='])
+     OR job.provolatile<>'v' OR job.proisstrict OR job.proparallel<>'u' OR job.proleakproof
+     OR job.prosupport<>0 OR job_hash<>'354bdd40e6d1f09052458dfc4becb1380005ef3c2127c61ace720e5584833571'
+  THEN RAISE EXCEPTION 'MONTH_WORKER_MISMATCH'; END IF;
+  job_src:=$worker$
+DECLARE candidate record; awarded integer:=0;
+BEGIN
+ PERFORM billing.commercial_require_service();
+ IF NOT pg_try_advisory_xact_lock(hashtextextended('campaign-manual-time',0)) THEN
+  RETURN jsonb_build_object('awarded',0);
+ END IF;
+ FOR candidate IN
+  SELECT DISTINCT w.id AS window_id,e.user_id,e.package
+  FROM billing.free_access_windows w
+  JOIN billing.commerce_entitlements e ON e.starts_at<w.ends_at AND e.ends_at>w.starts_at
+   AND e.starts_at<=now() AND e.revoked_at IS NULL
+  JOIN billing.commerce_orders o ON o.id=e.order_id AND o.user_id=e.user_id
+  WHERE w.enabled AND w.stripe_renewal_eligible AND w.starts_at<=now()
+   AND o.confirmed_at IS NOT NULL AND o.confirmed_at<w.ends_at AND o.review_status='confirmed' AND o.final_minor>0
+   AND (e.ends_at>now() OR (now()<w.ends_at AND e.package IN ('pro','pro_plus')
+        AND billing.campaign_matches(w.targets,'ai') AND o.billing_interval='month' AND o.duration_days IS NULL AND o.final_minor>0
+    AND o.method IN ('bank','instapay','wallet') AND o.group_id IS NULL AND o.commercial_purchase_id IS NULL
+    AND o.start_rule IN ('confirmation','after_expiry') AND o.requested_start IS NULL
+    AND (o.start_rule='after_expiry' OR NOT o.discount_term_renewal)
+    AND NOT EXISTS(SELECT FROM billing.commerce_invitations i WHERE i.order_id=o.id)))
+   AND o.confirmed_at<=now() AND greatest(w.starts_at,e.starts_at,o.confirmed_at)<least(w.ends_at,e.ends_at)
+   AND billing.commercial_account_allowed(e.user_id)
+   AND NOT EXISTS(SELECT 1 FROM billing.campaign_manual_time_awards a
+    WHERE a.user_id=e.user_id AND a.package=e.package AND (a.window_id=w.id
+     OR (a.freeze_from<w.ends_at AND w.starts_at<a.freeze_until)))
+  ORDER BY e.user_id,e.package,w.id LIMIT 40
+ LOOP
+  awarded:=awarded+billing.monthly_book_due_freeze(candidate.user_id,candidate.package,candidate.window_id);
+ END LOOP;
+ RETURN jsonb_build_object('awarded',awarded);
+END $worker$;
+  EXECUTE pg_catalog.replace(pg_catalog.pg_get_functiondef(job.oid),job.prosrc,job_src);
+  IF NOT EXISTS (
+    SELECT FROM pg_catalog.pg_proc r WHERE r.oid=job.oid AND r.proowner=job.proowner
+      AND r.proacl IS NOT DISTINCT FROM job.proacl AND r.prosecdef=job.prosecdef
+      AND r.proconfig IS NOT DISTINCT FROM job.proconfig AND r.prosrc=job_src
+  ) THEN RAISE EXCEPTION 'MONTH_WORKER_VERIFY'; END IF;
   definition := pg_catalog.replace(definition,start_anchor,lock_step||start_anchor);
   EXECUTE pg_catalog.replace(definition,anchor,addition||anchor);
 END;

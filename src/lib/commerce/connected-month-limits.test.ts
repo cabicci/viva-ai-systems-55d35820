@@ -460,6 +460,122 @@ async function bookingRows(buyer: string) {
   return { terms, marks };
 }
 
+// Prove the historical loss under the unmodified worker, then roll the
+// fixture back and exercise the same dates in both settlement orders.
+it.each(["worker", "purchase", "contiguous", "reserved", "early"] as const)(
+  "restores the exact remaining time after nominal expiry (%s)",
+  async (mode) => {
+    await lab.db.exec("SAVEPOINT late");
+    try {
+      const first = await earlierPaidMonth(true);
+      const prior = mode === "worker" || mode === "purchase" ? null : await purchase();
+      const day = 86_400_000;
+      await campaign(new Date(Date.now() - 3 * day), new Date(Date.now() + 13 * day));
+      // Use a single database clock down to the microsecond.
+      await lab.db.exec(`UPDATE billing.free_access_windows
+        SET starts_at=now()-interval '3 days',ends_at=now()+interval '13 days'`);
+      if (mode === "early") {
+        await lab.db.query(
+          "UPDATE billing.commerce_entitlements SET ends_at=now()+interval '1 day' WHERE id=$1",
+          [first.id],
+        );
+      }
+      if (prior) {
+        await lab.db.query(
+          `WITH boundary AS (
+             SELECT CASE WHEN $2 THEN w.ends_at ELSE a.ends_at END AS start_at
+             FROM billing.commerce_entitlements a CROSS JOIN billing.free_access_windows w
+             WHERE a.id=$1
+           )
+           UPDATE billing.commerce_entitlements b
+           SET starts_at=t.start_at,ends_at=t.start_at+interval '30 days'
+           FROM boundary t WHERE b.order_id=$3`,
+          [first.id, mode !== "contiguous", prior.order.id],
+        );
+      }
+      if (mode === "worker") {
+        await lab.db.exec("SAVEPOINT baseline");
+        const sql = readFileSync("drizzle/proposed/monthly_paid_start.rollback.sql", "utf8");
+        await lab.db.exec(sql.replace(/\r\n/g, "\n"));
+        await worker(0);
+        expect((await bookingRows(lab.user)).marks).toHaveLength(0);
+        await lab.db.exec("ROLLBACK TO SAVEPOINT baseline; RELEASE SAVEPOINT baseline");
+      }
+      if (mode !== "purchase") await worker(1);
+      const next = prior ?? (await purchase());
+      const { rows } = await lab.db.query(
+        `SELECT t.frozen_end-w.starts_at=CASE WHEN $4 THEN interval '4 days' ELSE interval '2 days' END
+             AND t.freeze_from=w.starts_at
+             AND t.freeze_until=w.ends_at AND a.ends_at=w.ends_at+(t.frozen_end-w.starts_at)
+             AS preserved,
+           a.ends_at=b.starts_at AS contiguous,
+           b.ends_at=b.starts_at+CASE WHEN $3 THEN interval '30 days' ELSE interval '1 month' END AS full,
+           t.new_end=CASE WHEN $3 THEN b.ends_at ELSE a.ends_at END AS final_boundary
+         FROM billing.campaign_manual_time_awards t
+         JOIN billing.free_access_windows w ON w.id=t.window_id
+         JOIN billing.commerce_entitlements a ON a.id=t.frozen_entitlement_id
+         JOIN billing.commerce_entitlements b ON b.user_id=a.user_id AND b.order_id=$2
+         WHERE a.id=$1 AND a.revoked_at IS NULL AND b.revoked_at IS NULL`,
+        [first.id, next.order.id, Boolean(prior), mode === "early"],
+      );
+      expect(rows).toEqual([{ preserved: true, contiguous: true, full: true, final_boundary: true }]);
+      const saved = await bookingRows(lab.user);
+      expect(saved.marks).toHaveLength(1);
+      await worker(0);
+      await worker(0);
+      expect(await bookingRows(lab.user)).toEqual(saved);
+    } finally {
+      await lab.db.exec("ROLLBACK TO SAVEPOINT late; RELEASE SAVEPOINT late");
+    }
+  },
+  15_000,
+);
+
+it.each(["equal", "before", "revoked", "ended", "partial", "kids", "year"] as const)(
+  "does not revive an ineligible paid month (%s)",
+  async (mode) => {
+    await lab.db.exec("SAVEPOINT ineligible");
+    try {
+      const first = await earlierPaidMonth(true);
+      const day = 86_400_000;
+      await campaign(
+        new Date(Date.now() - 3 * day),
+        new Date(Date.now() + (mode === "ended" ? -0.5 : 13) * day),
+      );
+      if (mode === "equal" || mode === "before") {
+        await lab.db.query(
+          `UPDATE billing.commerce_entitlements e SET ends_at=w.starts_at-
+             CASE WHEN $2 THEN interval '1 microsecond' ELSE interval '0' END
+           FROM billing.free_access_windows w WHERE e.id=$1`,
+          [first.id, mode === "before"],
+        );
+      } else if (mode === "year") {
+        await lab.db.query("UPDATE billing.commerce_orders SET billing_interval='year' WHERE id=$1", [
+          first.order.id,
+        ]);
+      } else if (mode === "revoked") {
+        await lab.db.query("UPDATE billing.commerce_entitlements SET revoked_at=now() WHERE id=$1", [
+          first.id,
+        ]);
+      } else if (mode === "partial" || mode === "kids") {
+        await lab.db.query("UPDATE billing.free_access_windows SET targets=ARRAY[$1::text]", [
+          mode === "kids" ? "line:kids" : "ai:business",
+        ]);
+      }
+      const saved = await bookingRows(lab.user);
+      await worker(0);
+      expect(await bookingRows(lab.user)).toEqual(saved);
+      await purchase();
+      const after = await bookingRows(lab.user);
+      expect(after.marks).toHaveLength(0);
+      expect(after.terms[0]).toEqual(saved.terms[0]);
+    } finally {
+      await lab.db.exec("ROLLBACK TO SAVEPOINT ineligible; RELEASE SAVEPOINT ineligible");
+    }
+  },
+  15_000,
+);
+
 it("preserves a booking through rollback, queues its renewal and compensates a new buyer once", async () => {
   await lab.db.exec("SAVEPOINT booked_rollback");
   try {

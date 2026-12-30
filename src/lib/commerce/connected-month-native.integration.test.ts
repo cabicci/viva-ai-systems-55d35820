@@ -9,7 +9,7 @@ import { parseCommand, type Order } from "./contracts";
 
 type Sql = ReturnType<typeof postgres>;
 const url = process.env.MONTH_NATIVE_DATABASE_URL;
-const students = [randomUUID(), randomUUID(), randomUUID(), randomUUID(), randomUUID()];
+const students = Array.from({ length: 7 }, () => randomUUID());
 const admins: string[] = [randomUUID(), randomUUID()];
 const until = new Date(Date.now() + 13 * 86400000).toISOString();
 const clients: Sql[] = [];
@@ -80,7 +80,8 @@ async function setup() {
   await openDatabase(students[0], admins[0], students[1], adapter as unknown as PGlite);
   await observer`INSERT INTO auth.users(id,email,email_confirmed_at)
     VALUES (${students[2]},'third@example.test',now()),(${students[3]},'fourth@example.test',now()),
-      (${students[4]},'fifth@example.test',now()),(${admins[1]},'second-admin@example.test',now())`;
+      (${students[4]},'fifth@example.test',now()),(${admins[1]},'second-admin@example.test',now()),
+      (${students[5]},'sixth@example.test',now()),(${students[6]},'seventh@example.test',now())`;
   await observer`INSERT INTO public.user_roles(user_id,role) VALUES (${admins[1]},'admin')`;
   await actor(observer, admins[0]);
   await command(observer, "configure_method", {
@@ -383,9 +384,18 @@ async function confirmBesideWorker(
   return { confirmedAt, workerAt };
 }
 
-async function awardRace(student: string, workerFirst = false) {
+async function awardRace(student: string, workerFirst = false, late = false) {
   await observer`BEGIN`;
   const previous = await seedPaidMonth(student);
+  if (late) {
+    // Expired halfway between the start of the offer and settlement.
+    await observer`WITH moved AS (
+      UPDATE billing.commerce_orders SET confirmed_at=now()-interval '30 minutes'-interval '1 month'
+      WHERE id=${previous.id} RETURNING id,confirmed_at
+    )
+    UPDATE billing.commerce_entitlements e SET starts_at=m.confirmed_at, ends_at=now()-interval '30 minutes'
+    FROM moved m WHERE e.order_id=m.id`;
+  }
   await actor(observer, student);
   const nextOrder = await order(student, false);
   await observer`COMMIT`;
@@ -402,7 +412,9 @@ async function awardRace(student: string, workerFirst = false) {
       (SELECT count(*) FROM billing.commerce_entitlements WHERE user_id=a.user_id)=2 AS two_terms,
       a.frozen_entitlement_id=x.id AND a.entitlement_id=x.id
         AND x.starts_at<w.starts_at AND a.freeze_from=w.starts_at AND a.freeze_until=w.ends_at
-        AND a.frozen_end=a.old_end AND a.old_end=x.starts_at+interval '1 month'
+        AND a.frozen_end=a.old_end AND CASE WHEN ${late}::boolean
+          THEN a.old_end>w.starts_at AND a.old_end<now() AND x.starts_at=a.old_end-interval '1 month'
+          ELSE a.old_end=x.starts_at+interval '1 month' END
         AND a.old_end<w.ends_at AND a.new_end=x.ends_at
         AND x.ends_at-(w.ends_at-w.starts_at)=a.old_end AS preserved,
       x.ends_at>w.ends_at AND y.starts_at=x.ends_at
@@ -695,6 +707,7 @@ suite("Native monthly transfer serialization", () => {
       checked("award", async () => {
         try {
           await awardRace(students[3]);
+          await awardRace(students[5], false, true);
         } finally {
           await Promise.all(clients.map((sql) => sql`ROLLBACK`));
         }
@@ -707,6 +720,7 @@ suite("Native monthly transfer serialization", () => {
       checked("award-first", async () => {
         try {
           await awardRace(students[4], true);
+          await awardRace(students[6], true, true);
         } finally {
           await Promise.all(clients.map((sql) => sql`ROLLBACK`));
         }
