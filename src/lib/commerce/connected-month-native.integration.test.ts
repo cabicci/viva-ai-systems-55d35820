@@ -279,8 +279,7 @@ async function runWorker() {
   return row.count;
 }
 
-async function awardRace(student: string, workerFirst = false) {
-  await observer`BEGIN`;
+async function seedPaidMonth(student: string) {
   await actor(observer, student);
   const previous = await order(student, false);
   await actor(observer, admins[0]);
@@ -297,23 +296,45 @@ async function awardRace(student: string, workerFirst = false) {
   FROM paid p WHERE e.order_id=p.id AND e.user_id=${student} AND e.revoked_at IS NULL
   RETURNING e.starts_at<now() AND now()<e.ends_at AND e.ends_at<${until}::timestamptz AS overlaps`;
   expect(seed.length === 1 && seed[0].overlaps, "Campaign outlasts the paid balance").toBe(true);
-  await actor(observer, student);
-  const nextOrder = await order(student, false);
-  await observer`COMMIT`;
+  return previous;
+}
 
+async function transactionTime(sql: Sql) {
+  const [row] = await sql`SELECT now()::text AS stamp`;
+  return String(row.stamp);
+}
+
+async function confirmBesideWorker(
+  student: string,
+  nextOrder: Order,
+  workerFirst: boolean,
+  operator = admins[0],
+  eligible = 1,
+) {
   // Keep the admin and service on their own connections in both directions.
-  const first = workerFirst ? await beginWorker(student) : await begin(leader, admins[0]);
-  const next = workerFirst ? await begin(leader, admins[0]) : await beginWorker(student);
+  const first = workerFirst ? await beginWorker(student) : await begin(leader, operator);
+  const next = workerFirst ? await begin(leader, operator) : await beginWorker(student);
   const [holder, waiter] = workerFirst ? [follower, leader] : [leader, follower];
   expect(first !== next).toBe(true);
+  const confirmedAt = await transactionTime(leader);
+  const workerAt = await transactionTime(follower);
+  expect(confirmedAt !== workerAt).toBe(true);
   const confirm = async () => {
     const confirmation = await command<{ id: string }>(leader, "confirm", payment(nextOrder));
     expect(Boolean(confirmation.id)).toBe(true);
   };
   const award = async () => {
     const count = await runWorker();
-    if (workerFirst) expect(count, "0059 recorded the award before the purchase").toBe(1);
-    else expect(count, "The purchase already recorded the award").toBe(0);
+    if (workerFirst) expect(count, "0059 recorded all eligible awards").toBe(eligible);
+    else expect(count, "The purchase already recorded the buyer's award").toBe(eligible - 1);
+  };
+  const observe = async () => {
+    const buyer = await locks(student, first, next);
+    if (eligible === 1) return buyer;
+    // Confirmation checks the operator first. The worker can encounter either
+    // account during eligibility checks, even before sorting its candidates.
+    const admin = await locks(operator, first, next);
+    return { ...buyer, blocked: admin.blocked || (!workerFirst && buyer.blocked) };
   };
   const [start, follow] = workerFirst ? [award, confirm] : [confirm, award];
   await start();
@@ -328,10 +349,10 @@ async function awardRace(student: string, workerFirst = false) {
     });
   try {
     const deadline = Date.now() + 5000;
-    let witness = await locks(student, first, next);
+    let witness = await observe();
     while (!witness.blocked && !finished && Date.now() < deadline) {
       await pause(15);
-      witness = await locks(student, first, next);
+      witness = await observe();
     }
     if (finished) {
       const result = await waiting;
@@ -341,10 +362,10 @@ async function awardRace(student: string, workerFirst = false) {
       expect(witness.independent && witness.first_worker_lock, "Independent 0059 witness").toBe(
         true,
       );
-      expect(witness.blocked, "The purchase waits on this buyer behind 0059").toBe(true);
+      expect(witness.blocked, "Confirmation waits on the first eligible account").toBe(true);
     } else {
       expect(witness.independent && witness.first_month, "Independent purchase witness").toBe(true);
-      expect(witness.worker_lock && witness.blocked, "0059 waits on this buyer").toBe(true);
+      expect(witness.worker_lock && witness.blocked, "0059 waits on the account").toBe(true);
     }
     await holder`COMMIT`;
     const result = await waiting;
@@ -359,6 +380,16 @@ async function awardRace(student: string, workerFirst = false) {
     await holder`ROLLBACK`;
     await waiting;
   }
+  return { confirmedAt, workerAt };
+}
+
+async function awardRace(student: string, workerFirst = false) {
+  await observer`BEGIN`;
+  const previous = await seedPaidMonth(student);
+  await actor(observer, student);
+  const nextOrder = await order(student, false);
+  await observer`COMMIT`;
+  await confirmBesideWorker(student, nextOrder, workerFirst);
 
   for (let pass = 0; pass < 3; pass++) {
     if (pass > 0) {
@@ -385,6 +416,201 @@ async function awardRace(student: string, workerFirst = false) {
     expect(rows.length).toBe(1);
     expect(rows[0]).toEqual({ once: true, two_terms: true, preserved: true, contiguous: true });
   }
+}
+
+// Compare complete rows without sending identifiers or account data to the test log.
+async function savedBalances(except: string[] = []) {
+  const [row] = await observer`WITH omitted AS (
+    SELECT jsonb_array_elements_text(${JSON.stringify(except)}::text::jsonb)::uuid AS id
+  ) SELECT jsonb_build_array(
+    (SELECT jsonb_agg(e ORDER BY e.id) FROM billing.commerce_entitlements e
+      WHERE e.user_id NOT IN (SELECT id FROM omitted)),
+    (SELECT jsonb_agg(a ORDER BY a.user_id,a.package,a.window_id)
+      FROM billing.campaign_manual_time_awards a WHERE a.user_id NOT IN (SELECT id FROM omitted))
+  )::text AS snapshot`;
+  return String(row.snapshot);
+}
+
+type Balance = {
+  buyer: string;
+  order_id: string;
+  original: string;
+  stamp: string | null;
+  terms: number;
+  preserved: boolean;
+};
+
+async function paidBalances(ids: string[], windowId: string) {
+  return observer<Balance[]>`SELECT e.user_id AS buyer,e.order_id,
+    jsonb_build_array(e.id,e.starts_at,coalesce(a.old_end,e.ends_at))::text AS original,
+    a.awarded_at::text AS stamp,
+    (SELECT count(*)::int FROM billing.commerce_entitlements x WHERE x.user_id=e.user_id) AS terms,
+    e.package='pro' AND e.revoked_at IS NULL AND o.review_status='confirmed' AND o.final_minor>0
+      AND p.confirmed_by=${admins[0]} AND p.amount_minor=o.final_minor
+      AND p.received_at<=p.created_at AND p.created_at=o.confirmed_at
+      AND e.starts_at=o.confirmed_at AND e.starts_at<w.starts_at
+      AND w.starts_at=w.created_at AND w.starts_at<=now() AND now()<w.ends_at
+      AND now()<e.starts_at+interval '1 month'
+      AND CASE WHEN a.window_id IS NULL THEN e.ends_at=e.starts_at+interval '1 month'
+        ELSE a.window_id=w.id AND a.package=e.package AND a.entitlement_id=e.id
+          AND a.frozen_entitlement_id=e.id
+          AND a.freeze_from=w.starts_at AND a.freeze_until=w.ends_at
+          AND a.frozen_end=a.old_end AND a.old_end=e.starts_at+interval '1 month'
+          AND a.new_end=e.ends_at AND e.ends_at=a.old_end+(w.ends_at-w.starts_at)
+        END AS preserved
+    FROM billing.commerce_entitlements e
+    JOIN billing.commerce_orders o ON o.id=e.order_id AND o.user_id=e.user_id
+    JOIN billing.commerce_allocations x ON x.order_id=o.id AND x.amount_minor=o.final_minor
+    JOIN billing.commerce_payments p ON p.id=x.payment_id AND p.user_id=e.user_id
+    JOIN billing.free_access_windows w ON w.id=${windowId} AND w.enabled
+    LEFT JOIN billing.campaign_manual_time_awards a ON a.user_id=e.user_id
+    WHERE e.user_id=ANY(${observer.array(ids)}::uuid[]) AND o.confirmed_at<w.starts_at
+    ORDER BY e.user_id`;
+}
+
+async function seedGroup(size: number, receivedAt: string) {
+  const ids = Array.from({ length: size }, () => randomUUID());
+  const [student, operator] = ids;
+  const previous = await savedBalances(ids);
+  await observer`INSERT INTO auth.users(id,email,created_at,email_confirmed_at)
+    SELECT id,id::text||'@example.test',now()-interval '30 days',now()-interval '29 days'
+    FROM unnest(${observer.array(ids)}::uuid[]) AS people(id)`;
+  const orders = new Map<string, string>();
+  for (const id of ids) {
+    await actor(observer, id);
+    const item = await order(id, false);
+    await actor(observer, admins[0]);
+    await command(observer, "confirm", { ...payment(item), received_at: receivedAt });
+    orders.set(id, item.id);
+  }
+
+  // The original admin confirmed every seed. Only now does one buyer become an operator.
+  await observer`RESET ROLE`;
+  await observer`INSERT INTO public.user_roles(user_id,role) VALUES (${operator},'admin')`;
+  admins.push(operator);
+  await actor(observer, operator);
+  const [role] = await observer`SELECT public.has_role(auth.uid(),'admin') AS eligible`;
+  expect(role.eligible).toBe(true);
+  await observer`COMMIT`;
+
+  // The new window starts on the database clock after every payment has committed.
+  await begin(observer, admins[0]);
+  const [campaign] = await observer`SELECT public.free_access_window_command('create',
+    jsonb_build_object('key',gen_random_uuid(),'title','Synthetic paid cohort',
+      'enabled',true,'targets',jsonb_build_array('platform'),'assistant_questions',100,
+      'email_notices',false,'starts_at',now(),'ends_at',${until}::timestamptz))->>'id' AS id`;
+  await observer`COMMIT`;
+  const windowId = String(campaign.id);
+  const initial = await paidBalances(ids, windowId);
+  expect(initial.length).toBe(size);
+  expect(new Set(initial.map((row) => row.buyer)).size).toBe(size);
+  for (const row of initial) {
+    expect(orders.get(row.buyer) === row.order_id && row.preserved).toBe(true);
+    expect(row.terms).toBe(1);
+    expect(row.stamp).toBeNull();
+  }
+  return { ids, student, operator, initial, previous, windowId };
+}
+
+type Group = Awaited<ReturnType<typeof seedGroup>>;
+
+async function withGroup(size: number, check: (group: Group) => Promise<void>) {
+  let original: string | undefined;
+  try {
+    await observer`BEGIN`;
+    await observer`SET LOCAL statement_timeout='12s'`;
+    // Pause only the fixture window. Leave its boundaries and all original awards intact.
+    const paused = await observer<{ id: string; paid_at: Date }[]>`
+      UPDATE billing.free_access_windows SET enabled=false WHERE enabled
+      RETURNING id,now() AS paid_at`;
+    expect(paused.length).toBe(1);
+    original = paused[0].id;
+    await check(await seedGroup(size, paused[0].paid_at.toISOString()));
+  } finally {
+    await Promise.all(clients.map((sql) => sql`ROLLBACK`));
+    if (original) {
+      await observer`UPDATE billing.free_access_windows SET enabled=(id=${original})
+        WHERE enabled OR id=${original}`;
+    }
+  }
+}
+
+async function verifyGroup(
+  group: Group,
+  expected: (buyer: string, index: number) => string | null,
+  secondMonth = false,
+) {
+  const rows = await paidBalances(group.ids, group.windowId);
+  expect(rows.length).toBe(group.initial.length);
+  for (const [index, row] of rows.entries()) {
+    const seed = group.initial[index];
+    expect(row.buyer === seed.buyer && row.order_id === seed.order_id).toBe(true);
+    expect(row.original === seed.original && row.preserved).toBe(true);
+    expect(row.stamp).toBe(expected(row.buyer, index));
+    expect(row.terms).toBe(secondMonth && row.buyer === group.student ? 2 : 1);
+  }
+  expect((await savedBalances(group.ids)) === group.previous, "Prior accounts intact").toBe(true);
+}
+
+async function workerPass(student: string, expected: number) {
+  await beginWorker(student);
+  const at = await transactionTime(follower);
+  expect(await runWorker()).toBe(expected);
+  await follower`COMMIT`;
+  return at;
+}
+
+async function noMoreAwards(student: string, passes: number) {
+  const final = await savedBalances();
+  for (let i = 0; i < passes; i++) {
+    await workerPass(student, 0);
+    expect((await savedBalances()) === final, "Repeat pass preserves every row").toBe(true);
+  }
+}
+
+async function separateBatches(group: Group) {
+  const first = await workerPass(group.student, 40);
+  // The database orders the eligible UUIDs. Only its last row waits for the next pass.
+  await verifyGroup(group, (_, index) => (index < 40 ? first : null));
+  const second = await workerPass(group.student, 1);
+  expect(first !== second).toBe(true);
+  await verifyGroup(group, (_, index) => (index < 40 ? first : second));
+  await noMoreAwards(group.student, 1);
+}
+
+async function operatorRace(group: Group, workerFirst: boolean) {
+  const { student, operator, ids } = group;
+  await observer`BEGIN`;
+  await actor(observer, student);
+  const next = await order(student, false);
+  await observer`COMMIT`;
+  const { confirmedAt, workerAt } = await confirmBesideWorker(
+    student,
+    next,
+    workerFirst,
+    operator,
+    ids.length,
+  );
+  await verifyGroup(
+    group,
+    (buyer) => (!workerFirst && buyer === student ? confirmedAt : workerAt),
+    true,
+  );
+  const rows = await observer`SELECT o.review_status='confirmed'
+      AND o.confirmed_at=${confirmedAt}::timestamptz AND p.confirmed_by=${operator}
+      AND p.amount_minor=o.final_minor AND x.amount_minor=o.final_minor
+      AND e.starts_at=a.new_end AND e.ends_at=e.starts_at+interval '1 month'
+      AND e.revoked_at IS NULL AS contiguous,
+      (SELECT count(*)::int FROM billing.commerce_payments WHERE user_id=o.user_id) AS payments
+    FROM billing.commerce_orders o
+    JOIN billing.commerce_allocations x ON x.order_id=o.id
+    JOIN billing.commerce_payments p ON p.id=x.payment_id AND p.user_id=o.user_id
+    JOIN billing.commerce_entitlements e ON e.order_id=o.id AND e.user_id=o.user_id
+    JOIN billing.campaign_manual_time_awards a ON a.user_id=e.user_id AND a.package=e.package
+    WHERE o.id=${next.id} AND o.user_id=${student} AND a.window_id=${group.windowId}`;
+  expect(rows.length).toBe(1);
+  expect(rows[0]).toEqual({ contiguous: true, payments: 2 });
+  await noMoreAwards(student, 2);
 }
 
 const suite = url ? describe.sequential : describe.skip;
@@ -445,5 +671,19 @@ suite("Native monthly transfer serialization", () => {
         }
       }),
     25000,
+  );
+  it(
+    "preserves 41 paid balances across separate campaign batches",
+    () => checked("batches", () => withGroup(41, separateBatches)),
+    60000,
+  );
+  it(
+    "protects an eligible operator and buyer in both confirmation orders",
+    () =>
+      checked("operator", async () => {
+        await withGroup(4, (group) => operatorRace(group, true));
+        await withGroup(4, (group) => operatorRace(group, false));
+      }),
+    50000,
   );
 });
