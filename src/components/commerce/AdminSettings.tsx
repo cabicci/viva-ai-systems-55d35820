@@ -2,6 +2,7 @@ import { useState } from "react";
 import { SUPPORTED_LOCALES, LOCALE_META } from "@/lib/locale/types";
 import type { AdminData, PaymentMethod } from "@/lib/commerce/contracts";
 import type { CommerceCopy } from "@/lib/commerce/copy";
+import { TransferDestination } from "./TransferDestination";
 import { Button } from "@/components/ui/button";
 import { Check, Field, Panel, Save, Select, type RunCommand } from "./AdminShared";
 export function AdminSettings({
@@ -60,11 +61,20 @@ function Method({
       }}
     >
       <h3 className="font-bold sm:col-span-2">{w[m.code as "bank"]}</h3>
-      <Field
-        label={w.destination}
-        value={m.destination}
-        onChange={(destination) => set({ ...m, destination })}
-      />
+      <div className="min-w-0 space-y-2">
+        <Field
+          label={w.destination}
+          value={m.destination}
+          onChange={(destination) => set({ ...m, destination })}
+        />
+        <p className="text-sm text-muted-foreground">{w.destinationHint}</p>
+        {m.destination.trim() && (
+          <div className="max-w-64 space-y-1 rounded-lg border bg-muted/30 p-3">
+            <p className="text-sm font-semibold">{w.destinationPreview}</p>
+            <TransferDestination value={m.destination} />
+          </div>
+        )}
+      </div>
       <Field label={w.qr} value={m.qr_url ?? ""} onChange={(qr_url) => set({ ...m, qr_url })} />
       <label className="sm:col-span-2">
         {w.instructions}

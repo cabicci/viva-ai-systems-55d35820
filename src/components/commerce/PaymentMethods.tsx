@@ -20,6 +20,7 @@ import { Button } from "@/components/ui/button";
 import { OfferPhone } from "./OfferPhone";
 import { normalizeOfferPhone } from "@/lib/commerce/offer-input";
 import { offerCopy, offerError } from "@/lib/commerce/offer-copy";
+import { TransferDestination } from "./TransferDestination";
 import { ReceiptUpload } from "./ReceiptUpload";
 import { UncertainCardNotice } from "./UncertainCardNotice";
 import {
@@ -398,8 +399,8 @@ export function PaymentMethods({
           <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">
             {paymentInstructions(order.instructions_snapshot, locale)}
           </p>
-          <p className="break-all" dir="auto">
-            {order.instructions_snapshot.destination}
+          <p dir="auto">
+            <TransferDestination value={order.instructions_snapshot.destination} />
           </p>
           {order.instructions_snapshot.qr_url && (
             <img src={order.instructions_snapshot.qr_url} alt="QR" className="max-h-48" />

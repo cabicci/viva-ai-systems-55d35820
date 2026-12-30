@@ -22,6 +22,7 @@ import { RedeemOffer } from "@/components/commerce/RedeemOffer";
 import { orderAccess } from "@/lib/commerce/order-access";
 import { PAID_PURCHASES_PAUSED } from "@/lib/commerce/purchase-policy";
 import { AccessDates } from "@/components/commerce/AccessDates";
+import { TransferDestination } from "@/components/commerce/TransferDestination";
 import { ReceiptUpload, ReceiptView } from "@/components/commerce/ReceiptUpload";
 import { useUiString } from "@/lib/locale/use-ui-strings";
 export const Route = createFileRoute("/payments")({
@@ -338,7 +339,7 @@ function Payments() {
                 <p className="whitespace-pre-wrap">
                   {paymentInstructions(o.instructions_snapshot, locale)}
                 </p>
-                <bdi className="break-all">{o.instructions_snapshot.destination}</bdi>
+                <TransferDestination value={o.instructions_snapshot.destination} />
                 {o.instructions_snapshot.qr_url && (
                   <img
                     src={o.instructions_snapshot.qr_url}

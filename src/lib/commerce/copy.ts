@@ -74,6 +74,9 @@ const en = {
   deadline: "Invitation acceptance deadline",
   instructions: "Transfer instructions",
   destination: "Destination account or wallet",
+  destinationHint:
+    "Enter only the account number or wallet ID here. Use digits 0–9. Put the bank and recipient names in the instructions, without repeating the account number.",
+  destinationPreview: "What the student sees",
   qr: "QR image URL (HTTPS)",
   enabled: "Available",
   save: "Save",
@@ -252,6 +255,9 @@ const ar: Record<keyof typeof en, string> = {
   deadline: "آخر موعد لقبول الدعوة",
   instructions: "تعليمات التحويل",
   destination: "الحساب أو المحفظة المستقبلة",
+  destinationHint:
+    "اكتب هنا رقم الحساب أو معرّف المحفظة فقط بأرقام إنجليزية. اكتب اسم البنك والمستفيد في التعليمات من غير تكرار رقم الحساب.",
+  destinationPreview: "كما يظهر للطالب",
   qr: "رابط صورة QR عبر HTTPS",
   enabled: "متاحة",
   save: "حفظ",
@@ -365,6 +371,9 @@ export function commerceCopy(locale: SupportedLocale): CommerceCopy {
   if (locale === "ar-EG")
     return {
       ...ar,
+      destinationHint:
+        "اكتب هنا رقم الحساب أو معرّف المحفظة لوحده بأرقام إنجليزية. اكتب اسم البنك والمستفيد في التعليمات من غير ما تكرر رقم الحساب.",
+      destinationPreview: "ده اللي هيظهر للطالب",
       continue: "كمّل",
       subscriptionDetailsUnavailable:
         "بيانات اشتراكك مش ظاهرة دلوقتي. اضغط تحديث، ولو فضلت المشكلة تواصل مع الدعم.",
