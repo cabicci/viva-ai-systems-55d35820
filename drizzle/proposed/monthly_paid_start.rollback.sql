@@ -1,8 +1,8 @@
 -- Proposed inverse of monthly_paid_start.sql. Do not run during confirmation.
 -- Keep new sales paused before and after restoration: the earlier direct-sale
 -- writer does not queue a new purchase behind an already reserved month.
--- Leave the union-aware clock installed: restoring the old sum would
--- count overlapping manual bookings twice. Reapplication accepts this reader.
+-- Retain both readers to respect credited ends and keep a single allowance.
+-- Restoring the old clock would also count overlapping manual bookings twice.
 -- The original writer and worker do not award further overlap extensions.
 -- No order, payment, entitlement or campaign award is rolled back here.
 DO $return_month$
@@ -49,10 +49,23 @@ BEGIN
   IF NOT EXISTS (
     SELECT FROM pg_catalog.pg_proc c
     WHERE c.oid='billing.campaign_paid_clock(uuid,text,timestamptz,text,text,timestamptz)'::regprocedure
-     AND c.proowner=w.proowner AND c.prosecdef
+     AND c.proowner=w.proowner AND c.prosecdef AND c.provolatile='s'
+     AND c.proconfig IN (ARRAY['search_path=""'],ARRAY['search_path='])
+     AND NOT EXISTS (SELECT FROM pg_catalog.aclexplode(coalesce(c.proacl,
+       pg_catalog.acldefault('f',c.proowner))) a WHERE a.grantee<>c.proowner)
      AND pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
-       pg_catalog.replace(c.prosrc,E'\r\n',E'\n'),'UTF8')),'hex')='7790dfbf54325929d945ae43dd8dfa068125d02ba8efc54983846e432145e36d'
+       pg_catalog.replace(c.prosrc,E'\r\n',E'\n'),'UTF8')),'hex')='651108d04827c98094c3ad3c4a000f2a964a34994dc60350267079053f758015'
   ) THEN RAISE EXCEPTION 'MONTH_RETURN_CLOCK'; END IF;
+  IF NOT EXISTS (
+    SELECT FROM pg_catalog.pg_proc c
+    WHERE c.oid='billing.assistant_source_specs(uuid,text,text,uuid,timestamptz)'::regprocedure
+     AND c.proowner=w.proowner AND c.prosecdef AND c.provolatile='s'
+     AND c.proconfig IN (ARRAY['search_path=""'],ARRAY['search_path='])
+     AND NOT EXISTS (SELECT FROM pg_catalog.aclexplode(coalesce(c.proacl,
+       pg_catalog.acldefault('f',c.proowner))) a WHERE a.grantee<>c.proowner)
+     AND pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
+       pg_catalog.replace(c.prosrc,E'\r\n',E'\n'),'UTF8')),'hex')='f33247f31fbf2f2ac4282131c8c6c1f6515aa413ad2bd60943b09e7fe56a9061'
+  ) THEN RAISE EXCEPTION 'MONTH_RETURN_SPECS'; END IF;
   IF helper_id IS NULL OR before_hash=original_hash THEN
     RAISE EXCEPTION 'MONTH_RETURN_INCOMPLETE';
   END IF;

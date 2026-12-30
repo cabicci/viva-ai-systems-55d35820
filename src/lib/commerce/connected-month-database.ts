@@ -145,7 +145,9 @@ export async function openDatabase(
     const worker = () => writer("public.award_campaign_manual_time()");
     const clock = () =>
       writer("billing.campaign_paid_clock(uuid,text,timestamptz,text,text,timestamptz)");
+    const specs = () => writer("billing.assistant_source_specs(uuid,text,text,uuid,timestamptz)");
     const originalClock = await clock();
+    const originalSpecs = await specs();
     baselineClocks.set(db, originalClock.body);
     const job = await worker();
     const candidate = source("drizzle/proposed/monthly_paid_start.sql");
@@ -176,6 +178,9 @@ export async function openDatabase(
     const compatibleClock = await clock();
     if (!same(originalClock, compatibleClock) || originalClock.body === compatibleClock.body)
       throw new Error("Clock identity or change mismatch");
+    const compatibleSpecs = await specs();
+    if (!same(originalSpecs, compatibleSpecs) || originalSpecs.body === compatibleSpecs.body)
+      throw new Error("Assistant source reader identity or change mismatch");
     const changedWorker = await worker();
     if (!same(job, changedWorker) || job.body === changedWorker.body)
       throw new Error("Campaign worker identity or change mismatch");
@@ -190,6 +195,7 @@ export async function openDatabase(
            FROM pg_proc WHERE oid IN ('billing.commerce_subscription_activate(uuid)'::regprocedure,
               'public.award_campaign_manual_time()'::regprocedure,
               'billing.campaign_paid_clock(uuid,text,timestamptz,text,text,timestamptz)'::regprocedure,
+              'billing.assistant_source_specs(uuid,text,text,uuid,timestamptz)'::regprocedure,
               to_regprocedure($1))`,
           [helper],
         )
@@ -217,6 +223,7 @@ export async function openDatabase(
       await db.exec("ROLLBACK TO SAVEPOINT fixture_change; RELEASE SAVEPOINT fixture_change");
     };
     await reject(originalClock.body, "MONTH_RETURN_CLOCK");
+    await reject(originalSpecs.body, "MONTH_RETURN_SPECS");
     await reject(changedWorker.body.replace("DECLARE ", "DECLARE  "), "MONTH_WORKER_MISMATCH");
     await reject(before.body, "MONTH_RETURN_INCOMPLETE");
     await reject("DROP FUNCTION " + helper, "MONTH_RETURN_INCOMPLETE");
@@ -236,14 +243,21 @@ export async function openDatabase(
         SELECT billing.monthly_book_due_freeze(NULL::uuid,'pro') IS NULL AS probe`,
       "2BP01",
     );
+    // Both readers must continue to honor adjustments already booked by the worker.
+    const checkReaders = async () => {
+      const retained = await clock();
+      if (!same(compatibleClock, retained) || retained.body !== compatibleClock.body)
+        throw new Error("Rollback must retain the compatible campaign clock");
+      const retainedSpecs = await specs();
+      if (!same(compatibleSpecs, retainedSpecs) || retainedSpecs.body !== compatibleSpecs.body)
+        throw new Error("Rollback must retain the compatible assistant source reader");
+    };
     await db.exec("SAVEPOINT restore_writer");
     for (let attempt = 0; attempt < 2; attempt++) {
       await db.exec(rollback);
       if (!(await absent())) throw new Error("Freeze helper survived restoration");
       const restored = await writer();
-      const retained = await clock();
-      if (!same(compatibleClock, retained) || retained.body !== compatibleClock.body)
-        throw new Error("Rollback must retain the compatible campaign clock");
+      await checkReaders();
       const restoredWorker = await worker();
       if (!same(job, restoredWorker) || job.body !== restoredWorker.body)
         throw new Error("Cannot restore the original campaign worker");
@@ -252,11 +266,13 @@ export async function openDatabase(
     }
     await db.exec(candidate);
     const reapplied = await writer();
+    await checkReaders();
     if ((await worker()).body !== changedWorker.body)
       throw new Error("Cannot reinstall campaign worker");
     if (!same(patched, reapplied) || reapplied.body !== patched.body || (await absent()))
       throw new Error("Monthly candidate could not be applied again");
     await db.exec("ROLLBACK TO SAVEPOINT restore_writer; RELEASE SAVEPOINT restore_writer");
+    await checkReaders();
     if ((await writer()).body !== patched.body || (await absent()))
       throw new Error("Candidate not restored after rollback exercise");
     return db;

@@ -1,17 +1,31 @@
 -- Private proposal only. Apply as one transaction. Both callers share the
 -- locked booking and ledger. A worker iteration may book only its own window.
 -- Install the compatible clock before recording overlapping manual windows.
--- 0075 owns the target rules. Change only elapsed time for manual purchases.
+-- The clock and allowance reader share a single eligibility condition.
+-- 0075 owns targeting. Preserve the existing readers' identities and privileges.
 DO $clock$
 DECLARE
   c pg_catalog.pg_proc%ROWTYPE;
+  r record;
   body text;
   digest text;
-  expected constant text := '5bd3ffde12de69a3a5c2fb98de8d8be2a54756c758def80378f20cdd12e9afa4';
-  compatible constant text := '7790dfbf54325929d945ae43dd8dfa068125d02ba8efc54983846e432145e36d';
+  monthly constant text := $eligible$FROM billing.commerce_entitlements e
+   JOIN billing.commerce_orders o ON o.id=e.order_id AND o.user_id=e.user_id
+   WHERE p_area='ai' AND e.user_id=p_user AND e.revoked_at IS NULL AND e.package IN ('pro','pro_plus')
+    AND o.confirmed_at<=p_at AND o.review_status='confirmed' AND o.billing_interval='month' AND o.duration_days IS NULL AND o.final_minor>0
+    AND o.method IN ('bank','instapay','wallet') AND o.group_id IS NULL AND o.commercial_purchase_id IS NULL
+    AND o.start_rule IN ('confirmation','after_expiry') AND o.requested_start IS NULL
+    AND (o.start_rule='after_expiry' OR NOT o.discount_term_renewal)
+    AND NOT EXISTS(SELECT FROM billing.commerce_invitations i WHERE i.order_id=o.id)
+    AND EXISTS(SELECT FROM billing.campaign_manual_time_awards ma
+     WHERE ma.user_id=e.user_id AND ma.frozen_entitlement_id=e.id AND ma.package=e.package
+      AND ma.freeze_from<=p_at AND ma.new_end>ma.old_end)$eligible$;
 BEGIN
-  SELECT * INTO STRICT c FROM pg_catalog.pg_proc
-  WHERE oid='billing.campaign_paid_clock(uuid,text,timestamptz,text,text,timestamptz)'::regprocedure;
+ FOR r IN SELECT * FROM (VALUES
+  ('billing.campaign_paid_clock(uuid,text,timestamptz,text,text,timestamptz)','5bd3ffde12de69a3a5c2fb98de8d8be2a54756c758def80378f20cdd12e9afa4','651108d04827c98094c3ad3c4a000f2a964a34994dc60350267079053f758015'),
+  ('billing.assistant_source_specs(uuid,text,text,uuid,timestamptz)','9a18c0d2455a9b20449d949c852fd7f77e77c5e33abec9e0e1a80993b945c4d9','f33247f31fbf2f2ac4282131c8c6c1f6515aa413ad2bd60943b09e7fe56a9061')
+ ) AS readers(signature,expected,compatible) LOOP
+  SELECT * INTO STRICT c FROM pg_catalog.pg_proc WHERE oid=r.signature::regprocedure;
   body:=pg_catalog.replace(c.prosrc,E'\r\n',E'\n');
   digest:=pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(body,'UTF8')),'hex');
   IF c.proowner<>current_user::regrole::oid OR NOT c.prosecdef OR c.prokind<>'f'
@@ -21,24 +35,51 @@ BEGIN
          AND c.proconfig IS DISTINCT FROM ARRAY['search_path='])
      OR EXISTS (SELECT FROM pg_catalog.aclexplode(coalesce(c.proacl,
           pg_catalog.acldefault('f',c.proowner))) a WHERE a.grantee<>c.proowner)
-     OR digest NOT IN (expected,compatible)
-  THEN RAISE EXCEPTION 'MONTH_CLOCK_MISMATCH'; END IF;
-  IF digest=compatible THEN RETURN; END IF;
-  body:=pg_catalog.replace(body,$old$coalesce(sum(greatest(interval '0',least(p_at,b.resume_at)-b.freeze_from))
+     OR digest NOT IN (r.expected,r.compatible)
+  THEN RAISE EXCEPTION 'MONTH_READER_MISMATCH: %',r.signature; END IF;
+  IF digest=r.compatible THEN CONTINUE; END IF;
+  IF c.proname='campaign_paid_clock' THEN
+   body:=pg_catalog.replace(body,$old$coalesce(sum(greatest(interval '0',least(p_at,b.resume_at)-b.freeze_from))
      FILTER(WHERE b.booked AND p_at>=b.resume_at),interval '0')$old$,$new$CASE WHEN split_part(p_source,':',1)='commerce' THEN (
      SELECT coalesce(sum(upper(part)-lower(part)),interval '0')
      FROM unnest((SELECT range_agg(tstzrange(x.freeze_from,x.resume_at,'[)'))
                   FROM bounds x WHERE x.booked AND x.resume_at>x.freeze_from AND p_at>=x.resume_at)) AS u(part)
    ) ELSE coalesce(sum(greatest(interval '0',least(p_at,b.resume_at)-b.freeze_from))
      FILTER(WHERE b.booked AND p_at>=b.resume_at),interval '0') END$new$);
-  IF pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(body,'UTF8')),'hex')<>compatible
-  THEN RAISE EXCEPTION 'MONTH_CLOCK_BODY'; END IF;
+   body:=pg_catalog.replace(body,$old$ SELECT a.paused OR EXISTS(SELECT 1 FROM prebooking),a.elapsed,a.stripe_until,
+  a.original_end+a.elapsed,a.stripe_paid_end
+ FROM accumulated a$old$,$new$ , manual_month AS (
+  SELECT e.ends_at,EXISTS(
+   SELECT FROM windows w WHERE w.covers_paid_scope AND w.enabled AND w.stripe_renewal_eligible
+    AND w.starts_at<=p_at AND p_at<w.ends_at
+  ) AS active_offer
+  @monthly@
+    AND e.starts_at=p_anchor AND p_source='commerce:'||e.id::text
+ )
+ -- Use current coverage even if the same offer was extended before the next job.
+ -- Once coverage stops, use the saved end, including any longer promise.
+ SELECT coalesce(m.active_offer,a.paused OR EXISTS(SELECT 1 FROM prebooking)),
+  CASE WHEN NOT m.active_offer THEN m.ends_at-a.original_end ELSE a.elapsed END,a.stripe_until,
+  CASE WHEN NOT m.active_offer THEN m.ends_at ELSE a.original_end+a.elapsed END,a.stripe_paid_end
+ FROM accumulated a LEFT JOIN manual_month m ON true$new$);
+  ELSE
+   body:=pg_catalog.replace(body,$old$        ELSE s.recurring END,s.per_lesson$old$,$new$        -- One allowance for the entire credited month, never a second allocation.
+        WHEN c.paid_until IS NOT NULL AND EXISTS(
+          SELECT 1 @monthly@
+           AND e.starts_at=s.anchor AND s.source_key='commerce:'||e.id::text
+        ) THEN false
+        ELSE s.recurring END,s.per_lesson$new$);
+  END IF;
+  body:=pg_catalog.replace(body,'@monthly@',monthly);
+  IF pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(body,'UTF8')),'hex')<>r.compatible
+  THEN RAISE EXCEPTION 'MONTH_READER_BODY'; END IF;
   EXECUTE pg_catalog.replace(pg_catalog.pg_get_functiondef(c.oid),c.prosrc,body);
   IF NOT EXISTS (
-    SELECT FROM pg_catalog.pg_proc r WHERE r.oid=c.oid AND r.proowner=c.proowner
-      AND r.proacl IS NOT DISTINCT FROM c.proacl AND r.prosecdef=c.prosecdef
-      AND r.proconfig IS NOT DISTINCT FROM c.proconfig AND r.prosrc=body
-  ) THEN RAISE EXCEPTION 'MONTH_CLOCK_VERIFY'; END IF;
+    SELECT FROM pg_catalog.pg_proc v WHERE v.oid=c.oid AND v.proowner=c.proowner
+      AND v.proacl IS NOT DISTINCT FROM c.proacl AND v.prosecdef=c.prosecdef
+      AND v.proconfig IS NOT DISTINCT FROM c.proconfig AND v.prosrc=body
+  ) THEN RAISE EXCEPTION 'MONTH_READER_VERIFY'; END IF;
+ END LOOP;
 END $clock$;
 
 CREATE FUNCTION billing.monthly_book_due_freeze(p_user uuid,p_package text,p_window uuid DEFAULT NULL) RETURNS integer

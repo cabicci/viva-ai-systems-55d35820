@@ -1106,6 +1106,7 @@ it("keeps a newly started monthly allowance intact when a long offer stops early
   await lab.db.exec("SAVEPOINT early_stop; SET LOCAL TIME ZONE 'UTC'");
   try {
     const first = await earlierPaidMonth(false);
+    const originalEnd = (await bookingRows(lab.user)).terms[0].term.ends_at;
     const key = "commerce:" + first.id;
     await spendOneQuestion(lab, key);
     const allowance = () =>
@@ -1142,6 +1143,16 @@ it("keeps a newly started monthly allowance intact when a long offer stops early
       [first.id, lab.user],
     );
     expect(rows).toEqual([{ preserved: true }]);
+    const { rows: ledger } = await lab.db.query(
+      `SELECT e.ends_at=$3::timestamptz+sum(a.new_end-a.old_end) AS reconciled
+         FROM billing.commerce_entitlements e
+         JOIN billing.campaign_manual_time_awards a ON a.frozen_entitlement_id=e.id
+           AND a.user_id=e.user_id AND a.package=e.package
+        WHERE e.id=$1 AND e.user_id=$2
+        GROUP BY e.id,e.ends_at`,
+      [first.id, lab.user, originalEnd],
+    );
+    expect(ledger).toEqual([{ reconciled: true }]);
     await expectPaidRemaining(lab, 149);
     expect((await allowance()).rows).toEqual(before.rows);
   } finally {
@@ -1149,7 +1160,13 @@ it("keeps a newly started monthly allowance intact when a long offer stops early
   }
 });
 
-it("keeps paid units unavailable between an extension and the next credit", async () => {
+const extensionTimings = ["delayed worker only", "one-day gap (observation only)"] as const;
+it.each(extensionTimings)(
+  "keeps paid units unavailable between an extension and the next credit (%s)",
+  checkExtensionTiming,
+);
+
+async function checkExtensionTiming(timing: (typeof extensionTimings)[number]) {
   await lab.db.exec("SAVEPOINT offer_extended; SET LOCAL TIME ZONE 'UTC'");
   try {
     const first = await earlierPaidMonth(false);
@@ -1179,6 +1196,25 @@ it("keeps paid units unavailable between an extension and the next credit", asyn
     );
     await lab.db.exec("RESET ROLE");
     expect(rows).toEqual([{ renewed: id }]);
+    const delayed = timing === "delayed worker only";
+    if (delayed) {
+      // Only the worker is late. Place the synthetic edit just before the old deadline.
+      await lab.db.query(
+        `UPDATE billing.free_access_window_audit
+            SET created_at=(details->'before'->>'ends_at')::timestamptz-interval '5 seconds'
+          WHERE window_id=$1 AND action='update'`,
+        [id],
+      );
+    }
+    const { rows: timingProof } = await lab.db.query(
+      `SELECT created_at-(details->'before'->>'ends_at')::timestamptz
+                =make_interval(secs=>$2::int) AS timed,
+              (details->'before'->>'ends_at')::timestamptz=now()-interval '1 day' AS original,
+              (details->'after'->>'ends_at')::timestamptz=now()+interval '4 days' AS extended
+         FROM billing.free_access_window_audit WHERE window_id=$1 AND action='update'`,
+      [id, delayed ? -5 : 86400],
+    );
+    expect(timingProof).toEqual([{ timed: true, original: true, extended: true }]);
     try {
       await checkExtendedOffer(lab, key, "free-window:" + id);
     } finally {
@@ -1192,6 +1228,7 @@ it("keeps paid units unavailable between an extension and the next credit", asyn
            WHERE a.window_id=$1 AND a.user_id=$2 AND e.id=$3`,
         [id, lab.user, first.id],
       );
+      // The real-gap case records current behavior only. Policy for missed days remains open.
       expect(totals).toEqual([{ full_span: true, exact: true }]);
       const after = await lab.db.query(
         `SELECT source_key FROM billing.assistant_source_specs($1,'ai','ai',NULL,now())
@@ -1203,7 +1240,7 @@ it("keeps paid units unavailable between an extension and the next credit", asyn
   } finally {
     await lab.db.exec("ROLLBACK TO SAVEPOINT offer_extended; RELEASE SAVEPOINT offer_extended");
   }
-});
+}
 
 async function withPendingReceipt(check: (order: Order, id: string) => Promise<void>) {
   await lab.db.exec("SAVEPOINT pending_receipt");
