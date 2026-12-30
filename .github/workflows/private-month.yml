@@ -1,0 +1,56 @@
+name: Offline monthly access verification
+on:
+  push:
+    branches: [review/211-private-month]
+    paths: ['.qa211/**', '.github/workflows/private-month.yml']
+permissions:
+  contents: read
+jobs:
+  display:
+    if: github.repository == 'cabicci/viva-ai-systems-55d35820' && github.ref == 'refs/heads/review/211-private-month' && !github.event.deleted && github.run_attempt == 1 && github.event.before == '14fe0c463e50650c27eda4c8dd1619e6f29a28b8'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify the source and isolated preview additions
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = '14fe0c463e50650c27eda4c8dd1619e6f29a28b8'
+          test "$(git rev-parse HEAD~1^{tree})" = 'c4cd207fc0434cab4bdb79f26026883571fcaea4'
+          test "$(git diff --name-only HEAD^ HEAD | LC_ALL=C sort | paste -sd, -)" = ".github/workflows/private-month.yml,.qa211/browser.mjs,.qa211/build.mjs,.qa211/probe.mjs,.qa211/session.mjs"
+          git diff --check HEAD^ HEAD
+          test ! -e .env
+          test ! -e .env.local
+          test "$(id -u)" -ne 0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: "1.5.0"
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - name: Measure isolated offline startup and transaction separation
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -m 700 "$RUNNER_TEMP/isolated"
+          test -x /opt/google/chrome/chrome
+          tool="$(find "$RUNNER_TOOL_CACHE/node" -type f -path '*/24.*/x64/bin/node' | sort -V | tail -n 1)"
+          test -x "$tool"
+          export PATH="$(dirname "$tool"):$PATH"
+          sudo -n /usr/bin/unshare --net -- /usr/bin/setpriv \
+            --reuid="$(id -u)" --regid="$(id -g)" --clear-groups --no-new-privs \
+            /usr/bin/env -i HOME="$RUNNER_TEMP/isolated" TMPDIR="$RUNNER_TEMP/isolated" \
+              PATH="$PATH" CI=true TZ=UTC PREVIEW_BROWSER=/opt/google/chrome/chrome /bin/bash -eu -o pipefail <<'OFFLINE'
+          test "$(id -u)" -ne 0
+          test "$(/usr/sbin/ip -o link show | cut -d: -f2 | tr -d ' ')" = lo
+          show_result() {
+            grep -E '^(BUILD_FAIL [a-z]+ [0-9]+|SEED_OK [0-9]+ [0-9]+|SIZE_OK [0-9]+|BROWSER_FAIL [a-z]+ [0-9]+ [0-9]+ [0-9]+|BROWSER_OK [0-9]+ 4 0)$' "$HOME/summary" || true
+          }
+          trap show_result EXIT
+          node .qa211/build.mjs >"$HOME/summary" 2>&1
+          node .qa211/browser.mjs >>"$HOME/summary" 2>&1
+          grep -Eq '^BROWSER_OK [0-9]+ 4 0$' "$HOME/summary"
+          OFFLINE
