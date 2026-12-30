@@ -1026,10 +1026,11 @@ describe("one private selection from the current catalogue", () => {
     recipient: string = user,
   ) =>
     (
-      await db.query<CalendarRow>(
-        "SELECT * FROM billing.package_dates($1,$2,'EG',$3::jsonb)",
-        [actor, recipient, choice ? JSON.stringify(choice) : null],
-      )
+      await db.query<CalendarRow>("SELECT * FROM billing.package_dates($1,$2,'EG',$3::jsonb)", [
+        actor,
+        recipient,
+        choice ? JSON.stringify(choice) : null,
+      ])
     ).rows;
   const counts = async () =>
     (
