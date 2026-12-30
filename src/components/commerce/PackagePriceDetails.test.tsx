@@ -1,0 +1,205 @@
+// @vitest-environment node
+import "@/lib/commerce/connected-month-dom";
+import { randomUUID } from "node:crypto";
+import { render, cleanup, within, fireEvent, act, waitFor } from "@testing-library/react";
+import { afterEach, it, expect, vi } from "vitest";
+import { SUPPORTED_LOCALES, type SupportedLocale } from "@/lib/locale/types";
+import { getUiString } from "@/lib/locale/ui-strings";
+import { packagePrice, type PackageDraft } from "@/lib/commerce/catalog/package-editor";
+import { selectPackages, type PackageChoice } from "@/lib/commerce/catalog/package-selection";
+import {
+  emptyPolicy,
+  type PackagePolicy,
+  type RequestedDiscount,
+} from "@/lib/commerce/catalog/package-rates";
+import { packageReview, type PackageReview } from "@/lib/commerce/catalog/package-review";
+import { PackagePicker, type PickerProps } from "./PackagePicker";
+const settings = vi.hoisted(() => ({ locale: "en" as SupportedLocale }));
+vi.mock("@/lib/locale/locale-context", () => ({ useLocale: () => settings }));
+afterEach(() => {
+  cleanup();
+  settings.locale = "en";
+});
+const person = randomUUID();
+const ctx = {
+  person,
+  authorizedBeneficiaries: [person],
+  market: "EG",
+  currency: "EGP",
+  nowMs: 120,
+};
+function offer(name: string, lines: PackageDraft["lines"], amount: string, annual = false) {
+  return {
+    packageId: randomUUID(),
+    revision: 1,
+    draft: {
+      name,
+      description: "Practice",
+      lines,
+      courses: [],
+      rights: { videos: true, reviews: false, monthlyQuestions: 0 },
+      prices: [packagePrice("EGP", annual ? "year" : "month", amount)],
+    },
+  };
+}
+const first = offer("Essentials", ["ai"], "200"),
+  second = offer("Study", ["academic"], "300"),
+  third = offer("Engineering", ["technical"], "900", true);
+const rows = [first, second, third];
+type Rule = PackagePolicy["rules"][number];
+const bundle: Rule = {
+  id: randomUUID(),
+  revision: 1,
+  market: "EG",
+  term: "month",
+  startsAtMs: 100,
+  endsAtMs: 140,
+  code: null,
+  person: null,
+  payments: 1,
+  kind: "bundle",
+  bps: 2000,
+  packageIds: [first.packageId, second.packageId],
+};
+const coupon: Rule = { ...bundle, kind: "coupon", id: randomUUID(), code: "WELCOME", bps: 1000 };
+const invitation: Rule = {
+  ...coupon,
+  kind: "invitation",
+  id: randomUUID(),
+  person,
+  code: "GIFT",
+  bps: 10000,
+  packageIds: [first.packageId],
+};
+const policy = {
+  ...emptyPolicy,
+  rules: [bundle, coupon, invitation, { ...coupon, code: "TWICE", id: randomUUID(), payments: 2 }],
+};
+function read(input: PackageChoice[], discount?: RequestedDiscount) {
+  return packageReview(selectPackages(rows, input, ctx, policy, discount));
+}
+function mount(review: PickerProps["review"] = async (s, d) => read(s, d)) {
+  const ui = render(
+    <PackagePicker
+      source={{ market: "EG", nowMs: 120, windows: [], courses: {}, rows }}
+      snapshot="edition"
+      principal={person}
+      recipients={[{ id: person, name: "Account" }]}
+      onRetry={vi.fn()}
+      review={review}
+      renderReviewed={() => <span data-testid="reviewed" />}
+    />,
+  );
+  const add = (name: string) =>
+    fireEvent.click(within(ui.getByRole("article", { name })).getByRole("button"));
+  const basket = () =>
+    within(
+      ui.getByRole("region", { name: getUiString(settings.locale, "plans.catalogue.myChoices") }),
+    );
+  const label = getUiString(settings.locale, "plans.catalogue.couponInput");
+  const open = async () => fireEvent.click(await ui.findByRole("button", { name: label }));
+  const type = (code: string) =>
+    fireEvent.change(basket().getByRole("textbox", { name: label }), { target: { value: code } });
+  const apply = () =>
+    fireEvent.click(
+      basket().getByRole("button", {
+        name: getUiString(settings.locale, "plans.catalogue.applyCode"),
+      }),
+    );
+  return { ui, add, open, type, apply, basket };
+}
+it("applies the coupon only to the chosen group; displays exact discounts, total and renewal", async () => {
+  const { ui, add, open, type, apply, basket } = mount();
+  add("Study");
+  add("Essentials");
+  add("Engineering");
+  await open();
+  const select = basket().getByRole("combobox", { name: /Apply to/ });
+  type("WELCOME");
+  expect(basket().queryByText("Total due now")).toBeNull();
+  expect((basket().getByRole("button", { name: "Apply code" }) as HTMLButtonElement).disabled).toBe(
+    true,
+  );
+  const monthly = within(select).getByRole("option", { name: /Monthly/ }) as HTMLOptionElement;
+  fireEvent.change(select, { target: { value: monthly.value } });
+  apply();
+  await ui.findByText("Code applied.");
+  const readRow = (name: string) =>
+    within(
+      basket()
+        .getByRole("button", { name: "Remove " + name + " Myself" })
+        .closest("li")!,
+    )
+      .getAllByRole("definition")
+      .map((e) => e.textContent?.replace(/[^0-9]/g, ""));
+  expect(readRow("Study")).toEqual(["300", "60", "24", "216", "240"]);
+  expect(readRow("Essentials")).toEqual(["200", "40", "16", "144", "160"]);
+  expect(readRow("Engineering")).toEqual(["900", "900", "900"]);
+  expect(basket().getByText(/EGP\s*1,260/)).toBeTruthy();
+  fireEvent.click(basket().getByRole("button", { name: "Remove Engineering Myself" }));
+  expect(ui.queryByTestId("reviewed")).toBeNull();
+  await ui.findByText(/Code not applied/);
+  expect(basket().queryByText("Total due now")).toBeNull();
+  expect((basket().getByRole("textbox") as HTMLInputElement).value).toBe("WELCOME");
+  apply();
+  await ui.findByText("Code applied.");
+  expect(basket().getByText(/EGP\s*360$/)).toBeTruthy();
+}, 20000);
+it("explains refusal without a silent price fallback and clears the code only on request", async () => {
+  const { ui, add, open, type, apply, basket } = mount();
+  add("Essentials");
+  await open();
+  type("EXPIRED");
+  apply();
+  await ui.findByText(/isn’t valid/);
+  expect(ui.queryByTestId("reviewed")).toBeNull();
+  expect(basket().queryByText("Total due now")).toBeNull();
+  type("TWICE");
+  apply();
+  await ui.findByText("Code applied.");
+  expect(basket().getByText("After the coupon ends")).toBeTruthy();
+  fireEvent.click(basket().getByRole("button", { name: "Remove code" }));
+  await ui.findByTestId("reviewed");
+  expect(ui.queryByText("Code applied.")).toBeNull();
+  expect(ui.queryByText("After the coupon ends")).toBeNull();
+});
+it("never shows a delayed coupon reply after the student changes the code", async () => {
+  let send!: (value: PackageReview) => void;
+  const deferred = new Promise<PackageReview>((resolve) => {
+    send = resolve;
+  });
+  const review = vi.fn(async (s: PackageChoice[], d?: RequestedDiscount) =>
+    d?.code === "WELCOME" ? deferred : read(s, d),
+  );
+  const { ui, add, open, type, apply, basket } = mount(review);
+  add("Essentials");
+  await open();
+  type("WELCOME");
+  apply();
+  await waitFor(() => expect(review).toHaveBeenCalledTimes(2));
+  type("NO");
+  apply();
+  await ui.findByText(/isn’t valid/);
+  const [s, d] = review.mock.calls[1];
+  await act(async () => {
+    send(read(s, d));
+    await deferred;
+  });
+  expect(basket().queryByText("Total due now")).toBeNull();
+  expect(ui.queryByText("Code applied.")).toBeNull();
+});
+it.each(SUPPORTED_LOCALES)(
+  "shows nothing due for an invitation and no automatic renewal in %s",
+  async (locale) => {
+    settings.locale = locale;
+    const { ui, add, open, type, apply, basket } = mount();
+    add("Essentials");
+    await open();
+    type("GIFT");
+    apply();
+    await ui.findByText(getUiString(locale, "plans.catalogue.noneDue"));
+    expect(basket().getByText(getUiString(locale, "plans.catalogue.noAuto"))).toBeTruthy();
+    expect(ui.container.querySelector("form")).toBeNull();
+    expect(basket().queryByText(getUiString(locale, "plans.catalogue.nextPrice"))).toBeNull();
+  },
+);

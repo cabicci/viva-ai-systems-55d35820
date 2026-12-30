@@ -6,6 +6,7 @@ import { openDatabase } from "../connected-month-database";
 import { packagePrice, type PackageDraft } from "./package-editor";
 import type { PackagePolicy } from "./package-rates";
 import { confirmedTerms, selectPackages, type PackageChoice } from "./package-selection";
+import { packageReview } from "./package-review";
 
 const user = randomUUID(),
   sibling = randomUUID(),
@@ -340,7 +341,32 @@ describe("one private selection from the current catalogue", () => {
         expect(monthly.map((l) => l.renewal)).toEqual([16000, 24000]);
         expect(monthly.every((l) => l.bundle?.id === bundle && l.coupon?.id === coupon)).toBe(true);
         expect(proof.find((x) => x.term === "year")?.final).toBe(90000);
+        const shown = packageReview(result);
+        if (!shown.ok) throw new Error(shown.reason);
+        expect(shown.totalMinor).toBe(126000);
         expect(await accept(sid, proof)).toBe(126000);
+        const saved = (
+          await db.query<{ total: number; terms: typeof proof }>(
+            "SELECT total_minor::integer AS total, terms FROM billing.package_confirmed_prices WHERE selection_id=$1",
+            [sid],
+          )
+        ).rows[0];
+        expect(saved.total).toBe(shown.totalMinor);
+        const ordered = [...pair, annual];
+        for (const line of shown.groups.flatMap((g) => g.lines)) {
+          const choice = ordered[line.index];
+          const stored = saved.terms.find(
+            (t) => t.packageId === choice.packageId && t.beneficiaryId === choice.beneficiaryId,
+          );
+          expect(stored).toMatchObject({
+            original: line.originalMinor,
+            bundleOff: line.bundleDiscountMinor,
+            couponOff: line.couponDiscountMinor,
+            final: line.finalMinor,
+            renewal: line.renewalMinor,
+            afterCoupon: line.afterCouponMinor,
+          });
+        }
         expect(await accept(sid, proof.slice().reverse())).toBe(126000);
         expect(
           (await db.query("SELECT coupon_id,coupon_revision FROM billing.package_confirmed_prices"))

@@ -10,6 +10,8 @@ import {
   personalTitle,
   type PackageChoice,
 } from "@/lib/commerce/catalog/package-selection";
+import type { RequestedDiscount } from "@/lib/commerce/catalog/package-rates";
+import { CouponControls, PriceDetails, PriceTotal, type CouponGroup } from "./PackagePriceDetails";
 import type { PackageReview } from "@/lib/commerce/catalog/package-review";
 import { PackageCatalogue, type CatalogueLabel } from "./PackageCatalogue";
 
@@ -17,6 +19,7 @@ type Person = { id: string; name: string };
 type LearningPath = Extract<PackageReview, { ok: true }>["paths"][number];
 const titleKey = (p: LearningPath) => JSON.stringify([p.beneficiaryId, [...p.courses].sort()]);
 export type ReviewedChoices = {
+  discount?: RequestedDiscount;
   choices: PackageChoice[];
   titles: { beneficiaryId: string; label: string | null }[];
 };
@@ -27,7 +30,7 @@ export type PickerProps = {
   principal: string;
   recipients: readonly Person[];
   snapshot: string;
-  review: (choices: PackageChoice[]) => Promise<PackageReview>;
+  review: (choices: PackageChoice[], discount?: RequestedDiscount) => Promise<PackageReview>;
   onRetry: () => void;
   // This outlet is only available for the exact reviewed choices. Path titles
   // go to the parent separately, never into the price request.
@@ -53,6 +56,19 @@ function message(reason: string): CatalogueLabel {
       return "someOwned";
     case "already_owned":
       return "owned";
+    case "invalid_coupon":
+      return "badCode";
+    case "invitation_only":
+      return "inviteAlone";
+    case "ambiguous_bundle":
+    case "invalid_bundle":
+      return "bundleError";
+    case "invalid_catalog":
+    case "invalid_total":
+    case "invalid_context":
+    case "invalid_selection":
+    case "incompatible_items":
+      return "priceError";
     default:
       return "checkFailed";
   }
@@ -215,7 +231,21 @@ function Basket({
     return { c, card, people, person, changed, index };
   });
   const invalid = rows.some((r) => r.changed || !r.person);
-  const request = JSON.stringify([snapshot, choices, invalid, attempt]);
+
+  const [code, setCode] = useState("");
+  const [opened, open] = useState(false);
+  const [coupon, setCoupon] = useState<{
+    items: PackageChoice[];
+    snapshot: string;
+    groups: CouponGroup[];
+    group: string;
+    editing: boolean;
+    discount?: RequestedDiscount;
+  }>();
+  const active = coupon?.items === choices && coupon.snapshot === snapshot ? coupon : undefined;
+  const discount = active?.discount;
+  const editing = active?.editing ?? false;
+  const request = JSON.stringify([snapshot, choices, invalid, attempt, discount, editing]);
   const result =
     answer?.request === request && answer.items === choices ? answer.result : undefined;
   const latest = useRef(review);
@@ -223,19 +253,30 @@ function Basket({
     latest.current = review;
   }, [review]);
   useEffect(() => {
-    if (invalid || !choices.length) return;
+    if (invalid || editing || !choices.length) return;
     let current = true;
     async function check() {
       // Defer dispatch until this effect survives the initial strict-mode cleanup.
       await Promise.resolve();
       if (!current) return;
       try {
-        const result = await latest.current(choices);
+        const result = discount
+          ? await latest.current(choices, discount)
+          : await latest.current(choices);
+        if (
+          result.ok &&
+          discount &&
+          !result.groups.some((g) => g.key === discount.group && g.applied)
+        ) {
+          if (current)
+            setAnswer({ request, items: choices, result: { ok: false, reason: "invalid_coupon" } });
+          return;
+        }
         if (current) {
           if (result.ok) {
-            const active = new Set(result.paths.map(titleKey));
+            const activePaths = new Set(result.paths.map(titleKey));
             setNames((old) =>
-              Object.fromEntries(Object.entries(old).filter(([key]) => active.has(key))),
+              Object.fromEntries(Object.entries(old).filter(([key]) => activePaths.has(key))),
             );
           }
           setAnswer({ request, items: choices, result });
@@ -249,9 +290,41 @@ function Basket({
     return () => {
       current = false;
     };
-  }, [choices, invalid, request]);
+  }, [choices, invalid, request, discount, editing]);
   if (!rows.length) return null;
+
+  const groups: CouponGroup[] = result?.ok ? result.groups : (active?.groups ?? []);
+  const group = groups.length === 1 ? groups[0].key : (active?.group ?? "");
+  const applied = !!result?.ok && result.groups.some((g) => g.applied);
+  const pending = !editing && !result;
+  const unapplied = !!code && !applied && !!result?.ok;
+  const lines = new Map(
+    result?.ok
+      ? result.groups.flatMap((g) => g.lines.map((line) => [line.index, line] as const))
+      : [],
+  );
   const error = result && !result.ok ? message(result.reason) : null;
+  const edit = (value: string, target: string) => {
+    setCode(value);
+    setCoupon({ items: choices, snapshot, groups, group: target, editing: !!value });
+  };
+  const apply = () => {
+    setCoupon({
+      items: choices,
+      snapshot,
+      groups,
+      group,
+      editing: false,
+      discount: { group, code: code.trim() },
+    });
+    retry((n) => n + 1);
+  };
+  const clear = () => {
+    setCode("");
+    setCoupon(undefined);
+    retry((n) => n + 1);
+  };
+
   const owned = new Set(result?.ok ? result.alreadyOwned.map(slot) : []);
   const replace = (index: number, choice: PackageChoice) =>
     update(choices.map((c, i) => (i === index ? choice : c)));
@@ -267,6 +340,7 @@ function Basket({
       </h2>
       <ol className="divide-y">
         {rows.map(({ c, card, people, person, changed, index }) => {
+          const line = lines.get(index);
           const issue: CatalogueLabel | null = changed
             ? "changed"
             : !person
@@ -344,6 +418,9 @@ function Basket({
                   {t("remove")}
                 </Button>
               </div>
+              {!invalid && !unapplied && line && result?.ok && (
+                <PriceDetails line={line} currency={result.currency} term={c.term} />
+              )}
               {issue && (
                 <p role="status" className="text-sm font-medium">
                   {t(issue)}
@@ -354,6 +431,28 @@ function Basket({
         })}
       </ol>
       {!invalid &&
+        groups.length > 0 &&
+        (opened ? (
+          <CouponControls
+            groups={groups}
+            recipients={rows.map((r) => r.person?.name)}
+            code={code}
+            group={group}
+            applied={applied}
+            pending={pending}
+            onEdit={edit}
+            onApply={apply}
+            onClear={clear}
+          />
+        ) : (
+          <Button type="button" className="min-h-11" variant="outline" onClick={() => open(true)}>
+            {t("couponInput")}
+          </Button>
+        ))}
+      {!invalid && (editing || unapplied) && <p role="status">{t("reapply")}</p>}
+      {!invalid &&
+        !editing &&
+        !unapplied &&
         (!result ? (
           <p role="status">{t("reviewing")}</p>
         ) : result.ok ? (
@@ -385,8 +484,11 @@ function Basket({
                 />
               );
             })}
-            {result.paths.every((p) => pathTitle.safeParse(names[titleKey(p)] ?? "").success) &&
+            <PriceTotal result={result} />
+            {(!code || applied) &&
+              result.paths.every((p) => pathTitle.safeParse(names[titleKey(p)] ?? "").success) &&
               props.renderReviewed?.({
+                ...(discount ? { discount } : {}),
                 choices: choices.filter((c) => !owned.has(slot(c))),
                 titles: result.paths.map((p) => ({
                   beneficiaryId: p.beneficiaryId,
@@ -397,9 +499,9 @@ function Basket({
         ) : (
           <div className="space-y-2">
             {!result.indices?.length && <p role="alert">{t(error ?? "checkFailed")}</p>}
-            {error === "changed" ? (
+            {error === "changed" || error === "priceError" || error === "bundleError" ? (
               <Button type="button" onClick={props.onRetry}>
-                {t("retry")}
+                {t("refreshPrices")}
               </Button>
             ) : error === "checkFailed" ? (
               <Button type="button" onClick={() => retry((n) => n + 1)}>

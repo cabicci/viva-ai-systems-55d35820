@@ -13,7 +13,10 @@ export type PublishedOffers = {
   windows: PackagePolicy["windows"] | null;
   courses: Readonly<Record<string, Partial<Record<SupportedLocale, string>>>>;
 };
-export const formatPackageAmount = (price: PackagePrice, locale: SupportedLocale) =>
+export const formatPackageAmount = (
+  price: Pick<PackagePrice, "amountMinor" | "currency">,
+  locale: SupportedLocale,
+) =>
   new Intl.NumberFormat(locale === "en" ? "en" : "ar-EG-u-nu-latn", {
     style: "currency",
     currency: price.currency,

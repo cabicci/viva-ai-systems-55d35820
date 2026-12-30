@@ -46,6 +46,7 @@ export function personalTitle(name: string, locale: string) {
   return pathTitle.parse(name) || (locale === "en" ? "My own path" : "مساري الخاص");
 }
 export type SelectedPackage = {
+  index: number;
   choice: PackageChoice;
   draft: PackageDraft;
   item: Item;
@@ -176,7 +177,7 @@ export function selectPackages(
     const key = [kind, c.term, price.market, kind === "assistant" ? who : ""].join("/");
     const group = groups.get(key) ?? [];
     const free = currentCoverage(policy.windows, coverageTargets(d), ctx.nowMs);
-    group.push({ choice: c, draft: d, item, free });
+    group.push({ index, choice: c, draft: d, item, free });
     groups.set(key, group);
   }
   if (!groups.size) return denied("already_owned", ...selected.data.keys());
@@ -218,15 +219,22 @@ export function selectPackages(
   return { ok: true, groups: priced, totalMinor, paths, alreadyOwned };
 }
 
+// The display and the private confirmation use the same receipt line even if
+// the quote sorted two learners or plans differently from the original input.
+export function quotedLine(g: PackageGroup, s: SelectedPackage) {
+  const line = g.quote.lines.find(
+    (l) => l.beneficiaryId === s.choice.beneficiaryId && l.itemId === s.item.id,
+  );
+  if (!line) throw new Error("MISSING_QUOTE_LINE");
+  return line;
+}
+
 // Private evidence for the transaction. Never accept these amounts or rule revisions
 // from a browser. Join by recipient and item because quote lines sort independently.
 export function confirmedTerms(result: Extract<SelectionResult, { ok: true }>) {
   return result.groups.flatMap((g) =>
     g.selections.map((s) => {
-      const line = g.quote.lines.find(
-        (l) => l.beneficiaryId === s.choice.beneficiaryId && l.itemId === s.item.id,
-      );
-      if (!line) throw new Error("MISSING_QUOTE_LINE");
+      const line = quotedLine(g, s);
       const evidence = (r: { id: string; revision: number } | null) =>
         r ? { id: r.id, revision: r.revision } : null;
       return {
