@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { setTimeout as pause } from "node:timers/promises";
 import type { PGlite } from "@electric-sql/pglite";
@@ -858,6 +859,76 @@ async function concurrentExtension(group: Group) {
   await noMoreAwards(group.student, 1);
 }
 
+// Start the actual two writers on separate transactions. No synthetic lock
+// or timeout is counted as prevention. Witness the wait before committing.
+async function methodRace(cardFirst: boolean) {
+  const user = randomUUID();
+  await observer`INSERT INTO auth.users(id,email,email_confirmed_at) VALUES (${user},${user + "@example.test"},now())`;
+  const [price] = await observer`SELECT v.id AS version,m.id FROM billing.market_prices m
+    JOIN billing.plan_versions v ON v.id=m.plan_version_id
+    JOIN billing.plan_catalog p ON p.id=v.plan_id
+    WHERE p.plan_key='pro' AND v.billing_interval='month' AND m.market_code='EG'
+      AND m.status='active' ORDER BY m.id LIMIT 1`;
+  async function start(sql: Sql, useCard: boolean) {
+    if (!useCard) {
+      const created = await command<Order>(sql, "create_order", {
+        package: "pro",
+        market: "EG",
+        billing_interval: "month",
+        code: "",
+        method: "instapay",
+        renewal: false,
+        key: randomUUID(),
+      });
+      return created.id;
+    }
+    await sql`SET LOCAL ROLE NONE`;
+    await sql`SELECT set_config('request.jwt.claim.role','service_role',true)`;
+    await sql`SET LOCAL masaarat.stripe_environment='live'`;
+    await sql`SET LOCAL ROLE service_role`;
+    const [row] =
+      await sql`SELECT public.prepare_stripe_checkout(${user},${price.version},${price.id},'EG','EGP','month',${"cus_synthetic_" + user},${randomUUID()}) AS intent`;
+    return row.intent.checkout_generation as string;
+  }
+  const first = await begin(leader, user);
+  const second = await begin(follower, user);
+  const id = await start(leader, cardFirst);
+  expect(id).toBeTruthy();
+  const waiting = start(follower, !cardFirst).then(
+    () => false,
+    (e: unknown) => e instanceof Error && e.message === "COMMERCE_PAYMENT_IN_PROGRESS",
+  );
+  try {
+    const deadline = Date.now() + 5000;
+    let witnessed = false;
+    while (Date.now() < deadline) {
+      if ((await locks(user, first, second)).blocked) {
+        witnessed = true;
+        break;
+      }
+      await pause(20);
+    }
+    expect(witnessed, "the other start waited on the buyer lock").toBe(true);
+    await leader`COMMIT`;
+    expect(await waiting, "only the payment-in-progress rejection is valid").toBe(true);
+  } finally {
+    await leader`ROLLBACK`;
+    await waiting;
+    await follower`ROLLBACK`;
+  }
+  const [saved] = await observer`SELECT
+    (SELECT id FROM billing.commerce_orders WHERE user_id=${user}) AS transfer,
+    (SELECT checkout_generation FROM billing.subscriptions WHERE user_id=${user} AND billing_state='checkout_pending') AS card,
+    (SELECT count(*)::int FROM billing.commerce_entitlements WHERE user_id=${user}) AS grants,
+    (SELECT count(*)::int FROM billing.commerce_payments WHERE user_id=${user}) AS payments`;
+  expect(saved).toEqual({
+    transfer: cardFirst ? null : id,
+    card: cardFirst ? id : null,
+    grants: 0,
+    payments: 0,
+  });
+}
+
 const suite = url ? describe.sequential : describe.skip;
 suite("Native monthly transfer serialization", () => {
   beforeAll(() => checked("setup", setup), 90000);
@@ -940,5 +1011,24 @@ suite("Native monthly transfer serialization", () => {
         await withGroup(2, concurrentExtension, false, beforeEnd(5));
       }),
     50000,
+  );
+  it(
+    "serializes competing monthly card and transfer starts in both directions",
+    () =>
+      checked("payment methods", async () => {
+        await observer
+          .unsafe(readFileSync("drizzle/proposed/monthly_payment_methods.sql", "utf8"))
+          .simple();
+        try {
+          await methodRace(true);
+          await methodRace(false);
+        } finally {
+          await Promise.all([leader`ROLLBACK`, follower`ROLLBACK`]);
+          await observer
+            .unsafe(readFileSync("drizzle/proposed/monthly_payment_methods.rollback.sql", "utf8"))
+            .simple();
+        }
+      }),
+    35000,
   );
 });
