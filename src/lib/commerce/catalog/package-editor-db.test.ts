@@ -85,6 +85,42 @@ describe("private authoring in a disposable catalogue", () => {
       }
     }
   });
+  it("keeps mixed drafts and stops existing mixed editions but never schedules a new one", () =>
+    isolated(async () => {
+      await db.exec(`INSERT INTO curriculum_private.courses(area,id,active_version) VALUES ('academic','AC-FUTURE',repeat('b',64));
+ INSERT INTO curriculum_private.versions VALUES('academic','AC-FUTURE',repeat('b',64))`);
+      const mixed = { ...draft, lines: ["ai", "kids"] };
+      await send({ ...save, draft: mixed });
+      const schedule = {
+        action: "schedule",
+        packageId,
+        expected: 1,
+        requestId: randomUUID(),
+        effectiveAt: clock(2),
+      };
+      await expect(send(schedule)).rejects.toThrow("MIXED_PACKAGE_AUDIENCE");
+      expect((await heads())[0].draft.lines).toEqual(["ai", "kids"]);
+      await send({
+        ...save,
+        draft: { ...draft, lines: ["kids"], courses: ["curriculum:academic:AC-FUTURE"] },
+        expected: 1,
+        requestId: randomUUID(),
+      });
+      await expect(send({ ...schedule, expected: 2 })).rejects.toThrow("MIXED_PACKAGE_AUDIENCE");
+      await db.query(
+        "INSERT INTO billing.package_editor_events(package_id,revision,action,document,effective_at,author_id,request_id) VALUES($1,3,'schedule',$2::jsonb,now()-interval '1 day',$3,gen_random_uuid())",
+        [packageId, JSON.stringify(mixed), admin],
+      );
+      expect((await heads())[0].draft.lines).toEqual(["ai", "kids"]);
+      await send({
+        action: "stop",
+        packageId,
+        expected: 3,
+        requestId: randomUUID(),
+        effectiveAt: clock(1),
+      });
+      expect((await heads())[0].action).toBe("stop");
+    }));
   it("permits incomplete drafts and independently requires localized text for new schedules", () =>
     isolated(async () => {
       const schedule = {

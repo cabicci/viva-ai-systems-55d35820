@@ -36,7 +36,7 @@ export function PackageCatalogue({ source, onRetry, renderChoice }: Props) {
         .filter((c) => c.kind === "course")
         .flatMap((c) => c.components.map((x) => x.target)),
     ).size > 1;
-  const date = new Intl.DateTimeFormat(locale === "en" ? "en-GB" : "ar-EG", {
+  const date = new Intl.DateTimeFormat(locale === "en" ? "en-GB" : "ar-EG-u-nu-latn", {
     timeZone: "Africa/Cairo",
     dateStyle: "medium",
     timeStyle: "short",
@@ -169,7 +169,7 @@ export function PackageCatalogue({ source, onRetry, renderChoice }: Props) {
                               {t("questions")}{" "}
                               <strong>
                                 {c.rights.monthlyQuestions.toLocaleString(
-                                  locale === "en" ? "en" : "ar-EG",
+                                  locale === "en" ? "en" : "ar-EG-u-nu-latn",
                                 )}
                               </strong>
                             </li>

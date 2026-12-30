@@ -45,18 +45,13 @@ CREATE TRIGGER immutable_package_activations BEFORE UPDATE OR DELETE OR TRUNCATE
 CREATE FUNCTION billing.package_recipient_ok(principal uuid,recipient uuid,doc jsonb)
 RETURNS boolean LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $who$
 DECLARE
- has_kids boolean;
- has_other boolean;
+ audience text;
 BEGIN
  IF principal IS NULL OR recipient IS NULL OR doc IS NULL OR billing.commercial_account_allowed(principal) IS NOT TRUE
  THEN RETURN false; END IF;
- SELECT coalesce(bool_or(area='kids'),false),coalesce(bool_or(area<>'kids'),false)
- INTO has_kids,has_other FROM (
-   SELECT jsonb_array_elements_text(doc->'lines') AS area
-   UNION ALL SELECT billing.campaign_target_line(c) FROM jsonb_array_elements_text(doc->'courses') c
- ) parts;
- IF principal=recipient THEN RETURN NOT has_kids; END IF;
- IF has_other THEN RETURN false; END IF;
+ audience:=billing.package_audience(doc);
+ IF principal=recipient THEN RETURN audience IN ('self','either'); END IF;
+ IF audience NOT IN ('child','either') THEN RETURN false; END IF;
  RETURN curriculum_private.child_allowed(principal,recipient) IS TRUE;
 END $who$;
 REVOKE ALL ON FUNCTION billing.package_recipient_ok(uuid,uuid,jsonb) FROM PUBLIC,anon,authenticated,service_role;

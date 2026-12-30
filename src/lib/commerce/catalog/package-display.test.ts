@@ -8,7 +8,7 @@ const id = randomUUID();
 const draft: PackageDraft = {
   name: "Essentials",
   description: "Practice",
-  lines: ["kids", "ai"],
+  lines: ["technical", "ai"],
   courses: [],
   prices: [packagePrice("EGP", "month", "12.5"), packagePrice("USD", "year", "82")],
   rights: { videos: true, reviews: true, monthlyQuestions: 20 },
@@ -44,7 +44,14 @@ it("keeps merged windows specific to each included component and never grants AI
     { targets: ["line:kids"], startsAtMs: 300, endsAtMs: 400 },
     { targets: ["platform"], startsAtMs: 0, endsAtMs: 200 },
   ];
-  const result = view({ windows })?.cards[0];
+  const child = view({ windows }, { ...draft, lines: ["kids"] })?.cards[0];
+  expect(child?.components.map((c) => c.throughMs)).toEqual([400]);
+  const result = view({
+    windows: windows.map((w) => ({
+      ...w,
+      targets: w.targets.map((t) => t.replace("kids", "technical")),
+    })),
+  })?.cards[0];
   expect(result?.partial).toBe(true);
   expect(result?.components.map((c) => c.throughMs)).toEqual([400, undefined]);
   const assistant = view(
@@ -69,4 +76,16 @@ it("does not quote a missing translation, unlabelled course or malformed offer",
   expect(view({ rows: [row, row] })).toBeNull();
   expect(view({ rows: [{ ...row, amountMinor: 10 }] })).toBeNull();
   expect(view({ nowMs: NaN })).toBeNull();
+});
+
+it("hides unfulfillable combinations but keeps adult and child offers separate", () => {
+  const mixed = { cards: [], incomplete: false };
+  expect(view({}, { ...draft, lines: ["kids", "ai"] })).toEqual(mixed);
+  expect(view({}, { ...draft, lines: ["academic"], courses: ["curriculum:kids:K1"] })).toEqual(
+    mixed,
+  );
+  expect(view({}, { ...draft, lines: ["kids"], courses: ["technical:TEC"] })).toEqual(mixed);
+  expect(
+    view({}, { ...draft, lines: [], courses: ["kids:ONE", "curriculum:kids:TWO"] })?.incomplete,
+  ).toBe(true);
 });

@@ -14,7 +14,7 @@ export type PublishedOffers = {
   courses: Readonly<Record<string, Partial<Record<SupportedLocale, string>>>>;
 };
 export const formatPackageAmount = (price: PackagePrice, locale: SupportedLocale) =>
-  new Intl.NumberFormat(locale === "en" ? "en" : "ar-EG", {
+  new Intl.NumberFormat(locale === "en" ? "en" : "ar-EG-u-nu-latn", {
     style: "currency",
     currency: price.currency,
     currencyDisplay: "code",

@@ -84,7 +84,16 @@ export function packageText(d: PackageDraft, locale: SupportedLocale) {
 }
 export const missingPackageText = (d: PackageDraft) =>
   SUPPORTED_LOCALES.filter((l) => !packageText(d, l));
+// Mirrors the database audience. Account and child eligibility remain server checks.
+export function packageAudience(d: PackageDraft) {
+  const areas = new Set<string>(d.lines);
+  for (const course of d.courses) areas.add(course.replace(/^curriculum:/, "").split(":")[0]);
+  if (!areas.size) return "either";
+  if (!areas.has("kids")) return "self";
+  return areas.size === 1 ? "child" : "mixed";
+}
 export function canSchedule(d: PackageDraft) {
+  if (packageAudience(d) === "mixed") return false;
   if (!d.prices.length) return false;
   const content = d.lines.length + d.courses.length > 0;
   if (!content)

@@ -218,3 +218,41 @@ it("saves, reopens, schedules, revises and stops in a disposable database throug
     }
   }
 }, 90000);
+
+it("explains why a mixed draft needs two plans and still allows editing it", () => {
+  const rows = editHistory.parse([
+    {
+      action: "save",
+      packageId: randomUUID(),
+      revision: 1,
+      effectiveAt: null,
+      draft: {
+        name: "Family",
+        description: "Test",
+        lines: ["kids", "technical"],
+        courses: [],
+        prices: [{ market: "EG", currency: "EGP", term: "month", amountMinor: 500 }],
+        rights: { videos: true, reviews: false, monthlyQuestions: 0 },
+      },
+    },
+  ]);
+  for (const locale of SUPPORTED_LOCALES) {
+    try {
+      const ui = render(
+        <PackageWorkspace
+          rows={rows}
+          targets={[]}
+          locale={locale}
+          reload={vi.fn()}
+          submit={vi.fn()}
+        />,
+      );
+      const en = locale === "en";
+      expect(ui.getByText(en ? /Create separate plans/ : /افصل محتوى الأطفال/)).toBeTruthy();
+      expect(ui.getByText(en ? "Edit a copy" : "تعديل نسخة")).toBeTruthy();
+      expect(ui.queryByText(en ? "Review draft" : "مراجعة المسودة")).toBeNull();
+    } finally {
+      cleanup();
+    }
+  }
+});

@@ -15,6 +15,7 @@ import { freeAccessCommand } from "@/lib/commerce/free-access.functions";
 import { packageEditorCommand } from "@/lib/commerce/catalog/package-editor.functions";
 import {
   canSchedule,
+  packageAudience,
   missingPackageText,
   packageText,
   editHistory,
@@ -391,6 +392,13 @@ export function PackageWorkspace({ locale, rows, targets, submit, reload }: Edit
                     <section>
                       <strong>{en ? "Draft" : "مسودة"}</strong>
                       {summary(saved.draft)}
+                      {packageAudience(saved.draft) === "mixed" && (
+                        <p className="mt-2 text-sm font-medium">
+                          {en
+                            ? "Create separate plans for children and adults before scheduling."
+                            : "قبل تحديد موعد السريان، افصل محتوى الأطفال عن محتوى الكبار في باقتين."}
+                        </p>
+                      )}
                     </section>
                   )}
                 <div className="flex flex-wrap gap-2">

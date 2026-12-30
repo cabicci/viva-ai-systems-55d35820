@@ -54,7 +54,7 @@ it("renders the current database catalogue in four languages without a purchase 
         "ar-MSA": label("ar-MSA"),
         "ar-Gulf": label("ar-Gulf"),
       },
-      lines: ["ai", "technical", "academic", "kids"],
+      lines: ["ai", "technical", "academic"],
       courses: [],
       rights: { videos: true, reviews: true, monthlyQuestions: 10 },
       prices: [
@@ -63,23 +63,43 @@ it("renders the current database catalogue in four languages without a purchase 
         packagePrice("USD", "month", "8"),
       ],
     };
-    const id = randomUUID();
-    const add = async (rev: number, action: string, when: string | null) =>
+    const id = randomUUID(),
+      childId = randomUUID();
+    const child: PackageDraft = {
+      ...draft,
+      lines: ["kids"],
+      prices: [packagePrice("EGP", "month", "19")],
+      name: "Kids",
+      description: "Kids content",
+      sourceLocale: undefined,
+      translations: undefined,
+    };
+    const add = async (rev: number, action: string, when: string | null, kids = false) =>
       db.query(
         "INSERT INTO billing.package_editor_events(package_id,revision,action,document,effective_at,author_id,request_id) VALUES ($1,$2,$3,$4::jsonb,$5,$6,$7)",
-        [id, rev, action, JSON.stringify(draft), when, admin, randomUUID()],
+        [
+          kids ? childId : id,
+          rev,
+          action,
+          JSON.stringify(kids ? child : draft),
+          when,
+          admin,
+          randomUUID(),
+        ],
       );
     const read = async () =>
       (await db.query<{ v: unknown[] }>("SELECT billing.package_catalog('EG') v")).rows[0].v;
     await add(1, "save", null);
     expect(await read()).toEqual([]);
     await add(2, "schedule", new Date(active.nowMs - 86400000).toISOString());
+    await add(1, "save", null, true);
+    await add(2, "schedule", new Date(active.nowMs - 86400000).toISOString(), true);
     const source = {
       ...active,
       rows: await read(),
       windows: [
         {
-          targets: ["line:kids"],
+          targets: ["line:technical"],
           startsAtMs: active.nowMs - 1000,
           endsAtMs: active.nowMs + 3600000,
         },
@@ -98,12 +118,17 @@ it("renders the current database catalogue in four languages without a purchase 
       expect(ui.getByText(getUiString(locale, "plans.catalogue.paused"))).toBeTruthy();
       expect(ui.container.querySelectorAll("img")).toHaveLength(4);
       expect(ui.container.querySelectorAll("time")).toHaveLength(1);
-      expect(ui.container.querySelectorAll("dd")).toHaveLength(2);
+      expect(ui.container.querySelectorAll("dd")).toHaveLength(3);
+      expect(ui.getByText("Kids")).toBeTruthy();
+      expect(ui.container.querySelectorAll("article")).toHaveLength(2);
+      expect(ui.container.textContent).not.toMatch(/[٠-٩]/);
+      expect(ui.container.textContent).toContain("23.50");
       expect(ui.container.textContent).not.toContain("USD");
       if (locale === "en") expect(ui.getByText(/EGP\s*23\.50/)).toBeTruthy();
       expect(ui.container.querySelector("button,a,form")).toBeNull();
       cleanup();
     }
+    await add(3, "stop", new Date(active.nowMs - 1000).toISOString(), true);
     await add(3, "stop", new Date(active.nowMs - 1000).toISOString());
     expect(await read()).toEqual([]);
   } finally {

@@ -107,6 +107,21 @@ BEGIN
 END $$;
 REVOKE ALL ON FUNCTION billing.package_editor_validate(jsonb,boolean) FROM PUBLIC,anon,authenticated,service_role;
 
+-- One edition is assigned to one recipient. A cart can contain several editions.
+CREATE FUNCTION billing.package_audience(doc jsonb) RETURNS text
+LANGUAGE sql IMMUTABLE STRICT SECURITY INVOKER SET search_path='' AS $audience$
+ WITH areas AS (
+   SELECT jsonb_array_elements_text(doc->'lines') AS area
+   UNION ALL SELECT billing.campaign_target_line(c) FROM jsonb_array_elements_text(doc->'courses') c
+ )
+ SELECT CASE WHEN bool_or(area='kids') AND bool_or(area<>'kids') THEN 'mixed'
+             WHEN bool_or(area='kids') THEN 'child'
+             WHEN bool_or(area<>'kids') THEN 'self'
+             ELSE 'either' END
+ FROM areas;
+$audience$;
+REVOKE ALL ON FUNCTION billing.package_audience(jsonb) FROM PUBLIC,anon,authenticated,service_role;
+
 -- One timeline for admin, catalogue and selection. Raw events remain immutable.
 CREATE VIEW billing.package_editor_timeline WITH (security_invoker=true) AS
   SELECT e.* FROM billing.package_editor_events e
@@ -207,6 +222,9 @@ BEGIN
       THEN RAISE EXCEPTION 'SAVE_FIRST'; END IF;
       doc:=saved.document;
       PERFORM billing.package_editor_validate(doc,true);
+      IF billing.package_audience(doc)='mixed' THEN
+        RAISE EXCEPTION 'MIXED_PACKAGE_AUDIENCE';
+      END IF;
       -- This is a new publication. Existing receipts never pass through this gate.
       IF NOT (doc ? 'sourceLocale') OR EXISTS (
         SELECT FROM unnest(ARRAY['ar-EG','ar-MSA','ar-Gulf','en']) AS copy(lang)
