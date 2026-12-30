@@ -13,7 +13,7 @@ import { resolveObjectURL } from "node:buffer";
 import type { Entitlement, Order, Quote } from "./contracts";
 import { commerceCopy, formatAmount } from "./copy";
 import { openMonth, type MonthLab } from "./connected-month-fixture";
-import { verifyAfter, verifyBefore } from "./connected-month-access";
+import { verifyAfter, verifyBefore, verifyPausedMonth } from "./connected-month-access";
 
 const transport = vi.hoisted(() => ({
   user: "",
@@ -446,6 +446,47 @@ async function journey(lab: MonthLab) {
     );
     await lab.actor(lab.user);
     await verifyAfter(lab, order.id);
+    if (lab.campaignEnd === null) {
+      const adjustedEnd = await verifyPausedMonth(lab, order.id);
+      const end = new Date(adjustedEnd);
+      const reads = uiCalls("order").length;
+      const lists = uiCalls("my_list").length;
+      // Reopen the original link with a cold cache after the free window closes.
+      client.clear();
+      const returned = mount(Payments, client);
+      const card = (await returned.findByText(order.reference)).closest("article")!;
+      await waitFor(() => expect(card.querySelectorAll("time[datetime]")).toHaveLength(2));
+      const freshOrder = uiCalls("order")
+        .slice(reads)
+        .find((entry) => entry.data.id === order.id)?.result;
+      expect(freshOrder).toMatchObject({
+        id: order.id,
+        reference: order.reference,
+        user_id: lab.user,
+        review_status: "confirmed",
+        final_minor: quote.final_minor,
+        currency: quote.currency,
+        receipts: [{ id: receiptId, order_id: order.id }],
+      });
+      const refreshed = uiCalls("my_list").slice(lists)[0].result as List;
+      const active = refreshed.entitlements.filter((item) => item.order_id === order.id);
+      expect(active).toHaveLength(1);
+      expect(active[0].id).toBe(right.id);
+      expect(Date.parse(active[0].ends_at)).toBe(end.getTime());
+      expect(compact(card.textContent!)).toContain(compact(amount));
+      expect(card).toHaveTextContent(w.confirmed);
+      expect(within(card).getByText(w.active)).toBeVisible();
+      expect(within(card).getByRole("button", { name: w.viewReceipt })).toBeVisible();
+      const boundary = card.querySelectorAll("time[datetime]")[1];
+      expect(boundary).toHaveAttribute("datetime", end.toISOString());
+      expect(compact(boundary.textContent!)).toContain(compact(cairoDay(adjustedEnd)));
+      expect(compact(boundary.textContent!)).toContain(
+        compact(end.toLocaleTimeString(locale, { timeZone: "Africa/Cairo" })),
+      );
+      expect(uiCalls("create_order")).toHaveLength(1);
+      expect(transport.blocked).not.toHaveBeenCalled();
+      returned.unmount();
+    }
   } catch (error) {
     throw transport.failures[0] ?? error;
   } finally {

@@ -14,7 +14,7 @@ const intro = "intro-m1-l1-what-is-ai";
 const lesson = "creator-m1-l2-attention-economy";
 const quota = PLAN_ENTITLEMENT_DEFAULTS.pro.assistantRuntimeGeneralMonthlyQuota;
 type Subject = Parameters<typeof aiLessonAccessExpiry>[0];
-type State = "closed" | "campaign" | "paid";
+type State = "closed" | "campaign" | "paid" | "paused";
 
 async function one<T>(
   lab: MonthLab,
@@ -55,11 +55,13 @@ async function access(lab: MonthLab, student: string, state: State, diagnose = f
   const tier = snapshot.get_my_billing_access_tier;
   const commercial = snapshot.get_my_commercial_access;
   const free = snapshot.get_my_free_access.lesson_ids;
-  verify(tier).toBe(state === "paid" ? "pro" : "free");
+  // The paid lesson remains available while the offer pauses paid question usage.
+  const paid = state === "paid" || state === "paused";
+  verify(tier).toBe(paid ? "pro" : "free");
   verify(commercial.ai_lifetime_access).toBe(false);
-  verify(commercial.ai_paid_line_access).toBe(state === "paid");
-  verify(commercial.ai_lesson_ids.includes(lesson)).toBe(state === "paid");
-  verify(free.includes(lesson)).toBe(state === "campaign");
+  verify(commercial.ai_paid_line_access).toBe(paid);
+  verify(commercial.ai_lesson_ids.includes(lesson)).toBe(paid);
+  verify(free.includes(lesson)).toBe(state === "campaign" || state === "paused");
 
   // All three RPC responses come from this subject's SQL snapshot.
   const supabase = {
@@ -148,10 +150,10 @@ function reserve(lab: MonthLab, request: string, fingerprint: string) {
   );
 }
 
-async function useOneQuestion(lab: MonthLab, source: string) {
+async function spendOneQuestion(lab: MonthLab, source: string, units = quota) {
   await lab.actor(lab.user, true);
-  expect(quota).toBeGreaterThan(0);
-  expect(await balance(lab)).toBe(quota);
+  expect(units).toBeGreaterThan(0);
+  expect(await balance(lab)).toBe(units);
   const request = randomUUID();
   const fingerprint = randomBytes(32).toString("hex");
   const reserved = await reserve(lab, request, fingerprint);
@@ -185,12 +187,12 @@ async function useOneQuestion(lab: MonthLab, source: string) {
   );
   expect(row).toEqual({
     source_key: source,
-    unit_limit: quota,
+    unit_limit: units,
     used: 1,
     reserved: 0,
     charged_units: 1,
   });
-  expect(await balance(lab)).toBe(Number(quota) - 1);
+  expect(await balance(lab)).toBe(Number(units) - 1);
 }
 
 async function isolated(lab: MonthLab, check: () => Promise<void>) {
@@ -298,7 +300,7 @@ export async function verifyAfter(lab: MonthLab, orderId: string) {
     const source = "commerce:" + grant.id;
     const sources = await access(lab, lab.user, "paid");
     expect(sources).toEqual([source]);
-    await useOneQuestion(lab, source);
+    await spendOneQuestion(lab, source);
     await access(lab, lab.other, "closed");
     await lab.actor(lab.user);
 
@@ -320,4 +322,66 @@ export async function verifyAfter(lab: MonthLab, orderId: string) {
       );
     }
   });
+}
+
+export async function verifyPausedMonth(lab: MonthLab, orderId: string): Promise<string> {
+  expect(lab.campaignEnd).toBeNull();
+  const { termId, start, originalEnd } = await lab.seedRemaining(orderId);
+  const paid = "commerce:" + termId;
+
+  // Include expired commerce periods so a second allowance cannot hide the first.
+  // Its end follows the entitlement only after the post-offer balance read.
+  const paidPeriod = (end: string | null) =>
+    one(
+      lab,
+      `SELECT p.id,p.source_key,p.starts_at::text AS anchor,p.unit_limit,p.used,p.reserved,
+              p.starts_at=e.starts_at AS anchored,
+              p.ends_at=coalesce($3::timestamptz,e.ends_at) AS aligned,
+              billing.paid_line_end(p.user_id,'ai',NULL)=e.ends_at AS paid_access
+         FROM billing.assistant_allowance_periods p
+         JOIN billing.commerce_entitlements e ON e.user_id=p.user_id AND e.id=$2 AND e.order_id=$4
+        WHERE p.user_id=$1 AND p.source_key LIKE 'commerce:%'`,
+      [lab.user, termId, end, orderId],
+    );
+  const award = async (awarded: number) => {
+    await lab.actor(lab.user, true);
+    const { result } = await one<{ result: unknown }>(
+      lab,
+      "SELECT public.award_campaign_manual_time() AS result",
+      [],
+      "service_role",
+    );
+    expect(result).toStrictEqual({ awarded });
+    await lab.actor(lab.user);
+  };
+
+  expect(await access(lab, lab.user, "paid")).toEqual([paid]);
+  await spendOneQuestion(lab, paid);
+  const original = await paidPeriod(originalEnd);
+  expect(original).toMatchObject({
+    source_key: paid,
+    unit_limit: quota,
+    used: 1,
+    reserved: 0,
+    anchored: true,
+    aligned: true,
+    paid_access: true,
+  });
+
+  await lab.actor(lab.user);
+  const { windowId, finish } = await lab.startBriefOffer(start);
+  const offer = "free-window:" + windowId;
+  expect(await access(lab, lab.user, "paused")).toEqual([offer]);
+  await spendOneQuestion(lab, offer, 100);
+  expect(await paidPeriod(originalEnd)).toEqual(original);
+  await award(1);
+  expect(await paidPeriod(originalEnd)).toEqual(original);
+
+  await lab.finishBriefOffer(finish);
+  await award(0);
+  expect(await access(lab, lab.user, "paid")).toEqual([paid]);
+  expect(await balance(lab)).toBe(Number(quota) - 1);
+  expect(await paidPeriod(null)).toEqual(original);
+  await lab.actor(lab.user);
+  return lab.verifyCompensation(orderId, windowId, originalEnd);
 }
