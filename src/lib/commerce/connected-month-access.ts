@@ -150,7 +150,7 @@ function reserve(lab: MonthLab, request: string, fingerprint: string) {
   );
 }
 
-async function useOneQuestion(lab: MonthLab, source: string, units = quota) {
+async function spendOneQuestion(lab: MonthLab, source: string, units = quota) {
   await lab.actor(lab.user, true);
   expect(units).toBeGreaterThan(0);
   expect(await balance(lab)).toBe(units);
@@ -300,7 +300,7 @@ export async function verifyAfter(lab: MonthLab, orderId: string) {
     const source = "commerce:" + grant.id;
     const sources = await access(lab, lab.user, "paid");
     expect(sources).toEqual([source]);
-    await useOneQuestion(lab, source);
+    await spendOneQuestion(lab, source);
     await access(lab, lab.other, "closed");
     await lab.actor(lab.user);
 
@@ -356,7 +356,7 @@ export async function verifyPausedMonth(lab: MonthLab, orderId: string): Promise
   };
 
   expect(await access(lab, lab.user, "paid")).toEqual([paid]);
-  await useOneQuestion(lab, paid);
+  await spendOneQuestion(lab, paid);
   const original = await paidPeriod(originalEnd);
   expect(original).toMatchObject({
     source_key: paid,
@@ -372,7 +372,7 @@ export async function verifyPausedMonth(lab: MonthLab, orderId: string): Promise
   const { windowId, finish } = await lab.startBriefOffer(start);
   const offer = "free-window:" + windowId;
   expect(await access(lab, lab.user, "paused")).toEqual([offer]);
-  await useOneQuestion(lab, offer, 100);
+  await spendOneQuestion(lab, offer, 100);
   expect(await paidPeriod(originalEnd)).toEqual(original);
   await award(1);
   expect(await paidPeriod(originalEnd)).toEqual(original);
