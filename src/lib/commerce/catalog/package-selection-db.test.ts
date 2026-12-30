@@ -105,7 +105,11 @@ const accept = async (sid: string, proof: unknown) =>
     )
   ).rows[0].v;
 async function offerRule(
-  kind: string, choices: PackageChoice[], code: string | null, bps: number, periods = 1,
+  kind: string,
+  choices: PackageChoice[],
+  code: string | null,
+  bps: number,
+  periods = 1,
 ) {
   const ruleId = randomUUID();
   await db.query(
@@ -532,10 +536,10 @@ describe("one private selection from the current catalogue", () => {
         local_seconds: number;
         paused: boolean;
         permanent: boolean;
-      }>("SELECT *,extract(epoch FROM (ends_at AT TIME ZONE 'Africa/Cairo')-(starts_at AT TIME ZONE 'Africa/Cairo'))::int AS local_seconds FROM billing.package_periods($1,$2) ORDER BY scope_key,starts_at,cycle", [
-        actor,
-        recipient,
-      ])
+      }>(
+        "SELECT *,extract(epoch FROM (ends_at AT TIME ZONE 'Africa/Cairo')-(starts_at AT TIME ZONE 'Africa/Cairo'))::int AS local_seconds FROM billing.package_periods($1,$2) ORDER BY scope_key,starts_at,cycle",
+        [actor, recipient],
+      )
     ).rows;
   const confirm = async (choices: PackageChoice[]) => {
     const sid = randomUUID();

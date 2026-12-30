@@ -1107,7 +1107,8 @@ suite("Native monthly transfer serialization", () => {
             await leader`COMMIT`;
             expect(await waiting).toBe(true);
             await follower`COMMIT`;
-            const [timing] = await observer`SELECT activated_at>=${witness.observed_at}::timestamptz AS waited
+            const [timing] =
+              await observer`SELECT activated_at>=${witness.observed_at}::timestamptz AS waited
               FROM billing.package_activations WHERE selection_id=${b}`;
             expect(timing.waited).toBe(true);
           } finally {
