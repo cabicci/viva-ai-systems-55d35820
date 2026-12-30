@@ -102,6 +102,7 @@ async function run(width,free){
   const number=scope.locator('bdi span[dir="ltr"]').filter({hasText:"٠٠٠ ١٢٣ ٤٥٦"});
   expect(await number.count()===1);
   await number.scrollIntoViewIfNeeded();
+  await number.evaluate(n=>n.scrollIntoView({block:"center",inline:"nearest",behavior:"instant"}));
   expect(await number.evaluate(n=>{
     const s=getComputedStyle(n), box=n.closest("p,article").getBoundingClientRect();
     if(s.direction!=="ltr" || s.unicodeBidi!=="isolate-override" ||
