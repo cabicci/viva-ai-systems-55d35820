@@ -1,5 +1,7 @@
 // @vitest-environment node
 import "./connected-month-dom";
+import { readFileSync } from "node:fs";
+import { purchasePauseCopy } from "@/components/commerce/purchase-pause-copy";
 import type { ComponentType, ReactNode } from "react";
 import { focusManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, waitFor, within } from "@testing-library/react";
@@ -16,6 +18,7 @@ import { openMonth, type MonthLab } from "./connected-month-fixture";
 import { verifyAfter, verifyBefore, verifyPausedMonth } from "./connected-month-access";
 
 const transport = vi.hoisted(() => ({
+  firstRelease: false,
   user: "",
   search: {} as Record<string, string>,
   failures: [] as unknown[],
@@ -28,7 +31,14 @@ const transport = vi.hoisted(() => ({
 }));
 
 // This sale switch exists only in this isolated test module.
-vi.mock("@/lib/commerce/purchase-policy", () => ({ PAID_PURCHASES_PAUSED: false }));
+vi.mock("@/lib/commerce/purchase-policy", () => ({
+  get PAID_PURCHASES_PAUSED() {
+    return transport.firstRelease;
+  },
+  get PRO_MONTH_INSTAPAY_OPEN() {
+    return transport.firstRelease;
+  },
+}));
 vi.mock("@/lib/auth-context", () => ({
   useAuth: () => ({ user: { id: transport.user }, loading: false }),
 }));
@@ -222,13 +232,28 @@ async function journey(lab: MonthLab) {
     expect(price).not.toBeNull();
     const displayedMonthly = Number(price![1]);
     const monthly = getUiString(locale, "pricing.cta.payMonthly");
+    if (transport.firstRelease) {
+      const paused = purchasePauseCopy(locale);
+      expect(plan.getByRole("button", { name: paused.year })).toBeVisible();
+      expect(page.getAllByRole("button", { name: monthly })).toHaveLength(1);
+      expect(page.getByRole("button", { name: paused.month })).toBeVisible();
+    }
     fireEvent.click(plan.getByRole("button", { name: monthly }));
     const dialog = within(await page.findByRole("dialog"));
-    const method = dialog.getByRole("combobox");
-    await waitFor(() => expect(dialog.getByRole("option", { name: w.instapay })).toBeEnabled());
-    fireEvent.change(method, { target: { value: "instapay" } });
-    expect(method).toHaveValue("instapay");
-    const submit = dialog.getByRole("button", { name: getKidsCheckoutCopy(locale).adultOnly });
+    if (transport.firstRelease) {
+      await waitFor(() => expect(uiCalls("methods")).toHaveLength(1));
+      expect(dialog.getByText(w.instapay)).toBeVisible();
+      expect(dialog.queryByRole("combobox")).toBeNull();
+      expect(dialog.queryByRole("checkbox")).toBeNull();
+    } else {
+      const method = dialog.getByRole("combobox");
+      await waitFor(() => expect(dialog.getByRole("option", { name: w.instapay })).toBeEnabled());
+      fireEvent.change(method, { target: { value: "instapay" } });
+      expect(method).toHaveValue("instapay");
+    }
+    const submit = dialog.getByRole("button", {
+      name: transport.firstRelease ? "اعرض بيانات التحويل" : getKidsCheckoutCopy(locale).adultOnly,
+    });
     expect(submit).toBeDisabled();
     fireEvent.click(dialog.getByRole("button", { name: w.quote }));
     await waitFor(() => expect(submit).toBeEnabled());
@@ -394,6 +419,10 @@ async function journey(lab: MonthLab) {
         .toBe(Date.parse(lab.campaignEnd));
       expect(receipt.queryByRole("link", { name: w.renew })).toBeNull();
       expect(article).not.toHaveTextContent(w.noAutopay);
+    } else if (transport.firstRelease) {
+      expect(receipt.getByText(w.active)).toBeVisible();
+      expect(receipt.queryByRole("link", { name: w.renew })).toBeNull();
+      expect(article).not.toHaveTextContent(w.noAutopay);
     } else {
       expect(receipt.getByText(w.active)).toBeVisible();
       expect(receipt.getByRole("link", { name: w.renew })).toHaveAttribute(
@@ -513,3 +542,16 @@ it.each([false, true])(
   },
   120_000,
 );
+
+it("checks out only Pro monthly in Egypt by InstaPay with the global pause still active", async () => {
+  vi.clearAllMocks();
+  const lab = await openMonth(false);
+  try {
+    await lab.db.exec(readFileSync("drizzle/proposed/monthly_instapay_only.sql", "utf8"));
+    transport.firstRelease = true;
+    await journey(lab);
+  } finally {
+    transport.firstRelease = false;
+    await lab.close();
+  }
+}, 120_000);
