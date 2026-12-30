@@ -7,23 +7,23 @@ permissions:
   contents: read
 jobs:
   display:
-    if: github.repository == 'cabicci/viva-ai-systems-55d35820' && github.ref == 'refs/heads/review/211-private-month' && !github.event.deleted && github.run_attempt == 1 && github.event.before == 'a8b880e0a6c1ce521f7d4e2450e733be86cc3666'
+    if: github.repository == 'cabicci/viva-ai-systems-55d35820' && github.ref == 'refs/heads/review/211-private-month' && !github.event.deleted && github.run_attempt == 1 && github.event.before == '9fc430bb7c76222790a3aede18712a3e0598c7c3'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          fetch-depth: 4
+          fetch-depth: 5
           persist-credentials: false
       - name: Verify the source and isolated preview additions
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = 'a8b880e0a6c1ce521f7d4e2450e733be86cc3666'
-          test "$(git rev-parse HEAD~1^{tree})" = '1c93650ec1e741891fed0ae3d7ec1c4a443915d9'
-          test "$(git diff --name-only HEAD^ HEAD | LC_ALL=C sort | paste -sd, -)" = ".github/workflows/private-month.yml,.qa211/browser.mjs,.qa211/build.mjs,.qa211/entry.tsx,.qa211/fixtures.jsx,.qa211/lab.mjs,.qa211/recipient.crt,.qa211/test-lab.mjs,.qa211/trial.css"
-          test "$(git rev-parse HEAD~3)" = "14fe0c463e50650c27eda4c8dd1619e6f29a28b8"
-          test "$(git diff --name-only HEAD~3 HEAD | LC_ALL=C sort | paste -sd, -)" = ".github/workflows/private-month.yml,.qa211/browser.mjs,.qa211/build.mjs,.qa211/entry.tsx,.qa211/fixtures.jsx,.qa211/lab.mjs,.qa211/probe.mjs,.qa211/recipient.crt,.qa211/session.mjs,.qa211/test-lab.mjs,.qa211/trial.css"
+          test "$(git rev-parse HEAD^)" = '9fc430bb7c76222790a3aede18712a3e0598c7c3'
+          test "$(git rev-parse HEAD~1^{tree})" = '393f2428289b27ac6f6c97b0ae844ca8626f8695'
+          test "$(git diff --name-only HEAD^ HEAD | LC_ALL=C sort | paste -sd, -)" = ".github/workflows/private-month.yml,.qa211/browser.mjs,.qa211/build.mjs,.qa211/entry.tsx"
+          test "$(git rev-parse HEAD~4)" = "14fe0c463e50650c27eda4c8dd1619e6f29a28b8"
+          test "$(git diff --name-only HEAD~4 HEAD | LC_ALL=C sort | paste -sd, -)" = ".github/workflows/private-month.yml,.qa211/browser.mjs,.qa211/build.mjs,.qa211/entry.tsx,.qa211/fixtures.jsx,.qa211/lab.mjs,.qa211/probe.mjs,.qa211/recipient.crt,.qa211/session.mjs,.qa211/test-lab.mjs,.qa211/trial.css"
           git diff --check HEAD^ HEAD
           test ! -e .env
           test ! -e .env.local
@@ -50,7 +50,7 @@ jobs:
           test "$(id -u)" -ne 0
           test "$(/usr/sbin/ip -o link show | cut -d: -f2 | tr -d ' ')" = lo
           show_result() {
-            grep -E '^(NODE_OK [0-9]+|JOURNEY_OK [0-9]+|BUILD_FAIL [a-z]+ ([A-Z0-9]{5}|NONE) [0-9]+|SEED_OK [0-9]+ [0-9]+|SIZE_OK [0-9]+|BROWSER_FAIL [a-z]+ [a-z]+ ([A-Z0-9]{5}|NONE)( [0-9]+){5}|BROWSER_OK [0-9]+ 4 32 0)$' "$HOME/summary" || true
+            grep -E '^(NODE_OK [0-9]+|JOURNEY_OK [0-9]+|BUILD_FAIL [a-z]+ ([A-Z0-9]{5}|NONE) [0-9]+|SEED_OK [0-9]+ [0-9]+|SIZE_OK [0-9]+|LAYOUT( [0-9]+){9}|REFERENCE( [0-9]+){4}|BROWSER_FAIL [a-z]+ [a-z]+ ([A-Z0-9]{5}|NONE)( [0-9]+){5}|BROWSER_OK [0-9]+ 4 32 0)$' "$HOME/summary" || true
           }
           trap show_result EXIT
           node .qa211/build.mjs >"$HOME/summary" 2>&1
@@ -62,6 +62,7 @@ jobs:
           cp .qa211/offline.html "$CAPTURE_DIR/month.html"
           echo "1023eca68713c54f58f4b133f9499010728aadfd27b1ca953a6df234b9f3e191  .qa211/recipient.crt" | sha256sum --check --status
           cert="$PWD/.qa211/recipient.crt"
+          openssl x509 -checkend 3600 -noout -in "$cert" >/dev/null
           (cd "$CAPTURE_DIR" && tar -cf - -- month.html *.png) | openssl cms -encrypt -aes-256-gcm -binary -outform DER -out "$HOME/display.cms" "$cert"
           test -s "$HOME/display.cms"
           OFFLINE

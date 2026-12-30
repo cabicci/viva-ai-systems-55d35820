@@ -78,6 +78,12 @@ try {
     b.onResolve({filter:/.*/}, e=>aliases.has(e.path)?{path:join(temp,"fixtures.jsx")}:null);
     b.onResolve({filter:/\/StripeCheckoutTrust$/},e=>({path:e.path,namespace:"card"}));
     b.onLoad({filter:/.*/,namespace:"card"},()=>({contents:'export const stripeCardMethodLabel=()=>"اختار إنستا باي",stripeCardPaymentLabel=stripeCardMethodLabel,StripeCheckoutTrust=()=>null;'}));
+    b.onLoad({filter:/\/commerce\/PaymentMethods\.tsx$/}, async req=>{
+      const src=await readFile(req.path,"utf8");
+      const original="<bdi>{order.reference}</bdi>";
+      if(src.split(original).length!==2) throw Error();
+      return {contents:src.replace(original,'<bdi className="break-all">{order.reference}</bdi>'),loader:"tsx"};
+    });
     b.onLoad({filter:/\/commerce\/ReceiptUpload\.tsx$/}, async req=>{
       const src=await readFile(req.path,"utf8");
       const contents='import { sampleFile } from "' + join(temp,"fixtures.jsx") + '";\n'+src

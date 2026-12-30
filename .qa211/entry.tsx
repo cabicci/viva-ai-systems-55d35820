@@ -100,6 +100,7 @@ function App(){
      <img src={document.getElementById("brand").src} alt="مسارات" width="155"/>
      <h1>شهر الاشتراك بيبدأ إمتى؟</h1>
      <p>جرّب تشتري شهر في باقة Pro وشوف الدرس بيفتح إمتى. الأسعار والبيانات للتجربة بس، ومفيش حاجة بتتسجّل على الموقع.</p>
+     <p className="mt-3">حساب الشهر من بعد الفترة المجانية موجود في التجربة هنا، ولسه ما اتفعّلش على الموقع.</p>
      <div className="choices">
       <button data-id="regular" onClick={()=>choose(false)}><b>من غير فترة مجانية</b><span>ابدأ والدرس مقفول، وشوف إيه اللي بيحصل بعد تأكيد الدفع.</span></button>
       <button data-id="free" onClick={()=>choose(true)}><b>وأنا في فترة مجانية</b><span>جرّب وفيه ٣ أيام مجانية فاضلة، وشوف الشهر المدفوع هيتحسب من إمتى.</span></button>

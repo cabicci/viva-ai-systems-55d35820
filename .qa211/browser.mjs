@@ -7,19 +7,48 @@ let remote=0, csp=0, failure=0, checks=0, shots=0, journeys=0, phase="boot", pag
 function expect(ok){if(!ok)throw Error(); checks++}
 const el=s=>page.locator(s);
 const id=name=>el('[data-id="'+name+'"]');
+let faults=0;
 async function capture(width,stage){
+  const prior=phase;
+  phase=prior+"layout";
   await page.evaluate(async()=>{await document.fonts.ready;await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))});
-  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1 &&
-    !document.querySelector("input[type=file],a[download],[data-fault],iframe") &&
-    !Array.from(document.links).some(a=>!a.getAttribute("href").startsWith("#")) &&
-    Array.from(document.querySelectorAll('[role=dialog]')).every(d=>d.scrollWidth<=d.clientWidth+2)));
-  if(await el('[data-screen="order"]').count()){
-    expect(!await el("article [data-receipt]:visible, article>button:visible, article a:visible").count());
-  }
-  expect(!csp&&!failure&&!remote&&page.url()===url);
+  const {metrics,issues,reference}=await page.evaluate(()=>{
+    const dialogs=Array.from(document.querySelectorAll('[role=dialog]'));
+    const d=dialogs.find(n=>n.scrollWidth>n.clientWidth+2)??dialogs[0];
+    const tags=["DIV","P","H3","BDI","LABEL","BUTTON","SELECT","SPAN","FIELDSET","IMG","ARTICLE","H2","A"];
+    const nodes=Array.from((d??document.body).querySelectorAll("*"));
+    const widest=nodes.reduce((a,b)=>b.scrollWidth>a.scrollWidth?b:a,d??document.body);
+    const metrics=[innerWidth,innerHeight,document.documentElement.scrollWidth,d?.clientWidth??0,
+      d?.scrollWidth??0,tags.indexOf(widest.tagName)+1,widest.scrollWidth];
+    const issues=[];
+    if(document.documentElement.scrollWidth>innerWidth+1)issues.push(1);
+    if(dialogs.some(box=>box.scrollWidth>box.clientWidth+2))issues.push(2);
+    if(document.querySelector("input[type=file],a[download],[data-fault],iframe"))issues.push(3);
+    if(Array.from(document.links).some(a=>!a.getAttribute("href").startsWith("#")))issues.push(4);
+    const b=d?.querySelector("h3 bdi");
+    let reference;
+    if(b){
+      const p=b.parentElement.getBoundingClientRect(),lines=Array.from(b.getClientRects());
+      const probe=document.createElement("canvas").getContext("2d");
+      const style=getComputedStyle(b);
+      probe.font=style.fontWeight+" "+style.fontSize+" "+style.fontFamily;
+      reference=[innerWidth,Math.round(p.width),Math.round(probe.measureText(b.textContent).width),lines.length];
+      if(!b.classList.contains("break-all")||!lines.length||!lines.every(r=>r.left>=p.left-1 && r.right<=p.right+1))issues.push(5);
+    }
+    return {metrics,issues,reference};
+  });
+  if(reference)console.log("REFERENCE",...reference);
+  if((stage.endsWith("04-proof")||stage.endsWith("05-pending"))&&!reference)issues.push(6);
+  if(await el('[data-screen="order"]').count() &&
+    await el("article [data-receipt]:visible, article>button:visible, article a:visible").count())issues.push(7);
+  if(csp||failure||remote||page.url()!==url)issues.push(8);
+  for(const issue of issues){faults++;console.log("LAYOUT",shots+1,issue,...metrics)}
+  if(!issues.length) checks++;
+  phase=prior+"capture";
   await page.screenshot({path:join(process.env.CAPTURE_DIR,stage+"-"+width+".png"),
     animations:"disabled",fullPage:!(await el('[role=dialog]').count())});
   shots++;
+  phase=prior;
 }
 async function status(screen,state,gate,source="none"){
   await el('#journey[data-screen="'+screen+'"][data-state="'+state+'"][data-gate="'+gate+'"][data-source="'+source+'"]').waitFor();
@@ -60,11 +89,15 @@ async function run(width,free){
   await submit.scrollIntoViewIfNeeded();
   await shot("03-quote");
   phase="request";
+  phase="submit";
   await submit.click();
+  phase="created";
   await status("price","created",gate);
   const proof=dialog.locator("[data-receipt]");
+  phase="instructions";
   await proof.waitFor();
   expect((await dialog.innerText()).includes("تجربة فقط"));
+  phase="proofscroll";
   await proof.scrollIntoViewIfNeeded();
   await shot("04-proof");
   phase="upload";
@@ -134,7 +167,8 @@ try{
   for(const free of [false,true])await run(width,free);
   await context.close();
  }
- expect(journeys===4&&shots===32&&!remote&&!failure&&!csp);
+ phase="complete";
+ expect(faults===0&&journeys===4&&shots===32&&!remote&&!failure&&!csp);
  console.log("BROWSER_OK",checks,journeys,shots,remote);
 }catch{
  const fault=await page?.locator("[data-fault]").first().getAttribute("data-fault",{timeout:500}).catch(()=>null);
