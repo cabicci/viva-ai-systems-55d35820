@@ -1,0 +1,72 @@
+name: Private purchase display check
+on:
+  push:
+    branches: [review/211-transfer-direction]
+    paths: ['.qa545/**', '.github/workflows/checkout-visual-check.yml']
+permissions:
+  contents: read
+jobs:
+  display:
+    if: github.repository == 'cabicci/viva-ai-systems-55d35820' && github.ref == 'refs/heads/review/211-transfer-direction' && !github.event.deleted && github.run_attempt == 1 && github.event.before == '0000000000000000000000000000000000000000'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify the source and isolated preview additions
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = '7b9df4df1fea67542bdd9e7885e3440eab25209a'
+          test "$(git rev-parse HEAD~1^{tree})" = '8628fa53db0847e11ed51e65f1d475321b7cfe93'
+          test "$(git diff --name-only HEAD^ HEAD | LC_ALL=C sort | paste -sd, -)" = ".github/workflows/checkout-visual-check.yml,.qa545/browser.mjs,.qa545/build.mjs,.qa545/fixtures.jsx,.qa545/preview.tsx,.qa545/recipient.crt"
+          git diff --check HEAD^ HEAD
+          test ! -e .env
+          test ! -e .env.local
+          test "$(id -u)" -ne 0
+          echo '1023eca68713c54f58f4b133f9499010728aadfd27b1ca953a6df234b9f3e191  .qa545/recipient.crt' | sha256sum --check --strict
+          openssl x509 -in .qa545/recipient.crt -noout -checkend 1800
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: "1.5.0"
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - name: Review offline and seal synthetic results
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -m 700 "$RUNNER_TEMP/isolated" "$RUNNER_TEMP/images"
+          test -x /opt/google/chrome/chrome
+          tool="$(find "$RUNNER_TOOL_CACHE/node" -type f -path '*/24.*/x64/bin/node' | sort -V | tail -n 1)"
+          test -x "$tool"
+          export PATH="$(dirname "$tool"):$PATH"
+          sudo -n /usr/bin/unshare --net -- /usr/bin/setpriv \
+            --reuid="$(id -u)" --regid="$(id -g)" --clear-groups --no-new-privs \
+            /usr/bin/env -i HOME="$RUNNER_TEMP/isolated" TMPDIR="$RUNNER_TEMP/isolated" \
+              PATH="$PATH" CI=true TZ=UTC CAPTURE_DIR="$RUNNER_TEMP/images" PREVIEW_BROWSER=/opt/google/chrome/chrome /bin/bash -eu -o pipefail <<'OFFLINE'
+          test "$(id -u)" -ne 0
+          test "$(/usr/sbin/ip -o link show | cut -d: -f2 | tr -d ' ')" = lo
+          show_result() {
+            grep -E '^(Verified page and component inputs|Preview build failed [a-z]+ [a-zA-Z0-9_./:$-]*|MEASURE [a-z0-9-]+ (dialog|account) (instructions|destination)( [0-9]+){5}|PREVIEW_(OK|BLOCKED|FAILED|DONE)( [a-zA-Z0-9_.-]{1,72}){1,5})$' "$HOME/summary" || true
+          }
+          trap show_result EXIT
+          node .qa545/build.mjs >"$HOME/summary" 2>&1
+          node .qa545/browser.mjs >>"$HOME/summary" 2>&1
+          grep -qx 'PREVIEW_DONE 112 0' "$HOME/summary"
+          test "$(grep -c '^PREVIEW_OK ' "$HOME/summary")" = 56
+          test "$(find "$CAPTURE_DIR" -maxdepth 1 -type f -name '*.png' | wc -l)" = 112
+          test "$(grep -c '^MEASURE ' "$HOME/summary")" = 224
+          cert="$PWD/.qa545/recipient.crt"
+          (cd "$CAPTURE_DIR" && tar -cf - -- *.png) | openssl cms -encrypt -aes-256-gcm -binary -outform DER -out "$HOME/display.cms" "$cert"
+          test -s "$HOME/display.cms"
+          OFFLINE
+      - name: Keep sealed evidence only
+        if: success()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: private-display
+          path: ${{ runner.temp }}/isolated/display.cms
+          if-no-files-found: error
+          retention-days: 1
