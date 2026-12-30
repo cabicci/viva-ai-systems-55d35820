@@ -141,14 +141,28 @@ async function review(choices: PackageChoice[], code?: string) {
   if (!result.ok) throw new Error(result.reason);
   return result;
 }
+const currentReaders = async () =>
+  (
+    await db.query(`SELECT p.oid::int, p.proowner::int, p.proacl::text, pg_get_functiondef(p.oid) AS definition
+     FROM pg_proc p WHERE p.oid IN (
+       'curriculum_private.access(uuid,text,text,text,text,uuid)'::regprocedure,
+       'billing.assistant_content_allowed(uuid,text,text,text,text,uuid)'::regprocedure,
+       'billing.assistant_source_specs(uuid,text,text,uuid,timestamptz)'::regprocedure,
+       'public.settle_assistant_question(uuid,uuid,text,text,jsonb)'::regprocedure
+     ) ORDER BY p.oid`)
+  ).rows;
+let previousReaders: unknown[];
 describe("one private selection from the current catalogue", () => {
   beforeAll(async () => {
     db = await openDatabase(user, admin, sibling);
+    previousReaders = await currentReaders();
     await db.exec(read("editor"));
     await db.exec(read("selection"));
     await db.exec(read("pricing"));
     await db.exec(read("balances"));
     await db.exec(read("renewals"));
+    await db.exec(read("access"));
+    expect(await currentReaders()).toEqual(previousReaders);
     await db.exec(`INSERT INTO curriculum_private.courses(area,id,active_version) VALUES
  ('academic','AC-FUTURE',repeat('a',64)),('technical','TECH-NEW',repeat('b',64));
  INSERT INTO curriculum_private.versions SELECT area,id,active_version FROM curriculum_private.courses WHERE id IN ('AC-FUTURE','TECH-NEW');`);
@@ -787,7 +801,7 @@ describe("one private selection from the current catalogue", () => {
     };
     components: Array<{ right: string; startsAt: string; until: string }>;
   };
-  const schedule = async (actor = user, recipient = user) =>
+  const schedule = async (actor: string = user, recipient: string = user) =>
     (
       await db.query<Schedule>(
         "SELECT * FROM billing.package_renewals($1,$2) ORDER BY source_line",
@@ -974,6 +988,418 @@ describe("one private selection from the current catalogue", () => {
       }),
     20000,
   );
+  const academicLesson = async () =>
+    db.exec(
+      "INSERT INTO curriculum_private.lessons VALUES('academic','AC-FUTURE',repeat('a',64),'first','en')",
+    );
+  const canRead = async (
+    actor: string = user,
+    recipient: string = actor,
+    area = "academic",
+    course = "AC-FUTURE",
+    lesson = "first",
+    locale = "en",
+  ) =>
+    (
+      await db.query<{ ok: boolean }>(
+        "SELECT billing.package_lesson_open($1,$2,$3,$4,$5,$6) AS ok",
+        [actor, recipient, area, course, lesson, locale],
+      )
+    ).rows[0].ok;
+  it(
+    "uses the published edition without rewriting the purchase, and preserves the lock and locale",
+    () =>
+      isolated(async () => {
+        await academicLesson();
+        const row = await seed([], [car]);
+        const sid = await confirm([row]);
+        expect(await canRead()).toBe(false);
+        await activate(sid);
+        expect(await canRead()).toBe(true);
+        expect(await canRead(sibling)).toBe(false);
+        expect(await canRead(user, sibling)).toBe(false);
+        expect(await canRead(user, user, "academic", "AC-FUTURE", "first", "ar-EG")).toBe(false);
+        const proof = await selected();
+        expect(proof[0]).toMatchObject({ course_versions: { [car]: "a".repeat(64) } });
+        await db.exec(`INSERT INTO curriculum_private.versions VALUES('academic','AC-FUTURE',repeat('c',64));
+ INSERT INTO curriculum_private.lessons VALUES('academic','AC-FUTURE',repeat('c',64),'second','en');
+ UPDATE curriculum_private.courses SET active_version=repeat('c',64) WHERE area='academic' AND id='AC-FUTURE'`);
+        const current = () => canRead(user, user, "academic", "AC-FUTURE", "second");
+        expect(await canRead()).toBe(false);
+        expect(await current()).toBe(true);
+        await db.exec(
+          "INSERT INTO curriculum_private.password_locks(area,course) VALUES('academic','AC-FUTURE')",
+        );
+        expect(await current()).toBe(false);
+        await db.query(
+          "INSERT INTO curriculum_private.password_unlocks(account_id,area,course) VALUES($1,'academic','AC-FUTURE')",
+          [user],
+        );
+        expect(await current()).toBe(true);
+        expect(await selected()).toEqual(proof);
+      }),
+    20000,
+  );
+  it("honors the exact last instant and distinguishes a pending term from permanent ownership", () =>
+    isolated(async () => {
+      const bounds = await db.query(`SELECT
+ billing.package_period_open(statement_timestamp(),statement_timestamp()+interval '1 month',false,false) AS begun,
+ billing.package_period_open(statement_timestamp()-interval '1 month',statement_timestamp(),false,false) AS expired,
+ billing.package_period_open(statement_timestamp(),NULL,false,false) AS unknown,
+ billing.package_period_open(statement_timestamp(),NULL,false,true) AS owned,
+ billing.package_period_open(statement_timestamp(),statement_timestamp()+interval '1 day',true,false) AS paused,
+ billing.package_period_open(statement_timestamp()+interval '1 hour',statement_timestamp()+interval '1 month',false,false) AS future`);
+      expect(bounds.rows).toEqual([
+        { begun: true, expired: false, unknown: false, owned: true, paused: false, future: false },
+      ]);
+    }));
+  it(
+    "requires a lesson right separately from assistant credit and preserves the existing access reader",
+    () =>
+      isolated(async () => {
+        await academicLesson();
+        await activate(await confirm([await seed([])]));
+        expect(await canRead()).toBe(false);
+        await activate(await confirm([await seed(["academic"])]));
+        expect(await canRead()).toBe(true);
+        expect(
+          (
+            await db.query(
+              "SELECT curriculum_private.access($1,'academic','AC-FUTURE','first','en',NULL) AS old_access",
+              [user],
+            )
+          ).rows,
+        ).toEqual([{ old_access: false }]);
+        expect(await canRead(user, user, "technical", "TECH-NEW")).toBe(false);
+        expect(await canRead(user, user, "academic", "AC-FUTURE", "absent")).toBe(false);
+      }),
+    20000,
+  );
+  it("uses an active campaign without creating a paid entitlement or overriding a password", () =>
+    isolated(async () => {
+      await academicLesson();
+      expect(await canRead()).toBe(false);
+      await db.exec(`INSERT INTO billing.free_access_windows(title,targets,starts_at,ends_at,enabled,assistant_questions)
+ VALUES ('Open one course',ARRAY['curriculum:academic:AC-FUTURE'],now()-interval '1 hour',now()+interval '1 day',true,0)`);
+      expect(await canRead()).toBe(true);
+      expect(await periods()).toEqual([]);
+      await db.exec(
+        "INSERT INTO curriculum_private.password_locks(area,course) VALUES('academic','AC-FUTURE')",
+      );
+      expect(await canRead()).toBe(false);
+    }));
+  const childPlan = async () => {
+    const policyId = randomUUID(),
+      sid = randomUUID();
+    await db.query(
+      "SELECT set_config('request.jwt.claim.sub',$1,true),set_config('request.jwt.claim.role','authenticated',true)",
+      [user],
+    );
+    await db.exec(
+      "UPDATE public.kids_release_control SET accepts_child_data=true,lesson_access_enabled=true; UPDATE public.kids_market_release SET accepts_child_data=true,reviewed_at=now(),review_reference='synthetic-only' WHERE country_code='EG'",
+    );
+    await db.query(
+      "INSERT INTO public.kids_consent_policies(id,country_code,version,locale,notice_text,consent_text,review_reference,enabled) VALUES($1,'EG','synthetic','en',repeat('x',80),repeat('x',20),'synthetic-only',true)",
+      [policyId],
+    );
+    await db.query(
+      "INSERT INTO public.kids_parent_access_requests(parent_id,parent_email,status,country_code,adult_confirmed) VALUES($1,'member@example.test','approved','EG',true)",
+      [user],
+    );
+    await db.query(
+      "INSERT INTO public.kids_parent_attestations(parent_id,policy_id,country_code) VALUES($1,$2,'EG')",
+      [user, policyId],
+    );
+    const child = (
+      await db.query<{ id: string }>(
+        "SELECT public.kids_parent_create_consented_profile('Synthetic','level-1',$1,true) AS id",
+        [policyId],
+      )
+    ).rows[0].id;
+    await db.exec(`INSERT INTO curriculum_private.courses(area,id,active_version) VALUES('kids','K-ONE',repeat('e',64));
+ INSERT INTO curriculum_private.versions VALUES('kids','K-ONE',repeat('e',64));
+ INSERT INTO curriculum_private.lessons VALUES('kids','K-ONE',repeat('e',64),'first','en')`);
+    const row = await seed(["kids"]);
+    const result = selectPackages(await catalog(), [{ ...row, beneficiaryId: child }], {
+      ...ctx,
+      authorizedBeneficiaries: [child],
+    });
+    if (!result.ok) throw new Error(result.reason);
+    await db.query("SELECT billing.confirm_package_price($1,$2,'EG',ARRAY[$3::uuid],$4::jsonb)", [
+      sid,
+      user,
+      child,
+      JSON.stringify(confirmedTerms(result)),
+    ]);
+    await activate(sid);
+    return child;
+  };
+  it(
+    "checks the guardian again after withdrawal without deleting the child's credit",
+    () =>
+      isolated(async () => {
+        const child = await childPlan();
+        const open = (actor: string) => canRead(actor, child, "kids", "K-ONE");
+        expect(await open(user)).toBe(true);
+        expect(await open(sibling)).toBe(false);
+        const [offer] = await schedule(user, child);
+        expect(offer.state).toBe("needsConsent");
+        expect(await schedule(user, sibling)).toEqual([]);
+        expect(await schedule(sibling, child)).toEqual([]);
+        expect(await canRead(user, user, "kids", "K-ONE")).toBe(false);
+        const records = async () =>
+          (
+            await db.query(
+              "SELECT source_line,scope_key,cycle,promise::text FROM billing.package_term_promises ORDER BY scope_key",
+            )
+          ).rows;
+        const before = await records();
+        expect(before).toHaveLength(2);
+        await db.query("SELECT public.kids_parent_withdraw_consent($1)", [child]);
+        expect(await open(user)).toBe(false);
+        expect(await periods(user, child)).toEqual([]);
+        expect(await schedule(user, child)).toEqual([]);
+        await expect(isolated(() => decide(offer, "accept"))).rejects.toThrow(
+          "RENEWAL_OFFER_CHANGED",
+        );
+        expect(await records()).toEqual(before);
+      }),
+    20000,
+  );
+  it(
+    "binds an original AI path to its own lessons and leaves anonymous execution disabled",
+    () =>
+      isolated(async () => {
+        const row = (
+          await db.query<{ path_id: string; lesson_id: string }>(
+            "SELECT path_id,lesson_id FROM billing.commerce_lesson_catalog ORDER BY path_id,lesson_id LIMIT 1",
+          )
+        ).rows[0];
+        await activate(await confirm([await seed([], ["ai:" + row.path_id])]));
+        expect(await canRead(user, user, "ai", "ai", row.lesson_id)).toBe(true);
+        expect(await canRead(user, user, "ai", "ai", "__course__")).toBe(false);
+        expect(await canRead(user, user, "ai", "ai", "missing-lesson-for-test")).toBe(false);
+        expect(
+          (
+            await db.query(
+              "SELECT has_function_privilege('authenticated','billing.package_lesson_open(uuid,uuid,text,text,text,text)','EXECUTE') AS member, has_function_privilege('anon','billing.package_lesson_open(uuid,uuid,text,text,text,text)','EXECUTE') AS anon",
+            )
+          ).rows,
+        ).toEqual([{ member: false, anon: false }]);
+      }),
+    20000,
+  );
+  const questionSources = async (
+    actor: string = user,
+    recipient: string = actor,
+    area = "academic",
+    course: string | null = "AC-FUTURE",
+    lesson: string | null = "first",
+  ) =>
+    (
+      await db.query<{
+        source_key: string;
+        anchor: Date;
+        valid_until: Date;
+        units: number;
+        remaining: number;
+        origin: string;
+      }>("SELECT * FROM billing.package_question_sources($1,$2,$3,$4,$5,'en')", [
+        actor,
+        recipient,
+        area,
+        course,
+        lesson,
+      ])
+    ).rows;
+  it(
+    "keeps a general assistant plan separate from a locked course and counts each bundle cycle just once",
+    () =>
+      isolated(async () => {
+        await academicLesson();
+        await activate(await confirm([await seed([])]));
+        expect(await questionSources()).toEqual([]);
+        expect(await questionSources(user, user, "general", null, null)).toMatchObject([
+          { origin: "package", remaining: 20 },
+        ]);
+        expect(await questionSources(user, sibling, "general", null, null)).toEqual([]);
+        await activate(
+          await confirm([
+            await seed(["academic", "ai"], [], "schedule", [packagePrice("EGP", "year", "500")]),
+          ]),
+        );
+        const sources = await questionSources();
+        expect(sources).toHaveLength(2);
+        expect(new Set(sources.map((s) => s.source_key)).size).toBe(2);
+        expect(sources.reduce((n, s) => n + s.remaining, 0)).toBe(40);
+        expect(await questionSources(sibling)).toEqual([]);
+        expect(await questionSources(user, user, "academic", "AC-FUTURE", "hidden")).toEqual([]);
+      }),
+    20000,
+  );
+  it(
+    "extends a cycle without losing spent or held questions and never falls back when campaign credit runs out",
+    () =>
+      isolated(async () => {
+        await academicLesson();
+        await activate(await confirm([await seed(["academic"])]));
+        const [a] = await questionSources();
+        expect(a).toMatchObject({ origin: "package", units: 20, remaining: 20 });
+        await db.query(
+          "INSERT INTO billing.assistant_allowance_periods(user_id,source_key,starts_at,ends_at,unit_limit,used,reserved) VALUES($1,$2,$3,$4,20,4,1)",
+          [user, a.source_key, a.anchor, a.valid_until],
+        );
+        const id = randomUUID();
+        await db.query(
+          "INSERT INTO billing.free_access_windows(id,title,targets,starts_at,ends_at,enabled,assistant_questions) VALUES($1,'Future',ARRAY['line:academic'],now()+interval '1 day',now()+interval '4 days',true,2)",
+          [id],
+        );
+        const [b] = await questionSources();
+        expect(b).toMatchObject({ source_key: a.source_key, remaining: 15 });
+        expect(b.valid_until.getTime()).toBeGreaterThan(a.valid_until.getTime());
+        await db.query(
+          "UPDATE billing.free_access_windows SET starts_at=now()-interval '1 day' WHERE id=$1",
+          [id],
+        );
+        const [c] = await questionSources();
+        expect(c).toMatchObject({ origin: "campaign", remaining: 2 });
+        await db.query(
+          "INSERT INTO billing.assistant_allowance_periods(user_id,source_key,starts_at,ends_at,unit_limit,used,reserved) SELECT $1,$2,created_at,ends_at,2,2,0 FROM billing.free_access_windows WHERE id=$3",
+          [user, c.source_key, id],
+        );
+        expect(await questionSources()).toMatchObject([{ origin: "campaign", remaining: 0 }]);
+      }),
+    20000,
+  );
+  // Exercise the installed reservation and settlement path in the disposable database.
+  // A real campaign pays for these questions, never a second copy of the package quota.
+  const asAssistant = async (sql: string, args: unknown[]) => {
+    await db.exec("SAVEPOINT package_question_rpc");
+    try {
+      await db.query(
+        "SELECT set_config('request.jwt.claim.sub',$1,true),set_config('request.jwt.claim.role','service_role',true),set_config('request.jwt.claim.aal','aal1',true)",
+        [user],
+      );
+      await db.exec("SET LOCAL ROLE service_role");
+      const { rows } = await db.query<{ v: unknown }>(sql, args);
+      await db.exec("RESET ROLE; RELEASE SAVEPOINT package_question_rpc");
+      return rows[0].v;
+    } catch (error) {
+      await db.exec(
+        "ROLLBACK TO SAVEPOINT package_question_rpc; RELEASE SAVEPOINT package_question_rpc",
+      );
+      throw error;
+    }
+  };
+  it(
+    "uses the existing free question once, returns a failed reservation and never doubles the learner's balance",
+    () =>
+      isolated(async () => {
+        await academicLesson();
+        await activate(await confirm([await seed(["academic"])]));
+        const id = randomUUID();
+        await db.query(
+          `INSERT INTO billing.free_access_windows(id,title,targets,starts_at,ends_at,enabled,assistant_questions,created_at,updated_at)
+ VALUES ($1,'Questions',ARRAY['line:academic'],now()-interval '1 hour',now()+interval '1 day',true,2,now()-interval '1 hour',now()-interval '1 hour')`,
+          [id],
+        );
+        const kept = await periods();
+        expect(kept.filter((p) => p.questions > 0)).toMatchObject([
+          { paused: true, questions: 20 },
+        ]);
+        const create = (request: string) =>
+          asAssistant(
+            "SELECT public.reserve_assistant_question($1,'academic','AC-FUTURE','first','en',NULL,$2,repeat('b',64)) v",
+            [user, request],
+          );
+        const finish = (request: string, outcome: string) =>
+          asAssistant(
+            "SELECT public.settle_assistant_question($1,$2,repeat('b',64),$3,'{}'::jsonb) v",
+            [user, request, outcome],
+          );
+        const ledger = async () =>
+          (
+            await db.query(
+              "SELECT source_key,used,reserved,unit_limit FROM billing.assistant_allowance_periods WHERE user_id=$1 AND source_key=$2",
+              [user, "free-window:" + id],
+            )
+          ).rows;
+        const failed = randomUUID(),
+          answered = randomUUID(),
+          attempt = randomUUID();
+        expect(await create(failed)).toMatchObject({ allowed: true });
+        expect(await finish(failed, "system_failure")).toMatchObject({ charged_units: 0 });
+        expect(await ledger()).toEqual([
+          { source_key: "free-window:" + id, used: 0, reserved: 0, unit_limit: 2 },
+        ]);
+        expect(await create(answered)).toMatchObject({ allowed: true });
+        expect(await create(answered)).toMatchObject({ allowed: false, status: "in_progress" });
+        expect(await ledger()).toEqual([
+          { source_key: "free-window:" + id, used: 0, reserved: 1, unit_limit: 2 },
+        ]);
+        for (const status of ["started", "succeeded"]) {
+          expect(
+            await asAssistant(
+              "SELECT public.assistant_question_provider_attempt($1,$2,repeat('b',64),'synthetic',$3,$4) v",
+              [user, answered, attempt, status],
+            ),
+          ).toEqual({ ok: true });
+        }
+        for (const replay of [false, true]) {
+          expect(await finish(answered, "answered")).toMatchObject({ charged_units: 1, replay });
+        }
+        expect(await ledger()).toEqual([
+          { source_key: "free-window:" + id, used: 1, reserved: 0, unit_limit: 2 },
+        ]);
+        expect(await questionSources()).toMatchObject([{ origin: "campaign", remaining: 1 }]);
+        expect(await periods()).toEqual(kept);
+      }),
+    20000,
+  );
+  it(
+    "checks AI consent separately from the child's valid lesson access",
+    () =>
+      isolated(async () => {
+        const profile = await childPlan();
+        const permitted = async () =>
+          (
+            await db.query<{ ok: boolean }>(
+              "SELECT (billing.kids_ai_consent_state($1,$2)->>'allowed')::boolean AS ok",
+              [user, profile],
+            )
+          ).rows[0].ok;
+        const open = () => canRead(user, profile, "kids", "K-ONE");
+        expect(await open()).toBe(true);
+        expect(await permitted()).toBe(false);
+        const questions = () => questionSources(user, profile, "kids", "K-ONE");
+        expect(await questions()).toEqual([]);
+        const notice = randomUUID();
+        const { rows } = await db.query<{ hash: string }>(
+          `INSERT INTO public.kids_ai_consent_notices(id,country_code,version,texts,review_reference,enabled,published_at)
+ VALUES($1,'EG','synthetic-only','{"en":"Test","ar-EG":"اختبار","ar-MSA":"اختبار","ar-Gulf":"اختبار"}'::jsonb,'synthetic-only',true,now()) RETURNING text_hashes->>'en' AS hash`,
+          [notice],
+        );
+        const event = (
+          await db.query<{ event: string }>(
+            "SELECT public.kids_parent_accept_ai_consent($1,$2,'en',$3,$4,true)->>'recorded_event_id' AS event",
+            [profile, notice, rows[0].hash, randomUUID()],
+          )
+        ).rows[0].event;
+        expect(await permitted()).toBe(true);
+        expect(await questions()).toMatchObject([{ origin: "package", remaining: 20 }]);
+        const before = await periods(user, profile);
+        await db.query("SELECT public.kids_parent_withdraw_ai_consent($1,$2,$3)", [
+          profile,
+          event,
+          randomUUID(),
+        ]);
+        expect(await permitted()).toBe(false);
+        expect(await open()).toBe(true);
+        expect(await questions()).toEqual([]);
+        expect(await periods(user, profile)).toEqual(before);
+      }),
+    20000,
+  );
   it("keeps the new reader and writer private and reverses an unused installation", () =>
     isolated(async () => {
       expect(
@@ -983,11 +1409,13 @@ describe("one private selection from the current catalogue", () => {
           )
         ).rows,
       ).toEqual([{ read: false, write: false, rename: false }]);
+      await db.exec(read("access.rollback"));
       await db.exec(read("renewals.rollback"));
       await db.exec(read("balances.rollback"));
       await db.exec(read("pricing.rollback"));
       await db.exec(read("selection.rollback"));
       await db.exec(read("editor.rollback"));
+      expect(await currentReaders()).toEqual(previousReaders);
       expect(
         (await db.query("SELECT to_regclass('billing.package_selections') AS selections")).rows,
       ).toEqual([{ selections: null }]);
