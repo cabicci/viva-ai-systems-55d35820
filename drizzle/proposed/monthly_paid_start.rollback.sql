@@ -1,6 +1,9 @@
 -- Proposed inverse of monthly_paid_start.sql. Do not run during confirmation.
 -- Keep new sales paused before and after restoration: the earlier direct-sale
 -- writer does not queue a new purchase behind an already reserved month.
+-- Leave the union-aware clock installed: restoring the old sum would
+-- count overlapping manual bookings twice. Reapplication accepts this reader.
+-- The original writer and worker do not award further overlap extensions.
 -- No order, payment, entitlement or campaign award is rolled back here.
 DO $return_month$
 DECLARE
@@ -17,7 +20,7 @@ DECLARE
   -- SHA-256 of LF-normalized prosrc: foundation (renamed by 0030), patched writer, helper.
   original_hash constant text := 'd3d67bae0b87779f224143af512004c22ab78ec5c6404a36d1ada88febc00492';
   patched_hash constant text := 'd4138423053d2cf927d97396e77d322c08cf7ed68400d150d1f23a2e067899ff';
-  helper_hash constant text := '2380df61268a88bdcdf60b5aea1ad1b01dc586041fce5e249a91b9f3d65c58c8';
+  helper_hash constant text := 'd5ab1de4a167db90d597caaa0bfcad03f016e24d5a39ed0c39f21125a920bada';
   left_start integer;
   left_end integer;
   right_start integer;
@@ -43,6 +46,13 @@ BEGIN
   job_hash:=pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
     pg_catalog.replace(job.prosrc,E'\r\n',E'\n'),'UTF8')),'hex');
   IF helper_id IS NULL AND before_hash=original_hash AND job_hash='354bdd40e6d1f09052458dfc4becb1380005ef3c2127c61ace720e5584833571' THEN RETURN; END IF;
+  IF NOT EXISTS (
+    SELECT FROM pg_catalog.pg_proc c
+    WHERE c.oid='billing.campaign_paid_clock(uuid,text,timestamptz,text,text,timestamptz)'::regprocedure
+     AND c.proowner=w.proowner AND c.prosecdef
+     AND pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
+       pg_catalog.replace(c.prosrc,E'\r\n',E'\n'),'UTF8')),'hex')='7790dfbf54325929d945ae43dd8dfa068125d02ba8efc54983846e432145e36d'
+  ) THEN RAISE EXCEPTION 'MONTH_RETURN_CLOCK'; END IF;
   IF helper_id IS NULL OR before_hash=original_hash THEN
     RAISE EXCEPTION 'MONTH_RETURN_INCOMPLETE';
   END IF;
@@ -82,7 +92,7 @@ BEGIN
      OR (job.proconfig IS DISTINCT FROM ARRAY['search_path=""']
          AND job.proconfig IS DISTINCT FROM ARRAY['search_path='])
      OR job.provolatile<>'v' OR job.proisstrict OR job.proparallel<>'u' OR job.proleakproof
-     OR job.prosupport<>0 OR job_hash<>'bb7fefd58e1ba04c1a8b79b3c8cfbb53eb74ea1b0502fb527c6df6dcdc00259e'
+     OR job.prosupport<>0 OR job_hash<>'2e62663b2ef2aa7e66abf074f2cb3641a358b1507a58ab48e34a38b537e45834'
   THEN RAISE EXCEPTION 'MONTH_WORKER_MISMATCH'; END IF;
   job_src:=$worker$
 DECLARE candidate record; window_row billing.free_access_windows%ROWTYPE; term_ids uuid[];
