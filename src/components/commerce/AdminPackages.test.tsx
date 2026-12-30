@@ -1,0 +1,164 @@
+// @vitest-environment node
+import "@/lib/commerce/connected-month-dom";
+import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { useState } from "react";
+import { cleanup, render, fireEvent, within } from "@testing-library/react";
+import { expect, it, vi } from "vitest";
+import { SUPPORTED_LOCALES } from "@/lib/locale/types";
+import { getLineCopy } from "@/lib/learning-lines";
+import { PACKAGE_EDITOR_ENABLED } from "@/lib/commerce/admin-navigation";
+import { openDatabase } from "@/lib/commerce/connected-month-database";
+import {
+  editCommand,
+  editHistory,
+  type PackageRevision,
+} from "@/lib/commerce/catalog/package-editor";
+import { utcToCairoInput } from "@/lib/commerce/free-access";
+import { PackageWorkspace } from "./AdminPackages";
+
+vi.mock("@/lib/commerce/catalog/package-editor.functions", () => ({
+  packageEditorCommand: () => {
+    throw new Error("Unexpected hosted request");
+  },
+}));
+vi.mock("@/lib/commerce/free-access.functions", () => ({
+  freeAccessCommand: () => {
+    throw new Error("Unexpected hosted request");
+  },
+}));
+vi.mock("@/lib/locale/locale-context", () => ({ useLocale: () => ({ locale: "en" }) }));
+vi.mock("@tanstack/react-start", () => ({
+  useServerFn: () => {
+    throw new Error("Unexpected hosted request");
+  },
+}));
+
+it("keeps authoring hidden and lets an admin edit without enabling purchases in all locales", async () => {
+  expect(PACKAGE_EDITOR_ENABLED).toBe(false);
+  for (const locale of SUPPORTED_LOCALES) {
+    const en = locale === "en";
+    try {
+      const submit = vi.fn().mockResolvedValue(undefined);
+      const ui = render(
+        <PackageWorkspace
+          rows={[]}
+          targets={[]}
+          locale={locale}
+          reload={vi.fn()}
+          submit={submit}
+        />,
+      );
+      fireEvent.click(ui.getByText(en ? "New package" : "باقة جديدة"));
+      fireEvent.change(ui.getByLabelText(en ? "Package name" : "اسم الباقة"), {
+        target: { value: "Essentials" },
+      });
+      fireEvent.change(ui.getByLabelText(en ? "Description" : "وصف الباقة"), {
+        target: { value: "Study at your own pace" },
+      });
+      fireEvent.click(ui.getByLabelText(getLineCopy(locale).technical));
+      fireEvent.change(ui.getByLabelText(en ? "Monthly · EGP" : "شهري · EGP"), {
+        target: { value: "245.50" },
+      });
+      fireEvent.click(ui.getByText(en ? "Save draft" : "حفظ المسودة"));
+      await ui.findByRole("status");
+      expect(submit).toHaveBeenCalledTimes(1);
+      expect(submit.mock.calls[0][0]).toMatchObject({
+        action: "save",
+        expected: 0,
+        draft: {
+          name: "Essentials",
+          lines: ["technical"],
+          prices: [{ amountMinor: 24550, market: "EG", term: "month" }],
+        },
+      });
+    } finally {
+      cleanup();
+    }
+  }
+}, 20000);
+it("saves, reopens, schedules, revises and stops in a disposable database through the admin form", async () => {
+  const admin = randomUUID();
+  const db = await openDatabase(randomUUID(), admin, randomUUID());
+  try {
+    await db.exec(readFileSync("drizzle/proposed/package_editor.sql", "utf8"));
+    await db.query(
+      "SELECT set_config('request.jwt.claim.sub',$1,true),set_config('request.jwt.claim.role','authenticated',true),set_config('request.jwt.claim.aal','aal2',true)",
+      [admin],
+    );
+    await db.exec("SET LOCAL ROLE authenticated");
+    const call = async (input: unknown) => {
+      const cmd = editCommand.parse(input);
+      return (
+        await db.query<{ value: unknown }>(
+          "SELECT public.package_editor_command($1::jsonb) AS value",
+          [JSON.stringify(cmd)],
+        )
+      ).rows[0].value;
+    };
+    const read = async () => editHistory.parse(await call({ action: "list" }));
+    function Workspace({ initial }: { initial: PackageRevision[] }) {
+      const [rows, setRows] = useState(initial);
+      const reload = async () => {
+        setRows(await read());
+      };
+      return (
+        <PackageWorkspace
+          locale="en"
+          targets={[]}
+          rows={rows}
+          reload={reload}
+          submit={async (cmd) => {
+            await call(cmd);
+            await reload();
+          }}
+        />
+      );
+    }
+    let ui = render(<Workspace initial={await read()} />);
+    const tap = (s: string) => fireEvent.click(ui.getByRole("button", { name: s }));
+    const change = (s: string, value: string) =>
+      fireEvent.change(ui.getByLabelText(s), { target: { value } });
+    const saved = () => ui.findByRole("status", {}, { timeout: 4000 });
+    const time = (days: number) =>
+      utcToCairoInput(new Date(Date.now() + days * 86400000).toISOString());
+    tap("New package");
+    change("Package name", "AI basics");
+    change("Description", "Includes video and exercises");
+    fireEvent.click(ui.getByLabelText("Artificial intelligence"));
+    change("Monthly · EGP", "75");
+    change("Annual · EGP", "600");
+    fireEvent.click(ui.getByLabelText("Videos"));
+    change("Questions per month", "25");
+    tap("Save draft");
+    await saved();
+    cleanup();
+    ui = render(<Workspace initial={await read()} />);
+    tap("Review draft");
+    change("Start time in Cairo", time(1));
+    tap("Schedule for trial");
+    await saved();
+    tap("Edit a copy");
+    expect((ui.getByLabelText("Annual · EGP") as HTMLInputElement).value).toBe("600.00");
+    change("Package name", "Version two");
+    tap("Save draft");
+    await saved();
+    expect(ui.getByText("Version two")).toBeTruthy();
+    tap("Schedule stop");
+    expect(within(ui.container).getByText("AI basics")).toBeTruthy();
+    change("Start time in Cairo", time(2));
+    tap("Confirm trial stop");
+    await saved();
+    const rows = await read();
+    expect(rows.map((r) => r.action)).toEqual(["stop", "save", "schedule"]);
+    expect(rows[1].draft.name).toBe("Version two");
+    expect(rows[2].draft.rights.monthlyQuestions).toBe(25);
+  } finally {
+    cleanup();
+    try {
+      await db.exec("ROLLBACK");
+    } finally {
+      await db.close();
+    }
+  }
+}, 90000);

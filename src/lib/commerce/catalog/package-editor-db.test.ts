@@ -197,7 +197,7 @@ describe("private authoring in a disposable catalogue", () => {
         effectiveAt: clock(2),
       });
       const rows = await heads();
-      expect(rows.map((r) => r.action)).toEqual(["stop", "save"]);
+      expect(rows.map((r) => r.action)).toEqual(["stop", "save", "schedule"]);
       expect(rows[1].draft).toEqual(editing);
       expect(rows[2].action).toBe("schedule");
       expect(await send(save)).toEqual({ revision: 1 });
