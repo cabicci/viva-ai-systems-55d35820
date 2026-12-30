@@ -1,3 +1,4 @@
+import { SUPPORTED_LOCALES, type SupportedLocale } from "@/lib/locale/types";
 import { z } from "zod";
 import { COURSE_AREAS } from "@/lib/course-system/contract";
 import { moneyToMinor } from "../admin-ui";
@@ -31,10 +32,27 @@ const course = z
   .max(128)
   .regex(/^(curriculum:)?(ai|kids|technical|academic):[A-Za-z0-9_.:-]+$/);
 const unique = (a: readonly string[]) => new Set(a).size === a.length;
+const translation = z
+  .object({
+    name: z.string().trim().max(100),
+    description: z.string().trim().max(800),
+  })
+  .strict()
+  .optional();
 export const packageDraft = z
   .object({
     name: z.string().trim().min(1).max(100),
     description: z.string().trim().min(1).max(800),
+    sourceLocale: z.enum(["ar-EG", "ar-MSA", "ar-Gulf", "en"]).optional(),
+    translations: z
+      .object({
+        "ar-EG": translation,
+        "ar-MSA": translation,
+        "ar-Gulf": translation,
+        en: translation,
+      })
+      .strict()
+      .optional(),
     lines: z.array(line).max(4).refine(unique),
     courses: z.array(course).max(250).refine(unique),
     prices: z
@@ -50,12 +68,22 @@ export const packageDraft = z
       .strict(),
   })
   .strict()
+  .refine((d) => !d.translations || (!!d.sourceLocale && !d.translations[d.sourceLocale]))
   .refine((d) =>
     d.courses.every(
       (c) => !d.lines.some((l) => c.startsWith(l + ":") || c.startsWith("curriculum:" + l + ":")),
     ),
   );
 export type PackageDraft = z.infer<typeof packageDraft>;
+// A legacy document has no declared language. It stays readable and pinnable.
+// Only scheduling a new edition requires all four versions of the text.
+export function packageText(d: PackageDraft, locale: SupportedLocale) {
+  const pair = d.sourceLocale === locale ? d : d.translations?.[locale];
+  if (!pair?.name.trim() || !pair.description.trim()) return undefined;
+  return { name: pair.name, description: pair.description };
+}
+export const missingPackageText = (d: PackageDraft) =>
+  SUPPORTED_LOCALES.filter((l) => !packageText(d, l));
 export function canSchedule(d: PackageDraft) {
   if (!d.prices.length) return false;
   const content = d.lines.length + d.courses.length > 0;

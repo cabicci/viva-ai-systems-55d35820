@@ -10,7 +10,16 @@ const user = randomUUID(),
   packageId = randomUUID();
 const file = (name: string) =>
   readFileSync("drizzle/proposed/package_editor" + name + ".sql", "utf8");
+const texts = {
+  sourceLocale: "ar-EG",
+  translations: {
+    "ar-MSA": { name: "اشتراك", description: "مسار واحد" },
+    "ar-Gulf": { name: "باقة", description: "مسار واحد" },
+    en: { name: "Subscription", description: "One track" },
+  },
+};
 const draft = {
+  ...texts,
   name: "اشتراك",
   description: "مسار واحد",
   lines: ["ai"],
@@ -76,6 +85,57 @@ describe("private authoring in a disposable catalogue", () => {
       }
     }
   });
+  it("permits incomplete drafts and independently requires localized text for new schedules", () =>
+    isolated(async () => {
+      const schedule = {
+        action: "schedule",
+        packageId,
+        expected: 1,
+        requestId: randomUUID(),
+        effectiveAt: clock(2),
+      };
+      for (const translations of [
+        { ...texts.translations, fr: { name: "test", description: "test" } },
+        { ...texts.translations, "ar-EG": { name: "extra", description: "x" } },
+        { ...texts.translations, en: { name: false, description: "y" } },
+        { ...texts.translations, en: { name: "x", description: "z", unused: true } },
+      ])
+        await expect(send({ ...save, draft: { ...draft, translations } })).rejects.toThrow(
+          "INVALID_PACKAGE_TEXT",
+        );
+      const partial = {
+        ...draft,
+        translations: { ...texts.translations, en: { name: "Intro", description: " " } },
+      };
+      await send({ ...save, draft: partial });
+      await expect(send(schedule)).rejects.toThrow("INCOMPLETE_PACKAGE_TEXT");
+      expect((await heads()).map((r) => r.revision)).toEqual([1]);
+      await send({ ...save, expected: 1, requestId: randomUUID() });
+      await send({ ...schedule, expected: 2 });
+      expect((await heads())[0].draft.translations?.en).toEqual(texts.translations.en);
+    }));
+  it("reads a previous edition with no declared language, pins its terms and permits stopping it", () =>
+    isolated(async () => {
+      const previous = { ...draft, sourceLocale: undefined, translations: undefined };
+      await db.query(
+        "INSERT INTO billing.package_editor_events(package_id,revision,action,document,effective_at,author_id,request_id) VALUES($1,1,'save',$2::jsonb,NULL,$3,gen_random_uuid()),($1,2,'schedule',$2::jsonb,now()-interval '1 day',$3,gen_random_uuid())",
+        [packageId, JSON.stringify(previous), admin],
+      );
+      expect((await heads())[0].draft.sourceLocale).toBeUndefined();
+      const pinned = await db.query<{ r: number }>(
+        "SELECT billing.pin_package_terms($1,$2,$3,2,'EG','month') AS r",
+        [randomUUID(), user, packageId],
+      );
+      expect(pinned.rows[0].r).toBe(2);
+      await send({
+        action: "stop",
+        packageId,
+        requestId: randomUUID(),
+        expected: 2,
+        effectiveAt: clock(1),
+      });
+      expect((await heads())[0].action).toBe("stop");
+    }));
   it("requires verified administrators even for reads", () =>
     isolated(async () => {
       for (const op of [list, save]) {

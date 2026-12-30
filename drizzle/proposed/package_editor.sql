@@ -40,7 +40,7 @@ DECLARE
 BEGIN
   IF jsonb_typeof(d) IS DISTINCT FROM 'object'
     OR NOT (d ?& ARRAY['name','description','lines','courses','prices','rights'])
-    OR d-ARRAY['name','description','lines','courses','prices','rights']<>'{}'::jsonb
+    OR d-ARRAY['name','description','lines','courses','prices','rights','sourceLocale','translations']<>'{}'::jsonb
     OR jsonb_typeof(d->'name') IS DISTINCT FROM 'string'
     OR jsonb_typeof(d->'description') IS DISTINCT FROM 'string'
     OR length(btrim(d->>'name')) NOT BETWEEN 1 AND 100
@@ -51,6 +51,18 @@ BEGIN
     OR jsonb_typeof(d->'prices') IS DISTINCT FROM 'array'
     OR jsonb_typeof(d->'rights') IS DISTINCT FROM 'object'
   THEN RAISE EXCEPTION 'INVALID_PACKAGE'; END IF;
+  IF (d ? 'sourceLocale' AND coalesce(d->>'sourceLocale','') NOT IN ('ar-EG','ar-MSA','ar-Gulf','en'))
+     OR (d ? 'translations' AND (NOT (d ? 'sourceLocale') OR jsonb_typeof(d->'translations') IS DISTINCT FROM 'object'))
+  THEN RAISE EXCEPTION 'INVALID_PACKAGE_TEXT'; END IF;
+  IF EXISTS (
+    SELECT FROM jsonb_each(d->'translations') t(lang,pair)
+    WHERE lang NOT IN ('ar-EG','ar-MSA','ar-Gulf','en') OR lang=d->>'sourceLocale'
+      OR CASE WHEN jsonb_typeof(pair)<>'object' THEN true ELSE
+        pair-ARRAY['name','description']<>'{}'::jsonb
+        OR jsonb_typeof(pair->'name') IS DISTINCT FROM 'string'
+        OR jsonb_typeof(pair->'description') IS DISTINCT FROM 'string'
+        OR length(pair->>'name')>100 OR length(pair->>'description')>800 END
+  ) THEN RAISE EXCEPTION 'INVALID_PACKAGE_TEXT'; END IF;
   IF jsonb_array_length(d->'lines')>4 OR jsonb_array_length(d->'courses')>250
     OR EXISTS (SELECT FROM jsonb_array_elements_text(d->'lines') l
                WHERE l IS NULL OR l NOT IN ('ai','kids','technical','academic'))
@@ -195,6 +207,13 @@ BEGIN
       THEN RAISE EXCEPTION 'SAVE_FIRST'; END IF;
       doc:=saved.document;
       PERFORM billing.package_editor_validate(doc,true);
+      -- This is a new publication. Existing receipts never pass through this gate.
+      IF NOT (doc ? 'sourceLocale') OR EXISTS (
+        SELECT FROM unnest(ARRAY['ar-EG','ar-MSA','ar-Gulf','en']) AS copy(lang)
+        WHERE lang<>doc->>'sourceLocale' AND (
+          coalesce(doc->'translations'->lang->>'name','') !~ '[^[:space:]]'
+          OR coalesce(doc->'translations'->lang->>'description','') !~ '[^[:space:]]')
+      ) THEN RAISE EXCEPTION 'INCOMPLETE_PACKAGE_TEXT'; END IF;
     ELSE
       IF previous.action IS DISTINCT FROM 'schedule'
       THEN RAISE EXCEPTION 'NOT_SCHEDULED'; END IF;

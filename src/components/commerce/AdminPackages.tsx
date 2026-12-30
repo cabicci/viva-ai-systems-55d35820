@@ -4,7 +4,7 @@ import { useServerFn } from "@tanstack/react-start";
 import { useLocale } from "@/lib/locale/locale-context";
 import { COURSE_AREAS } from "@/lib/course-system/contract";
 import { getLineCopy } from "@/lib/learning-lines";
-import type { SupportedLocale } from "@/lib/locale/types";
+import { LOCALE_META, SUPPORTED_LOCALES, type SupportedLocale } from "@/lib/locale/types";
 import {
   cairoInputToUtc,
   utcToCairoInput,
@@ -15,6 +15,8 @@ import { freeAccessCommand } from "@/lib/commerce/free-access.functions";
 import { packageEditorCommand } from "@/lib/commerce/catalog/package-editor.functions";
 import {
   canSchedule,
+  missingPackageText,
+  packageText,
   editHistory,
   packageDraft,
   packagePrice,
@@ -146,7 +148,7 @@ export function PackageWorkspace({ locale, rows, targets, submit, reload }: Edit
   function edit(d: PackageDraft, id: string, expected: number) {
     reset();
     setEditor({ id, expected });
-    setDraft(d);
+    setDraft(expected === 0 ? { ...d, sourceLocale: locale } : d);
     setQuota(String(d.rights.monthlyQuestions));
     setPrices(
       Object.fromEntries(
@@ -237,11 +239,38 @@ export function PackageWorkspace({ locale, rows, targets, submit, reload }: Edit
     }
   }
   function summary(d: PackageDraft) {
+    const displayed = packageText(d, locale) ?? d;
     const components = [...d.lines.map((l) => lines[l]), ...d.courses.map(title)];
     return (
       <div className="grid gap-2 break-words text-sm">
-        <h3 className="font-semibold">{d.name}</h3>
-        <p>{d.description}</p>
+        <h3 className="font-semibold">{displayed.name}</h3>
+        <p>{displayed.description}</p>
+        {d.sourceLocale && (
+          <details>
+            <summary className="cursor-pointer">{en ? "Other languages" : "باقي اللغات"}</summary>
+            {SUPPORTED_LOCALES.filter((lang) => lang !== locale).map((lang) => {
+              const pair = packageText(d, lang);
+              return (
+                <section
+                  key={lang}
+                  dir={LOCALE_META[lang].dir}
+                  lang={LOCALE_META[lang].lang}
+                  className="my-2 border-s-2 ps-3"
+                >
+                  <strong>{LOCALE_META[lang].displayName}</strong>
+                  {pair ? (
+                    <>
+                      <p>{pair.name}</p>
+                      <p>{pair.description}</p>
+                    </>
+                  ) : (
+                    <p>{en ? "Incomplete" : "غير مكتملة"}</p>
+                  )}
+                </section>
+              );
+            })}
+          </details>
+        )}
         {components.length > 0 && <p>{components.join(en ? ", " : "، ")}</p>}
         <ul className="flex flex-wrap gap-3">
           {d.prices.map((p) => (
@@ -373,7 +402,22 @@ export function PackageWorkspace({ locale, rows, targets, submit, reload }: Edit
                   </Button>
                   {saved &&
                     (!recent || saved.revision > recent.revision) &&
-                    canSchedule(saved.draft) && (
+                    canSchedule(saved.draft) &&
+                    missingPackageText(saved.draft).length > 0 && (
+                      <p className="text-sm">
+                        {en
+                          ? "Complete these languages before scheduling"
+                          : "كمّل اللغات دي قبل تحديد موعد السريان"}
+                        {" · "}
+                        {missingPackageText(saved.draft)
+                          .map((l) => LOCALE_META[l].displayName)
+                          .join(en ? ", " : "، ")}
+                      </p>
+                    )}
+                  {saved &&
+                    (!recent || saved.revision > recent.revision) &&
+                    canSchedule(saved.draft) &&
+                    missingPackageText(saved.draft).length === 0 && (
                       <Button onClick={() => next("schedule", saved, head.revision)}>
                         {en ? "Review draft" : "مراجعة المسودة"}
                       </Button>
@@ -427,6 +471,73 @@ export function PackageWorkspace({ locale, rows, targets, submit, reload }: Edit
                     onChange={(e) => setDraft({ ...draft, description: e.target.value })}
                   />
                 </label>
+                {draft.sourceLocale ? (
+                  <p className="text-sm">
+                    {en ? "Original text" : "لغة النص الأصلي"} ·{" "}
+                    {LOCALE_META[draft.sourceLocale].displayName}
+                  </p>
+                ) : (
+                  <label className="grid gap-1">
+                    {en ? "Choose the original language" : "حدد لغة النص الأصلي"}
+                    <select
+                      className="min-h-11 rounded-md border bg-background px-3"
+                      value=""
+                      onChange={(e) => {
+                        const choice = SUPPORTED_LOCALES.find((l) => l === e.target.value);
+                        if (choice) setDraft({ ...draft, sourceLocale: choice });
+                      }}
+                    >
+                      <option value="">{en ? "Select language" : "اختار اللغة"}</option>
+                      {SUPPORTED_LOCALES.map((l) => (
+                        <option key={l} value={l}>
+                          {LOCALE_META[l].displayName}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+                {draft.sourceLocale && (
+                  <div className="grid gap-3">
+                    <p className="text-muted-foreground text-sm">
+                      {en
+                        ? "Save a draft now. Complete all four languages before scheduling."
+                        : "تقدر تحفظ المسودة دلوقتي وتكمّل اللغات الأربع قبل تحديد موعد السريان."}
+                    </p>
+                    {SUPPORTED_LOCALES.filter((l) => l !== draft.sourceLocale).map((l) => {
+                      const copy = draft.translations?.[l] ?? { name: "", description: "" };
+                      const updateText = (patch: Partial<typeof copy>) =>
+                        setDraft({
+                          ...draft,
+                          translations: { ...draft.translations, [l]: { ...copy, ...patch } },
+                        });
+                      return (
+                        <fieldset key={l} className="grid gap-2 rounded-xl border p-3">
+                          <legend className="px-1">{LOCALE_META[l].displayName}</legend>
+                          <label className="grid gap-1 text-sm">
+                            {(en ? "Name" : "الاسم") + " · " + LOCALE_META[l].displayName}
+                            <input
+                              className="min-h-11 rounded-md border bg-background px-3"
+                              maxLength={100}
+                              dir={LOCALE_META[l].dir}
+                              value={copy.name}
+                              onChange={(e) => updateText({ name: e.target.value })}
+                            />
+                          </label>
+                          <label className="grid gap-1 text-sm">
+                            {(en ? "Description" : "الوصف") + " · " + LOCALE_META[l].displayName}
+                            <textarea
+                              className="min-h-20 rounded-md border bg-background p-3"
+                              maxLength={800}
+                              dir={LOCALE_META[l].dir}
+                              value={copy.description}
+                              onChange={(e) => updateText({ description: e.target.value })}
+                            />
+                          </label>
+                        </fieldset>
+                      );
+                    })}
+                  </div>
+                )}
                 <fieldset>
                   <legend className="font-semibold">{en ? "Learning tracks" : "المسارات"}</legend>
                   <div className="grid gap-1 sm:grid-cols-2">

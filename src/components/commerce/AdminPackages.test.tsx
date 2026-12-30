@@ -147,6 +147,17 @@ it("saves, reopens, schedules, revises and stops in a disposable database throug
     await saved();
     cleanup();
     ui = render(<Workspace initial={await read()} />);
+    expect(ui.queryByRole("button", { name: "Review draft" })).toBeNull();
+    expect(ui.getByText(/Complete these languages/)).toBeTruthy();
+    tap("Edit a copy");
+    for (const lang of ["مصري", "فصحى", "خليجي"]) {
+      change("Name · " + lang, "أساسيات الذكاء");
+      change("Description · " + lang, "فيديو وتطبيق");
+    }
+    tap("Save draft");
+    await saved();
+    cleanup();
+    ui = render(<Workspace initial={await read()} />);
     tap("Review draft");
     change("Start time in Cairo", time(1));
     tap("Schedule for trial");
@@ -166,17 +177,19 @@ it("saves, reopens, schedules, revises and stops in a disposable database throug
     expect(rows.map((r) => r.action)).toEqual(["stop", "save", "schedule"]);
     expect(rows[1].draft.name).toBe("Version two");
     expect(rows[2].draft.rights.monthlyQuestions).toBe(25);
+    expect(rows[2].draft.translations?.["ar-EG"]?.name).toBe("أساسيات الذكاء");
+    expect(rows[1].draft.translations).toEqual(rows[2].draft.translations);
     tap("Cancel pending stop");
     tap("Keep schedule");
-    expect((await read())[0].revision).toBe(4);
+    expect((await read())[0].revision).toBe(5);
     tap("Cancel pending stop");
     tap("Confirm cancellation");
     await saved();
-    expect((await read()).map((r) => r.revision)).toEqual([5, 3, 2]);
+    expect((await read()).map((r) => r.revision)).toEqual([6, 4, 3]);
     tap("Cancel pending start");
     tap("Confirm cancellation");
     await saved();
-    expect((await read()).map((r) => r.revision)).toEqual([6, 3]);
+    expect((await read()).map((r) => r.revision)).toEqual([7, 4]);
     tap("Review draft");
     expect(ui.getByText("Version two")).toBeTruthy();
     tap("Cancel");

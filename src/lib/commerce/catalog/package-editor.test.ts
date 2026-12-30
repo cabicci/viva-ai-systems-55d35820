@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
-import { canSchedule, editCommand, packageDraft, packagePrice } from "./package-editor";
+import {
+  missingPackageText,
+  packageText,
+  canSchedule,
+  editCommand,
+  packageDraft,
+  packagePrice,
+} from "./package-editor";
 const first = {
   name: "  باقة تجريبية  ",
   description: "وصف",
@@ -33,6 +40,28 @@ describe("admin authoring", () => {
       { rights: { ...first.rights, monthlyQuestions: -1 } },
     ])
       expect(packageDraft.safeParse({ ...first, ...bad }).success).toBe(false);
+  });
+  it("keeps each language with its own revision and never guesses a missing translation", () => {
+    const sourceLocale = "ar-EG";
+    const translations = {
+      en: { name: "Course", description: "A trial" },
+      "ar-MSA": { name: "تجربة", description: "وصف" },
+    };
+    const saved = packageDraft.parse({ ...full, sourceLocale, translations });
+    expect(packageText(saved, "ar-EG")?.name).toBe("باقة تجريبية");
+    expect(packageText(saved, "en")).toEqual(translations.en);
+    expect(missingPackageText(saved)).toEqual(["ar-Gulf"]);
+    expect(packageText(saved, "ar-Gulf")).toBeUndefined();
+    expect(packageText(packageDraft.parse(full), "en")).toBeUndefined();
+    for (const extra of [
+      { en: { name: "a".repeat(101), description: "x" } },
+      { "ar-EG": translations.en },
+      { fr: translations.en },
+    ]) {
+      expect(packageDraft.safeParse({ ...full, sourceLocale, translations: extra }).success).toBe(
+        false,
+      );
+    }
   });
   it("uses independent amounts and refuses ambiguous prices", () => {
     const d = packageDraft.parse(full);
