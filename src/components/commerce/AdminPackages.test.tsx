@@ -82,11 +82,24 @@ it("saves, reopens, schedules, revises and stops in a disposable database throug
   const db = await openDatabase(randomUUID(), admin, randomUUID());
   try {
     await db.exec(readFileSync("drizzle/proposed/package_editor.sql", "utf8"));
+    await db.exec(`INSERT INTO curriculum_private.courses(area,id,active_version,titles)
+ VALUES ('academic','AC-FUTURE',repeat('a',64),'{"en":"Trial curriculum"}');
+ INSERT INTO curriculum_private.versions(area,course,version) VALUES ('academic','AC-FUTURE',repeat('a',64));`);
     await db.query(
       "SELECT set_config('request.jwt.claim.sub',$1,true),set_config('request.jwt.claim.role','authenticated',true),set_config('request.jwt.claim.aal','aal2',true)",
       [admin],
     );
     await db.exec("SET LOCAL ROLE authenticated");
+    const courseId = "curriculum:academic:AC-FUTURE";
+    const targets = (
+      await db.query<{
+        value: { id: string; published: boolean; title: string; titles?: Record<string, string> };
+      }>(
+        "SELECT t AS value FROM jsonb_array_elements(public.free_access_window_command('list','{}'::jsonb)->'targets') t WHERE t->>'id'=$1",
+        [courseId],
+      )
+    ).rows.map((r) => r.value);
+    expect(targets).toEqual([expect.objectContaining({ id: courseId, published: true })]);
     const call = async (input: unknown) => {
       const cmd = editCommand.parse(input);
       return (
@@ -105,7 +118,7 @@ it("saves, reopens, schedules, revises and stops in a disposable database throug
       return (
         <PackageWorkspace
           locale="en"
-          targets={[]}
+          targets={targets}
           rows={rows}
           reload={reload}
           submit={async (cmd) => {
@@ -146,13 +159,29 @@ it("saves, reopens, schedules, revises and stops in a disposable database throug
     expect(ui.getByText("Version two")).toBeTruthy();
     tap("Schedule stop");
     expect(within(ui.container).getByText("AI basics")).toBeTruthy();
-    change("Start time in Cairo", time(2));
+    change("Stop time in Cairo", time(2));
     tap("Confirm trial stop");
     await saved();
     const rows = await read();
     expect(rows.map((r) => r.action)).toEqual(["stop", "save", "schedule"]);
     expect(rows[1].draft.name).toBe("Version two");
     expect(rows[2].draft.rights.monthlyQuestions).toBe(25);
+    tap("New package");
+    change("Package name", "Single course");
+    change("Description", "Keep this course");
+    const target = targets[0];
+    fireEvent.click(ui.getByLabelText(target.titles?.en ?? target.title ?? target.id));
+    change("Permanent · USD", "29.50");
+    tap("Save draft");
+    await saved();
+    const course = (await read()).find((r) => r.draft.name === "Single course");
+    expect(course?.draft).toMatchObject({
+      lines: [],
+      courses: [courseId],
+      prices: [{ term: "permanent", currency: "USD", market: "INTL", amountMinor: 2950 }],
+      rights: { monthlyQuestions: 0 },
+    });
+    expect(course?.action).toBe("save");
   } finally {
     cleanup();
     try {

@@ -55,7 +55,7 @@ export function AdminPackages({ actorId }: { actorId: string }) {
   if (data.error)
     return (
       <div role="alert">
-        {en ? "Unable to load packages." : "تعذر تحميل الباقات."}
+        {en ? "Unable to load packages." : "مش قادرين نحمّل الباقات دلوقتي."}
         <Button variant="outline" onClick={() => void data.refetch()}>
           {en ? "Retry" : "إعادة المحاولة"}
         </Button>
@@ -213,11 +213,11 @@ export function PackageWorkspace({ locale, rows, targets, submit, reload }: Edit
           : valid
             ? en
               ? "Could not confirm the change. Reload before trying again."
-              : "تعذر تأكيد التغيير. راجع آخر نسخة قبل المحاولة."
+              : "ما قدرناش نتأكد من الحفظ. راجع آخر نسخة قبل ما تحاول تاني."
             : editor
               ? en
                 ? "Check the package details, amounts and quota."
-                : "راجع بيانات الباقة والأسعار والحصة. اكتب رقمًا صحيحًا للحصة."
+                : "راجع بيانات الباقة والأسعار والحصة. اكتب عدد الأسئلة من غير كسور."
               : en
                 ? "Choose a valid future time in Cairo."
                 : "اختار ميعاد صحيح في المستقبل بتوقيت القاهرة.",
@@ -497,7 +497,15 @@ export function PackageWorkspace({ locale, rows, targets, submit, reload }: Edit
                 </strong>
                 {summary(decision.target.draft)}
                 <Field
-                  label={en ? "Start time in Cairo" : "ميعاد السريان بتوقيت القاهرة"}
+                  label={
+                    decision.action === "stop"
+                      ? en
+                        ? "Stop time in Cairo"
+                        : "ميعاد الإيقاف بتوقيت القاهرة"
+                      : en
+                        ? "Start time in Cairo"
+                        : "ميعاد السريان بتوقيت القاهرة"
+                  }
                   type="datetime-local"
                   required
                   value={when}
@@ -509,7 +517,7 @@ export function PackageWorkspace({ locale, rows, targets, submit, reload }: Edit
               {busy
                 ? en
                   ? "Saving…"
-                  : "جارٍ الحفظ…"
+                  : "بنحفظ…"
                 : editor
                   ? en
                     ? "Save draft"

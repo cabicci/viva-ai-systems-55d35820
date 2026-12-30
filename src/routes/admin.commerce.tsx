@@ -1,7 +1,7 @@
 import { guardPaymentLink, parsePaymentSearch } from "@/lib/commerce/payment-links";
 import { download } from "@/lib/commerce/admin-ui";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useState, useRef } from "react";
+import { lazy, Suspense, useState, useRef } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { requireAdminBeforeLoad } from "@/lib/admin-route-guard";
@@ -12,7 +12,6 @@ import { useLocale } from "@/lib/locale/locale-context";
 import { useAuth } from "@/lib/auth-context";
 import { Button } from "@/components/ui/button";
 import { AdminPayments } from "@/components/commerce/AdminPayments";
-import { AdminPackages } from "@/components/commerce/AdminPackages";
 import { AdminSettings } from "@/components/commerce/AdminSettings";
 import { AdminOffers } from "@/components/commerce/AdminOffers";
 import { AdminLiveOffers } from "@/components/commerce/AdminLiveOffers";
@@ -28,6 +27,9 @@ import {
 } from "@/lib/commerce/admin-navigation";
 import { Select } from "@/components/commerce/AdminShared";
 import { exportCommerce } from "@/lib/commerce/report";
+const AdminPackages = lazy(async () => ({
+  default: (await import("@/components/commerce/AdminPackages")).AdminPackages,
+}));
 export const Route = createFileRoute("/admin/commerce")({
   head: () => ({
     meta: [
@@ -243,7 +245,9 @@ function CommerceAdmin({ actorId, targetOrderId }: { actorId: string; targetOrde
         {tab === "email-access" && <AdminEmailAccess />}
         {tab === "free-access" && <AdminFreeAccess />}
         {PACKAGE_EDITOR_ENABLED && tab === "packages" && (
-          <AdminPackages key={actorId} actorId={actorId} />
+          <Suspense fallback={<p role="status">{navigation.loading}</p>}>
+            <AdminPackages key={actorId} actorId={actorId} />
+          </Suspense>
         )}
         {data && !result.error && tab === "payments" && (
           <div className="flex items-center gap-3">
