@@ -7,6 +7,7 @@ export type CalendarRow = {
   source_line: string | null;
   recipient_id: string;
   selected_term: string | null;
+  existing_agreement: boolean;
   package_id: string;
   revision: number;
   scope_key: string;
@@ -94,6 +95,7 @@ export function packageTiming(
         (r) =>
           r.source_line === (source.estimate ? null : source.line) &&
           r.recipient_id === choice.beneficiaryId &&
+          typeof r.existing_agreement === "boolean" &&
           (!source.estimate || r.selected_term === choice.term) &&
           r.package_id === choice.packageId &&
           r.revision === choice.revision &&
@@ -144,7 +146,9 @@ export function packageTiming(
     // No reset is promised for the last cycle, or while a pause has no end.
     const next =
       quota && parts.length > 1 && !finished
-        ? parts[current?.cycle ?? (queued || source.estimate ? 1 : 0)]
+        ? parts.find(
+            (part) => part.cycle > 1 && part.starts_at !== null && part.starts_at.getTime() > now,
+          )
         : undefined;
     return {
       component: quota ? null : i,
@@ -173,6 +177,7 @@ export function packageTiming(
   if (choice.term === "permanent") return result(unavailable("none"));
   if (source.estimate) {
     if (source.renewalMinor === null) return result(unavailable("none"));
+    if (rows.some((r) => r.existing_agreement)) return result(unavailable("covered"));
     const due = rights[0].ends;
     if (due === null || !rights.every((r) => r.ends === due))
       return result(unavailable("separateDates"));
@@ -192,6 +197,7 @@ export function packageTiming(
       offer.amountMinor >= 0,
   );
   const due = Date.parse(offer.dueAt);
-  requireTiming(Number.isFinite(due) && due > now);
+  requireTiming(Number.isFinite(due));
+  if (due <= now) return result(unavailable("ended"));
   return result({ state, due, amountMinor: offer.amountMinor, currency });
 }

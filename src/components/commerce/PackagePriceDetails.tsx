@@ -44,10 +44,12 @@ export function PriceDetails({
         {line.bundleDiscountMinor > 0 && detail("bundleSaving", line.bundleDiscountMinor, true)}
         {line.couponDiscountMinor > 0 && detail("couponSaving", line.couponDiscountMinor, true)}
         {detail("due", line.finalMinor)}
-        {line.renewalMinor !== null &&
+        {line.timing?.renewal.state !== "covered" &&
+          line.renewalMinor !== null &&
           line.timing?.renewal.due == null &&
           detail("nextPrice", line.renewalMinor)}
-        {line.afterCouponMinor !== null &&
+        {line.timing?.renewal.state !== "covered" &&
+          line.afterCouponMinor !== null &&
           line.afterCouponMinor !== line.renewalMinor &&
           detail("regular", line.afterCouponMinor)}
       </dl>

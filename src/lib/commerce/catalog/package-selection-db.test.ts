@@ -1027,7 +1027,7 @@ describe("one private selection from the current catalogue", () => {
   ) =>
     (
       await db.query<CalendarRow>(
-        "SELECT source_line,package_id,revision,scope_key,cycle,starts_at,ends_at,paused,permanent,questions,after_credit,free_delay,as_of,recipient_id,selected_term FROM billing.package_calendar($1,$2,'EG',$3::jsonb)",
+        "SELECT * FROM billing.package_dates($1,$2,'EG',$3::jsonb)",
         [actor, recipient, choice ? JSON.stringify(choice) : null],
       )
     ).rows;
@@ -1094,7 +1094,7 @@ describe("one private selection from the current catalogue", () => {
       expect(
         (
           await db.query(
-            "SELECT p.proname FROM pg_proc p CROSS JOIN unnest(ARRAY['anon','authenticated','service_role']) actor WHERE p.pronamespace='billing'::regnamespace AND p.proname IN ('package_calendar','package_components','package_periods') AND has_function_privilege(actor,p.oid,'EXECUTE')",
+            "SELECT p.proname FROM pg_proc p CROSS JOIN unnest(ARRAY['anon','authenticated','service_role']) actor WHERE p.pronamespace='billing'::regnamespace AND p.proname IN ('package_calendar','package_components','package_periods','package_dates') AND has_function_privilege(actor,p.oid,'EXECUTE')",
           )
         ).rows,
       ).toEqual([]);
@@ -1175,6 +1175,67 @@ describe("one private selection from the current catalogue", () => {
         const stopped = await read();
         expect(stopped.renewal).toMatchObject({ state: "stopped", amountMinor: null, due: null });
         expect(stopped.rights).toEqual(active.rights);
+      }),
+    20000,
+  );
+  it(
+    "previews only one renewal agreement for contiguous credit and respects a later stop",
+    () =>
+      isolated(async () => {
+        const row = await seed(["technical"]);
+        await activate(await confirm([row]));
+        const [first] = await schedule();
+        const next = async () => {
+          const summary = packageReview(await review([row]), await readDates(row));
+          if (!summary.ok) throw new Error("missing review");
+          return summary.groups[0].lines[0].timing!;
+        };
+        expect((await next()).renewal.state).toBe("estimate");
+        await decide(first, "accept");
+        const occupied = await next();
+        expect(occupied.renewal).toMatchObject({ state: "covered", due: null, amountMinor: null });
+        expect(occupied.rights[0].starts).toBe(Date.parse(first.offer!.dueAt));
+        const other = await seed(["academic"]);
+        expect((await readDates(other)).some((x) => x.existing_agreement)).toBe(false);
+        await decide((await schedule())[0], "stop");
+        const released = await next();
+        expect(released.renewal.state).toBe("estimate");
+        expect(released.rights).toEqual(occupied.rights);
+      }),
+    20000,
+  );
+  it(
+    "shows the next future question allowance in a free gap and never the first past cycle",
+    () =>
+      isolated(async () => {
+        const row = await seed(["technical"], [], "schedule", [packagePrice("EGP", "year", "500")]);
+        const selection = await review([row]);
+        const draft = selection.groups[0].selections[0].draft;
+        await activate(await confirm([row]));
+        const [agreement] = await schedule();
+        const dates = await readDates(null);
+        const first = dates.find((r) => r.questions > 0 && r.cycle === 1)!;
+        const second = dates.find((r) => r.cycle === 2)!;
+        const start = second.starts_at!.getTime();
+        const inGap = new Date(start + 3600000);
+        const resume = new Date(start + 7200000);
+        // Advance the reader's snapshot only, keeping the first cycle in the past.
+        const delayed = dates.map((r) => ({
+          ...r,
+          as_of: inGap,
+          ...(r.cycle === 2 ? { starts_at: resume, paused: true, free_delay: true } : {}),
+        }));
+        const projected = packageTiming(
+          row,
+          draft,
+          delayed,
+          { estimate: false, line: agreement.source_line, renewal: null },
+          "EGP",
+        );
+        const questions = projected.rights.find((x) => x.questions > 0)!;
+        expect(questions.status).toBe("paused");
+        expect(questions.nextCycle).toBe(resume.getTime());
+        expect(questions.nextCycle).not.toBe(first.starts_at!.getTime());
       }),
     20000,
   );

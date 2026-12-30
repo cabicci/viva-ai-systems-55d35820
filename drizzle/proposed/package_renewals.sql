@@ -124,3 +124,29 @@ BEGIN
 END $choice$;
 REVOKE ALL ON FUNCTION billing.package_renewal_choice(uuid,uuid,integer,uuid,text,jsonb)
  FROM PUBLIC,anon,authenticated,service_role;
+
+-- One read for the student's dates. A second term may be covered by an
+-- earlier renewal agreement, even if its own price would otherwise renew.
+CREATE FUNCTION billing.package_dates(who uuid,recipient uuid,region_code text,preview_choice jsonb)
+RETURNS TABLE(source_line uuid,package_id uuid,revision integer,scope_key text,cycle integer,
+ starts_at timestamptz,ends_at timestamptz,paused boolean,permanent boolean,questions integer,
+ after_credit boolean,free_delay boolean,as_of timestamptz,recipient_id uuid,selected_term text,
+ existing_agreement boolean)
+LANGUAGE sql SECURITY INVOKER SET search_path='' AS $dates$
+ WITH dates AS MATERIALIZED (
+   SELECT * FROM billing.package_calendar(who,recipient,region_code,preview_choice)
+ ), occupied AS (
+   SELECT EXISTS(
+     SELECT FROM billing.package_renewals(who,recipient) r
+     JOIN billing.package_renewal_events e ON e.source_line=r.source_line AND e.version=r.version
+     CROSS JOIN LATERAL jsonb_array_elements(r.components) component
+     JOIN dates d ON d.scope_key=component->>'right'
+     WHERE e.buyer=who AND e.choice='accept' AND r.state<>'ended' AND NOT d.permanent
+   ) AS accepted
+ )
+ SELECT d.source_line,d.package_id,d.revision,d.scope_key,d.cycle,d.starts_at,d.ends_at,d.paused,
+        d.permanent,d.questions,d.after_credit,d.free_delay,d.as_of,d.recipient_id,d.selected_term,
+        CASE WHEN preview_choice IS NOT NULL THEN (SELECT accepted FROM occupied) ELSE false END
+ FROM dates d;
+$dates$;
+REVOKE ALL ON FUNCTION billing.package_dates(uuid,uuid,text,jsonb) FROM PUBLIC,anon,authenticated,service_role;

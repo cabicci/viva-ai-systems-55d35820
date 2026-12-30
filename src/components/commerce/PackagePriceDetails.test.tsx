@@ -262,6 +262,7 @@ it("removes both the old dates and price when editing and identifies the chosen 
       package_id: c.packageId,
       revision: 1,
       selected_term: c.term,
+      existing_agreement: false,
       scope_key: c.packageId === first.packageId ? "ai" : "technical",
       cycle: 1,
       starts_at: new Date("2027-01-30T23:00:00Z"),
