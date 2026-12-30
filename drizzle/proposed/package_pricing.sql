@@ -57,6 +57,14 @@ BEGIN
    IF curriculum_private.child_allowed(principal,child) IS NOT TRUE THEN RAISE EXCEPTION 'INVALID_BENEFICIARY'; END IF;
  ELSIF principal<>recipient THEN RAISE EXCEPTION 'INVALID_BENEFICIARY';
  END IF;
+ -- Legacy AI paths are published by free_access_targets from the lesson
+ -- catalogue. Full legacy ownership covers a path, never the reverse.
+ IF target LIKE 'ai:%' THEN
+   IF NOT EXISTS (SELECT FROM billing.commerce_lesson_catalog l WHERE l.path_id=course_id)
+   THEN RAISE EXCEPTION 'COURSE_UNAVAILABLE'; END IF;
+   RETURN billing.commercial_course_owned(principal,'ai','ai',NULL)
+       OR billing.commercial_course_owned(principal,'ai',course_id,NULL);
+ END IF;
  IF billing.commercial_selection_valid(principal,area_id,course_id,child) IS NOT TRUE
  THEN RAISE EXCEPTION 'COURSE_UNAVAILABLE'; END IF;
  RETURN billing.commercial_course_owned(principal,area_id,course_id,child);

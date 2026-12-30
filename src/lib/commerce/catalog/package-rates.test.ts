@@ -161,3 +161,19 @@ it("combines free access for the platform, one track and one course without losi
     ),
   ).toEqual([{ target: "line:ai", throughMs: 120 }]);
 });
+
+it("does not let an annual invitation suppress a monthly coupon with the same printed code", () => {
+  const annual = {
+    ...coupon,
+    id: randomUUID(),
+    term: "year" as const,
+    kind: "invitation" as const,
+    packageIds: [a.packageId],
+    person: user,
+    bps: 10000,
+  };
+  const sale = { ...emptyPolicy, rules: [annual, coupon] };
+  expect(
+    selectPackages(items, [line(a), line(b)], ctx, sale, { code: "TEN", group }),
+  ).toMatchObject({ ok: true, totalMinor: 45000 });
+});

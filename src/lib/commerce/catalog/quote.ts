@@ -115,8 +115,10 @@ function distribute(weights: number[], subtotal: number, bps: number) {
   const base = BigInt(subtotal);
   const target = (base * BigInt(bps) + 5_000n) / 10_000n;
   const shares = weights.map((weight, index) => {
-    const numerator = BigInt(weight) * target;
-    return { index, units: Number(numerator / base), remainder: numerator % base };
+    // Use the unrounded percentage. Rescaling by the rounded group total can
+    // charge an extra unit even to a line whose exact discount is an integer.
+    const numerator = BigInt(weight) * BigInt(bps);
+    return { index, units: Number(numerator / 10_000n), remainder: numerator % 10_000n };
   });
   const units = shares.map((row) => row.units);
   const extra = Number(target) - units.reduce((sum, value) => sum + value, 0);

@@ -333,6 +333,51 @@ describe("one private selection from the current catalogue", () => {
       }),
     20000,
   );
+  it(
+    "rounds the group only once and never increases an exact line by a cent",
+    () =>
+      isolated(async () => {
+        const small = packagePrice("EGP", "month", "1.06");
+        const rows = [
+          await seed(["ai"], [], "schedule", [small]),
+          await seed(["technical"], [], "schedule", [small]),
+          await seed(["academic"], [], "schedule", [packagePrice("EGP", "month", "10")]),
+        ];
+        await offerRule("bundle", rows, null, 1250);
+        const proof = confirmedTerms(await review(rows));
+        expect(proof.find((l) => l.original === 1000)?.bundleOff).toBe(125);
+        expect(proof.map((l) => l.bundleOff).sort((x, y) => x - y)).toEqual([13, 14, 125]);
+        expect(await accept(randomUUID(), proof)).toBe(1060);
+      }),
+    20000,
+  );
+  it(
+    "accepts a published AI path while respecting existing whole-library ownership",
+    () =>
+      isolated(async () => {
+        const id = (
+          await db.query<{ path_id: string }>(
+            "SELECT path_id FROM billing.commerce_lesson_catalog ORDER BY path_id LIMIT 1",
+          )
+        ).rows[0].path_id;
+        const course = "ai:" + id;
+        const row = await seed([], [course]);
+        const proof = confirmedTerms(await review([row]));
+        expect(await accept(randomUUID(), proof)).toBe(7000);
+        expect((await selected())[0]).toMatchObject({ document: { lines: [], courses: [course] } });
+        await db.query(
+          "INSERT INTO billing.commercial_purchases(user_id,kind,area,course,wallet_scope,amount_minor,currency,request_id,parameters,paid_at,state) VALUES($1,'lifetime_course','ai','ai','account',0,'EGP',$2,'{}',now(),'fulfilled')",
+          [user, randomUUID()],
+        );
+        await expect(review([row])).rejects.toThrow("already_owned");
+        await expect(
+          isolated(() =>
+            db.query("SELECT billing.package_owned($1,$1,'ai:no-such-published-path')", [user]),
+          ),
+        ).rejects.toThrow("COURSE_UNAVAILABLE");
+      }),
+    20000,
+  );
   it("reading an invitation uses nothing; only one confirmed selection can use it", () =>
     isolated(async () => {
       const row = await seed(["ai"]);

@@ -157,12 +157,6 @@ export function selectPackages(
   }
   if (!groups.size) return denied("already_owned");
   if (requested.data && !groups.has(requested.data.group)) return denied("invalid_coupon");
-  if (
-    requested.data &&
-    policy.rules.some((r) => r.kind === "invitation" && r.code === requested.data?.code) &&
-    (groups.size !== 1 || groups.get(requested.data.group)?.length !== 1)
-  )
-    return denied("invitation_only");
   const priced: PackageGroup[] = [];
   let totalMinor = 0;
   for (const key of [...groups.keys()].sort()) {
@@ -179,6 +173,17 @@ export function selectPackages(
       ctx,
     );
     if (!quote.ok) return quote;
+    if (
+      quote.coupon &&
+      (groups.size !== 1 || selections.length !== 1) &&
+      policy.rules.some(
+        (r) =>
+          r.id === quote.coupon?.id &&
+          r.revision === quote.coupon?.revision &&
+          r.kind === "invitation",
+      )
+    )
+      return denied("invitation_only");
     totalMinor += quote.totalMinor;
     if (!Number.isSafeInteger(totalMinor)) return denied("invalid_total");
     priced.push({ key, selections, quote });
