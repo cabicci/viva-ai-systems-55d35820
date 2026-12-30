@@ -10,9 +10,9 @@ beforeAll(async () => {
 }, 60_000);
 afterAll(async () => lab?.close());
 
-async function purchase(renewal = false, buyer = lab.user) {
+async function createMonthOrder(renewal: boolean, buyer: string) {
   await lab.actor(buyer);
-  const order = await lab.command<Order>("create_order", {
+  return lab.command<Order>("create_order", {
     key: randomUUID(),
     package: "pro",
     market: "EG",
@@ -21,8 +21,10 @@ async function purchase(renewal = false, buyer = lab.user) {
     method: "instapay",
     renewal,
   });
-  await lab.actor(lab.admin);
-  const payment = await lab.command<{ id: string }>("confirm", {
+}
+
+function confirmation(order: Order) {
+  return {
     key: randomUUID(),
     transaction_reference: randomUUID(),
     funds_verified: true,
@@ -31,7 +33,13 @@ async function purchase(renewal = false, buyer = lab.user) {
     currency: order.currency,
     received_at: new Date().toISOString(),
     allocations: [{ order_id: order.id, amount_minor: order.final_minor }],
-  });
+  };
+}
+
+async function purchase(renewal = false, buyer = lab.user) {
+  const order = await createMonthOrder(renewal, buyer);
+  await lab.actor(lab.admin);
+  const payment = await lab.command<{ id: string }>("confirm", confirmation(order));
   const { rows } = await lab.db.query<{
     start: Date;
     finish: Date;
@@ -431,3 +439,114 @@ it.each([
   },
   15_000,
 );
+
+async function withPendingReceipt(check: (order: Order, id: string) => Promise<void>) {
+  await lab.db.exec("SAVEPOINT pending_receipt");
+  try {
+    const order = await createMonthOrder(false, lab.user);
+    const id = randomUUID();
+    await lab.receipt("authorize", { order_id: order.id });
+    await lab.receipt("attach", {
+      id,
+      order_id: order.id,
+      storage_path: `${order.id}/${id}`,
+      mime: "image/png",
+      size_bytes: 100,
+      digest: "a".repeat(64),
+    });
+    const pending = await lab.command<Order>("order", { id: order.id });
+    expect(pending).toMatchObject({
+      user_id: lab.user,
+      review_status: "pending",
+      receipts: [{ id, order_id: order.id }],
+    });
+    await check(pending, id);
+  } finally {
+    await lab.db.exec("ROLLBACK TO SAVEPOINT pending_receipt; RELEASE SAVEPOINT pending_receipt");
+  }
+}
+
+it("only lets the admin confirm a pending payment for the buyer", async () => {
+  await withPendingReceipt(async (order) => {
+    const payload = confirmation(order);
+    for (const student of [lab.user, lab.other]) {
+      await lab.actor(student);
+      await expect(lab.command("confirm", payload)).rejects.toMatchObject({
+        code: "42501",
+        message: "COMMERCE_ADMIN_REQUIRED",
+      });
+      const { rows } = await lab.db.query(
+        `SELECT review_status,
+           (SELECT count(*)::int FROM billing.commerce_payments) AS payments,
+           (SELECT count(*)::int FROM billing.commerce_allocations) AS allocations,
+           (SELECT count(*)::int FROM billing.commerce_entitlements) AS rights
+         FROM billing.commerce_orders WHERE id=$1`,
+        [order.id],
+      );
+      expect(rows).toEqual([{ review_status: "pending", payments: 0, allocations: 0, rights: 0 }]);
+    }
+    await lab.actor(lab.admin);
+    const payment = await lab.command<{ id: string }>("confirm", payload);
+    const { rows } = await lab.db.query(
+      `SELECT o.review_status,e.user_id FROM billing.commerce_orders o
+       JOIN billing.commerce_allocations a ON a.order_id=o.id AND a.amount_minor=o.final_minor
+       JOIN billing.commerce_entitlements e ON e.order_id=o.id AND e.revoked_at IS NULL
+       WHERE o.id=$1 AND a.payment_id=$2`,
+      [order.id, payment.id],
+    );
+    expect(rows).toEqual([{ review_status: "confirmed", user_id: lab.user }]);
+  });
+});
+
+// lab.receipt always sets both service credentials for the buyer. Vary them
+// independently here, then roll back the failed statement and its local role.
+async function deniedReceiptRead(
+  id: string,
+  actor: string,
+  role: "authenticated" | "service_role",
+  serviceClaim: boolean,
+  message: string | RegExp,
+) {
+  await lab.db.exec("SAVEPOINT receipt_read");
+  try {
+    await lab.actor(actor, serviceClaim);
+    await lab.db.exec("SET LOCAL ROLE " + role);
+    await expect(
+      lab.db.query("SELECT public.commerce_receipt($1,'read',$2::jsonb)", [
+        actor,
+        JSON.stringify({ id }),
+      ]),
+    ).rejects.toMatchObject({
+      code: "42501",
+      message: typeof message === "string" ? message : expect.stringMatching(message),
+    });
+  } finally {
+    await lab.db.exec("ROLLBACK TO SAVEPOINT receipt_read; RELEASE SAVEPOINT receipt_read");
+  }
+}
+
+it("requires both receipt RPC execution permission and a service claim", async () => {
+  await withPendingReceipt(async (order, id) => {
+    await deniedReceiptRead(
+      id,
+      lab.user,
+      "authenticated",
+      false,
+      /permission denied for function commerce_receipt/i,
+    );
+    await deniedReceiptRead(id, lab.user, "service_role", false, "COMMERCE_SERVICE_ONLY");
+    await expect(lab.receipt("read", { id })).resolves.toMatchObject({ id, order_id: order.id });
+  });
+});
+
+it("checks receipt ownership even with the service role and claim", async () => {
+  await withPendingReceipt(async (order, id) => {
+    await deniedReceiptRead(id, lab.other, "service_role", true, "COMMERCE_RECEIPT_FORBIDDEN");
+    await expect(lab.receipt("read", { id })).resolves.toMatchObject({
+      id,
+      order_id: order.id,
+      user_id: lab.user,
+      storage_path: `${order.id}/${id}`,
+    });
+  });
+});
