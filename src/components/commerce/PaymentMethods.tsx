@@ -395,7 +395,7 @@ export function PaymentMethods({
             {w.paymentExpiry}:{" "}
             {new Date(order.expires_at).toLocaleString(locale === "en" ? "en-US" : "ar")}
           </p>
-          <p className="whitespace-pre-wrap">
+          <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">
             {paymentInstructions(order.instructions_snapshot, locale)}
           </p>
           <p className="break-all" dir="auto">
