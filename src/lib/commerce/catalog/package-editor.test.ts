@@ -50,7 +50,7 @@ describe("admin authoring", () => {
   it("separates permanent courses from recurring assistance", () => {
     const lifetime = packageDraft.parse({
       ...first,
-      courses: ["intro"],
+      courses: ["ai:intro"],
       prices: [packagePrice("USD", "permanent", "2")],
     });
     expect(canSchedule(lifetime)).toBe(true);
@@ -64,6 +64,7 @@ describe("admin authoring", () => {
   it("never trusts client-supplied approval content, actor or extra fields", () => {
     const schedule = {
       action: "schedule",
+      requestId: randomUUID(),
       packageId: randomUUID(),
       expected: 1,
       effectiveAt: new Date().toISOString(),

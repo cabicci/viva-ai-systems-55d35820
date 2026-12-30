@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { COURSE_AREAS } from "@/lib/course-system/contract";
 import { moneyToMinor } from "../admin-ui";
 
 const price = z
@@ -23,11 +24,12 @@ export function packagePrice(
     amountMinor: moneyToMinor(amount),
   });
 }
-const line = z.enum(["ai", "kids", "technical", "academic"]);
+const line = z.enum(COURSE_AREAS);
 const course = z
   .string()
   .trim()
-  .regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/);
+  .max(128)
+  .regex(/^(curriculum:)?(ai|kids|technical|academic):[A-Za-z0-9_.:-]+$/);
 const unique = (a: readonly string[]) => new Set(a).size === a.length;
 export const packageDraft = z
   .object({
@@ -47,7 +49,12 @@ export const packageDraft = z
       })
       .strict(),
   })
-  .strict();
+  .strict()
+  .refine((d) =>
+    d.courses.every(
+      (c) => !d.lines.some((l) => c.startsWith(l + ":") || c.startsWith("curriculum:" + l + ":")),
+    ),
+  );
 export type PackageDraft = z.infer<typeof packageDraft>;
 export function canSchedule(d: PackageDraft) {
   if (!d.prices.length) return false;
@@ -70,6 +77,7 @@ export function canSchedule(d: PackageDraft) {
 }
 const version = z.object({
   packageId: z.string().uuid(),
+  requestId: z.string().uuid(),
   expected: z.number().int().min(0).max(2147483646),
 });
 export const editCommand = z.discriminatedUnion("action", [

@@ -1,0 +1,12 @@
+-- Run within one transaction in the disposable editor database. Refuse to touch saved work.
+LOCK TABLE billing.package_editor_events IN ACCESS EXCLUSIVE MODE;
+DO $
+BEGIN
+  IF EXISTS (SELECT FROM billing.package_editor_events) THEN
+    RAISE EXCEPTION 'PRESERVE_PACKAGE_HISTORY';
+  END IF;
+END $$;
+DROP FUNCTION public.package_editor_command(jsonb);
+DROP FUNCTION billing.package_editor_validate(jsonb,boolean);
+DROP TABLE billing.package_editor_events;
+DROP FUNCTION billing.package_editor_immutable();
