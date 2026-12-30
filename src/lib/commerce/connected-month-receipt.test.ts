@@ -513,3 +513,95 @@ it.each(["timely", "last microsecond", "corrected rejection", "partial"])(
       expect((await definition()) === patched).toBe(true);
     }),
 );
+
+it.each(["active", "ended during review"])(
+  "credits a timely renewal at the later of approval and the existing end (%s)",
+  (kind) =>
+    scenario(async () => {
+      const prior = await create();
+      await lab.actor(lab.admin);
+      await lab.command("confirm", funds(prior));
+      // Only the existing month's date is seeded. Compute an independent reference
+      // for the active and expired cases on the same transaction clock.
+      const expired = kind === "ended during review";
+      const seed = await lab.db.query<{ id: string; start: string; finish: string }>(
+        `WITH previous AS (
+    SELECT CASE WHEN $2::boolean THEN now()-interval '1 day'-interval '1 month' ELSE now()-interval '14 days' END AS anchor
+  ), history AS (
+    UPDATE billing.commerce_orders SET created_at=anchor,expires_at=anchor+interval '48 hours',confirmed_at=anchor
+    FROM previous WHERE id=$1 AND review_status='confirmed' RETURNING id,confirmed_at
+  )
+  UPDATE billing.commerce_entitlements e SET starts_at=h.confirmed_at,
+    ends_at=CASE WHEN $2 THEN now()-interval '1 day' ELSE h.confirmed_at+interval '1 month' END
+  FROM history h WHERE e.order_id=h.id AND e.user_id=$3 AND e.revoked_at IS NULL
+  RETURNING e.id,e.starts_at::text AS start,e.ends_at::text AS finish`,
+        [prior.id, expired, lab.user],
+      );
+      expect(seed.rows).toHaveLength(1);
+      const before = seed.rows[0];
+
+      await lab.actor(lab.user);
+      const renewal = await lab.command<Order>("create_order", { ...request(), renewal: true });
+      expect(renewal.id).not.toBe(prior.id);
+      await attach(renewal);
+      await shift(renewal);
+      const when = await lab.db.query(
+        `SELECT o.start_rule='after_expiry' AND o.created_at>=e.starts_at AND o.created_at<e.ends_at
+    AND r.created_at>=o.created_at AND r.created_at<o.expires_at AND o.expires_at<now() AS timely,
+    e.ends_at<=now() AS expired, NOT EXISTS(SELECT FROM billing.commerce_entitlements WHERE order_id=o.id) AS waiting
+    FROM billing.commerce_orders o JOIN billing.commerce_receipts r ON r.order_id=o.id
+    JOIN billing.commerce_entitlements e ON e.id=$2 WHERE o.id=$1`,
+        [renewal.id, before.id],
+      );
+      expect(when.rows).toEqual([{ timely: true, expired, waiting: true }]);
+      await lab.actor(lab.admin);
+      const payment = funds(renewal);
+      payment.received_at = new Date(Date.now() - 3600000).toISOString();
+      const result = await lab.command<{ id: string }>("confirm", payment);
+      expect(await lab.command("confirm", payment)).toEqual(result);
+      const saved = await lab.db.query(
+        `SELECT previous_term.starts_at=$4::timestamptz AND previous_term.ends_at=$5::timestamptz
+      AND previous_term.revoked_at IS NULL AS preserved,
+    fresh.starts_at=greatest(o.confirmed_at,previous_term.ends_at) AND fresh.ends_at=fresh.starts_at+interval '1 month'
+      AND fresh.revoked_at IS NULL AND o.confirmed_at=now() AS full,
+    (SELECT count(*)::int FROM billing.commerce_entitlements WHERE user_id=$3) AS rights,
+    (SELECT count(*)::int FROM billing.commerce_payments WHERE user_id=$3) AS payments
+    FROM billing.commerce_orders o JOIN billing.commerce_entitlements fresh ON fresh.order_id=o.id
+    JOIN billing.commerce_entitlements previous_term ON previous_term.id=$2
+    WHERE o.id=$1 AND o.user_id=$3 AND fresh.user_id=$3 AND previous_term.user_id=$3`,
+        [renewal.id, before.id, lab.user, before.start, before.finish],
+      );
+      expect(saved.rows).toEqual([{ preserved: true, full: true, rights: 2, payments: 2 }]);
+    }),
+);
+
+it.each(["other bucket", "scheduled start", "custom duration"])(
+  "keeps delayed review restricted for %s",
+  (kind) =>
+    scenario(async () => {
+      const order = await create();
+      const proof = await attach(order);
+      await shift(order);
+      if (kind === "other bucket") {
+        const changed = await lab.db.query(
+          "UPDATE storage.objects SET bucket_id='another-bucket' WHERE bucket_id='commerce-receipts' AND name=$1 RETURNING name",
+          [order.id + "/" + proof],
+        );
+        expect(changed.rows).toHaveLength(1);
+      } else if (kind === "scheduled start") {
+        await lab.db.query(
+          "UPDATE billing.commerce_orders SET start_rule='date',requested_start=now()+interval '2 days' WHERE id=$1",
+          [order.id],
+        );
+      } else {
+        await lab.db.query("UPDATE billing.commerce_orders SET duration_days=7 WHERE id=$1", [
+          order.id,
+        ]);
+      }
+      await lab.actor(lab.admin);
+      await expect(lab.command("confirm", funds(order))).rejects.toThrow(
+        "COMMERCE_ORDER_NOT_CONFIRMABLE",
+      );
+      await noGrant(order);
+    }),
+);
