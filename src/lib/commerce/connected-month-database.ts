@@ -102,17 +102,20 @@ export async function openDatabase(
     await reportTestSchema(db);
     // Rehearse restoration without changing orders: preserve the installed
     // writer and compare owner, ACL, identity and body after replacement.
-    const writer = async () =>
+    const writer = async (name = "billing.commerce_subscription_activate(uuid)") =>
       (
         await db.query<{ id: number; owner: number; grants: string; body: string }>(
           `SELECT oid::int AS id,proowner::int AS owner,proacl::text AS grants,
        pg_get_functiondef(oid) AS body FROM pg_proc
-       WHERE oid='billing.commerce_subscription_activate(uuid)'::regprocedure`,
+       WHERE oid=to_regprocedure($1)`,
+          [name],
         )
       ).rows[0];
     const before = await writer();
+    const worker = () => writer("public.award_campaign_manual_time()");
+    const job = await worker();
     const candidate = source("drizzle/proposed/monthly_paid_start.sql");
-    const helper = "billing.monthly_book_due_freeze(uuid,text)";
+    const helper = "billing.monthly_book_due_freeze(uuid,text,uuid)";
     const absent = async () =>
       (
         await db.query<{ absent: boolean }>("SELECT to_regprocedure($1) IS NULL AS absent", [
@@ -136,6 +139,9 @@ export async function openDatabase(
     const patched = await writer();
     const same = (a: typeof before, b: typeof before) =>
       a.id === b.id && a.owner === b.owner && a.grants === b.grants;
+    const changedWorker = await worker();
+    if (!same(job, changedWorker) || job.body === changedWorker.body)
+      throw new Error("Campaign worker identity or change mismatch");
     if (!same(before, patched) || before.body === patched.body)
       throw new Error("Writer identity or change mismatch");
     const rollback = source("drizzle/proposed/monthly_paid_start.rollback.sql");
@@ -145,7 +151,7 @@ export async function openDatabase(
           `SELECT jsonb_agg(jsonb_build_array(oid,proowner,proacl,pg_get_functiondef(oid))
                   ORDER BY oid)::text AS snapshot
            FROM pg_proc WHERE oid IN ('billing.commerce_subscription_activate(uuid)'::regprocedure,
-              to_regprocedure($1))`,
+              'public.award_campaign_manual_time()'::regprocedure,to_regprocedure($1))`,
           [helper],
         )
       ).rows[0].snapshot;
@@ -171,6 +177,7 @@ export async function openDatabase(
         throw new Error("Monthly return did not fail closed: " + expected);
       await db.exec("ROLLBACK TO SAVEPOINT fixture_change; RELEASE SAVEPOINT fixture_change");
     };
+    await reject(changedWorker.body.replace("DECLARE ", "DECLARE  "), "MONTH_WORKER_MISMATCH");
     await reject(before.body, "MONTH_RETURN_INCOMPLETE");
     await reject("DROP FUNCTION " + helper, "MONTH_RETURN_INCOMPLETE");
     await reject(patched.body.replace("DECLARE ", "DECLARE  "), "MONTH_RETURN_WRITER_BODY");
@@ -194,11 +201,16 @@ export async function openDatabase(
       await db.exec(rollback);
       if (!(await absent())) throw new Error("Freeze helper survived restoration");
       const restored = await writer();
+      const restoredWorker = await worker();
+      if (!same(job, restoredWorker) || job.body !== restoredWorker.body)
+        throw new Error("Cannot restore the original campaign worker");
       if (!same(before, restored) || before.body !== restored.body)
         throw new Error("Cannot restore the original writer");
     }
     await db.exec(candidate);
     const reapplied = await writer();
+    if ((await worker()).body !== changedWorker.body)
+      throw new Error("Cannot reinstall campaign worker");
     if (!same(patched, reapplied) || reapplied.body !== patched.body || (await absent()))
       throw new Error("Monthly candidate could not be applied again");
     await db.exec("ROLLBACK TO SAVEPOINT restore_writer; RELEASE SAVEPOINT restore_writer");
