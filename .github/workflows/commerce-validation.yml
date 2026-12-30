@@ -73,8 +73,8 @@ jobs:
           const cases = months.flatMap((f) => f.assertionResults);
           const complete = cases.filter((t) => t.status === "passed");
           console.log("Monthly transfer concurrency:", complete.length, "passed of", cases.length);
-          if (months.length !== 1 || cases.length !== 5 || new Set(complete.map((t) => t.title)).size !== 5) {
-            throw new Error("Expected both transfer orderings, rollback and both free-period award races on disposable PostgreSQL 17.");
+          if (months.length !== 1 || cases.length !== 7 || new Set(complete.map((t) => t.title)).size !== 7) {
+            throw new Error("Expected both transfer orderings, rollback, both award races, 41 paid balances and both eligible operator orderings on disposable PostgreSQL 17.");
           }
           JS
         env:
