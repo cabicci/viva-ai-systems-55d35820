@@ -15,6 +15,19 @@ const selection = {
 };
 const request = () => ({ ...selection, method: "instapay", key: randomUUID() });
 
+const patch = readFileSync("drizzle/proposed/monthly_receipt_review.sql", "utf8");
+const rollback = readFileSync("drizzle/proposed/monthly_receipt_review.rollback.sql", "utf8");
+let original: string;
+async function definition() {
+  const { rows } = await lab.db.query<{
+    snapshot: string;
+  }>(`SELECT jsonb_agg(jsonb_build_array(oid,proowner,proacl,pg_get_functiondef(oid)) ORDER BY oid)::text AS snapshot
+    FROM pg_proc WHERE oid IN ('billing.commerce_previous_simple_command(text,jsonb)'::regprocedure,
+      'billing.commerce_allocate_existing(uuid,jsonb,text)'::regprocedure,
+      'billing.commerce_subscription_activate(uuid)'::regprocedure,'billing.guard_month_payment_method()'::regprocedure)`);
+  return rows[0].snapshot;
+}
+
 beforeAll(async () => {
   lab = await openMonth(false);
   await lab.db.exec(readFileSync("drizzle/proposed/monthly_payment_methods.sql", "utf8"));
@@ -23,6 +36,9 @@ beforeAll(async () => {
     (SELECT count(*)::int FROM pg_trigger WHERE tgname IN ('guard_month_transfer','guard_month_card')
       AND tgenabled='O' AND tgrelid IN ('billing.commerce_orders'::regclass,'billing.subscriptions'::regclass)) AS guards`);
   expect(rows).toEqual([{ paid: true, guards: 2 }]);
+  original = await definition();
+  await lab.db.exec(patch);
+  expect((await definition()) !== original).toBe(true);
 }, 60000);
 afterAll(async () => lab?.close());
 
@@ -308,4 +324,192 @@ it.each(["insufficient funds", "suspected reuse"])("preserves independent checks
     );
     await noGrant(order);
   }),
+);
+
+// Time protection must not weaken the existing review, amount or identity checks.
+it.each([
+  "duplicate",
+  "less than allocated",
+  "excess",
+  "wrong object",
+  "other buyer",
+  "other uploader",
+  "group",
+  "kids",
+  "coupon",
+])("checks the delayed transfer boundary: %s", (kind) =>
+  scenario(async () => {
+    const order = await create();
+    const proof = await attach(order);
+    if (kind === "duplicate") await attach(await create());
+    if (kind === "wrong object")
+      await lab.db.query(
+        "UPDATE storage.objects SET name=$1 WHERE bucket_id='commerce-receipts' AND name=$2",
+        [randomUUID() + "/" + proof, order.id + "/" + proof],
+      );
+    if (kind === "other buyer")
+      await lab.db.query("UPDATE billing.commerce_receipts SET user_id=$1 WHERE id=$2", [
+        lab.other,
+        proof,
+      ]);
+    if (kind === "other uploader")
+      await lab.db.query("UPDATE billing.commerce_receipts SET attached_by=$1 WHERE id=$2", [
+        lab.other,
+        proof,
+      ]);
+    if (kind === "group")
+      await lab.db.query(
+        `WITH g AS (INSERT INTO billing.commerce_groups(name,created_by) VALUES ('Synthetic group',$1) RETURNING id)
+    UPDATE billing.commerce_orders SET group_id=g.id FROM g WHERE commerce_orders.id=$2`,
+        [lab.admin, order.id],
+      );
+    if (kind === "kids")
+      await lab.db.query("UPDATE billing.commerce_orders SET package='kids' WHERE id=$1", [
+        order.id,
+      ]);
+    if (kind === "coupon")
+      await lab.db.query(
+        `WITH f AS (
+    INSERT INTO billing.commerce_offers(code,campaign,package,kind,value_minor,currency,duration_days,valid_from,valid_until,max_redemptions)
+    VALUES ('REVIEW_ONLY','Synthetic coupon','pro','fixed',1,'EGP',30,now()-interval '6 days',now()-interval '1 day',1) RETURNING id)
+    UPDATE billing.commerce_orders SET offer_id=f.id,original_minor=final_minor+1 FROM f WHERE commerce_orders.id=$1`,
+        [order.id],
+      );
+    await shift(order);
+    await lab.actor(lab.admin);
+    const payment = funds(order);
+    if (kind === "excess") payment.amount_minor += 1;
+    if (kind === "less than allocated") payment.amount_minor -= 1;
+    if (kind === "duplicate")
+      await expect(lab.command("confirm", payment)).rejects.toThrow(
+        "COMMERCE_RECEIPT_REUSE_REVIEW",
+      );
+    else
+      await expect(lab.command("confirm", payment)).rejects.toThrow(
+        "COMMERCE_ORDER_NOT_CONFIRMABLE",
+      );
+    await noGrant(order);
+    if (kind === "coupon")
+      expect(
+        (
+          await lab.db.query(
+            "SELECT consumed_count FROM billing.commerce_offers WHERE code='REVIEW_ONLY'",
+          )
+        ).rows,
+      ).toEqual([{ consumed_count: 0 }]);
+  }),
+);
+
+it.each(["bank", "wallet"])("preserves the delayed Pro Plus month with %s", (method) =>
+  scenario(async () => {
+    await lab.actor(lab.admin);
+    await lab.command("configure_method", {
+      code: method,
+      enabled: true,
+      currencies: ["EGP"],
+      instructions: "Synthetic transfer only",
+      destination: "Synthetic fixture",
+    });
+    await lab.actor(lab.user);
+    const order = await lab.command<Order>("create_order", {
+      ...request(),
+      package: "pro_plus",
+      method,
+    });
+    await attach(order);
+    await shift(order);
+    await lab.actor(lab.admin);
+    await lab.command("confirm", funds(order));
+    const { rows } = await lab.db.query(
+      `SELECT e.package,e.starts_at=o.confirmed_at AND e.ends_at=e.starts_at+interval '1 month' AS full
+    FROM billing.commerce_entitlements e JOIN billing.commerce_orders o ON o.id=e.order_id
+    WHERE e.order_id=$1 AND e.user_id=$2 AND e.revoked_at IS NULL`,
+      [order.id, lab.user],
+    );
+    expect(rows).toEqual([{ package: "pro_plus", full: true }]);
+  }),
+);
+
+it.each(["incomplete", "at deadline"])(
+  "keeps a second payment blocked while evidence is uncertain (%s)",
+  (kind) =>
+    scenario(async () => {
+      const order = await create();
+      await attach(order, kind !== "incomplete");
+      await shift(order);
+      if (kind === "at deadline")
+        await lab.db.query(
+          `UPDATE billing.commerce_receipts r SET created_at=o.expires_at
+    FROM billing.commerce_orders o WHERE o.id=$1 AND r.order_id=o.id`,
+          [order.id],
+        );
+      await lab.actor(lab.admin);
+      await expect(lab.command("confirm", funds(order))).rejects.toThrow(
+        "COMMERCE_ORDER_NOT_CONFIRMABLE",
+      );
+      await lab.actor(lab.user, true);
+      const { rows } = await lab.db.query<{
+        version: string;
+        id: string;
+      }>(`SELECT v.id AS version,m.id FROM billing.market_prices m
+    JOIN billing.plan_versions v ON v.id=m.plan_version_id JOIN billing.plan_catalog p ON p.id=v.plan_id
+    WHERE p.plan_key='pro' AND v.billing_interval='month' AND m.market_code='EG' AND m.status='active' ORDER BY m.id LIMIT 1`);
+      await lab.db.exec(
+        "SAVEPOINT try_card; SET LOCAL masaarat.stripe_environment='live'; SET LOCAL ROLE service_role",
+      );
+      await expect(
+        lab.db.query(
+          "SELECT public.prepare_stripe_checkout($1,$2,$3,'EG','EGP','month','cus_synthetic_receipt',$4)",
+          [lab.user, rows[0].version, rows[0].id, randomUUID()],
+        ),
+      ).rejects.toThrow("COMMERCE_PAYMENT_IN_PROGRESS");
+      await lab.db.exec("ROLLBACK TO SAVEPOINT try_card; RELEASE SAVEPOINT try_card");
+      await noGrant(order);
+    }),
+);
+
+it.each(["timely", "last microsecond", "corrected rejection", "partial"])(
+  "restores the original approval rules without deleting proof (%s)",
+  (kind) =>
+    scenario(async () => {
+      const order = await create();
+      const id = await attach(order);
+      if (kind === "last microsecond")
+        await lab.db.query(
+          `UPDATE billing.commerce_receipts r SET created_at=o.expires_at-interval '1 microsecond'
+    FROM billing.commerce_orders o WHERE o.id=$1 AND r.order_id=o.id`,
+          [order.id],
+        );
+      await shift(order);
+      await lab.actor(lab.admin);
+      if (kind === "corrected rejection") {
+        await lab.command("review", {
+          id: order.id,
+          status: "rejected",
+          reason: "Review required",
+        });
+        await lab.command("review", {
+          id: order.id,
+          status: "more_info",
+          reason: "Verified on second review",
+        });
+      }
+      const patched = await definition();
+      await lab.db.exec(rollback);
+      expect((await definition()) === original).toBe(true);
+      const payment = funds(order, order.final_minor - (kind === "partial" ? 1 : 0));
+      await expect(lab.command("confirm", payment)).rejects.toThrow(
+        "COMMERCE_ORDER_NOT_CONFIRMABLE",
+      );
+      await noGrant(order);
+      expect(
+        (
+          await lab.db.query("SELECT id FROM billing.commerce_receipts WHERE order_id=$1", [
+            order.id,
+          ])
+        ).rows,
+      ).toEqual([{ id }]);
+      await lab.db.exec(patch);
+      expect((await definition()) === patched).toBe(true);
+    }),
 );
