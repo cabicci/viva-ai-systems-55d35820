@@ -543,15 +543,19 @@ it.each([false, true])(
   120_000,
 );
 
-it("checks out only Pro monthly in Egypt by InstaPay with the global pause still active", async () => {
-  vi.clearAllMocks();
-  const lab = await openMonth(false);
-  try {
-    await lab.db.exec(readFileSync("drizzle/proposed/monthly_instapay_only.sql", "utf8"));
-    transport.firstRelease = true;
-    await journey(lab);
-  } finally {
-    transport.firstRelease = false;
-    await lab.close();
-  }
-}, 120_000);
+it.each([false, true])(
+  "checks out only Pro monthly in Egypt by InstaPay with the global pause still active (free campaign: %s)",
+  async (free) => {
+    vi.clearAllMocks();
+    const lab = await openMonth(free);
+    try {
+      await lab.db.exec(readFileSync("drizzle/proposed/monthly_instapay_only.sql", "utf8"));
+      transport.firstRelease = true;
+      await journey(lab);
+    } finally {
+      transport.firstRelease = false;
+      await lab.close();
+    }
+  },
+  120_000,
+);
