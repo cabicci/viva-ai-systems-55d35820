@@ -271,7 +271,10 @@ async function journey(lab: MonthLab) {
       currency: quote.currency,
       review_status: "awaiting_receipt",
     });
-    expect(dialog.getByText(order.reference)).toBeVisible();
+    const orderReference = dialog.getByText(order.reference, { selector: "bdi" });
+    expect(orderReference).toBeVisible();
+    expect(orderReference.textContent).toBe(order.reference);
+    expect(orderReference).toHaveClass("break-all");
     expect(dialog.getByText(`${w.duration}: ${w.month}`)).toBeVisible();
     expect(dialog.getByText(`${w.amount}: ${amount}`.replace(/\s+/g, " "))).toBeVisible();
     expect(dialog.getByText(order.instructions_snapshot.destination)).toBeVisible();

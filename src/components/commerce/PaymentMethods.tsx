@@ -375,7 +375,7 @@ export function PaymentMethods({
   const paymentContent = order ? (
     <div className="space-y-3 rounded-xl border p-4">
       <h3 className="font-bold">
-        {w.reference}: <bdi>{order.reference}</bdi>
+        {w.reference}: <bdi className="break-all">{order.reference}</bdi>
       </h3>
       <p>
         {w.amount}: {formatAmount(order.final_minor, order.currency, locale)}
