@@ -279,6 +279,52 @@ describe("target-only immediate worker entrypoint", () => {
   });
 });
 
+describe("manual campaign time in the packaged cron batch", () => {
+  it.each(["legacy", "zero failures", "partial", "database error", "disabled"] as const)(
+    "reports only the public award result and continues mail delivery (%s)",
+    async (mode) => {
+      environment.CAMPAIGN_MANUAL_TIME_ENABLED = mode === "disabled" ? "false" : "true";
+      environment.ACCOUNT_WELCOME_ENABLED = "true";
+      environment.SUBSCRIPTION_MAIL_ENABLED = "true";
+      environment.RESEND_API_KEY = "synthetic-existing-mail-key";
+      environment.RESEND_FROM_EMAIL = "notifications@mail.masaarat.ai";
+      const award = "award_campaign_manual_time";
+      const detail = "synthetic-private-diagnostic";
+      rpc.mockImplementation(async (name) => {
+        if (name !== award) return { data: [], error: null };
+        if (mode === "legacy") return { data: { awarded: 3 }, error: null };
+        return {
+          data: { awarded: 3, failed: mode === "partial" ? 1 : 0, detail },
+          error: mode === "database error" ? { message: detail } : null,
+        };
+      });
+
+      const response = await call(undefined, JSON.stringify({ source: "cron" }));
+      const body = await response.json();
+      const failed = mode === "partial" || mode === "database error";
+      expect(response.status).toBe(failed ? 503 : 200);
+      expect(rpc.mock.calls.filter(([name]) => name === award)).toEqual(
+        mode === "disabled" ? [] : [[award]],
+      );
+      if (mode === "disabled") expect(body.campaign_manual_time).toBeNull();
+      else if (failed) expect(body.campaign_manual_time).toEqual({ error: "mail_stream_failed" });
+      else expect(body.campaign_manual_time).toEqual({ awarded: 3 });
+      expect(JSON.stringify(body)).not.toContain(detail);
+      expect(body).toMatchObject({
+        welcome: { accepted: 0, deferred: 0 },
+        subscription: { accepted: 0, deferred: 0 },
+      });
+      expect(rpc.mock.calls.map(([name]) => name)).toContain("claim_account_welcome_emails_v2");
+      expect(rpc).toHaveBeenCalledWith("technical_mail_command", {
+        p_action: "claim",
+        p_data: {},
+      });
+      expect(send).not.toHaveBeenCalled();
+      expectNoErasure();
+    },
+  );
+});
+
 describe("mail and account deletion are independently authorized", () => {
   it.each([
     ["true", "true"],

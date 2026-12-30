@@ -2,7 +2,7 @@ import { createClient } from "npm:@supabase/supabase-js@2.105.4";
 import { sendTransactionalEmail } from "../_shared/resend.ts";
 import { runContactAutomationJob } from "../_shared/contact-automation-worker.ts";
 import { contactMailEnabled } from "../_shared/contact-mail-enabled.ts";
-import { runMailStreams } from "./streams.ts";
+import { manualTimeResult, runMailStreams } from "./streams.ts";
 import { authorizedWelcomeJob, runWelcomeJob, runSubscriptionMailJob } from "./handler.ts";
 import { readImmediateMailTarget } from "../_shared/immediate-mail-request.ts";
 import { runCommercePaymentMailJob } from "../_shared/commerce-payment-mail-worker.ts";
@@ -136,7 +136,7 @@ Deno.serve(async (request) => {
         ? async () => {
             const result = await db.rpc("award_campaign_manual_time");
             if (result.error) throw new Error("campaign_manual_time_failed");
-            return result.data;
+            return manualTimeResult(result.data);
           }
         : null,
       campaign_stripe_time: stripeCampaignTimeEnabled
