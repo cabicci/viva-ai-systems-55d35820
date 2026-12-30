@@ -10,8 +10,8 @@ REVOKE ALL ON FUNCTION billing.package_month_end(timestamptz,integer) FROM PUBLI
 -- Boundaries are [start,end). Rebase only after a gap or a real extension.
 CREATE FUNCTION billing.package_term_span(
  previous_end timestamptz, previous_anchor timestamptz, previous_months integer,
- duration text, available timestamptz, coverage tstzmultirange
-) RETURNS TABLE(starts_at timestamptz,ends_at timestamptz,anchor_at timestamptz,months integer)
+ duration text, available timestamptz, coverage tstzmultirange, agreed tstzrange DEFAULT NULL
+) RETURNS TABLE(starts_at timestamptz,ends_at timestamptz,anchor_at timestamptz,months integer,nominal tstzrange)
 LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path=pg_catalog SET timezone='UTC' AS $span$
 DECLARE
  zone_name constant text:='Africa/Cairo';
@@ -34,6 +34,8 @@ BEGIN
    months:=previous_months+added;
  END IF;
  original_end:=billing.package_month_end(anchor_at,months);
+ nominal:=coalesce(agreed,tstzrange(original_start,original_end,'[)'));
+ IF isempty(nominal) OR lower_inf(nominal) OR upper_inf(nominal) THEN RAISE EXCEPTION 'INVALID_PERIOD'; END IF;
  starts_at:=original_start;
  IF coverage @> starts_at THEN
    SELECT upper(w) INTO STRICT starts_at FROM unnest(coverage) w WHERE w @> original_start;
@@ -43,9 +45,11 @@ BEGIN
  END IF;
  -- Compare the promised elapsed time and the local calendar separately across DST.
  local_end:=greatest(billing.package_month_end(anchor_at,months),
-   ((starts_at AT TIME ZONE zone_name) + ((original_end AT TIME ZONE zone_name)
-   -(original_start AT TIME ZONE zone_name))) AT TIME ZONE zone_name);
- elapsed_end:=greatest(billing.package_month_end(anchor_at,months),starts_at+(original_end-original_start));
+   ((starts_at AT TIME ZONE zone_name) + ((upper(nominal) AT TIME ZONE zone_name)
+   -(lower(nominal) AT TIME ZONE zone_name))) AT TIME ZONE zone_name);
+ -- A shifted Cairo calendar day need not contain 24 hours. Preserve the
+ -- promised local interval first, then measure actual interruptions as well.
+ elapsed_end:=local_end;
  FOR span IN SELECT w FROM unnest(coverage) w WHERE lower(w)>starts_at ORDER BY lower(w) LOOP
    EXIT WHEN lower(span)>=greatest(local_end,elapsed_end);
    IF upper_inf(span) THEN RETURN NEXT; RETURN; END IF;
@@ -56,7 +60,7 @@ BEGIN
  ends_at:=greatest(local_end,elapsed_end);
  RETURN NEXT;
 END $span$;
-REVOKE ALL ON FUNCTION billing.package_term_span(timestamptz,timestamptz,integer,text,timestamptz,tstzmultirange)
+REVOKE ALL ON FUNCTION billing.package_term_span(timestamptz,timestamptz,integer,text,timestamptz,tstzmultirange,tstzrange)
  FROM PUBLIC,anon,authenticated,service_role;
 
 -- Resolve earlier scopes from immutable audit snapshots, even after a window
@@ -120,12 +124,28 @@ CREATE VIEW billing.package_right_parts WITH (security_invoker=true) AS
  ) p;
 REVOKE ALL ON billing.package_right_parts FROM PUBLIC,anon,authenticated,service_role;
 
+-- Preserve exactly what was promised for this addition when its line began.
+-- No freeze time is included in the interval. A later campaign can delay
+-- this term, but never shorten it or award the same free time twice.
+CREATE TABLE billing.package_term_promises (
+ source_line uuid NOT NULL REFERENCES billing.package_activations(source_line),
+ scope_key text NOT NULL,
+ cycle integer NOT NULL CHECK (cycle BETWEEN 1 AND 12),
+ promise tstzrange NOT NULL CHECK(NOT isempty(promise) AND isfinite(lower(promise))
+   AND isfinite(upper(promise)) AND lower_inc(promise) AND NOT upper_inc(promise)),
+ PRIMARY KEY(source_line,scope_key,cycle)
+);
+ALTER TABLE billing.package_term_promises ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON billing.package_term_promises FROM PUBLIC,anon,authenticated,service_role;
+CREATE TRIGGER immutable_package_term_promises BEFORE UPDATE OR DELETE OR TRUNCATE ON billing.package_term_promises
+ FOR EACH STATEMENT EXECUTE FUNCTION billing.package_editor_immutable();
+
 -- Read only. No caller-supplied instant or allowance, and no mutation on refresh.
 CREATE FUNCTION billing.package_periods(who uuid,recipient uuid)
 RETURNS TABLE(
  source_line uuid,package_id uuid,revision integer,scope_key text,cycle integer,
  starts_at timestamptz,ends_at timestamptz,paused boolean,permanent boolean,
- questions integer,videos boolean,reviews boolean
+ questions integer,videos boolean,reviews boolean,nominal tstzrange
 )
 LANGUAGE plpgsql SECURITY INVOKER SET search_path=pg_catalog AS $periods$
 DECLARE
@@ -141,7 +161,8 @@ BEGIN
  IF who IS NULL OR recipient IS NULL OR billing.commercial_account_allowed(who) IS NOT TRUE THEN RETURN; END IF;
  IF who<>recipient AND curriculum_private.child_allowed(who,recipient) IS NOT TRUE THEN RETURN; END IF;
  FOR p IN
-   SELECT x.* FROM billing.package_right_parts x
+   SELECT x.*,m.promise FROM billing.package_right_parts x
+   LEFT JOIN billing.package_term_promises m ON (m.source_line,m.scope_key,m.cycle)=(x.source_line,x.scope_key,x.cycle)
    WHERE x.beneficiary=recipient AND x.buyer=who
    ORDER BY x.scope_key,x.activated_at,x.source_line,x.cycle
  LOOP
@@ -151,6 +172,7 @@ BEGIN
    source_line:=p.source_line;package_id:=p.package_id;revision:=p.revision;
    scope_key:=p.scope_key;cycle:=p.cycle;questions:=p.allowance;
    videos:=p.videos;reviews:=p.reviews;
+   nominal:=p.promise;
    permanent:=p.duration='permanent';
    IF permanent THEN
      starts_at:=p.activated_at;ends_at:=NULL;paused:=false;
@@ -159,7 +181,8 @@ BEGIN
    ELSE
      cover:=billing.package_coverage(p.scopes,p.allowance>0);
      SELECT * INTO STRICT span FROM billing.package_term_span(
-       last_end,anchor,count_months,p.duration,p.activated_at,cover);
+       last_end,anchor,count_months,p.duration,p.activated_at,cover,p.promise);
+     nominal:=span.nominal;
      starts_at:=span.starts_at;ends_at:=span.ends_at;
      pending:=ends_at IS NULL;
      paused:=pending OR ((cover @> statement_timestamp()) AND statement_timestamp()>=p.activated_at
@@ -170,3 +193,30 @@ BEGIN
  END LOOP;
 END $periods$;
 REVOKE ALL ON FUNCTION billing.package_periods(uuid,uuid) FROM PUBLIC,anon,authenticated,service_role;
+
+-- Capture all components together. The original terms, recipient and time
+-- come from the locked selection. Only this statement's new lines are pinned.
+CREATE FUNCTION billing.package_capture_promises() RETURNS trigger
+LANGUAGE plpgsql SECURITY INVOKER SET search_path=pg_catalog AS $capture$
+BEGIN
+ INSERT INTO billing.package_term_promises(source_line,scope_key,cycle,promise)
+   SELECT p.source_line,p.scope_key,p.cycle,p.nominal
+   FROM (
+      SELECT DISTINCT s.buyer,t.beneficiary FROM activated a
+        JOIN billing.package_chosen_terms t USING(selection_id,source_line)
+        JOIN billing.package_selections s ON s.id=t.selection_id
+   ) person
+   CROSS JOIN LATERAL billing.package_periods(person.buyer,person.beneficiary) p
+   JOIN activated fresh ON fresh.source_line=p.source_line
+   WHERE NOT p.permanent AND p.nominal IS NOT NULL;
+ IF EXISTS(
+   SELECT FROM activated a JOIN billing.package_right_parts r USING(selection_id,source_line)
+   WHERE r.duration<>'permanent' AND NOT EXISTS (
+     SELECT FROM billing.package_term_promises q
+     WHERE (q.source_line,q.scope_key,q.cycle)=(r.source_line,r.scope_key,r.cycle))
+ ) THEN RAISE EXCEPTION 'UNVERIFIED_PERIOD'; END IF;
+ RETURN NULL;
+END $capture$;
+REVOKE ALL ON FUNCTION billing.package_capture_promises() FROM PUBLIC,anon,authenticated,service_role;
+CREATE TRIGGER capture_package_promises AFTER INSERT ON billing.package_activations
+ REFERENCING NEW TABLE AS activated FOR EACH STATEMENT EXECUTE FUNCTION billing.package_capture_promises();

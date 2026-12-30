@@ -629,6 +629,99 @@ describe("one private selection from the current catalogue", () => {
       }),
     20000,
   );
+  it("keeps the full promised month of a second term even if only its predecessor was frozen", () =>
+    isolated(async () => {
+      const sequence = async (before: boolean) =>
+        (
+          await db.query(
+            `
+        WITH first_period AS (
+          SELECT * FROM billing.package_term_span(NULL,NULL,NULL,'month','2026-12-20 10:00+02',
+            '{[2027-01-01 10:00+02,2027-01-16 10:00+02)}'::tstzmultirange)
+        )
+        SELECT
+          to_char(s.ends_at AT TIME ZONE 'Africa/Cairo','YYYY-MM-DD HH24:MI') AS first_end,
+          to_char(n.starts_at AT TIME ZONE 'Africa/Cairo','YYYY-MM-DD HH24:MI') AS second_start,
+          to_char(n.ends_at AT TIME ZONE 'Africa/Cairo','YYYY-MM-DD HH24:MI') AS second_end
+        FROM first_period s CROSS JOIN LATERAL billing.package_term_span(
+          s.ends_at,s.anchor_at,s.months,'month',CASE WHEN $1::boolean THEN '2026-12-23 10:00+02' ELSE '2027-01-23 10:00+02' END::timestamptz,
+          '{[2027-01-01 10:00+02,2027-01-16 10:00+02)}'::tstzmultirange,
+          CASE WHEN $1 THEN tstzrange('2027-01-20 10:00+02','2027-02-20 10:00+02','[)') END) n`,
+            [before],
+          )
+        ).rows[0];
+      expect(await sequence(true)).toEqual({
+        first_end: "2027-02-04 10:00",
+        second_start: "2027-02-04 10:00",
+        second_end: "2027-03-07 10:00",
+      });
+      expect(await sequence(false)).toMatchObject({
+        second_start: "2027-02-04 10:00",
+        second_end: "2027-03-04 10:00",
+      });
+    }));
+  it(
+    "pins each duration once even for two activations received together",
+    () =>
+      isolated(async () => {
+        const item = await seed(["ai"]);
+        const a = await confirm([item]),
+          b = await confirm([item]);
+        await db.query(
+          `INSERT INTO billing.package_activations(selection_id,source_line,evidence_id)
+       SELECT selection_id,source_line,gen_random_uuid() FROM billing.package_chosen_terms
+       WHERE selection_id IN ($1,$2) ORDER BY selection_id`,
+          [a, b],
+        );
+        const lines = (await periods()).filter((r) => r.scope_key === "ai");
+        expect(lines).toHaveLength(2);
+        expect(lines[0].ends_at).toEqual(lines[1].starts_at);
+        const saved = async () =>
+          (
+            await db.query(
+              "SELECT promise::text AS span FROM billing.package_term_promises ORDER BY scope_key,cycle,promise",
+            )
+          ).rows;
+        const original = await saved();
+        expect(original).toHaveLength(4);
+        await db.exec(`INSERT INTO billing.free_access_windows(title,targets,starts_at,ends_at,enabled,assistant_questions)
+       VALUES ('After purchase',ARRAY['line:ai'],clock_timestamp()+interval '1 day',clock_timestamp()+interval '16 days',true,0)`);
+        const after = (await periods()).filter((r) => r.scope_key === "ai");
+        expect(after[0].ends_at).toEqual(after[1].starts_at);
+        expect(await saved()).toEqual(original);
+        expect(after[1].ends_at!.getTime() - after[1].starts_at!.getTime()).toBeGreaterThanOrEqual(
+          lines[1].ends_at!.getTime() - lines[1].starts_at!.getTime(),
+        );
+        await expect(
+          isolated(() => db.exec("DELETE FROM billing.package_term_promises")),
+        ).rejects.toThrow("PACKAGE_HISTORY_IMMUTABLE");
+      }),
+    20000,
+  );
+  it("preserves the duration agreed after an earlier offer, not the original unadjusted anniversary", () =>
+    isolated(async () => {
+      const end = async (start: string, from: string, until: string, windows = "{}") =>
+        (
+          await db.query<{ v: string }>(
+            `
+ SELECT to_char(ends_at AT TIME ZONE 'Africa/Cairo','YYYY-MM-DD HH24:MI') AS v
+ FROM billing.package_term_span(NULL,NULL,NULL,'month',
+    $1::timestamp AT TIME ZONE 'Africa/Cairo',$4::tstzmultirange,
+    tstzrange($2::timestamp AT TIME ZONE 'Africa/Cairo',$3::timestamp AT TIME ZONE 'Africa/Cairo','[)'))`,
+            [start + " 10:00", from + " 10:00", until + " 10:00", windows],
+          )
+        ).rows[0].v;
+      expect(await end("2027-04-01", "2027-03-01", "2027-04-01")).toBe("2027-05-02 10:00");
+      expect(await end("2027-03-07", "2027-02-20", "2027-03-20")).toBe("2027-04-07 10:00");
+      expect(
+        await end(
+          "2027-02-04",
+          "2027-01-20",
+          "2027-02-20",
+          "{[2027-02-10 10:00+02,2027-02-13 10:00+02)}",
+        ),
+      ).toBe("2027-03-10 10:00");
+    }));
   it("keeps the new reader and writer private and reverses an unused installation", () =>
     isolated(async () => {
       expect(

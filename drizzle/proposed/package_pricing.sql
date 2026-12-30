@@ -127,7 +127,7 @@ BEGIN
    SELECT FROM jsonb_array_elements_text(terms.document->'courses') c
    WHERE billing.package_owned(owner_id,terms.beneficiary,c))
  THEN RAISE EXCEPTION 'ALREADY_OWNED'; END IF;
- NEW.activated_at:=statement_timestamp();
+ NEW.activated_at:=clock_timestamp();
  IF NEW.activated_at<terms.pinned_at THEN RAISE EXCEPTION 'INVALID_ACTIVATION_TIME'; END IF;
  RETURN NEW;
 END $activate$;
