@@ -134,3 +134,17 @@ it("requires a verified discount to grant, and a current quote for a transfer", 
       .kind,
   ).toBe("card_offer");
 });
+
+it("uses explicit card settings while retaining the legacy server check with no row", () => {
+  const stripe = { ...transfer, code: "stripe", destination: "", instructions: "" };
+  expect(paymentOptions([stripe], "EGP", checkoutMethods).available("stripe")).toBe(true);
+  expect(paymentOptions([], "EGP", checkoutMethods).available("stripe")).toBe(true);
+  expect(
+    paymentOptions([{ ...stripe, enabled: false }], "EGP", checkoutMethods).available("stripe"),
+  ).toBe(false);
+  expect(
+    paymentOptions([{ ...stripe, currencies: ["EGP"] }], "USD", checkoutMethods).available(
+      "stripe",
+    ),
+  ).toBe(true);
+});

@@ -123,6 +123,7 @@ export function PaymentMethods({
   const [requestKey, setRequestKey] = useState(() => crypto.randomUUID());
   const [renewal, setRenewal] = useState(false);
 
+  const [explicit, setExplicit] = useState(false);
   const inventoryReady = inventoryState === "ready";
   const options = paymentOptions(
     inventoryReady ? methods : [],
@@ -136,6 +137,7 @@ export function PaymentMethods({
     !paused &&
     !limited &&
     inventoryReady &&
+    !explicit &&
     requestedMethod !== "stripe" &&
     !options.available(requestedMethod) &&
     options.cardAvailable;
@@ -408,6 +410,7 @@ export function PaymentMethods({
               value={method}
               onChange={(e) => {
                 if (disabled || actionInFlight.current) return;
+                setExplicit(true);
                 setMethod(e.target.value);
                 setQuote(undefined);
               }}

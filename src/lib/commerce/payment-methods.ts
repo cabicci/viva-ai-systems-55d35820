@@ -21,7 +21,8 @@ export function paymentOptions(
         (!egpOnly(code) || currency === "EGP");
       return { code, available };
     });
-  const cardAvailable = allowed.includes("stripe");
+  const card = methods.find((m) => m.code === "stripe");
+  const cardAvailable = allowed.includes("stripe") && card?.enabled !== false;
   function available(code: string): code is CheckoutMethod {
     if (code === "stripe") return cardAvailable;
     return isTransfer(code) && transfers.some((item) => item.code === code && item.available);
