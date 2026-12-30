@@ -16,11 +16,11 @@ try {
   await page.goto(url,{waitUntil:"load",timeout:30000});
   await page.waitForFunction(()=>document.getElementById("result")?.textContent,{},{timeout:30000}).catch(()=>{});
   const result=await page.locator("#result").textContent();
-  const matches=/^PASS (\d+) 4$/.exec(result);
+  const matches=/^PASS (\d+) 5$/.exec(result);
   if(!matches||Number(matches[1])>=30000||csp||failure||remote){
-    console.log("BROWSER_FAIL",/^FAIL [a-z]+$/.test(result)?result.slice(5):"output",csp,failure,remote);
+    console.log("BROWSER_FAIL",/^FAIL [a-z]+ (?:[A-Z0-9]{5}|NONE)$/.test(result)?result.slice(5):"output NONE",csp,failure,remote);
     process.exitCode=1;
-  } else console.log("BROWSER_OK",Number(matches[1]),4,remote);
+  } else console.log("BROWSER_OK",Number(matches[1]),5,remote);
 } finally {
   await browser.close();
 }

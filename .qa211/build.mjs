@@ -3,7 +3,8 @@ import { readFile, writeFile } from "node:fs/promises";
 import { randomUUID, createHash } from "node:crypto";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { session, method } from "./session.mjs";
+import { PGlite } from "@electric-sql/pglite";
+import { session, method, verifySeed, errorCode } from "./session.mjs";
 const req = createRequire(import.meta.url);
 const {build} = createRequire(req.resolve("vite"))("esbuild");
 const temp = join(process.cwd(), ".qa211");
@@ -35,6 +36,11 @@ try {
     seed[key]=(await readFile(join(pg,name))).toString("base64");
   }
   console.log("SEED_OK",Math.round(performance.now()-started),database.length);
+  phase="restore";
+  const restored=await PGlite.create({loadDataDir:new Blob([database],{type:"application/x-gzip"})});
+  try { await verifySeed(restored, people, name=>{phase=name;}); }
+  finally { await restored.close(); }
+  console.log("NODE_OK 5");
   phase="bundle";
   const result = await build({...common, entryPoints:[join(temp,"probe.mjs")],
     platform:"browser", format:"iife", target:"chrome140", minify:true, metafile:true,
@@ -57,6 +63,6 @@ try {
   console.log("SIZE_OK",Buffer.byteLength(html));
 } catch(e) {
   const loc=e.errors?.[0]?.location;
-  console.error("BUILD_FAIL",phase,Number(loc?.line)||0);
+  console.error("BUILD_FAIL",phase,errorCode(e),Number(loc?.line)||0);
   process.exitCode=1;
 }
