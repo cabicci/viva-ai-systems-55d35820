@@ -1170,13 +1170,23 @@ describe("one private selection from the current catalogue", () => {
     "binds an original AI path to its own lessons and leaves anonymous execution disabled",
     () =>
       isolated(async () => {
-        const row = (
+        const [owned, other] = (
           await db.query<{ path_id: string; lesson_id: string }>(
-            "SELECT path_id,lesson_id FROM billing.commerce_lesson_catalog ORDER BY path_id,lesson_id LIMIT 1",
+            "SELECT path_id,min(lesson_id) AS lesson_id FROM billing.commerce_lesson_catalog WHERE NOT billing.assistant_free_lesson(lesson_id) GROUP BY path_id ORDER BY path_id LIMIT 2",
           )
-        ).rows[0];
-        await activate(await confirm([await seed([], ["ai:" + row.path_id])]));
-        expect(await canRead(user, user, "ai", "ai", row.lesson_id)).toBe(true);
+        ).rows;
+        expect(other.path_id).not.toBe(owned.path_id);
+        const readLesson = (lesson: string) => canRead(user, user, "ai", "ai", lesson);
+        // The installed AI reader requires service identity. Only this savepoint sets the claim.
+        await db.query(
+          "SELECT set_config('request.jwt.claim.sub',$1,true),set_config('request.jwt.claim.role','service_role',true)",
+          [user],
+        );
+        expect(await readLesson(owned.lesson_id)).toBe(false);
+        expect(await readLesson(other.lesson_id)).toBe(false);
+        await activate(await confirm([await seed([], ["ai:" + owned.path_id])]));
+        expect(await readLesson(owned.lesson_id)).toBe(true);
+        expect(await readLesson(other.lesson_id)).toBe(false);
         expect(await canRead(user, user, "ai", "ai", "__course__")).toBe(false);
         expect(await canRead(user, user, "ai", "ai", "missing-lesson-for-test")).toBe(false);
         expect(
@@ -1268,6 +1278,12 @@ describe("one private selection from the current catalogue", () => {
           [user, c.source_key, id],
         );
         expect(await questionSources()).toMatchObject([{ origin: "campaign", remaining: 0 }]);
+        await db.query("UPDATE billing.free_access_windows SET assistant_questions=5 WHERE id=$1", [
+          id,
+        ]);
+        expect(await questionSources()).toMatchObject([
+          { origin: "campaign", units: 5, remaining: 3 },
+        ]);
       }),
     20000,
   );

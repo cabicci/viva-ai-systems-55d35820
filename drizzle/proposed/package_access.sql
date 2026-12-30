@@ -134,12 +134,11 @@ BEGIN
  ), all_sources AS (
     SELECT * FROM free UNION ALL SELECT * FROM active
  )
- SELECT s.source_key,s.anchor,s.valid_until,least(s.units,u.unit_limit),
-    greatest(0,least(s.units,u.unit_limit)-coalesce(u.used,0)-coalesce(u.reserved,0))::integer,s.origin
+ SELECT s.source_key,s.anchor,s.valid_until,s.units,
+    greatest(0,s.units-coalesce(u.used,0)-coalesce(u.reserved,0))::integer,s.origin
  FROM all_sources s
  LEFT JOIN LATERAL (
-   SELECT min(p.unit_limit) AS unit_limit,
-     sum(p.used) AS used,sum(p.reserved) AS reserved
+   SELECT sum(p.used) AS used,sum(p.reserved) AS reserved
    FROM billing.assistant_allowance_periods p
    WHERE p.user_id=principal AND p.source_key=s.source_key
      AND (s.origin='package' OR p.starts_at=s.anchor)
