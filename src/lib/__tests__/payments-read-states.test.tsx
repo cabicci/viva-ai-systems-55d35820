@@ -22,7 +22,7 @@ const state = vi.hoisted(() => ({
 vi.mock("@tanstack/react-router", () => ({
   createFileRoute: () => (options: { component: ComponentType }) => {
     state.Page = options.component;
-    return { ...options, useSearch: () => ({ order: state.order }) };
+    return { ...options, useSearch: () => ({ order: state.order, locale: state.locale }) };
   },
   useNavigate: () => state.navigate,
   Link: ({ children, to }: { children: ReactNode; to: string }) => <a href={to}>{children}</a>,
@@ -113,7 +113,18 @@ it("redirects a signed-out visitor without mounting protected orders", () => {
   expect(screen.queryByRole("heading", { name: "Orders" })).toBeNull();
   expect(state.navigate).toHaveBeenCalledWith({
     to: "/login",
-    search: { order: "synthetic-order", paymentView: "customer" },
+    search: { order: "synthetic-order", paymentView: "customer", locale: "en" },
+    replace: true,
+  });
+  expect(state.command).not.toHaveBeenCalled();
+});
+it("keeps the language when a session expires without an order", () => {
+  state.user = null;
+  state.locale = "ar-Gulf";
+  setup();
+  expect(state.navigate).toHaveBeenCalledWith({
+    to: "/login",
+    search: { locale: "ar-Gulf" },
     replace: true,
   });
   expect(state.command).not.toHaveBeenCalled();

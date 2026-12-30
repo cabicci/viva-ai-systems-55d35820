@@ -49,7 +49,8 @@ export const Route = createFileRoute("/admin/commerce")({
     ],
   }),
   validateSearch: parsePaymentSearch,
-  beforeLoad: ({ search }) => guardPaymentLink(requireAdminBeforeLoad, search.order, "admin"),
+  beforeLoad: ({ search }) =>
+    guardPaymentLink(requireAdminBeforeLoad, search.order, "admin", search.locale),
   component: CommerceAdminRoute,
 });
 function CommerceAdminRoute() {

@@ -24,6 +24,40 @@ describe("private payment deep links", () => {
       }
     },
   );
+  it.each(["customer", "admin"] as const)(
+    "preserves supported language and only the intended %s order on login",
+    async (view) => {
+      for (const locale of ["en", "ar-MSA", "ar-Gulf"]) {
+        for (const id of [undefined, order]) {
+          const search = parsePaymentSearch({ order: id, locale, returnTo: "//other.example" });
+          const guard = vi.fn().mockRejectedValue(redirect({ to: "/login" }));
+          const expected = id ? { locale, order: id, paymentView: view } : { locale };
+          try {
+            await guardPaymentLink(guard, search.order, view, search.locale);
+            throw new Error("expected redirect");
+          } catch (error) {
+            if (!isRedirect(error)) throw error;
+            expect(error.options.to).toBe("/login");
+            expect(error.options.search).toEqual(expected);
+            expect(parsePaymentSearch(expected)).toEqual({ locale, order: id });
+          }
+        }
+      }
+    },
+  );
+  it("rejects invalid languages and leaves the default login and MFA redirects alone", async () => {
+    expect(parsePaymentSearch({ locale: "//other.example", order })).toEqual({ order });
+    for (const locale of ["//other.example", "ar-EG"]) {
+      const login = redirect({ to: "/login" });
+      await expect(
+        guardPaymentLink(vi.fn().mockRejectedValue(login), undefined, "admin", locale),
+      ).rejects.toBe(login);
+    }
+    const mfa = redirect({ to: "/account" });
+    await expect(
+      guardPaymentLink(vi.fn().mockRejectedValue(mfa), order, "admin", "en"),
+    ).rejects.toBe(mfa);
+  });
   it("preserves authorization failures and non-admin redirects", async () => {
     const denied = redirect({ to: "/dashboard" });
     await expect(

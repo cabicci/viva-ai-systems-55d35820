@@ -43,16 +43,19 @@ export const Route = createFileRoute("/payments")({
       { name: "robots", content: "noindex, nofollow" },
     ],
   }),
-  validateSearch: (raw: Record<string, unknown>): { order?: string; invalidOrder?: boolean } => {
-    const { order } = parsePaymentSearch(raw);
-    if (raw.order !== undefined && !order) return { invalidOrder: true };
-    return { order: order?.toLowerCase() };
+  validateSearch: (
+    raw: Record<string, unknown>,
+  ): { order?: string; invalidOrder?: boolean; locale?: string } => {
+    const { order, ...language } = parsePaymentSearch(raw);
+    if (raw.order !== undefined && !order) return { ...language, invalidOrder: true };
+    return { ...language, order: order?.toLowerCase() };
   },
-  beforeLoad: ({ search }) => guardPaymentLink(requireAuthBeforeLoad, search.order, "customer"),
+  beforeLoad: ({ search }) =>
+    guardPaymentLink(requireAuthBeforeLoad, search.order, "customer", search.locale),
   component: PaymentRoute,
 });
 function PaymentRoute() {
-  const { order } = Route.useSearch();
+  const { order, locale } = Route.useSearch();
   const { user, loading } = useAuth();
   const ready = !loading && !!user;
 
@@ -64,7 +67,9 @@ function PaymentRoute() {
         tabIndex={-1}
         className={ready ? "mx-auto max-w-5xl space-y-6 px-4 py-8" : undefined}
       >
-        <AuthSessionGate loginSearch={order ? { order, paymentView: "customer" } : undefined}>
+        <AuthSessionGate
+          loginSearch={order ? { locale, order, paymentView: "customer" } : { locale }}
+        >
           <Payments />
         </AuthSessionGate>
       </main>

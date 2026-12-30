@@ -33,7 +33,8 @@ vi.mock("@/lib/admin-route-guard", () => ({
 }));
 vi.mock("@/lib/commerce/payment-links", () => ({
   parsePaymentSearch: (x: unknown) => x,
-  guardPaymentLink: (guard: any, order: unknown, audience: unknown) => guard(order, audience),
+  guardPaymentLink: (guard: any, order: unknown, audience: unknown, locale?: string) =>
+    guard(order, audience, locale),
 }));
 vi.mock("@/lib/commerce/admin-ui", () => ({ download: vi.fn() }));
 vi.mock("@/lib/commerce/report", () => ({ exportCommerce: () => "synthetic-export" }));
@@ -207,7 +208,9 @@ it("preserves target-order forwarding and the existing admin guard wiring", asyn
   show();
   expect(screen.getByTestId("payments").textContent).toContain("target:synthetic-order");
   await h.beforeLoad({ search: { order: "synthetic-order" } });
-  expect(h.guard).toHaveBeenCalledWith("synthetic-order", "admin");
+  expect(h.guard).toHaveBeenCalledWith("synthetic-order", "admin", undefined);
+  await h.beforeLoad({ search: { locale: "en" } });
+  expect(h.guard).toHaveBeenLastCalledWith(undefined, "admin", "en");
 });
 it("communicates loading rather than a successful empty response", () => {
   h.data = undefined;

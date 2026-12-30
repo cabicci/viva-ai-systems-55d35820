@@ -158,7 +158,7 @@ function PricingPage() {
               </ul>
               <p className="mb-5 text-3xl font-black">{t("pricing.price.free")}</p>
               <Button asChild variant="hero" size="lg" className="w-full">
-                <Link to={user ? "/dashboard" : "/signup"}>{t("pricing.cta.startFree")}</Link>
+                <Link to={user ? "/dashboard" : "/signup"} search={localeSearch()}>{t("pricing.cta.startFree")}</Link>
               </Button>
             </article>
 
@@ -300,6 +300,7 @@ function PricingPage() {
               {t("pricing.legal.note")}{" "}
               <Link
                 to="/privacy"
+                search={localeSearch()}
                 className="text-primary underline underline-offset-2 hover:text-foreground transition"
               >
                 {t("pricing.legal.privacy")}
@@ -307,6 +308,7 @@ function PricingPage() {
               {t("pricing.legal.and")}{" "}
               <Link
                 to="/terms"
+                search={localeSearch()}
                 className="text-primary underline underline-offset-2 hover:text-foreground transition"
               >
                 {t("pricing.legal.terms")}
