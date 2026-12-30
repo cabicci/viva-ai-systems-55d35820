@@ -225,8 +225,8 @@ CREATE TRIGGER immutable_package_line_terms BEFORE UPDATE OR DELETE OR TRUNCATE
 ON billing.package_line_terms FOR EACH STATEMENT EXECUTE FUNCTION billing.package_editor_immutable();
 
 -- Private caller supplies the authorized recipient and the revision the learner saw.
-CREATE FUNCTION billing.pin_package_terms(
-  source_id uuid, recipient uuid, pid uuid, seen integer, region text, duration text
+CREATE FUNCTION billing.pin_package_terms_at(
+  source_id uuid, recipient uuid, pid uuid, seen integer, region text, duration text, basket_time timestamptz
 ) RETURNS integer LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $$
 DECLARE
   at_time timestamptz;
@@ -244,7 +244,7 @@ BEGIN
     RETURN prior.revision;
   END IF;
   PERFORM pg_advisory_xact_lock(211,hashtext(pid::text));
-  at_time:=clock_timestamp();
+  at_time:=coalesce(basket_time,clock_timestamp());
   SELECT * INTO chosen FROM billing.package_editor_timeline
     WHERE package_id=pid AND effective_at<=at_time ORDER BY revision DESC LIMIT 1;
   IF chosen.action IS DISTINCT FROM 'schedule' OR chosen.revision<>seen THEN
@@ -258,6 +258,13 @@ BEGIN
     VALUES(source_id,recipient,pid,seen,region,duration,at_time);
   RETURN seen;
 END $$;
+REVOKE ALL ON FUNCTION billing.pin_package_terms_at(uuid,uuid,uuid,integer,text,text,timestamptz)
+  FROM PUBLIC,anon,authenticated,service_role;
+
+CREATE FUNCTION billing.pin_package_terms(uuid,uuid,uuid,integer,text,text)
+RETURNS integer LANGUAGE sql SECURITY INVOKER SET search_path='' AS $single$
+ SELECT billing.pin_package_terms_at($1,$2,$3,$4,$5,$6,NULL);
+$single$;
 REVOKE ALL ON FUNCTION billing.pin_package_terms(uuid,uuid,uuid,integer,text,text)
   FROM PUBLIC,anon,authenticated,service_role;
 

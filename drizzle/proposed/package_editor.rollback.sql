@@ -8,6 +8,7 @@ BEGIN
 END $editor$;
 DROP VIEW billing.package_original_terms;
 DROP FUNCTION billing.pin_package_terms(uuid,uuid,uuid,integer,text,text);
+DROP FUNCTION billing.pin_package_terms_at(uuid,uuid,uuid,integer,text,text,timestamptz);
 DROP TABLE billing.package_line_terms;
 DROP FUNCTION public.package_editor_command(jsonb);
 DROP VIEW billing.package_editor_timeline;
