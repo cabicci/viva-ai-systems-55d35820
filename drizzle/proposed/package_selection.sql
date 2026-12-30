@@ -94,7 +94,11 @@ BEGIN
       OR ((choice->>'beneficiaryId')::uuid=ANY(permitted)) IS NOT TRUE
     THEN RAISE EXCEPTION 'INVALID_SELECTION'; END IF;
   END LOOP;
-  SELECT jsonb_agg(c ORDER BY c) INTO normalized FROM jsonb_array_elements(choices) c;
+  SELECT jsonb_agg(c ORDER BY c) INTO normalized FROM (
+    SELECT DISTINCT c FROM jsonb_array_elements(choices) c WHERE c->>'term'='permanent'
+    UNION ALL
+    SELECT c FROM jsonb_array_elements(choices) c WHERE c->>'term'<>'permanent'
+  ) normalized_rows;
   PERFORM pg_advisory_xact_lock(213,hashtext(sid::text));
   SELECT * INTO old_selection FROM billing.package_selections WHERE id=sid;
   IF FOUND THEN

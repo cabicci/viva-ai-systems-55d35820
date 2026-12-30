@@ -4,7 +4,8 @@ import { readFileSync } from "node:fs";
 import { beforeAll, afterAll, describe, it, expect } from "vitest";
 import { openDatabase } from "../connected-month-database";
 import { packagePrice, type PackageDraft } from "./package-editor";
-import { selectPackages, type PackageChoice } from "./package-selection";
+import type { PackagePolicy } from "./package-rates";
+import { confirmedTerms, selectPackages, type PackageChoice } from "./package-selection";
 
 const user = randomUUID(),
   sibling = randomUUID(),
@@ -89,11 +90,56 @@ const selected = async () =>
       "SELECT source_line,beneficiary,document,price,course_versions FROM billing.package_chosen_terms ORDER BY source_line",
     )
   ).rows;
+const policy = async (choices: PackageChoice[], code: string | null = null) =>
+  (
+    await db.query<{ v: { nowMs: number; policy: PackagePolicy } }>(
+      "SELECT billing.package_pricing_context($1,ARRAY[$1::uuid],'EG',$2::jsonb,$3) v",
+      [user, JSON.stringify(choices), code],
+    )
+  ).rows[0].v;
+const accept = async (sid: string, proof: unknown) =>
+  (
+    await db.query<{ v: number }>(
+      "SELECT billing.confirm_package_price($1,$2,'EG',ARRAY[$2::uuid],$3::jsonb)::integer v",
+      [sid, user, JSON.stringify(proof)],
+    )
+  ).rows[0].v;
+async function offerRule(kind: string, choices: PackageChoice[], code: string | null, bps: number) {
+  const ruleId = randomUUID();
+  await db.query(
+    "INSERT INTO billing.package_deals(id,revision,kind,package_ids,term,region,bps,code,recipient,starts_at,ends_at,max_uses) VALUES ($1,1,$2,ARRAY(SELECT value::uuid FROM jsonb_array_elements_text($3::jsonb)),$4,'EG',$5,$6,$7,clock_timestamp()-interval '1 day',clock_timestamp()+interval '1 day',$8)",
+    [
+      ruleId,
+      kind,
+      JSON.stringify(choices.map((x) => x.packageId)),
+      choices[0].term,
+      bps,
+      code,
+      kind === "invitation" ? user : null,
+      kind === "invitation" ? 1 : null,
+    ],
+  );
+  return ruleId;
+}
+async function review(choices: PackageChoice[], code?: string) {
+  const r = await policy(choices, code);
+  const rows = await catalog();
+  const result = selectPackages(
+    rows,
+    choices,
+    { ...ctx, nowMs: r.nowMs },
+    r.policy,
+    code ? { code, group: "track/month/EG/" } : undefined,
+  );
+  if (!result.ok) throw new Error(result.reason);
+  return result;
+}
 describe("one private selection from the current catalogue", () => {
   beforeAll(async () => {
     db = await openDatabase(user, admin, sibling);
     await db.exec(read("editor"));
     await db.exec(read("selection"));
+    await db.exec(read("pricing"));
     await db.exec(`INSERT INTO curriculum_private.courses(area,id,active_version) VALUES
  ('academic','AC-FUTURE',repeat('a',64)),('technical','TECH-NEW',repeat('b',64));
  INSERT INTO curriculum_private.versions SELECT area,id,active_version FROM curriculum_private.courses WHERE id IN ('AC-FUTURE','TECH-NEW');`);
@@ -205,12 +251,146 @@ describe("one private selection from the current catalogue", () => {
             /DUPLICATE_RIGHT|OFFER_CHANGED|PRICE_UNAVAILABLE|INVALID_SELECTION/,
           );
           expect(await selected()).toHaveLength(0);
+          expect((await db.query("SELECT id FROM billing.package_selections")).rows).toEqual([]);
           expect(
             (await db.query("SELECT source_line FROM billing.package_line_terms")).rows,
           ).toEqual([]);
         }
         await pin(randomUUID(), [a, { ...a, beneficiaryId: sibling }]);
         expect(await selected()).toHaveLength(2);
+      }),
+    20000,
+  );
+  it("rejects a repriced basket as a unit and never reserves the other item", () =>
+    isolated(async () => {
+      const t = await seed(["ai"]),
+        helper = await seed([]);
+      const original = selectPackages(await catalog(), [t, helper], ctx);
+      if (!original.ok) throw new Error(original.reason);
+      expect(original.totalMinor).toBe(40000);
+      await db.query(
+        "INSERT INTO billing.package_editor_events(package_id,revision,action,document,effective_at,author_id,request_id) SELECT package_id,3,'schedule',jsonb_set(document,'{prices,0,amountMinor}','30000'),clock_timestamp()-interval '1 hour',author_id,gen_random_uuid() FROM billing.package_editor_events WHERE package_id=$1 AND revision=2",
+        [t.packageId],
+      );
+      await expect(isolated(() => pin(randomUUID(), [t, helper]))).rejects.toThrow("OFFER_CHANGED");
+      expect((await db.query("SELECT id FROM billing.package_selections")).rows).toEqual([]);
+      expect((await db.query("SELECT source_line FROM billing.package_line_terms")).rows).toEqual(
+        [],
+      );
+      const updated = [{ ...t, revision: 3 }, helper];
+      const current = selectPackages(await catalog(), updated, ctx);
+      if (!current.ok) throw new Error(current.reason);
+      expect(current.totalMinor).toBe(50000);
+      await pin(randomUUID(), updated);
+      expect(await selected()).toHaveLength(2);
+    }));
+  it("normalizes identical permanent courses once at the same boundary as the quote", () =>
+    isolated(async () => {
+      const course = await seed([], [car]),
+        sid = randomUUID();
+      await pin(sid, [course, course]);
+      await pin(sid, [course]);
+      expect(await selected()).toHaveLength(1);
+    }));
+  it(
+    "locks 500 to 400 to 360 with one coupon use despite a second term and a repeated acceptance",
+    () =>
+      isolated(async () => {
+        const pair = [
+          await seed(["ai"]),
+          await seed(["academic"], [], "schedule", [packagePrice("EGP", "month", "300")]),
+        ];
+        const annual = await seed(["technical"], [], "schedule", [
+          packagePrice("EGP", "year", "900"),
+        ]);
+        const bundle = await offerRule("bundle", pair, null, 2000);
+        const coupon = await offerRule("coupon", pair, "SAVE", 1000);
+        const sid = randomUUID();
+        const result = await review([...pair, annual], "SAVE");
+        const proof = confirmedTerms(result);
+        const monthly = proof.filter((l) => l.term === "month");
+        expect(monthly.map((l) => l.final)).toEqual([14400, 21600]);
+        expect(monthly.map((l) => l.renewal)).toEqual([16000, 24000]);
+        expect(monthly.every((l) => l.bundle?.id === bundle && l.coupon?.id === coupon)).toBe(true);
+        expect(proof.find((x) => x.term === "year")?.final).toBe(90000);
+        expect(await accept(sid, proof)).toBe(126000);
+        expect(await accept(sid, proof.slice().reverse())).toBe(126000);
+        expect(
+          (await db.query("SELECT coupon_id,coupon_revision FROM billing.package_confirmed_prices"))
+            .rows,
+        ).toEqual([{ coupon_id: coupon, coupon_revision: 1 }]);
+        await expect(
+          isolated(() =>
+            accept(
+              randomUUID(),
+              proof.map((r) => ({ ...r, final: 0 })),
+            ),
+          ),
+        ).rejects.toThrow("INVALID_ALLOCATION");
+        await expect(isolated(() => db.exec(read("pricing.rollback")))).rejects.toThrow(
+          "PRESERVE_PRICING",
+        );
+      }),
+    20000,
+  );
+  it("reading an invitation uses nothing; only one confirmed selection can use it", () =>
+    isolated(async () => {
+      const row = await seed(["ai"]);
+      await offerRule("invitation", [row], "PRIVATE", 10000);
+      const proof = confirmedTerms(await review([row], "PRIVATE"));
+      await review([row], "PRIVATE");
+      expect(await selected()).toHaveLength(0);
+      expect(proof[0]).toMatchObject({ final: 0, renewal: null, afterCoupon: null });
+      const sid = randomUUID();
+      expect(await accept(sid, proof)).toBe(0);
+      expect(await accept(sid, proof)).toBe(0);
+      await expect(isolated(() => accept(randomUUID(), proof))).rejects.toThrow(
+        "COUPON_UNAVAILABLE",
+      );
+      expect(await selected()).toHaveLength(1);
+      await expect(review([row], "PRIVATE")).rejects.toThrow("invalid_coupon");
+    }));
+  it(
+    "uses the established campaign targets without confusing a free window with ownership",
+    () =>
+      isolated(async () => {
+        const a = await seed([], [car]),
+          b = await seed([], [tech]);
+        const before = await review([a, b]);
+        expect(before.totalMinor).toBe(14000);
+        await db.query(
+          "SELECT set_config('request.jwt.claim.sub',$1,true),set_config('request.jwt.claim.role','authenticated',true),set_config('request.jwt.claim.aal','aal2',true)",
+          [admin],
+        );
+        await db.query("SELECT public.free_access_window_command('create',$1::jsonb)", [
+          JSON.stringify({
+            key: randomUUID(),
+            title: "Selection trial",
+            targets: [car],
+            starts_at: new Date(Date.now() - 3600000).toISOString(),
+            ends_at: new Date(Date.now() + 86400000).toISOString(),
+            enabled: true,
+            assistant_questions: 0,
+            email_notices: false,
+          }),
+        ]);
+        const during = await review([a, b]);
+        expect(during.totalMinor).toBe(14000);
+        expect(during.groups[0].selections.map((l) => l.free.map((f) => f.target))).toEqual([
+          [car],
+          [],
+        ]);
+        await db.query(
+          "INSERT INTO billing.commercial_purchases(user_id,kind,area,course,wallet_scope,amount_minor,currency,request_id,parameters,paid_at,state) VALUES($1,'lifetime_course','academic','AC-FUTURE','account',0,'EGP',$2,'{}',now(),'fulfilled')",
+          [user, randomUUID()],
+        );
+        await expect(isolated(() => accept(randomUUID(), confirmedTerms(during)))).rejects.toThrow(
+          "ALREADY_OWNED",
+        );
+        const after = await review([a, b]);
+        expect(after.alreadyOwned).toEqual([a]);
+        expect(after.totalMinor).toBe(7000);
+        expect(await accept(randomUUID(), confirmedTerms(after))).toBe(7000);
       }),
     20000,
   );
@@ -223,6 +403,7 @@ describe("one private selection from the current catalogue", () => {
           )
         ).rows,
       ).toEqual([{ read: false, write: false, rename: false }]);
+      await db.exec(read("pricing.rollback"));
       await db.exec(read("selection.rollback"));
       await db.exec(read("editor.rollback"));
       expect(

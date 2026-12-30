@@ -2,6 +2,17 @@ import { z } from "zod";
 import { canSchedule, packageDraft, type PackageDraft } from "./package-editor";
 import { priceSelection, type Context, type Item, type Quote } from "./quote";
 
+import {
+  courseKey,
+  currentCoverage,
+  packagePolicy,
+  rulesForGroup,
+  requestedDiscount,
+  emptyPolicy,
+  type PackagePolicy,
+  type RequestedDiscount,
+  type FreeCoverage,
+} from "./package-rates";
 const id = z
   .string()
   .uuid()
@@ -26,22 +37,39 @@ export const pathTitle = z
 export function personalTitle(name: string, locale: string) {
   return pathTitle.parse(name) || (locale === "en" ? "My own path" : "مساري الخاص");
 }
-export type SelectedPackage = { choice: PackageChoice; draft: PackageDraft; item: Item };
+export type SelectedPackage = {
+  choice: PackageChoice;
+  draft: PackageDraft;
+  item: Item;
+  free: FreeCoverage[];
+};
 type PackageGroup = { key: string; quote: Quote; selections: SelectedPackage[] };
 export type SelectionResult =
   | {
       ok: true;
       groups: PackageGroup[];
+      alreadyOwned: PackageChoice[];
       paths: { beneficiaryId: string; courses: string[] }[];
       totalMinor: number;
     }
   | { ok: false; reason: string };
 const denied = (reason: string) => ({ ok: false as const, reason });
-const canonical = (course: string) => course.replace(/^curriculum:/, "");
 
 // Only the requested identifiers come from the learner. Context is resolved
 // by the server; rows are the current editions returned by package_catalog.
-export function selectPackages(rows: unknown, input: unknown, ctx: Context): SelectionResult {
+export function selectPackages(
+  rows: unknown,
+  input: unknown,
+  ctx: Context,
+  source: PackagePolicy = emptyPolicy,
+  discount?: RequestedDiscount,
+): SelectionResult {
+  const validated = packagePolicy.safeParse(source);
+  if (!validated.success) return denied("invalid_catalog");
+  const policy = validated.data;
+  const requested = requestedDiscount.optional().safeParse(discount);
+  if (!requested.success) return denied("invalid_coupon");
+  const alreadyOwned: PackageChoice[] = [];
   const offers = catalog.safeParse(rows);
   const selected = packageChoices.safeParse(input);
   if (!offers.success) return denied("invalid_catalog");
@@ -73,6 +101,18 @@ export function selectPackages(rows: unknown, input: unknown, ctx: Context): Sel
       return denied("duplicate_product");
     }
     seen.add(product);
+    if (kind === "course") {
+      const owned = d.courses.filter((course) =>
+        policy.owned.some(
+          (r) => r.beneficiaryId === who && courseKey(r.course) === courseKey(course),
+        ),
+      );
+      if (owned.length === d.courses.length) {
+        alreadyOwned.push(c);
+        continue;
+      }
+      if (owned.length) return denied("partly_owned_package");
+    }
     const state = coverage.get(who) ?? {
       tracks: new Set<string>(),
       courses: new Set<string>(),
@@ -89,7 +129,7 @@ export function selectPackages(rows: unknown, input: unknown, ctx: Context): Sel
       state.tracks.add(track);
     }
     for (const course of d.courses) {
-      const key = canonical(course);
+      const key = courseKey(course);
       if (state.courses.has(key) || state.tracks.has(key.split(":")[0]))
         return denied("duplicate_product");
       state.courses.add(key);
@@ -107,9 +147,22 @@ export function selectPackages(rows: unknown, input: unknown, ctx: Context): Sel
     };
     const key = [kind, c.term, price.market, kind === "assistant" ? who : ""].join("/");
     const group = groups.get(key) ?? [];
-    group.push({ choice: c, draft: d, item });
+    const free = currentCoverage(
+      policy.windows,
+      [...d.lines.map((line) => "line:" + line), ...d.courses],
+      ctx.nowMs,
+    );
+    group.push({ choice: c, draft: d, item, free });
     groups.set(key, group);
   }
+  if (!groups.size) return denied("already_owned");
+  if (requested.data && !groups.has(requested.data.group)) return denied("invalid_coupon");
+  if (
+    requested.data &&
+    policy.rules.some((r) => r.kind === "invitation" && r.code === requested.data?.code) &&
+    (groups.size !== 1 || groups.get(requested.data.group)?.length !== 1)
+  )
+    return denied("invitation_only");
   const priced: PackageGroup[] = [];
   let totalMinor = 0;
   for (const key of [...groups.keys()].sort()) {
@@ -119,7 +172,12 @@ export function selectPackages(rows: unknown, input: unknown, ctx: Context): Sel
       itemId: s.item.id,
       beneficiaryId: s.choice.beneficiaryId,
     }));
-    const quote = priceSelection({ items, bundles: [], coupons: [] }, { lines }, ctx);
+    const code = requested.data?.group === key ? requested.data.code : undefined;
+    const quote = priceSelection(
+      { items, ...rulesForGroup(policy, items, ctx, code) },
+      { lines, code },
+      ctx,
+    );
     if (!quote.ok) return quote;
     totalMinor += quote.totalMinor;
     if (!Number.isSafeInteger(totalMinor)) return denied("invalid_total");
@@ -128,5 +186,31 @@ export function selectPackages(rows: unknown, input: unknown, ctx: Context): Sel
   const paths = [...coverage]
     .filter(([, s]) => s.permanent.length > 1)
     .map(([beneficiaryId, s]) => ({ beneficiaryId, courses: s.permanent }));
-  return { ok: true, groups: priced, totalMinor, paths };
+  return { ok: true, groups: priced, totalMinor, paths, alreadyOwned };
+}
+
+// Private evidence for the transaction. Never accept these amounts or rule revisions
+// from a browser. Join by recipient and item because quote lines sort independently.
+export function confirmedTerms(result: Extract<SelectionResult, { ok: true }>) {
+  return result.groups.flatMap((g) =>
+    g.selections.map((s) => {
+      const line = g.quote.lines.find(
+        (l) => l.beneficiaryId === s.choice.beneficiaryId && l.itemId === s.item.id,
+      );
+      if (!line) throw new Error("MISSING_QUOTE_LINE");
+      const evidence = (r: { id: string; revision: number } | null) =>
+        r ? { id: r.id, revision: r.revision } : null;
+      return {
+        ...s.choice,
+        original: line.originalMinor,
+        bundle: evidence(line.bundle),
+        bundleOff: line.bundleDiscountMinor,
+        coupon: evidence(g.quote.coupon),
+        couponOff: line.couponDiscountMinor,
+        final: line.finalMinor,
+        renewal: line.renewalMinor,
+        afterCoupon: line.afterCouponMinor,
+      };
+    }),
+  );
 }
