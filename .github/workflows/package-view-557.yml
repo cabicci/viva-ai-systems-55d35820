@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   display:
-    if: github.repository == 'cabicci/viva-ai-systems-55d35820' && github.ref == 'refs/heads/review/211-payment-selection' && !github.event.deleted && github.run_attempt == 1 && github.event.before == 'f09ea2fe6e1f2c6e64e79d996239c404c7546040'
+    if: github.repository == 'cabicci/viva-ai-systems-55d35820' && github.ref == 'refs/heads/review/211-payment-selection' && !github.event.deleted && github.run_attempt == 1 && github.event.before == '28aca6d91b7810b792e8392aef71ee0d6ca8be0c'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -19,9 +19,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = 'f09ea2fe6e1f2c6e64e79d996239c404c7546040'
-          test "$(git rev-parse HEAD~1^{tree})" = 'ca3ceddd8c001e22dbabd587180752f271a96251'
-          test "$(git diff --name-only HEAD^ HEAD | LC_ALL=C sort | paste -sd, -)" = ".github/workflows/package-view-557.yml,.qa557/browser.mjs,.qa557/build.mjs,.qa557/fixtures.jsx,.qa557/preview.tsx,.qa557/recipient.crt,.qa557/sample.ts"
+          test "$(git rev-parse HEAD^)" = '1573753b5a037302252dc8ba40e68fe5e3414ef3'
+          test "$(git rev-parse HEAD~1^{tree})" = '83991034f1b3f29f1cb0deb34d64ca249a01ccb0'
+          test "$(git diff --name-only HEAD^ HEAD | LC_ALL=C sort | paste -sd, -)" = ".github/workflows/package-view-557.yml"
           git diff --check HEAD^ HEAD
           test ! -e .env
           test ! -e .env.local
@@ -53,34 +53,10 @@ jobs:
             grep -E '^(Verified page and component inputs|DATA_READY|Preview build failed [a-z]+ [a-zA-Z0-9_./:$-]*|MEASURE [a-z0-9-]+( [0-9]+){9}|PREVIEW_(OK|BLOCKED|FAILED|DONE)( [a-zA-Z0-9_.-]{1,72}){1,5})$' "$HOME/summary" || true
           }
           trap show_result EXIT
-          test ! -e tests/tools/pk557.test.ts
-          cp .qa557/sample.ts tests/tools/pk557.test.ts
-          if ! node node_modules/vitest/vitest.mjs run tests/tools/pk557.test.ts >"$HOME/summary" 2>&1; then
-            grep -Eo 'tests/tools/pk557.test.ts:[0-9]+:[0-9]+|Error: [A-Z_]{3,48}
-          test -s .qa557/data.json
-          echo DATA_READY >>"$HOME/summary"
-          node .qa557/build.mjs >>"$HOME/summary" 2>&1
-          status=0
-          node .qa557/browser.mjs >>"$HOME/summary" 2>&1 || status=$?
-          grep -Eq '^PREVIEW_DONE 38 0 [0-9]+$' "$HOME/summary"
-          test "$(find "$CAPTURE_DIR" -maxdepth 1 -type f -name '*.png' | wc -l)" = 38
-          cert="$PWD/.qa557/recipient.crt"
-          (cd "$CAPTURE_DIR" && tar -cf - -- *.png) | openssl cms -encrypt -aes-256-gcm -binary -outform DER -out "$HOME/display.cms" "$cert"
-          test -s "$HOME/display.cms"
-          test "$status" = 0
-          grep -qx 'PREVIEW_DONE 38 0 0' "$HOME/summary"
-          test "$(grep -c '^PREVIEW_OK ' "$HOME/summary")" = 38
-          test "$(grep -c '^MEASURE ' "$HOME/summary")" = 38
-          OFFLINE
-      - name: Keep sealed evidence only
-        if: ${{ !cancelled() && steps.visual.outcome != 'skipped' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: private-display
-          path: ${{ runner.temp }}/isolated/display.cms
-          if-no-files-found: warn
-          retention-days: 1
- "$HOME/summary" | tail -8 || true
+          test ! -e src/lib/commerce/pk557.test.ts
+          cp .qa557/sample.ts src/lib/commerce/pk557.test.ts
+          if ! node node_modules/vitest/vitest.mjs run src/lib/commerce/pk557.test.ts >"$HOME/summary" 2>&1; then
+            grep -Eo 'src/lib/commerce/pk557.test.ts:[0-9]+:[0-9]+|Error: [A-Z_]{3,48}$' "$HOME/summary" | tail -8 || true
             exit 1
           fi
           test -s .qa557/data.json
@@ -93,7 +69,6 @@ jobs:
           cert="$PWD/.qa557/recipient.crt"
           (cd "$CAPTURE_DIR" && tar -cf - -- *.png) | openssl cms -encrypt -aes-256-gcm -binary -outform DER -out "$HOME/display.cms" "$cert"
           test -s "$HOME/display.cms"
-          echo "$status" >"$HOME/result"
           test "$status" = 0
           grep -qx 'PREVIEW_DONE 38 0 0' "$HOME/summary"
           test "$(grep -c '^PREVIEW_OK ' "$HOME/summary")" = 38
