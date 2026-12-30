@@ -177,7 +177,8 @@ BEGIN
      OR job.prosupport<>0 OR job_hash<>'354bdd40e6d1f09052458dfc4becb1380005ef3c2127c61ace720e5584833571'
   THEN RAISE EXCEPTION 'MONTH_WORKER_MISMATCH'; END IF;
   job_src:=$worker$
-DECLARE candidate record; awarded integer:=0;
+DECLARE candidate record; awarded integer:=0; failed integer:=0;
+ failed_schema text; failed_table text; failed_check text;
 BEGIN
  PERFORM billing.commercial_require_service();
  IF NOT pg_try_advisory_xact_lock(hashtextextended('campaign-manual-time',0)) THEN
@@ -204,8 +205,22 @@ BEGIN
      OR (a.freeze_from<w.ends_at AND w.starts_at<a.freeze_until)))
   ORDER BY e.user_id,e.package,w.id LIMIT 40
  LOOP
-  awarded:=awarded+billing.monthly_book_due_freeze(candidate.user_id,candidate.package,candidate.window_id);
+  -- Only the worker isolates a single booking. A direct confirmation stays atomic.
+  BEGIN
+   awarded:=awarded+billing.monthly_book_due_freeze(candidate.user_id,candidate.package,candidate.window_id);
+  EXCEPTION WHEN check_violation OR datetime_field_overflow OR interval_field_overflow THEN
+   GET STACKED DIAGNOSTICS failed_schema=SCHEMA_NAME, failed_table=TABLE_NAME, failed_check=CONSTRAINT_NAME;
+   IF SQLSTATE='23514' AND (failed_schema IS DISTINCT FROM 'billing'
+      OR coalesce(failed_table,'') NOT IN ('commerce_entitlements','campaign_manual_time_awards')) THEN
+    RAISE;
+   END IF;
+   failed:=failed+1;
+   -- Never log student IDs, payment details or the database error text.
+   RAISE WARNING 'MONTH_BOOKING_FAILED state=% check=% window=% package=%',
+     SQLSTATE, nullif(failed_check,''), candidate.window_id, candidate.package;
+  END;
  END LOOP;
+ IF failed>0 THEN RETURN jsonb_build_object('awarded',awarded,'failed',failed); END IF;
  RETURN jsonb_build_object('awarded',awarded);
 END $worker$;
   EXECUTE pg_catalog.replace(pg_catalog.pg_get_functiondef(job.oid),job.prosrc,job_src);

@@ -615,10 +615,26 @@ async function verifyGroup(
   expect((await savedBalances(group.ids)) === group.previous, "Prior accounts intact").toBe(true);
 }
 
-async function workerPass(student: string, expected: number) {
+async function workerPass(student: string, expected: number, faultOrder?: string) {
   await beginWorker(student);
   const at = await transactionTime(follower);
-  expect(await runWorker()).toBe(expected);
+  if (faultOrder) {
+    // Reject the UPDATE after the award INSERT. The constraint never leaves this transaction.
+    await follower`SET LOCAL ROLE NONE`;
+    await follower`SELECT set_config('qa.month_order',${faultOrder},true)`;
+    await follower`ALTER TABLE billing.commerce_entitlements ADD CONSTRAINT qa_month_balance
+      CHECK (order_id IS DISTINCT FROM current_setting('qa.month_order')::uuid
+        OR ends_at=starts_at+interval '1 month') NOT VALID`;
+    await follower`SET LOCAL ROLE service_role`;
+  }
+  const counts = faultOrder ? { awarded: expected, failed: 1 } : { awarded: expected };
+  const [result] = await follower`SELECT public.award_campaign_manual_time()
+    = ${JSON.stringify(counts)}::text::jsonb AS matched`;
+  expect(result.matched, "Exact worker result").toBe(true);
+  if (faultOrder) {
+    await follower`SET LOCAL ROLE NONE`;
+    await follower`ALTER TABLE billing.commerce_entitlements DROP CONSTRAINT qa_month_balance`;
+  }
   await follower`COMMIT`;
   return at;
 }
@@ -638,6 +654,51 @@ async function separateBatches(group: Group) {
   const second = await workerPass(group.student, 1);
   expect(first !== second).toBe(true);
   await verifyGroup(group, (_, index) => (index < 40 ? first : second));
+  await noMoreAwards(group.student, 1);
+}
+
+async function blockedBatch(student: string, orderId: string) {
+  const before = await savedBalances();
+  try {
+    await leader`BEGIN`;
+    await leader`SET LOCAL statement_timeout='12s'`;
+    const locked = await leader`SELECT pg_backend_pid() AS pid FROM billing.commerce_entitlements
+      WHERE order_id=${orderId} FOR UPDATE`;
+    expect(locked.length).toBe(1);
+    const worker = await beginWorker(student);
+    await follower`SET LOCAL lock_timeout='2s'`;
+    const waiting = runWorker().then(
+      () => null,
+      (error: unknown) => (error as { code?: unknown } | null)?.code,
+    );
+    const deadline = Date.now() + 2000;
+    let blocked = false;
+    do {
+      const [row] = await observer`SELECT ${locked[0].pid}::int=ANY(pg_blocking_pids(${worker}))
+        AS blocked`;
+      blocked = row.blocked === true;
+      if (!blocked) await pause(15);
+    } while (!blocked && Date.now() < deadline);
+    expect(await waiting, "Lock timeout aborts the worker").toBe("55P03");
+    expect(blocked, "Worker waited for the selected entitlement").toBe(true);
+  } finally {
+    await Promise.all([leader`ROLLBACK`, follower`ROLLBACK`]);
+  }
+  expect((await savedBalances()) === before, "Lock failure rolls back the whole batch").toBe(true);
+}
+
+async function isolatedFailures(group: Group) {
+  const fault = group.initial[19];
+  await blockedBatch(group.student, fault.order_id);
+  const first = await workerPass(group.student, 39, fault.order_id);
+  await verifyGroup(group, (id, index) => (id === fault.buyer || index === 40 ? null : first));
+  const second = await workerPass(group.student, 1, fault.order_id);
+  expect(second !== first).toBe(true);
+  const booked = (index: number) => (index === 40 ? second : first);
+  await verifyGroup(group, (buyer, index) => (buyer === fault.buyer ? null : booked(index)));
+  const recovered = await workerPass(group.student, 1);
+  expect(recovered !== second && recovered !== first).toBe(true);
+  await verifyGroup(group, (buyer, index) => (buyer === fault.buyer ? recovered : booked(index)));
   await noMoreAwards(group.student, 1);
 }
 
@@ -758,6 +819,7 @@ suite("Native monthly transfer serialization", () => {
       checked("batches", async () => {
         await withGroup(41, separateBatches);
         await withGroup(41, separateBatches, true);
+        await withGroup(41, isolatedFailures, true);
       }),
     60000,
   );

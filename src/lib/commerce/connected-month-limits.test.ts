@@ -211,14 +211,14 @@ async function campaign(start: Date, end: Date) {
   ]);
 }
 
-async function worker(expected: number) {
+async function worker(expected: number, failed = 0) {
   await lab.actor(lab.user, true);
   await lab.db.exec("SET LOCAL ROLE service_role");
-  const { rows } = await lab.db.query<{ result: { awarded: number } }>(
+  const { rows } = await lab.db.query<{ result: { awarded: number; failed?: number } }>(
     "SELECT public.award_campaign_manual_time() AS result",
   );
   await lab.db.exec("RESET ROLE");
-  expect(rows[0].result.awarded).toBe(expected);
+  expect(rows[0].result).toEqual(failed ? { awarded: expected, failed } : { awarded: expected });
 }
 
 // Compare PostgreSQL timestamps at full precision. Keep the window and ledger
@@ -785,6 +785,129 @@ async function withPendingReceipt(check: (order: Order, id: string) => Promise<v
     await lab.db.exec("ROLLBACK TO SAVEPOINT pending_receipt; RELEASE SAVEPOINT pending_receipt");
   }
 }
+
+// Only this term's extension violates the check, after the award has been inserted.
+async function blockFreeze(first: FirstMonth) {
+  const until = new Date(Date.now() + 35 * 86400000);
+  expect(first.finish.getTime()).toBeLessThan(until.getTime());
+  await campaign(new Date(Date.now() - 86400000), until);
+  await lab.db.exec(`ALTER TABLE billing.commerce_entitlements
+    ADD CONSTRAINT test_block_freeze CHECK (
+      id <> '${first.id}'::uuid OR ends_at < '${until.toISOString()}'::timestamptz
+    )`);
+}
+
+const dropBlock = "ALTER TABLE billing.commerce_entitlements DROP CONSTRAINT test_block_freeze";
+
+async function compensatedMonth(first: FirstMonth) {
+  const { rows } = await lab.db.query(
+    `SELECT e.ends_at=a.new_end AND a.new_end=a.old_end+(w.ends_at-w.starts_at) AS restored
+     FROM billing.commerce_entitlements e
+     JOIN billing.campaign_manual_time_awards a ON a.frozen_entitlement_id=e.id
+     JOIN billing.free_access_windows w ON w.id=a.window_id
+     WHERE e.id=$1 AND a.entitlement_id=e.id AND e.revoked_at IS NULL`,
+    [first.id],
+  );
+  expect(rows).toEqual([{ restored: true }]);
+}
+
+it("rolls back the whole confirmation if the prior paid month cannot be extended", async () => {
+  await lab.db.exec("SAVEPOINT blocked_confirmation");
+  try {
+    const first = await earlierPaidMonth(false);
+    await blockFreeze(first);
+    await withPendingReceipt(async (order, receipt) => {
+      const before = await bookingRows(lab.user);
+      const payload = confirmation(order);
+      const ledger = async () => {
+        const { rows } = await lab.db.query(
+          `SELECT (SELECT count(*)::int FROM billing.commerce_payments
+                     WHERE request_key=$1 OR transaction_reference=$2) AS payments,
+             (SELECT count(*)::int FROM billing.commerce_allocations
+                WHERE order_id=$3) AS allocations,
+             (SELECT count(*)::int FROM billing.commerce_entitlements WHERE order_id=$3) AS rights`,
+          [payload.key, payload.transaction_reference, order.id],
+        );
+        return rows[0];
+      };
+      await lab.actor(lab.admin);
+      await expect(lab.command("confirm", payload)).rejects.toMatchObject({
+        code: "23514",
+        constraint: "test_block_freeze",
+      });
+      expect(await ledger()).toEqual({ payments: 0, allocations: 0, rights: 0 });
+      expect(await bookingRows(lab.user)).toEqual(before);
+      await lab.actor(lab.user);
+      expect(await lab.command<Order>("order", { id: order.id })).toMatchObject({
+        review_status: "pending",
+        confirmed_at: null,
+        receipts: [{ id: receipt, order_id: order.id }],
+      });
+
+      await lab.db.exec(dropBlock);
+      await lab.actor(lab.admin);
+      const payment = await lab.command<{ id: string }>("confirm", payload);
+      expect(payment.id).toBeTruthy();
+      expect(await lab.command("confirm", payload)).toMatchObject({ id: payment.id });
+      expect(await ledger()).toEqual({ payments: 1, allocations: 1, rights: 1 });
+      await schedule(first, order.id);
+      const { rows } = await lab.db.query(
+        `SELECT o.review_status,e.ends_at=e.starts_at+interval '1 month' AS full
+         FROM billing.commerce_orders o JOIN billing.commerce_entitlements e ON e.order_id=o.id
+         JOIN billing.commerce_allocations a ON a.order_id=o.id AND a.amount_minor=o.final_minor
+         WHERE o.id=$1 AND a.payment_id=$2 AND e.user_id=$3`,
+        [order.id, payment.id, lab.user],
+      );
+      expect(rows).toEqual([{ review_status: "confirmed", full: true }]);
+      await worker(0);
+    });
+  } finally {
+    await lab.db.exec(
+      "ROLLBACK TO SAVEPOINT blocked_confirmation; RELEASE SAVEPOINT blocked_confirmation",
+    );
+  }
+}, 15_000);
+
+it("keeps an isolated success through rollback while the other account still fails", async () => {
+  await lab.db.exec("SAVEPOINT isolated_return");
+  try {
+    const first = await earlierPaidMonth(false);
+    const other = await earlierPaidMonth(false, lab.other);
+    await blockFreeze(first);
+    const blocked = await bookingRows(lab.user);
+    await worker(1, 1);
+    expect(await bookingRows(lab.user)).toEqual(blocked);
+    await compensatedMonth(other);
+    const booked = await bookingRows(lab.other);
+    expect(booked.marks).toHaveLength(1);
+
+    const rollback = readFileSync("drizzle/proposed/monthly_paid_start.rollback.sql", "utf8");
+    await lab.db.exec(rollback.replace(/\r\n/g, "\n"));
+    // The restored 0059 worker aborts on this still-active term. Recover only
+    // its failed statement and service role, leaving the rollback in place.
+    await lab.db.exec("SAVEPOINT restored_worker");
+    try {
+      await expect(worker(0)).rejects.toMatchObject({
+        code: "23514",
+        constraint: "test_block_freeze",
+      });
+    } finally {
+      await lab.db.exec("ROLLBACK TO SAVEPOINT restored_worker; RELEASE SAVEPOINT restored_worker");
+    }
+    expect(await bookingRows(lab.user)).toEqual(blocked);
+    expect(await bookingRows(lab.other)).toEqual(booked);
+    await lab.db.exec(dropBlock);
+    await worker(1);
+    await compensatedMonth(first);
+    const recovered = await bookingRows(lab.user);
+    expect(recovered.marks).toHaveLength(1);
+    await worker(0);
+    expect(await bookingRows(lab.user)).toEqual(recovered);
+    expect(await bookingRows(lab.other)).toEqual(booked);
+  } finally {
+    await lab.db.exec("ROLLBACK TO SAVEPOINT isolated_return; RELEASE SAVEPOINT isolated_return");
+  }
+}, 15_000);
 
 it("only lets the admin confirm a pending payment for the buyer", async () => {
   await withPendingReceipt(async (order) => {
