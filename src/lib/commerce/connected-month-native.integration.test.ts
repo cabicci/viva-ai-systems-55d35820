@@ -1242,6 +1242,12 @@ suite("Native monthly transfer serialization", () => {
             (SELECT count(*)::int FROM billing.package_periods(${buyer},${profile}) WHERE scope_key='kids') AS terms,
             (SELECT count(*)::int FROM billing.assistant_requests WHERE child_id=${profile} AND state='reserved') AS holds`;
             expect(kidStatus).toEqual({ terms: 2, holds: 1 });
+            const [draw] = await observer`SELECT count(*)::int AS current_pool
+              FROM billing.assistant_requests a JOIN billing.assistant_allowance_periods p ON p.id=a.allowance_id
+              JOIN billing.package_activations g ON g.selection_id=${granted}
+                AND p.source_key='package:'||g.source_line||':questions:1'
+              WHERE a.user_id=${buyer} AND a.child_id=${profile} AND p.reserved=1 AND p.used=0`;
+            expect(draw.current_pool).toBe(1);
           } finally {
             for (const row of paused)
               await observer`UPDATE billing.free_access_windows SET enabled=true WHERE id=${String(row.id)}`;

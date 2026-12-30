@@ -9,3 +9,4 @@ DROP FUNCTION billing.package_question_attempt(uuid,uuid,text,text,uuid,text);
 DROP FUNCTION billing.package_check_question(billing.assistant_requests,jsonb);
 DROP FUNCTION billing.package_reserve_question(uuid,uuid,text,text,text,text,uuid,text);
 DROP FUNCTION billing.package_hold_cycle(uuid,uuid,text,text,text,text);
+DROP FUNCTION billing.package_question_fingerprint(text);

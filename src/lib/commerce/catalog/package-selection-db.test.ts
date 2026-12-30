@@ -1313,7 +1313,7 @@ describe("one private selection from the current catalogue", () => {
     area = "academic",
     course: string | null = "AC-FUTURE",
     lesson: string | null = "first",
-    target = user,
+    target: string = user,
   ) =>
     questionCall("reserve_question($1,$2,$3,$4,$5,'en',$6,repeat('b',64))", [
       user,
@@ -1335,14 +1335,15 @@ describe("one private selection from the current catalogue", () => {
     for (const stage of ["started", "succeeded"])
       expect(await record(id, attempt, stage)).toEqual({ ok: true });
   };
-  const settle = (id: string, outcome = "answered", result: unknown = { answer: "synthetic" }) =>
+  const validAnswer = { status: 200, body: { answer: "synthetic" } };
+  const settle = (id: string, outcome = "answered", result: unknown = validAnswer) =>
     questionCall("settle_question($1,$2,repeat('b',64),$3,$4::jsonb)", [
       user,
       id,
       outcome,
       JSON.stringify(result),
     ]);
-  const receive = (id: string, actor = user) =>
+  const receive = (id: string, actor: string = user) =>
     questionCall("question_delivery($1,$2,repeat('b',64))", [actor, id]);
   const usage = async () =>
     (
@@ -1369,7 +1370,7 @@ describe("one private selection from the current catalogue", () => {
         await startQuota();
         const prior = await installedBalances();
         const exposed = await db.query(
-          "SELECT p.proname FROM pg_proc p CROSS JOIN unnest(ARRAY['anon','authenticated','service_role']) actor WHERE p.pronamespace='billing'::regnamespace AND p.proname IN ('package_hold_cycle','package_check_question','package_reserve_question','package_question_attempt','package_settle_question','package_question_delivery') AND has_function_privilege(actor,p.oid,'EXECUTE')",
+          "SELECT p.proname FROM pg_proc p CROSS JOIN unnest(ARRAY['anon','authenticated','service_role']) actor WHERE p.pronamespace='billing'::regnamespace AND p.proname IN ('package_question_fingerprint','package_hold_cycle','package_check_question','package_reserve_question','package_question_attempt','package_settle_question','package_question_delivery') AND has_function_privilege(actor,p.oid,'EXECUTE')",
         );
         expect(exposed.rows).toEqual([]);
         const id = randomUUID();
@@ -1384,12 +1385,25 @@ describe("one private selection from the current catalogue", () => {
         expect(await usage()).toEqual([{ used: 0, reserved: 1, unit_limit: 20 }]);
         await expect(settle(id)).rejects.toThrow("ASSISTANT_NO_SUCCESSFUL_ATTEMPT");
         await simulateAnswer(id);
+        for (const empty of [
+          {},
+          { proof: [{ lessonId: "first" }] },
+          { status: 200, body: { answer: "  \t\n" } },
+          { status: 503, body: { answer: "Unavailable" } },
+          { status: 200, body: { answer: "No", answerGrounding: "insufficient" } },
+        ]) {
+          await expect(settle(id, "answered", empty)).rejects.toThrow("ASSISTANT_ANSWER_REQUIRED");
+        }
+        expect(await usage()).toEqual([{ used: 0, reserved: 1, unit_limit: 20 }]);
         await expect(
-          settle(id, "answered", { proof: [{ lessonId: "first" }, { lessonId: "hidden" }] }),
+          settle(id, "answered", {
+            ...validAnswer,
+            proof: [{ lessonId: "first" }, { lessonId: "hidden" }],
+          }),
         ).rejects.toThrow("ASSISTANT_PROOF_ACCESS_DENIED");
         for (const replay of [false, true])
           expect(await settle(id)).toEqual({ status: "settled", charged_units: 1, replay });
-        expect(await receive(id)).toEqual({ answer: "synthetic" });
+        expect(await receive(id)).toEqual(validAnswer);
         await expect(receive(id, sibling)).rejects.toThrow("ASSISTANT_REQUEST_UNAVAILABLE");
         expect(await hold(id)).toEqual({ allowed: false, status: "replay", replay: true });
         expect(await usage()).toEqual([{ used: 1, reserved: 0, unit_limit: 20 }]);
@@ -1456,9 +1470,31 @@ describe("one private selection from the current catalogue", () => {
           ).rows,
         ).toEqual([{ starts_at: source.anchor, ends_at: source.valid_until }]);
         await simulateAnswer(b);
+        const legacyFinish = (request: string) =>
+          asAssistant(
+            "SELECT public.settle_assistant_question($1,$2,repeat('b',64),'answered','{}'::jsonb) AS v",
+            [user, request],
+          );
+        await expect(legacyFinish(b)).rejects.toThrow("ASSISTANT_REQUEST_CONFLICT");
+        expect(await usage()).toEqual([{ used: 1, reserved: 1, unit_limit: 20 }]);
         await db.exec(
           "INSERT INTO billing.free_access_windows(title,targets,starts_at,ends_at,enabled,assistant_questions) VALUES('Open',ARRAY['line:academic'],now()-interval '1 hour',now()+interval '1 day',true,2)",
         );
+        await expect(legacyFinish(a)).rejects.toThrow("ASSISTANT_REQUEST_CONFLICT");
+        await expect(
+          asAssistant("SELECT public.assistant_question_delivery($1,$2,repeat('b',64)) AS v", [
+            user,
+            a,
+          ]),
+        ).rejects.toThrow("ASSISTANT_REQUEST_CONFLICT");
+        await expect(
+          asAssistant(
+            "SELECT public.reserve_assistant_question($1,'academic','AC-FUTURE','first','en',NULL,$2,repeat('b',64)) AS v",
+            [user, a],
+          ),
+        ).rejects.toThrow("ASSISTANT_REQUEST_CONFLICT");
+        expect(await receive(a)).toEqual(validAnswer);
+        expect(await settle(a)).toMatchObject({ charged_units: 1, replay: true });
         await expect(settle(b)).rejects.toThrow("ASSISTANT_ACCESS_DENIED");
         expect(await settle(b, "system_failure")).toMatchObject({ charged_units: 0 });
         expect(await hold(randomUUID())).toMatchObject({
@@ -1479,11 +1515,11 @@ describe("one private selection from the current catalogue", () => {
         await expect(hold(id)).rejects.toThrow("ASSISTANT_ACCESS_DENIED");
         expect(await hold(id, "general", null, null)).toMatchObject({ allowed: true });
         await simulateAnswer(id);
-        await expect(settle(id, "answered", { proof: [{ lessonId: "first" }] })).rejects.toThrow(
-          "ASSISTANT_PROOF_ACCESS_DENIED",
-        );
+        await expect(
+          settle(id, "answered", { ...validAnswer, proof: [{ lessonId: "first" }] }),
+        ).rejects.toThrow("ASSISTANT_PROOF_ACCESS_DENIED");
         expect(await settle(id)).toMatchObject({ charged_units: 1 });
-        expect(await receive(id)).toEqual({ answer: "synthetic" });
+        expect(await receive(id)).toEqual(validAnswer);
         expect(await canRead()).toBe(false);
       }),
     20000,
@@ -1503,12 +1539,77 @@ describe("one private selection from the current catalogue", () => {
         expect(await hold(id, "ai", "ai", own.lesson_id)).toMatchObject({ allowed: true });
         await simulateAnswer(id);
         await expect(settle(id)).rejects.toThrow("ASSISTANT_PROOF_REQUIRED");
-        const evidence = { proof: [{ lessonId: own.lesson_id }] };
+        const evidence = { ...validAnswer, proof: [{ lessonId: own.lesson_id }] };
         await expect(
-          settle(id, "answered", { proof: [...evidence.proof, { lessonId: other.lesson_id }] }),
+          settle(id, "answered", {
+            ...validAnswer,
+            proof: [...evidence.proof, { lessonId: other.lesson_id }],
+          }),
         ).rejects.toThrow("ASSISTANT_PROOF_ACCESS_DENIED");
         expect(await settle(id, "answered", evidence)).toMatchObject({ charged_units: 1 });
         expect(await receive(id)).toEqual(evidence);
+        expect(await usage()).toEqual([{ used: 1, reserved: 0, unit_limit: 20 }]);
+      }),
+    20000,
+  );
+  it(
+    "requires every source again at delivery even after charging a valid academic answer",
+    () =>
+      isolated(async () => {
+        await startQuota();
+        await db.exec(
+          "INSERT INTO curriculum_private.lessons VALUES('academic','AC-FUTURE',repeat('a',64),'ref','en')",
+        );
+        const request = randomUUID();
+        expect(await hold(request)).toMatchObject({ allowed: true });
+        await simulateAnswer(request);
+        const packet = {
+          ...validAnswer,
+          proof: [{ lesson_id: "ref", course_id: "AC-FUTURE", locale: "en" }],
+        };
+        expect(await settle(request, "answered", packet)).toMatchObject({ charged_units: 1 });
+        expect(await receive(request)).toEqual(packet);
+        await db.exec(
+          "INSERT INTO curriculum_private.versions VALUES('academic','AC-FUTURE',repeat('c',64)); INSERT INTO curriculum_private.lessons VALUES('academic','AC-FUTURE',repeat('c',64),'first','en'); UPDATE curriculum_private.courses SET active_version=repeat('c',64) WHERE area='academic' AND id='AC-FUTURE'",
+        );
+        expect(await canRead()).toBe(true);
+        await expect(receive(request)).rejects.toThrow("ASSISTANT_PROOF_ACCESS_DENIED");
+        await db.exec(
+          "INSERT INTO curriculum_private.password_locks(area,course) VALUES('academic','AC-FUTURE')",
+        );
+        await expect(receive(request)).rejects.toThrow("ASSISTANT_ACCESS_DENIED");
+        expect(await usage()).toEqual([{ used: 1, reserved: 0, unit_limit: 20 }]);
+      }),
+    20000,
+  );
+  it(
+    "drops the answer with the existing 24-hour cache without issuing a second question",
+    () =>
+      isolated(async () => {
+        await startQuota();
+        const id = randomUUID();
+        expect(await hold(id)).toMatchObject({ allowed: true });
+        await simulateAnswer(id);
+        expect(await settle(id)).toMatchObject({ charged_units: 1 });
+        await db.query(
+          "UPDATE billing.assistant_requests SET settled_at=now()-interval '25 hours' WHERE user_id=$1 AND request_id=$2",
+          [user, id],
+        );
+        await expect(receive(id)).rejects.toThrow("ASSISTANT_REQUEST_UNAVAILABLE");
+        await asAssistant("SELECT public.prune_assistant_response_cache(10) v", []);
+        expect(
+          (
+            await db.query(
+              "SELECT response,charged_units FROM billing.assistant_requests WHERE user_id=$1 AND request_id=$2",
+              [user, id],
+            )
+          ).rows,
+        ).toEqual([{ response: null, charged_units: 1 }]);
+        expect(await hold(id)).toMatchObject({
+          allowed: false,
+          replay: true,
+          status: "replay_expired",
+        });
         expect(await usage()).toEqual([{ used: 1, reserved: 0, unit_limit: 20 }]);
       }),
     20000,
@@ -1636,7 +1737,7 @@ describe("one private selection from the current catalogue", () => {
         expect(await ask(first)).toMatchObject({ allowed: true });
         await simulateAnswer(first);
         expect(await settle(first)).toMatchObject({ charged_units: 1 });
-        expect(await receive(first)).toEqual({ answer: "synthetic" });
+        expect(await receive(first)).toEqual(validAnswer);
         expect(await ask(pending)).toMatchObject({ allowed: true });
         expect(await ask(inFlight)).toMatchObject({ allowed: true });
         await simulateAnswer(inFlight);
