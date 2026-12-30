@@ -460,45 +460,43 @@ async function bookingRows(buyer: string) {
   return { terms, marks };
 }
 
-it(
-  "preserves a booking through rollback, queues its renewal and compensates a new buyer once",
-  async () => {
-    await lab.db.exec("SAVEPOINT booked_rollback");
-    try {
-      const first = await earlierPaidMonth(false);
-      const until = new Date(Date.now() + 35 * 86400000);
-      await campaign(new Date(Date.now() - 86400000), until);
-      const reserved = await purchase();
-      expect(reserved.start.getTime()).toBeGreaterThan(until.getTime());
-      await schedule(first, reserved.order.id);
-      const before = await bookingRows(lab.user);
-      expect(before.terms).toHaveLength(2);
-      expect(before.marks).toHaveLength(1);
+it("preserves a booking through rollback, queues its renewal and compensates a new buyer once", async () => {
+  await lab.db.exec("SAVEPOINT booked_rollback");
+  try {
+    const first = await earlierPaidMonth(false);
+    const until = new Date(Date.now() + 35 * 86400000);
+    await campaign(new Date(Date.now() - 86400000), until);
+    const reserved = await purchase();
+    expect(reserved.start.getTime()).toBeGreaterThan(until.getTime());
+    await schedule(first, reserved.order.id);
+    const before = await bookingRows(lab.user);
+    expect(before.terms).toHaveLength(2);
+    expect(before.marks).toHaveLength(1);
 
-      const rollback = readFileSync("drizzle/proposed/monthly_paid_start.rollback.sql", "utf8");
-      await lab.db.exec(rollback.replace(/\r\n/g, "\n"));
-      expect(await bookingRows(lab.user)).toEqual(before);
+    const rollback = readFileSync("drizzle/proposed/monthly_paid_start.rollback.sql", "utf8");
+    await lab.db.exec(rollback.replace(/\r\n/g, "\n"));
+    expect(await bookingRows(lab.user)).toEqual(before);
 
-      // Keep new sales closed before and after rollback. A repeat direct purchase
-      // during this window could overlap the booking and miss compensation because
-      // its buyer already has a mark. Only renewal follows the reserved end here.
-      const renewal = await purchase(true);
-      const renewed = await bookingRows(lab.user);
-      expect(renewed.terms).toHaveLength(3);
-      expect(renewed.terms.slice(0, 2)).toEqual(before.terms);
-      expect(renewed.marks).toEqual(before.marks);
-      expect(renewed.terms[2].term).toMatchObject({
-        order_id: renewal.order.id,
-        starts_at: before.terms[1].term.ends_at,
-      });
+    // Keep new sales closed before and after rollback. A repeat direct purchase
+    // during this window could overlap the booking and miss compensation because
+    // its buyer already has a mark. Only renewal follows the reserved end here.
+    const renewal = await purchase(true);
+    const renewed = await bookingRows(lab.user);
+    expect(renewed.terms).toHaveLength(3);
+    expect(renewed.terms.slice(0, 2)).toEqual(before.terms);
+    expect(renewed.marks).toEqual(before.marks);
+    expect(renewed.terms[2].term).toMatchObject({
+      order_id: renewal.order.id,
+      starts_at: before.terms[1].term.ends_at,
+    });
 
-      // Exercise the restored writer with a different, first-time buyer in isolation.
-      const other = await purchase(false, lab.other);
-      expect(other.start).toEqual(other.confirmed);
-      expect((await bookingRows(lab.other)).marks).toHaveLength(0);
-      await worker(1);
-      const { rows } = await lab.db.query(
-        `SELECT e.starts_at=o.confirmed_at AND a.freeze_from=o.confirmed_at
+    // Exercise the restored writer with a different, first-time buyer in isolation.
+    const other = await purchase(false, lab.other);
+    expect(other.start).toEqual(other.confirmed);
+    expect((await bookingRows(lab.other)).marks).toHaveLength(0);
+    await worker(1);
+    const { rows } = await lab.db.query(
+      `SELECT e.starts_at=o.confirmed_at AND a.freeze_from=o.confirmed_at
            AND a.freeze_until=w.ends_at AND a.old_end=e.starts_at+interval '1 month'
            AND a.frozen_end=a.old_end AND a.new_end=e.ends_at
            AND e.ends_at=a.old_end+(w.ends_at-o.confirmed_at) AS preserved
@@ -507,22 +505,20 @@ it(
            AND a.frozen_entitlement_id=e.id AND a.entitlement_id=e.id
          JOIN billing.free_access_windows w ON w.id=a.window_id
          WHERE e.user_id=$1 AND e.order_id=$2 AND e.revoked_at IS NULL`,
-        [lab.other, other.order.id],
-      );
-      expect(rows).toEqual([{ preserved: true }]);
-      const compensated = await bookingRows(lab.other);
-      expect(compensated.terms).toHaveLength(1);
-      expect(compensated.marks).toHaveLength(1);
-      expect(await bookingRows(lab.user)).toEqual(renewed);
-      await worker(0);
-      expect(await bookingRows(lab.user)).toEqual(renewed);
-      expect(await bookingRows(lab.other)).toEqual(compensated);
-    } finally {
-      await lab.db.exec("ROLLBACK TO SAVEPOINT booked_rollback; RELEASE SAVEPOINT booked_rollback");
-    }
-  },
-  15_000,
-);
+      [lab.other, other.order.id],
+    );
+    expect(rows).toEqual([{ preserved: true }]);
+    const compensated = await bookingRows(lab.other);
+    expect(compensated.terms).toHaveLength(1);
+    expect(compensated.marks).toHaveLength(1);
+    expect(await bookingRows(lab.user)).toEqual(renewed);
+    await worker(0);
+    expect(await bookingRows(lab.user)).toEqual(renewed);
+    expect(await bookingRows(lab.other)).toEqual(compensated);
+  } finally {
+    await lab.db.exec("ROLLBACK TO SAVEPOINT booked_rollback; RELEASE SAVEPOINT booked_rollback");
+  }
+}, 15_000);
 
 async function withPendingReceipt(check: (order: Order, id: string) => Promise<void>) {
   await lab.db.exec("SAVEPOINT pending_receipt");
