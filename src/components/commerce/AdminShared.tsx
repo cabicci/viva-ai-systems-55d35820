@@ -9,6 +9,8 @@ export function Field({
   type = "text",
   required = false,
   step,
+  dir,
+  lang,
 }: {
   label: string;
   value: string | number;
@@ -16,6 +18,8 @@ export function Field({
   type?: string;
   required?: boolean;
   step?: string;
+  dir?: "auto" | "rtl" | "ltr";
+  lang?: string;
 }) {
   return (
     <label className="grid gap-1 text-sm">
@@ -26,6 +30,8 @@ export function Field({
         value={value}
         required={required}
         step={step}
+        dir={dir}
+        lang={lang}
         onChange={(e) => onChange(e.target.value)}
       />
     </label>

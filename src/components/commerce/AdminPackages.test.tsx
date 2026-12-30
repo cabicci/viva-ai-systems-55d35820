@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { useState } from "react";
 import { cleanup, render, fireEvent, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
-import { SUPPORTED_LOCALES } from "@/lib/locale/types";
+import { LOCALE_META, SUPPORTED_LOCALES } from "@/lib/locale/types";
 import { getLineCopy } from "@/lib/learning-lines";
 import { PACKAGE_EDITOR_ENABLED } from "@/lib/commerce/admin-navigation";
 import { openDatabase } from "@/lib/commerce/connected-month-database";
@@ -50,6 +50,9 @@ it("keeps authoring hidden and lets an admin edit without enabling purchases in 
         />,
       );
       fireEvent.click(ui.getByText(en ? "New package" : "باقة جديدة"));
+      for (const label of en ? ["Package name", "Description"] : ["اسم الباقة", "وصف الباقة"]) {
+        expect(ui.getByLabelText(label).dir).toBe(en ? "ltr" : "rtl");
+      }
       fireEvent.change(ui.getByLabelText(en ? "Package name" : "اسم الباقة"), {
         target: { value: "Essentials" },
       });
@@ -228,7 +231,9 @@ it("explains why a mixed draft needs two plans and still allows editing it", () 
       effectiveAt: null,
       draft: {
         name: "Family",
-        description: "Test",
+        description: "Test.",
+        sourceLocale: "en",
+        translations: { "ar-EG": { name: "الأسرة", description: "للتجربة." } },
         lines: ["kids", "technical"],
         courses: [],
         prices: [{ market: "EG", currency: "EGP", term: "month", amountMinor: 500 }],
@@ -249,8 +254,21 @@ it("explains why a mixed draft needs two plans and still allows editing it", () 
       );
       const en = locale === "en";
       expect(ui.getByText(en ? /Create separate plans/ : /افصل محتوى الأطفال/)).toBeTruthy();
+      const translated = locale === "ar-EG";
+      const heading = ui.getByRole("heading", { name: translated ? "الأسرة" : "Family" });
+      const details = ui.getByText(translated ? "للتجربة." : "Test.", { selector: "p[lang]" });
+      for (const element of [heading, details]) {
+        expect(element.dir).toBe(translated ? "rtl" : "ltr");
+        expect(element.lang).toBe(LOCALE_META[translated ? "ar-EG" : "en"].lang);
+      }
       expect(ui.getByText(en ? "Edit a copy" : "تعديل نسخة")).toBeTruthy();
       expect(ui.queryByText(en ? "Review draft" : "مراجعة المسودة")).toBeNull();
+      fireEvent.click(ui.getByText(en ? "Edit a copy" : "تعديل نسخة"));
+      for (const label of en ? ["Package name", "Description"] : ["اسم الباقة", "وصف الباقة"]) {
+        const field = ui.getByLabelText(label);
+        expect(field.dir).toBe("ltr");
+        expect(field.lang).toBe(LOCALE_META.en.lang);
+      }
     } finally {
       cleanup();
     }

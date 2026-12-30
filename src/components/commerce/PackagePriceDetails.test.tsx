@@ -281,7 +281,7 @@ it("removes both the old dates and price when editing and identifies the chosen 
   add("Engineering");
   await open();
   expect(basket().getAllByText("Estimated dates if activated now")).toHaveLength(2);
-  expect(basket().getAllByText("Starts when your current term ends.")).toHaveLength(2);
+  expect(basket().getAllByText("Starts after your current term ends.")).toHaveLength(2);
   expect(basket().getAllByText(/31 Jan 2027/)).toHaveLength(2);
   expect(basket().getAllByText(/28 Feb 2027/)).toHaveLength(2);
   const select = basket().getByRole("combobox", { name: /Apply to/ });

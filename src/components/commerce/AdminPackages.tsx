@@ -239,13 +239,24 @@ export function PackageWorkspace({ locale, rows, targets, submit, reload }: Edit
       setBusy(false);
     }
   }
+  const source = draft.sourceLocale ? LOCALE_META[draft.sourceLocale] : undefined;
   function summary(d: PackageDraft) {
-    const displayed = packageText(d, locale) ?? d;
+    const translated = packageText(d, locale);
+    const displayed = translated ?? d;
+    const language = translated
+      ? LOCALE_META[locale]
+      : d.sourceLocale
+        ? LOCALE_META[d.sourceLocale]
+        : undefined;
     const components = [...d.lines.map((l) => lines[l]), ...d.courses.map(title)];
     return (
       <div className="grid gap-2 break-words text-sm">
-        <h3 className="font-semibold">{displayed.name}</h3>
-        <p>{displayed.description}</p>
+        <h3 className="font-semibold" dir={language?.dir ?? "auto"} lang={language?.lang}>
+          {displayed.name}
+        </h3>
+        <p dir={language?.dir ?? "auto"} lang={language?.lang}>
+          {displayed.description}
+        </p>
         {d.sourceLocale && (
           <details>
             <summary className="cursor-pointer">{en ? "Other languages" : "باقي اللغات"}</summary>
@@ -466,6 +477,8 @@ export function PackageWorkspace({ locale, rows, targets, submit, reload }: Edit
                 <Field
                   required
                   label={en ? "Package name" : "اسم الباقة"}
+                  dir={source?.dir ?? "auto"}
+                  lang={source?.lang}
                   value={draft.name}
                   onChange={(name) => setDraft({ ...draft, name })}
                 />
@@ -475,6 +488,8 @@ export function PackageWorkspace({ locale, rows, targets, submit, reload }: Edit
                     className="min-h-24 rounded-md border bg-background p-3"
                     maxLength={800}
                     required
+                    dir={source?.dir ?? "auto"}
+                    lang={source?.lang}
                     value={draft.description}
                     onChange={(e) => setDraft({ ...draft, description: e.target.value })}
                   />
