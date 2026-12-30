@@ -1,0 +1,449 @@
+// @vitest-environment node
+import { randomUUID } from "node:crypto";
+import { setTimeout as pause } from "node:timers/promises";
+import type { PGlite } from "@electric-sql/pglite";
+import postgres from "postgres";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { openDatabase } from "./connected-month-database";
+import { parseCommand, type Order } from "./contracts";
+
+type Sql = ReturnType<typeof postgres>;
+const url = process.env.MONTH_NATIVE_DATABASE_URL;
+const students = [randomUUID(), randomUUID(), randomUUID(), randomUUID(), randomUUID()];
+const admins: string[] = [randomUUID(), randomUUID()];
+const until = new Date(Date.now() + 13 * 86400000).toISOString();
+const clients: Sql[] = [];
+let observer: Sql;
+let leader: Sql;
+let follower: Sql;
+
+function connect() {
+  const { GITHUB_ACTIONS, GITHUB_RUN_ID: run, GITHUB_RUN_ATTEMPT: attempt } = process.env;
+  if (
+    !url ||
+    GITHUB_ACTIONS !== "true" ||
+    !run ||
+    !/^\d+$/.test(run) ||
+    !attempt ||
+    !/^\d+$/.test(attempt) ||
+    url !== `postgresql://postgres:month-${run}-${attempt}@127.0.0.1:5434/month_test`
+  ) {
+    throw new Error("Disposable monthly Actions database required");
+  }
+  const sql = postgres(url, { max: 1, ssl: false, connect_timeout: 5, onnotice: () => undefined });
+  clients.push(sql);
+  return sql;
+}
+
+// Keep connection details, command payloads and database diagnostics out of CI output.
+async function checked(stage: string, run: () => Promise<void>) {
+  try {
+    await run();
+  } catch (error) {
+    if (error instanceof Error && error.name === "AssertionError") throw error;
+    const code = (error as { code?: unknown } | null)?.code;
+    const reason = typeof code === "string" && /^[A-Z0-9_]{4,24}$/.test(code) ? code : "FAILED";
+    throw new Error(`Monthly native ${stage} ${reason}`);
+  }
+}
+
+async function actor(sql: Sql, id: string) {
+  await sql`SELECT set_config('request.jwt.claim.sub',${id},true),
+    set_config('request.jwt.claim.role','authenticated',true),
+    set_config('request.jwt.claim.aal',${admins.includes(id) ? "aal2" : "aal1"},true)`;
+  await sql`SET LOCAL ROLE authenticated`;
+}
+
+async function command<T>(sql: Sql, action: string, data: Record<string, unknown>) {
+  const parsed = parseCommand({ action, data });
+  const [row] = await sql<{ result: T }[]>`SELECT public.commerce_command(
+    ${parsed.action},${JSON.stringify(parsed.data)}::text::jsonb) AS result`;
+  return row.result;
+}
+
+async function setup() {
+  expect(new Set([...students, ...admins]).size).toBe(students.length + admins.length);
+  observer = connect();
+  const [check] = await observer`SELECT current_database()='month_test'
+    AND current_setting('server_version_num')::int / 10000=17
+    AND to_regnamespace('billing') IS NULL AND to_regnamespace('auth') IS NULL
+    AND NOT EXISTS (SELECT FROM pg_roles WHERE rolname IN ('anon','authenticated','service_role')) AS fresh`;
+  expect(check.fresh, "Clean PostgreSQL 17 database").toBe(true);
+  // Use the same migrations and candidate/restore exercise as the connected UI test.
+  const adapter = {
+    exec: (sql: string) => observer.unsafe(sql).simple(),
+    query: async (sql: string, args: string[] = []) => ({
+      rows: await observer.unsafe(sql, args),
+    }),
+    close: () => observer.end({ timeout: 2 }),
+  };
+  await openDatabase(students[0], admins[0], students[1], adapter as unknown as PGlite);
+  await observer`INSERT INTO auth.users(id,email,email_confirmed_at)
+    VALUES (${students[2]},'third@example.test',now()),(${students[3]},'fourth@example.test',now()),
+      (${students[4]},'fifth@example.test',now()),(${admins[1]},'second-admin@example.test',now())`;
+  await observer`INSERT INTO public.user_roles(user_id,role) VALUES (${admins[1]},'admin')`;
+  await actor(observer, admins[0]);
+  await command(observer, "configure_method", {
+    code: "instapay",
+    enabled: true,
+    currencies: ["EGP"],
+    instructions: "Synthetic transfer only",
+    destination: "Synthetic fixture",
+  });
+  const campaign = {
+    key: randomUUID(),
+    title: "Synthetic platform window",
+    enabled: true,
+    targets: ["platform"],
+    starts_at: new Date(Date.now() - 3600000).toISOString(),
+    ends_at: until,
+    assistant_questions: 100,
+    email_notices: false,
+  };
+  await observer`SELECT public.free_access_window_command('create',${JSON.stringify(campaign)}::text::jsonb)`;
+  // openDatabase leaves its last transaction open for isolated tests.
+  await observer`COMMIT`;
+  leader = connect();
+  follower = connect();
+}
+
+async function order(student: string, renewal: boolean) {
+  const result = await command<Order>(observer, "create_order", {
+    key: randomUUID(),
+    package: "pro",
+    market: "EG",
+    billing_interval: "month",
+    code: "",
+    method: "instapay",
+    renewal,
+  });
+  expect(result.user_id === student && result.final_minor > 0).toBe(true);
+  return result;
+}
+
+function payment(item: Order) {
+  return {
+    key: randomUUID(),
+    transaction_reference: randomUUID(),
+    funds_verified: true,
+    method: item.method,
+    amount_minor: item.final_minor,
+    currency: item.currency,
+    received_at: new Date().toISOString(),
+    allocations: [{ order_id: item.id, amount_minor: item.final_minor }],
+  };
+}
+
+async function begin(sql: Sql, admin: string) {
+  await sql`BEGIN ISOLATION LEVEL READ COMMITTED`;
+  await sql`SET LOCAL statement_timeout='12s'`;
+  await actor(sql, admin);
+  const [row] = await sql`SELECT pg_backend_pid() AS pid`;
+  return Number(row.pid);
+}
+
+// objsubid=1 identifies a single bigint lock. Recombine both unsigned halves,
+// including the sign bit, to match the exact keys used by the installed writers.
+async function locks(student: string, first: number, next: number) {
+  const [row] = await observer`WITH keys AS (
+    SELECT hashtextextended(${student}::text,751603) AS family,
+      hashtextextended('commerce-month-confirmation:'||${student}::text||':pro',0) AS month
+  ), held AS (
+    SELECT pid,granted,(classid::bigint << 32) | objid::bigint AS k FROM pg_locks
+    WHERE locktype='advisory' AND mode='ExclusiveLock' AND objsubid=1
+      AND pid IN (${first},${next}) AND database=(SELECT oid FROM pg_database WHERE datname=current_database())
+  )
+  SELECT pg_backend_pid() NOT IN (${first},${next}) AS independent,
+    EXISTS(SELECT FROM held WHERE pid=${first} AND granted AND k=keys.month) AS first_month,
+    EXISTS(SELECT FROM held WHERE pid=${next} AND granted AND k=keys.month) AS next_month,
+    EXISTS(SELECT FROM held WHERE pid=${next} AND granted
+      AND k=hashtextextended('campaign-manual-time',0)) AS worker_lock,
+    EXISTS(SELECT FROM held WHERE pid=${first} AND granted
+      AND k=hashtextextended('campaign-manual-time',0)) AS first_worker_lock,
+    ${first}::int=ANY(pg_blocking_pids(${next}::int)) AND EXISTS(
+      SELECT FROM held w JOIN held h USING(k)
+      WHERE w.pid=${next} AND NOT w.granted AND h.pid=${first} AND h.granted
+        AND w.k=keys.family
+    ) AS blocked FROM keys`;
+  return row;
+}
+
+async function race(student: string, renewalFirst: boolean, undo: boolean) {
+  await observer`BEGIN`;
+  await actor(observer, student);
+  const seed = await order(student, false);
+  await actor(observer, admins[0]);
+  await command(observer, "confirm", payment(seed));
+  await actor(observer, student);
+  const a = await order(student, renewalFirst);
+  const b = await order(student, !renewalFirst);
+  await observer`COMMIT`;
+  expect(new Set([seed.id, a.id, b.id]).size).toBe(3);
+  const left = payment(a);
+  const right = payment(b);
+  expect(left.key !== right.key && left.transaction_reference !== right.transaction_reference).toBe(
+    true,
+  );
+
+  const first = await begin(leader, admins[0]);
+  const next = await begin(follower, admins[1]);
+  expect(first).not.toBe(next);
+  const firstPayment = await command<{ id: string }>(leader, "confirm", left);
+  expect(Boolean(firstPayment.id)).toBe(true);
+  let failed = false;
+  const waiting = command<{ id: string }>(follower, "confirm", right).then(
+    (value) => ({ ok: true as const, value }),
+    (error: unknown) => {
+      failed = true;
+      return { ok: false as const, error };
+    },
+  );
+  try {
+    // Identity checks can block on the student's family lock before the month lock.
+    // Different admins avoid a shared operator lock. Neither writer acquires a test lock.
+    const deadline = Date.now() + 5000;
+    let witness = await locks(student, first, next);
+    while (!witness.blocked && !failed && Date.now() < deadline) {
+      await pause(15);
+      witness = await locks(student, first, next);
+    }
+    if (failed) {
+      const result = await waiting;
+      if (!result.ok) throw result.error;
+    }
+    expect(witness.independent, "Independent observer").toBe(true);
+    expect(witness.first_month, "First writer holds the month lock").toBe(true);
+    expect(witness.blocked, "Exact advisory wait on the student").toBe(true);
+    if (undo) await leader`ROLLBACK`;
+    else await leader`COMMIT`;
+    const result = await waiting;
+    if (!result.ok) throw result.error;
+    expect(Boolean(result.value.id) && firstPayment.id !== result.value.id).toBe(true);
+    expect(
+      (await locks(student, first, next)).next_month,
+      "Second writer holds the month lock",
+    ).toBe(true);
+    await follower`COMMIT`;
+  } finally {
+    await leader`ROLLBACK`;
+    await waiting;
+  }
+
+  const chain = await observer`WITH terms AS (
+    SELECT e.order_id,e.starts_at,e.ends_at,o.start_rule,
+      lag(e.ends_at) OVER(ORDER BY e.starts_at,e.id) AS previous_end
+    FROM billing.commerce_entitlements e JOIN billing.commerce_orders o ON o.id=e.order_id
+    WHERE e.user_id=${student} AND o.user_id=e.user_id AND o.review_status='confirmed'
+      AND e.package='pro' AND e.revoked_at IS NULL
+  )
+  SELECT order_id,start_rule,starts_at=coalesce(previous_end,${until}::timestamptz) AS contiguous,
+    ends_at=starts_at+interval '1 month' AS full_month FROM terms ORDER BY starts_at`;
+  const expected = undo ? [seed, b] : [seed, a, b];
+  const renewalId = renewalFirst ? a.id : b.id;
+  expect(chain.length).toBe(expected.length);
+  for (const [index, row] of chain.entries()) {
+    expect(row.order_id === expected[index].id, "Commit order").toBe(true);
+    expect(row.start_rule).toBe(row.order_id === renewalId ? "after_expiry" : "confirmation");
+    expect(row.contiguous && row.full_month, "Full calendar month after previous boundary").toBe(
+      true,
+    );
+  }
+  const [ledger] = await observer`SELECT
+    (SELECT count(*)::int FROM billing.commerce_payments WHERE user_id=${student}) AS payments,
+    (SELECT count(*)::int FROM billing.commerce_entitlements WHERE user_id=${student}) AS rights,
+    (SELECT count(*)::int FROM billing.commerce_allocations x
+      JOIN billing.commerce_orders o ON o.id=x.order_id WHERE o.user_id=${student}) AS allocations,
+    (SELECT confirmed_at IS NOT NULL FROM billing.commerce_orders WHERE id=${a.id}) AS first_confirmed`;
+  expect(ledger).toEqual({
+    payments: expected.length,
+    rights: expected.length,
+    allocations: expected.length,
+    first_confirmed: !undo,
+  });
+}
+
+async function beginWorker(student: string) {
+  await follower`BEGIN ISOLATION LEVEL READ COMMITTED`;
+  await follower`SET LOCAL statement_timeout='12s'`;
+  const [row] = await follower`SELECT pg_backend_pid() AS pid,
+    set_config('request.jwt.claim.sub',${student},true),
+    set_config('request.jwt.claim.role','service_role',true),
+    set_config('request.jwt.claim.aal','aal1',true)`;
+  await follower`SET LOCAL ROLE service_role`;
+  return Number(row.pid);
+}
+
+async function runWorker() {
+  const [row] =
+    await follower`SELECT (public.award_campaign_manual_time()->>'awarded')::int AS count`;
+  return row.count;
+}
+
+async function awardRace(student: string, workerFirst = false) {
+  await observer`BEGIN`;
+  await actor(observer, student);
+  const previous = await order(student, false);
+  await actor(observer, admins[0]);
+  await command(observer, "confirm", payment(previous));
+  await observer`RESET ROLE`;
+  // Only backdate the seed. Its remaining paid time is shorter than the live campaign.
+  const seed = await observer`WITH paid AS (
+    UPDATE billing.commerce_orders SET confirmed_at=now()-interval '23 days'
+    WHERE id=${previous.id} AND user_id=${student} AND review_status='confirmed' AND final_minor>0
+    RETURNING id,confirmed_at
+  )
+  UPDATE billing.commerce_entitlements e SET starts_at=p.confirmed_at,
+    ends_at=p.confirmed_at+interval '1 month'
+  FROM paid p WHERE e.order_id=p.id AND e.user_id=${student} AND e.revoked_at IS NULL
+  RETURNING e.starts_at<now() AND now()<e.ends_at AND e.ends_at<${until}::timestamptz AS overlaps`;
+  expect(seed.length === 1 && seed[0].overlaps, "Campaign outlasts the paid balance").toBe(true);
+  await actor(observer, student);
+  const nextOrder = await order(student, false);
+  await observer`COMMIT`;
+
+  // Keep the admin and service on their own connections in both directions.
+  const first = workerFirst ? await beginWorker(student) : await begin(leader, admins[0]);
+  const next = workerFirst ? await begin(leader, admins[0]) : await beginWorker(student);
+  const [holder, waiter] = workerFirst ? [follower, leader] : [leader, follower];
+  expect(first !== next).toBe(true);
+  const confirm = async () => {
+    const confirmation = await command<{ id: string }>(leader, "confirm", payment(nextOrder));
+    expect(Boolean(confirmation.id)).toBe(true);
+  };
+  const award = async () => {
+    const count = await runWorker();
+    if (workerFirst) expect(count, "0059 recorded the award before the purchase").toBe(1);
+    else expect(count, "The purchase already recorded the award").toBe(0);
+  };
+  const [start, follow] = workerFirst ? [award, confirm] : [confirm, award];
+  await start();
+  let finished = false;
+  const waiting = follow()
+    .then(
+      () => ({ ok: true as const }),
+      (error: unknown) => ({ ok: false as const, error }),
+    )
+    .finally(() => {
+      finished = true;
+    });
+  try {
+    const deadline = Date.now() + 5000;
+    let witness = await locks(student, first, next);
+    while (!witness.blocked && !finished && Date.now() < deadline) {
+      await pause(15);
+      witness = await locks(student, first, next);
+    }
+    if (finished) {
+      const result = await waiting;
+      if (!result.ok) throw result.error;
+    }
+    if (workerFirst) {
+      expect(witness.independent && witness.first_worker_lock, "Independent 0059 witness").toBe(
+        true,
+      );
+      expect(witness.blocked, "The purchase waits on this buyer behind 0059").toBe(true);
+    } else {
+      expect(witness.independent && witness.first_month, "Independent purchase witness").toBe(true);
+      expect(witness.worker_lock && witness.blocked, "0059 waits on this buyer").toBe(true);
+    }
+    await holder`COMMIT`;
+    const result = await waiting;
+    if (!result.ok) throw result.error;
+    if (workerFirst) {
+      expect((await locks(student, first, next)).next_month, "Purchase holds the month lock").toBe(
+        true,
+      );
+    }
+    await waiter`COMMIT`;
+  } finally {
+    await holder`ROLLBACK`;
+    await waiting;
+  }
+
+  for (let pass = 0; pass < 3; pass++) {
+    if (pass > 0) {
+      await beginWorker(student);
+      expect(await runWorker(), "No additional award on a fresh worker pass").toBe(0);
+      await follower`COMMIT`;
+    }
+    const rows = await observer`SELECT
+      (SELECT count(*) FROM billing.campaign_manual_time_awards WHERE user_id=a.user_id)=1 AS once,
+      (SELECT count(*) FROM billing.commerce_entitlements WHERE user_id=a.user_id)=2 AS two_terms,
+      a.frozen_entitlement_id=x.id AND a.entitlement_id=x.id
+        AND x.starts_at<w.starts_at AND a.freeze_from=w.starts_at AND a.freeze_until=w.ends_at
+        AND a.frozen_end=a.old_end AND a.old_end=x.starts_at+interval '1 month'
+        AND a.old_end<w.ends_at AND a.new_end=x.ends_at
+        AND x.ends_at-(w.ends_at-w.starts_at)=a.old_end AS preserved,
+      x.ends_at>w.ends_at AND y.starts_at=x.ends_at
+        AND y.ends_at=y.starts_at+interval '1 month' AS contiguous
+    FROM billing.campaign_manual_time_awards a
+    JOIN billing.free_access_windows w ON w.id=a.window_id AND w.ends_at=${until}::timestamptz
+    JOIN billing.commerce_entitlements x ON x.user_id=a.user_id AND x.order_id=${previous.id}
+    JOIN billing.commerce_entitlements y ON y.user_id=a.user_id AND y.order_id=${nextOrder.id}
+    WHERE a.user_id=${student} AND a.package='pro' AND x.package=a.package AND y.package=a.package
+      AND x.revoked_at IS NULL AND y.revoked_at IS NULL`;
+    expect(rows.length).toBe(1);
+    expect(rows[0]).toEqual({ once: true, two_terms: true, preserved: true, contiguous: true });
+  }
+}
+
+const suite = url ? describe.sequential : describe.skip;
+suite("Native monthly transfer serialization", () => {
+  beforeAll(() => checked("setup", setup), 90000);
+  afterAll(() =>
+    checked("close", async () => {
+      await Promise.all(clients.map((sql) => sql.end({ timeout: 2 })));
+    }),
+  );
+
+  function exercise(student: string, renewalFirst: boolean, rollback = false) {
+    return checked("race", async () => {
+      try {
+        await race(student, renewalFirst, rollback);
+      } finally {
+        // Release all transactions even on a failed witness or payment assertion.
+        await Promise.all(clients.map((sql) => sql`ROLLBACK`));
+      }
+    });
+  }
+
+  it(
+    "commits a renewal before a waiting direct purchase",
+    () => exercise(students[0], true),
+    25000,
+  );
+  it(
+    "commits a direct purchase before a waiting renewal",
+    () => exercise(students[1], false),
+    25000,
+  );
+  it(
+    "rolls back a renewal before a waiting direct purchase",
+    () => exercise(students[2], true, true),
+    25000,
+  );
+  it(
+    "serializes 0059 behind a purchase and preserves the paid balance exactly once",
+    () =>
+      checked("award", async () => {
+        try {
+          await awardRace(students[3]);
+        } finally {
+          await Promise.all(clients.map((sql) => sql`ROLLBACK`));
+        }
+      }),
+    25000,
+  );
+  it(
+    "serializes a purchase behind 0059 and preserves the paid balance exactly once",
+    () =>
+      checked("award-first", async () => {
+        try {
+          await awardRace(students[4], true);
+        } finally {
+          await Promise.all(clients.map((sql) => sql`ROLLBACK`));
+        }
+      }),
+    25000,
+  );
+});

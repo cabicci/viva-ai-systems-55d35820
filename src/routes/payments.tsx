@@ -8,7 +8,6 @@ import { accessNoticeCommand } from "@/lib/commerce/access-notice.functions";
 import {
   commerceCopy,
   formatAmount,
-  accessState,
   paymentInstructions,
   commerceProductLabel,
 } from "@/lib/commerce/copy";
@@ -20,6 +19,9 @@ import { useAuth } from "@/lib/auth-context";
 import { Sidebar } from "@/components/dashboard/Sidebar";
 import { Button } from "@/components/ui/button";
 import { RedeemOffer } from "@/components/commerce/RedeemOffer";
+import { orderAccess } from "@/lib/commerce/order-access";
+import { PAID_PURCHASES_PAUSED } from "@/lib/commerce/purchase-policy";
+import { AccessDates } from "@/components/commerce/AccessDates";
 import { ReceiptUpload, ReceiptView } from "@/components/commerce/ReceiptUpload";
 import { useUiString } from "@/lib/locale/use-ui-strings";
 export const Route = createFileRoute("/payments")({
@@ -40,7 +42,11 @@ export const Route = createFileRoute("/payments")({
       { name: "robots", content: "noindex, nofollow" },
     ],
   }),
-  validateSearch: parsePaymentSearch,
+  validateSearch: (raw: Record<string, unknown>): { order?: string; invalidOrder?: boolean } => {
+    const { order } = parsePaymentSearch(raw);
+    if (raw.order !== undefined && !order) return { invalidOrder: true };
+    return { order: order?.toLowerCase() };
+  },
   beforeLoad: ({ search }) => guardPaymentLink(requireAuthBeforeLoad, search.order, "customer"),
   component: PaymentRoute,
 });
@@ -64,9 +70,14 @@ function PaymentRoute() {
     </div>
   );
 }
+function ErrorMark() {
+  return (
+    <span aria-hidden="true" className="me-2 inline-block size-2 rounded-full bg-destructive" />
+  );
+}
 function Payments() {
   const t = useUiString();
-  const { order: targetOrderId } = Route.useSearch();
+  const { order: targetOrderId, invalidOrder } = Route.useSearch();
   const { locale } = useLocale(),
     w = commerceCopy(locale),
     { user } = useAuth(),
@@ -81,26 +92,74 @@ function Payments() {
         orders: Order[];
         entitlements: Entitlement[];
       },
-    enabled: !!user,
+    enabled: !!user && !invalidOrder,
+    refetchOnMount: "always",
+    refetchOnWindowFocus: "always",
   });
   const target = useQuery({
     queryKey: ["commerce-order", user?.id, targetOrderId],
-    queryFn: async () =>
-      (await command({
-        data: { action: "order", data: { id: targetOrderId } },
-      })) as unknown as Order,
+    queryFn: async () => {
+      try {
+        return (await command({
+          data: { action: "order", data: { id: targetOrderId } },
+        })) as unknown as Order | null;
+      } catch (error) {
+        if (error instanceof Error && error.message === "COMMERCE_ORDER_FORBIDDEN") return null;
+        throw error;
+      }
+    },
     enabled: !!user && !!targetOrderId,
+    refetchOnMount: "always",
+    refetchOnWindowFocus: "always",
   });
-  const orders = targetOrderId
-    ? target.data
-      ? [
-          {
-            ...target.data,
-            entitlement: rows.data?.entitlements.find((e) => e.order_id === targetOrderId),
-          },
-        ]
-      : []
-    : rows.data?.orders;
+  const requested = !!targetOrderId || !!invalidOrder;
+  // The order command also serves administrators. This page is for the buyer only.
+  const ownedTarget =
+    target.isSuccess && target.data?.id === targetOrderId && target.data?.user_id === user?.id
+      ? target.data
+      : null;
+  const mine = rows.isSuccess && user ? rows.data : undefined;
+  const visible = requested ? (ownedTarget ? [ownedTarget] : []) : (mine?.orders ?? []);
+  const orders = visible
+    .filter((order) => user && order.user_id === user.id)
+    .map((order) => {
+      const listed = requested ? mine?.orders.find((item) => item.id === order.id) : order;
+      const linked = { ...order, entitlement: listed?.entitlement };
+      return {
+        ...order,
+        entitlement: mine && user ? orderAccess(linked, mine.entitlements, user.id) : undefined,
+      };
+    });
+  function renewalFor(order: Order) {
+    const { billing_interval: interval, entitlement } = order;
+    if (
+      PAID_PURCHASES_PAUSED ||
+      order.review_status !== "confirmed" ||
+      (order.package !== "pro" && order.package !== "pro_plus") ||
+      (interval !== "month" && interval !== "year") ||
+      !["bank", "wallet", "instapay"].includes(order.method) ||
+      !(order.final_minor > 0) ||
+      order.group_id !== null ||
+      order.commercial_purchase_id ||
+      order.commercial_purchase ||
+      !entitlement ||
+      entitlement.order_id !== order.id ||
+      entitlement.grant_id !== null ||
+      entitlement.revoked_at !== null
+    )
+      return;
+    return {
+      interval,
+      content: (
+        <p>
+          {w.noAutopay}{" "}
+          <Link to="/pricing" search={{ locale }} className="text-foreground underline">
+            {w.renew}
+          </Link>
+        </p>
+      ),
+    } as const;
+  }
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: ["commerce-my", user?.id] });
     void qc.invalidateQueries({ queryKey: ["user-subscription"] });
@@ -124,27 +183,29 @@ function Payments() {
       <h1 className="text-2xl font-bold">{w.orders}</h1>
       <div className="flex gap-3">
         <Button onClick={refresh}>{w.refresh}</Button>
-        <Link to="/pricing" search={{ locale }} className="text-primary underline">
+        <Link to="/pricing" search={{ locale }} className="text-foreground underline">
           {w.package}
         </Link>
       </div>
-      {targetOrderId && (
+      {requested && (
         <Link
           to="/payments"
           search={{ locale, order: undefined }}
-          className="block text-primary underline"
+          className="block text-foreground underline"
         >
           {w.all}
         </Link>
       )}
       {error && (
-        <p role="alert" className="text-destructive">
+        <p role="alert" className="text-foreground">
+          <ErrorMark />
           {error}
         </p>
       )}
       {(rows.isError || (targetOrderId && target.isError)) && (
-        <div role="alert" className="space-y-2 text-destructive">
+        <div role="alert" className="space-y-2 text-foreground">
           <p>
+            <ErrorMark />
             {t(
               targetOrderId && target.isError
                 ? "payments.state.requestedError"
@@ -165,7 +226,7 @@ function Payments() {
       {(rows.isLoading || (targetOrderId && target.isLoading)) && (
         <p role="status">{t("payments.state.loading")}</p>
       )}
-      {!targetOrderId && (
+      {!requested && (
         <>
           <RedeemOffer />
           <MailPreferences />
@@ -175,29 +236,27 @@ function Payments() {
               <p>{t("payments.state.noEntitlements")}</p>
             )}
             <div className="grid gap-3 sm:grid-cols-2">
-              {rows.data?.entitlements.map((e) => (
-                <article key={e.id} className="rounded-xl border p-4">
-                  <strong>{e.package}</strong>
-                  <p>{w[accessState(e)]}</p>
-                  <p>
-                    {new Date(e.starts_at).toLocaleDateString()} —{" "}
-                    {new Date(e.ends_at).toLocaleDateString()}
-                  </p>
-                </article>
-              ))}
+              {mine?.entitlements
+                .filter((e) => e.user_id === user?.id)
+                .map((e) => (
+                  <article key={e.id} className="rounded-xl border p-4">
+                    <strong>{commerceProductLabel(e.package, locale)}</strong>
+                    <AccessDates access={e} locale={locale} />
+                  </article>
+                ))}
             </div>
           </section>
         </>
       )}
       <section className="space-y-4">
-        {!targetOrderId && rows.isSuccess && rows.data.orders.length === 0 && (
+        {!requested && rows.isSuccess && rows.data.orders.length === 0 && (
           <p>{t("payments.state.noOrders")}</p>
         )}
-        {targetOrderId && target.isSuccess && !target.data && (
+        {(invalidOrder || (targetOrderId && target.isSuccess && !ownedTarget)) && (
           <p role="status">{t("payments.state.requestedMissing")}</p>
         )}
-        {orders?.map((o) => (
-          <article key={o.id} className="rounded-xl border p-4 space-y-3">
+        {orders.map((o) => (
+          <article key={o.id} className="space-y-3 break-words rounded-xl border p-4">
             <h2 className="font-bold">
               <bdi>{o.reference}</bdi> · {commerceProductLabel(o.package, locale)}
             </h2>
@@ -207,6 +266,9 @@ function Payments() {
                 ? w.complimentary
                 : (w[o.review_status as "pending"] ?? o.review_status)}
             </p>
+            {o.entitlement && (
+              <AccessDates access={o.entitlement} locale={locale} renewal={renewalFor(o)} />
+            )}
             <p>{o.review_reason}</p>
             {o.commercial_purchase && (
               <p>
@@ -226,23 +288,48 @@ function Payments() {
             {o.review_status === "confirmed" &&
               !o.entitlement &&
               !o.commercial_purchase_id &&
+              !o.commercial_purchase &&
+              o.group_id === null &&
+              (o.package === "pro" || o.package === "pro_plus") &&
+              o.billing_interval === "month" &&
+              o.method !== "admin" &&
+              o.final_minor > 0 &&
               rows.isSuccess && (
-                <p>
-                  {w.paidWait}
-                  {o.package === "kids" && (
-                    <Link to="/kids/family" search={{ locale }} className="block underline">
-                      {w.kids}
-                    </Link>
-                  )}
-                </p>
+                <div>
+                  <p>{w.subscriptionDetailsUnavailable}</p>
+                  <Link
+                    to="/contact"
+                    search={{ locale }}
+                    className="inline-flex min-h-11 items-center font-bold text-foreground underline"
+                  >
+                    {t("nav.contact")}
+                  </Link>
+                </div>
+              )}
+            {o.review_status === "confirmed" &&
+              o.package === "kids" &&
+              !o.entitlement &&
+              !o.commercial_purchase_id &&
+              rows.isSuccess && (
+                <Link
+                  to="/kids/family"
+                  search={{ locale }}
+                  className="block text-foreground underline"
+                >
+                  {w.kids}
+                </Link>
               )}
             {o.review_status === "confirmed" && o.package === "academic" && (
-              <Link to="/academic" search={{ locale }} className="block underline">
+              <Link to="/academic" search={{ locale }} className="block text-foreground underline">
                 Masaarat Academic
               </Link>
             )}
             {o.review_status === "confirmed" && o.package === "technical" && (
-              <Link to="/technical/curriculum" search={{ locale }} className="block underline">
+              <Link
+                to="/technical/curriculum"
+                search={{ locale }}
+                className="block text-foreground underline"
+              >
                 Masaarat TECH
               </Link>
             )}
@@ -269,15 +356,7 @@ function Payments() {
                 </Button>
               </>
             )}
-            <OrderReceipts id={o.id} />
-            {o.review_status === "confirmed" && !o.commercial_purchase_id && (
-              <p>
-                {w.noAutopay}{" "}
-                <Link to="/pricing" search={{ locale }} className="underline">
-                  {w.renew}
-                </Link>
-              </p>
-            )}
+            {targetOrderId ? <ReceiptList order={o} /> : <OrderReceipts id={o.id} />}
           </article>
         ))}
       </section>
@@ -293,11 +372,18 @@ function OrderReceipts({ id }: { id: string }) {
       (await command({ data: { action: "order", data: { id } } })) as unknown as Order,
     enabled: !!user,
   });
+  if (!result.isSuccess || result.data?.id !== id || result.data.user_id !== user?.id) return null;
+  return <ReceiptList order={result.data} />;
+}
+
+function ReceiptList({ order }: { order: Order }) {
   return (
     <div className="flex gap-2">
-      {result.data?.receipts?.map((r) => (
-        <ReceiptView key={r.id} id={r.id} />
-      ))}
+      {order.receipts
+        ?.filter((receipt) => receipt.order_id === order.id)
+        .map((receipt) => (
+          <ReceiptView key={receipt.id} id={receipt.id} />
+        ))}
     </div>
   );
 }
@@ -370,7 +456,8 @@ function MailPreferences() {
           : "أوافق على استقبال عروض مسارات بالبريد"}
       </label>
       {(failed || offers.isError) && (
-        <p role="alert">
+        <p role="alert" className="text-foreground">
+          <ErrorMark />
           {locale === "en"
             ? "Could not update offer emails."
             : "تعذر تحميل أو حفظ إعداد رسائل العروض."}

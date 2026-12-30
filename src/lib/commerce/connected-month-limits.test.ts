@@ -1,0 +1,433 @@
+// @vitest-environment node
+import { randomUUID } from "node:crypto";
+import { beforeAll, afterAll, it, expect } from "vitest";
+import { openMonth, type MonthLab } from "./connected-month-fixture";
+import type { Order } from "./contracts";
+
+let lab: MonthLab;
+beforeAll(async () => {
+  lab = await openMonth(false);
+}, 60_000);
+afterAll(async () => lab?.close());
+
+async function purchase(renewal = false, buyer = lab.user) {
+  await lab.actor(buyer);
+  const order = await lab.command<Order>("create_order", {
+    key: randomUUID(),
+    package: "pro",
+    market: "EG",
+    billing_interval: "month",
+    code: "",
+    method: "instapay",
+    renewal,
+  });
+  await lab.actor(lab.admin);
+  const payment = await lab.command<{ id: string }>("confirm", {
+    key: randomUUID(),
+    transaction_reference: randomUUID(),
+    funds_verified: true,
+    method: order.method,
+    amount_minor: order.final_minor,
+    currency: order.currency,
+    received_at: new Date().toISOString(),
+    allocations: [{ order_id: order.id, amount_minor: order.final_minor }],
+  });
+  const { rows } = await lab.db.query<{
+    start: Date;
+    finish: Date;
+    confirmed: Date;
+    full: boolean;
+  }>(
+    `SELECT e.starts_at AS start,e.ends_at AS finish,o.confirmed_at AS confirmed,
+      e.ends_at=e.starts_at+interval '1 month' AS full
+     FROM billing.commerce_entitlements e JOIN billing.commerce_orders o ON e.order_id=o.id
+     WHERE o.id=$1 AND e.user_id=$2 AND e.revoked_at IS NULL`,
+    [order.id, buyer],
+  );
+  expect(rows).toHaveLength(1);
+  expect(rows[0].full).toBe(true);
+  return { ...rows[0], order, payment };
+}
+
+// Additional business-rule cases reuse the same database setup and run in
+// independent savepoints. The React test owns the first purchase and receipt.
+it.each([
+  "partial",
+  "ended",
+  "waiting",
+  "refund",
+  "renewal",
+  "renew-then-buy",
+  "buy-then-renew",
+] as const)(
+  "keeps paid time for the right order (%s)",
+  async (scenario) => {
+    await lab.db.exec("SAVEPOINT sale");
+    try {
+      const until = new Date(Date.now() + (scenario === "ended" ? -1 : 13) * 86400000);
+      await lab.actor(lab.admin);
+      const config = {
+        key: randomUUID(),
+        title: "Synthetic access",
+        enabled: true,
+        email_notices: false,
+        starts_at: new Date(Date.now() - 3 * 86400000).toISOString(),
+        ends_at: until.toISOString(),
+        targets: [scenario === "partial" ? "ai:business" : "platform"],
+        assistant_questions: 100,
+      };
+      await lab.db.query("SELECT public.free_access_window_command('create',$1::jsonb)", [
+        JSON.stringify(config),
+      ]);
+      if (scenario === "waiting") {
+        // Eligibility for a card renewal is not evidence of free lesson access.
+        await lab.db.exec("UPDATE billing.free_access_windows SET stripe_renewal_eligible=false");
+      }
+      const first = await purchase();
+      if (scenario === "partial" || scenario === "ended") {
+        expect(first.start).toEqual(first.confirmed);
+        return;
+      }
+      expect(first.start).toEqual(until);
+      if (scenario === "refund") {
+        await lab.command("refund", {
+          payment_id: first.payment.id,
+          order_id: first.order.id,
+          amount_minor: first.order.final_minor,
+          reference: randomUUID(),
+          reason: "Synthetic reversal before first use",
+          revoke_access: true,
+          funds_verified: true,
+          key: randomUUID(),
+        });
+        const { rows } = await lab.db.query(
+          `SELECT count(*)::int AS active FROM billing.commerce_entitlements
+          WHERE order_id=$1 AND revoked_at IS NULL`,
+          [first.order.id],
+        );
+        expect(rows).toEqual([{ active: 0 }]);
+        return;
+      }
+      const second = await purchase(scenario === "renewal" || scenario === "renew-then-buy");
+      expect(second.start).toEqual(first.finish);
+      expect(second.order.id).not.toBe(first.order.id);
+      if (scenario === "renew-then-buy" || scenario === "buy-then-renew") {
+        const third = await purchase(scenario === "buy-then-renew");
+        expect(third.start).toEqual(second.finish);
+        expect(new Set([first.order.id, second.order.id, third.order.id]).size).toBe(3);
+      }
+    } finally {
+      await lab.db.exec("ROLLBACK TO SAVEPOINT sale; RELEASE SAVEPOINT sale");
+    }
+  },
+  15_000,
+);
+
+// Only the first, already confirmed fixture month is moved into the past.
+// The direct purchase under test always keeps its real confirmation and dates.
+async function earlierPaidMonth(expired: boolean, buyer = lab.user) {
+  const { order, payment } = await purchase(false, buyer);
+  const { rows } = await lab.db.query<{ id: string; finish: Date; active: boolean }>(
+    `WITH seed AS (
+       UPDATE billing.commerce_orders SET confirmed_at=CASE WHEN $2::boolean
+         THEN now()-interval '1 day'-interval '1 month' ELSE now()-interval '14 days' END
+       WHERE id=$1 AND user_id=$3 AND review_status='confirmed' AND final_minor>0
+       RETURNING id,confirmed_at
+     )
+     UPDATE billing.commerce_entitlements e SET starts_at=s.confirmed_at,
+       ends_at=CASE WHEN $2 THEN now()-interval '1 day' ELSE s.confirmed_at+interval '1 month' END
+     FROM seed s WHERE e.order_id=s.id AND e.user_id=$3 AND e.revoked_at IS NULL
+     RETURNING e.id,e.ends_at AS finish,e.starts_at<=now() AND now()<e.ends_at AS active`,
+    [order.id, expired, buyer],
+  );
+  expect(rows).toHaveLength(1);
+  expect(rows[0].active).toBe(!expired);
+  return { ...rows[0], order, payment };
+}
+
+async function couponGrant(plan: "pro" | "pro_plus") {
+  const selection = { package: plan, market: "EG", billing_interval: "month" };
+  await lab.actor(lab.user);
+  const quote = await lab.command<{ original_minor: number }>("quote", selection);
+  await lab.actor(lab.admin);
+  await lab.command("simple_offer", {
+    ...selection,
+    key: randomUUID(),
+    audience: "individual",
+    emails: ["member@example.test"],
+    percent: 100,
+    delivery: "coupon",
+    code: "MONTHGIFT",
+    locale: "en",
+    limit_mode: "time",
+    valid_until: null,
+    max_redemptions: null,
+    expected_price_minor: quote.original_minor,
+  });
+  await lab.actor(lab.user);
+  const redeemed = await lab.command<Order>("create_order", {
+    ...selection,
+    code: "MONTHGIFT",
+    method: "admin",
+    phone: "+12025550123",
+    key: randomUUID(),
+  });
+  expect(redeemed.final_minor).toBe(0);
+  const { rows } = await lab.db.query<{ finish: Date }>(
+    `SELECT e.ends_at AS finish FROM billing.commerce_entitlements e
+     JOIN billing.commerce_grants g ON g.id=e.grant_id AND g.user_id=e.user_id
+     WHERE g.offer_order_id=$1 AND e.user_id=$2 AND e.package=$3 AND e.order_id IS NULL
+       AND e.revoked_at IS NULL AND g.revoked_at IS NULL AND e.starts_at<=now() AND now()<e.ends_at`,
+    [redeemed.id, lab.user, plan],
+  );
+  expect(rows).toHaveLength(1);
+  return rows[0].finish;
+}
+
+type FirstMonth = Awaited<ReturnType<typeof earlierPaidMonth>>;
+
+async function campaign(start: Date, end: Date) {
+  await lab.actor(lab.admin);
+  await lab.db.query("SELECT public.free_access_window_command('create',$1::jsonb)", [
+    JSON.stringify({
+      key: randomUUID(),
+      title: "Synthetic platform window",
+      enabled: true,
+      targets: ["platform"],
+      starts_at: start.toISOString(),
+      ends_at: end.toISOString(),
+      assistant_questions: 100,
+      email_notices: false,
+    }),
+  ]);
+}
+
+async function worker(expected: number) {
+  await lab.actor(lab.user, true);
+  await lab.db.exec("SET LOCAL ROLE service_role");
+  const { rows } = await lab.db.query<{ result: { awarded: number } }>(
+    "SELECT public.award_campaign_manual_time() AS result",
+  );
+  await lab.db.exec("RESET ROLE");
+  expect(rows[0].result.awarded).toBe(expected);
+}
+
+// Compare PostgreSQL timestamps at full precision. Keep the window and ledger
+// fields, but normalize the identities of orders created in independent branches.
+async function schedule(first: FirstMonth, second: string, windows = 1) {
+  const { rows } = await lab.db.query<{
+    first_start: string;
+    first_end: string;
+    second_start: string;
+    second_end: string;
+    second_length: string;
+    contiguous: boolean;
+    preserved: boolean;
+    marks: unknown[];
+  }>(
+    `SELECT a.starts_at::text AS first_start,a.ends_at::text AS first_end,
+       b.starts_at::text AS second_start,b.ends_at::text AS second_end,
+       (b.ends_at-b.starts_at)::text AS second_length,
+       a.ends_at=b.starts_at AS contiguous,
+       m.valid AND a.ends_at=a.starts_at+interval '1 month'+m.paused
+         AND m.final_end=CASE WHEN $4::int=1 THEN a.ends_at ELSE b.ends_at END AS preserved,m.marks
+     FROM billing.commerce_entitlements a JOIN billing.commerce_entitlements b
+       ON b.user_id=a.user_id AND b.package=a.package
+     CROSS JOIN LATERAL (
+       SELECT sum(w.ends_at-w.starts_at) AS paused,max(t.new_end) AS final_end,
+         bool_and(t.frozen_entitlement_id=a.id AND t.freeze_from=w.starts_at
+           AND t.freeze_until=w.ends_at AND t.new_end-t.old_end=w.ends_at-w.starts_at
+           AND t.entitlement_id IN (a.id,b.id)) AS valid,
+         jsonb_agg(jsonb_build_array(w.id,t.freeze_from,t.freeze_until,t.old_end,t.new_end,
+           t.frozen_end,t.entitlement_id=a.id) ORDER BY w.starts_at,w.id) AS marks
+       FROM billing.campaign_manual_time_awards t JOIN billing.free_access_windows w ON w.id=t.window_id
+       WHERE t.user_id=a.user_id AND t.package=a.package
+     ) m
+     WHERE a.id=$1 AND b.order_id=$2 AND a.user_id=$3 AND a.revoked_at IS NULL AND b.revoked_at IS NULL`,
+    [first.id, second, lab.user, windows],
+  );
+  expect(rows).toHaveLength(1);
+  const result = rows[0];
+  expect(result.contiguous, "MONTH_0059_AFTER_PURCHASE").toBe(true);
+  expect(result.preserved).toBe(true);
+  expect(result.marks).toHaveLength(windows);
+  return result;
+}
+
+async function referenceRun<T>(run: () => Promise<T>) {
+  await lab.db.exec("SAVEPOINT worker_first");
+  try {
+    await worker(1);
+    return await run();
+  } finally {
+    await lab.db.exec("ROLLBACK TO SAVEPOINT worker_first; RELEASE SAVEPOINT worker_first");
+  }
+}
+
+async function longerCampaign(first: FirstMonth, renewal: boolean, refund: boolean) {
+  const until = new Date(Date.now() + 35 * 86400000);
+  expect(until.getTime()).toBeGreaterThan(first.finish.getTime());
+  await campaign(new Date(Date.now() - 86400000), until);
+
+  const reserve = async () => {
+    const next = await purchase(renewal);
+    const dates = await schedule(first, next.order.id);
+    expect(next.start.getTime()).toBeGreaterThan(until.getTime());
+    for (let i = 0; i < 2; i++) {
+      await worker(0);
+      expect(await schedule(first, next.order.id)).toEqual(dates);
+    }
+    return { next, dates };
+  };
+  const reference = await referenceRun(reserve);
+  const { next, dates } = await reserve();
+  expect(dates).toEqual(reference.dates);
+  if (!refund) return;
+
+  await lab.actor(lab.admin);
+  await lab.command("refund", {
+    payment_id: first.payment.id,
+    order_id: first.order.id,
+    amount_minor: first.order.final_minor,
+    reference: randomUUID(),
+    reason: "Return the first month after booking the second",
+    revoke_access: true,
+    funds_verified: true,
+    key: randomUUID(),
+  });
+  await worker(0);
+  const { rows } = await lab.db.query(
+    `SELECT a.revoked_at IS NOT NULL AS revoked,b.starts_at::text AS start,b.ends_at::text AS finish
+     FROM billing.commerce_entitlements a JOIN billing.commerce_entitlements b ON a.user_id=b.user_id
+     WHERE a.id=$1 AND b.order_id=$2 AND b.revoked_at IS NULL`,
+    [first.id, next.order.id],
+  );
+  expect(rows).toEqual([{ revoked: true, start: dates.second_start, finish: dates.second_end }]);
+}
+
+async function adjacentCampaign(first: FirstMonth) {
+  // The first window has ended but the first paid term is still active.
+  // Register the extension only after the second month is booked.
+  const boundary = new Date(Date.now() - 86400000);
+  await campaign(new Date(Date.now() - 3 * 86400000), boundary);
+  await worker(1);
+  const second = await purchase();
+  const original = await schedule(first, second.order.id);
+  const end = new Date(boundary.getTime() + 10 * 86400000);
+  await campaign(boundary, end);
+
+  const reference = await referenceRun(() => schedule(first, second.order.id, 2));
+  // A third activation has to move the whole existing chain just as 0059 did.
+  const third = await purchase();
+  const moved = await schedule(first, second.order.id, 2);
+  expect(moved).toEqual(reference);
+  expect(moved.second_length).toBe(original.second_length);
+  const { rows } = await lab.db.query(
+    `SELECT starts_at=$2::timestamptz AS contiguous,
+        $2::timestamptz=$3::timestamptz+interval '10 days' AS shifted
+     FROM billing.commerce_entitlements WHERE order_id=$1 AND revoked_at IS NULL`,
+    [third.order.id, moved.second_end, original.second_end],
+  );
+  expect(rows).toEqual([{ contiguous: true, shifted: true }]);
+  await worker(0);
+  expect(await schedule(first, second.order.id, 2)).toEqual(moved);
+}
+
+async function withoutPreviousTerm() {
+  // Another eligible buyer must remain untouched until the global worker runs.
+  const other = await earlierPaidMonth(false, lab.other);
+  const until = new Date(Date.now() + 35 * 86400000);
+  await campaign(new Date(Date.now() - 86400000), until);
+  for (const renewal of [false, true]) {
+    await lab.db.exec("SAVEPOINT no_prior");
+    try {
+      const only = await purchase(renewal);
+      expect(only.start).toEqual(until);
+      const before = await lab.db.query(
+        `SELECT starts_at=now()-interval '14 days' AND ends_at=starts_at+interval '1 month' AS intact,
+           NOT EXISTS(SELECT FROM billing.campaign_manual_time_awards WHERE user_id=$2) AS unbooked
+         FROM billing.commerce_entitlements WHERE id=$1 AND user_id=$2 AND revoked_at IS NULL`,
+        [other.id, lab.other],
+      );
+      expect(before.rows).toEqual([{ intact: true, unbooked: true }]);
+      await worker(1);
+      await worker(0);
+      const { rows } = await lab.db.query(
+        `SELECT starts_at=$2::timestamptz AND ends_at=starts_at+interval '1 month' AS unchanged,
+           NOT EXISTS(SELECT FROM billing.campaign_manual_time_awards WHERE user_id=$3) AS no_award,
+           EXISTS(SELECT FROM billing.campaign_manual_time_awards WHERE entitlement_id=$4) AS other_awarded
+         FROM billing.commerce_entitlements WHERE order_id=$1 AND user_id=$3 AND revoked_at IS NULL`,
+        [only.order.id, until.toISOString(), lab.user, other.id],
+      );
+      expect(rows).toEqual([{ unchanged: true, no_award: true, other_awarded: true }]);
+    } finally {
+      await lab.db.exec("ROLLBACK TO SAVEPOINT no_prior; RELEASE SAVEPOINT no_prior");
+    }
+  }
+}
+
+it.each([
+  "active",
+  "revoked",
+  "expired",
+  "grant",
+  "other-plan",
+  "longer-campaign",
+  "longer-renewal",
+  "refund-after-booking",
+  "adjacent-campaign",
+  "no-prior",
+] as const)(
+  "starts a direct paid month at the applicable entitlement boundary (%s)",
+  async (scenario) => {
+    await lab.db.exec("SAVEPOINT previous_term");
+    try {
+      if (scenario === "grant" || scenario === "other-plan") {
+        const end = await couponGrant(scenario === "grant" ? "pro" : "pro_plus");
+        const next = await purchase();
+        expect(next.start).toEqual(scenario === "grant" ? end : next.confirmed);
+        return;
+      }
+      if (scenario === "no-prior") {
+        await withoutPreviousTerm();
+        return;
+      }
+      const first = await earlierPaidMonth(scenario === "expired");
+      if (scenario === "adjacent-campaign") {
+        await adjacentCampaign(first);
+        return;
+      }
+      if (
+        scenario === "longer-campaign" ||
+        scenario === "longer-renewal" ||
+        scenario === "refund-after-booking"
+      ) {
+        await longerCampaign(
+          first,
+          scenario === "longer-renewal",
+          scenario === "refund-after-booking",
+        );
+        return;
+      }
+      if (scenario === "revoked") {
+        await lab.actor(lab.admin);
+        await lab.command("manage_access", {
+          key: randomUUID(),
+          id: first.id,
+          operation: "revoke",
+          reason: "Synthetic revocation before a new order",
+        });
+        const { rows } = await lab.db.query(
+          "SELECT revoked_at IS NOT NULL AS revoked FROM billing.commerce_entitlements WHERE id=$1",
+          [first.id],
+        );
+        expect(rows).toEqual([{ revoked: true }]);
+      }
+      const next = await purchase();
+      expect(next.start).toEqual(scenario === "active" ? first.finish : next.confirmed);
+    } finally {
+      await lab.db.exec("ROLLBACK TO SAVEPOINT previous_term; RELEASE SAVEPOINT previous_term");
+    }
+  },
+  15_000,
+);

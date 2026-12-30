@@ -142,6 +142,8 @@ const en = {
   verify: "Sign in with the invited email and verify it to accept.",
   kids: "Kids requires the existing guardian consent and family setup.",
   paidWait: "Paid invitation access waits for confirmed payment.",
+  subscriptionDetailsUnavailable:
+    "Your subscription details are unavailable right now. Select Refresh. If the problem continues, contact support.",
   noAutopay: "Manual renewal needs another confirmed payment; no automatic collection.",
   sentNote: "Delivery, acceptance, payment and access are tracked separately.",
   configure: "Configure actual destination details before enabling a transfer method.",
@@ -313,6 +315,8 @@ const ar: Record<keyof typeof en, string> = {
   verify: "سجّل الدخول بالبريد المدعو وأكده لقبول الدعوة.",
   kids: "Kids تتطلب موافقة ولي الأمر وإعداد الأسرة بالطريقة الحالية.",
   paidWait: "صلاحية الدعوة المدفوعة تنتظر تأكيد الدفع.",
+  subscriptionDetailsUnavailable:
+    "لا تظهر بيانات اشتراكك حاليًا. اضغط على تحديث، وإذا استمرت المشكلة فتواصل مع الدعم.",
   noAutopay: "التجديد اليدوي يحتاج دفعة مؤكدة جديدة؛ لا يوجد تحصيل تلقائي.",
   sentNote: "تسليم البريد والقبول والدفع والصلاحية حالات مستقلة.",
   configure: "أدخل بيانات التحويل الفعلية قبل تفعيل الوسيلة.",
@@ -362,6 +366,8 @@ export function commerceCopy(locale: SupportedLocale): CommerceCopy {
     return {
       ...ar,
       continue: "كمّل",
+      subscriptionDetailsUnavailable:
+        "بيانات اشتراكك مش ظاهرة دلوقتي. اضغط تحديث، ولو فضلت المشكلة تواصل مع الدعم.",
       quote: "راجع السعر",
       sendConfirmationMail: "ابعت إيميل تأكيد الدفع",
       confirmationMailAccepted:
@@ -387,6 +393,8 @@ export function commerceCopy(locale: SupportedLocale): CommerceCopy {
     return {
       ...ar,
       continue: "تابع",
+      subscriptionDetailsUnavailable:
+        "بيانات اشتراكك ما تظهر الحين. اضغط تحديث، وإذا استمرت المشكلة تواصل مع الدعم.",
       sendConfirmationMail: "أرسل إيميل تأكيد الدفع",
       confirmationMailAccepted:
         "خدمة البريد قبلت رسالة التأكيد؛ وصولها لصندوق البريد ما تأكد للحين.",

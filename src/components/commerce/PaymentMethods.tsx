@@ -40,10 +40,7 @@ import {
   StripeCheckoutTrust,
   stripeCardMethodLabel,
 } from "@/components/billing/StripeCheckoutTrust";
-import {
-  resolveCheckoutUrl,
-  type LiveCheckoutRequest,
-} from "@/lib/billing/checkout-client";
+import { resolveCheckoutUrl, type LiveCheckoutRequest } from "@/lib/billing/checkout-client";
 
 type PaymentMethodsProps = {
   market: "EG" | "INTL";
@@ -372,8 +369,7 @@ export function PaymentMethods({
       })) as unknown as Order;
       if (activeSelection.current === captured) setOrder(result);
     } catch (err) {
-      if (activeSelection.current === captured)
-        setError(offerError(err, locale, w.error));
+      if (activeSelection.current === captured) setError(offerError(err, locale, w.error));
     }
   }
   const paymentContent = order ? (
@@ -412,7 +408,7 @@ export function PaymentMethods({
           {order.review_status !== "confirmed" && <ReceiptUpload orderId={order.id} />}
         </>
       )}
-      <Link to="/payments" search={{ locale }} className="text-primary underline">
+      <Link to="/payments" search={{ locale, order: order.id }} className="text-primary underline">
         {w.orders}
       </Link>
     </div>
