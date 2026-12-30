@@ -4915,6 +4915,7 @@ export type Database = {
         }
         Returns: Json
       }
+      package_editor_command: { Args: { cmd: Json }; Returns: Json }
       prepare_commercial_purchase: {
         Args: {
           p_area: string
