@@ -1,0 +1,109 @@
+name: Isolated package display verification
+on:
+  push:
+    branches: [review/211-payment-selection]
+    paths: ['.qa557/**', '.github/workflows/package-view-557.yml']
+permissions:
+  contents: read
+jobs:
+  display:
+    if: github.repository == 'cabicci/viva-ai-systems-55d35820' && github.ref == 'refs/heads/review/211-payment-selection' && !github.event.deleted && github.run_attempt == 1 && github.event.before == 'f09ea2fe6e1f2c6e64e79d996239c404c7546040'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify the source and isolated preview additions
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 'f09ea2fe6e1f2c6e64e79d996239c404c7546040'
+          test "$(git rev-parse HEAD~1^{tree})" = 'ca3ceddd8c001e22dbabd587180752f271a96251'
+          test "$(git diff --name-only HEAD^ HEAD | LC_ALL=C sort | paste -sd, -)" = ".github/workflows/package-view-557.yml,.qa557/browser.mjs,.qa557/build.mjs,.qa557/fixtures.jsx,.qa557/preview.tsx,.qa557/recipient.crt,.qa557/sample.ts"
+          git diff --check HEAD^ HEAD
+          test ! -e .env
+          test ! -e .env.local
+          test "$(id -u)" -ne 0
+          echo '733316e57d7fe86d0278704e0d4ffa0bbc6f8c0310c319f8ec824dedcade9056  .qa557/recipient.crt' | sha256sum --check --strict
+          openssl x509 -in .qa557/recipient.crt -noout -checkend 1800
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: "1.5.0"
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - name: Review offline and seal synthetic results
+        id: visual
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -m 700 "$RUNNER_TEMP/isolated" "$RUNNER_TEMP/images"
+          test -x /opt/google/chrome/chrome
+          tool="$(find "$RUNNER_TOOL_CACHE/node" -type f -path '*/24.*/x64/bin/node' | sort -V | tail -n 1)"
+          test -x "$tool"
+          export PATH="$(dirname "$tool"):$PATH"
+          sudo -n /usr/bin/unshare --net -- /usr/bin/setpriv \
+            --reuid="$(id -u)" --regid="$(id -g)" --clear-groups --no-new-privs \
+            /usr/bin/env -i HOME="$RUNNER_TEMP/isolated" TMPDIR="$RUNNER_TEMP/isolated" \
+              PATH="$PATH" CI=true TZ=UTC CAPTURE_DIR="$RUNNER_TEMP/images" PREVIEW_BROWSER=/opt/google/chrome/chrome /bin/bash -eu -o pipefail <<'OFFLINE'
+          test "$(id -u)" -ne 0
+          test "$(/usr/sbin/ip -o link show | cut -d: -f2 | tr -d ' ')" = lo
+          show_result() {
+            grep -E '^(Verified page and component inputs|DATA_READY|Preview build failed [a-z]+ [a-zA-Z0-9_./:$-]*|MEASURE [a-z0-9-]+( [0-9]+){9}|PREVIEW_(OK|BLOCKED|FAILED|DONE)( [a-zA-Z0-9_.-]{1,72}){1,5})$' "$HOME/summary" || true
+          }
+          trap show_result EXIT
+          test ! -e tests/tools/pk557.test.ts
+          cp .qa557/sample.ts tests/tools/pk557.test.ts
+          if ! node node_modules/vitest/vitest.mjs run tests/tools/pk557.test.ts >"$HOME/summary" 2>&1; then
+            grep -Eo 'tests/tools/pk557.test.ts:[0-9]+:[0-9]+|Error: [A-Z_]{3,48}
+          test -s .qa557/data.json
+          echo DATA_READY >>"$HOME/summary"
+          node .qa557/build.mjs >>"$HOME/summary" 2>&1
+          status=0
+          node .qa557/browser.mjs >>"$HOME/summary" 2>&1 || status=$?
+          grep -Eq '^PREVIEW_DONE 38 0 [0-9]+$' "$HOME/summary"
+          test "$(find "$CAPTURE_DIR" -maxdepth 1 -type f -name '*.png' | wc -l)" = 38
+          cert="$PWD/.qa557/recipient.crt"
+          (cd "$CAPTURE_DIR" && tar -cf - -- *.png) | openssl cms -encrypt -aes-256-gcm -binary -outform DER -out "$HOME/display.cms" "$cert"
+          test -s "$HOME/display.cms"
+          test "$status" = 0
+          grep -qx 'PREVIEW_DONE 38 0 0' "$HOME/summary"
+          test "$(grep -c '^PREVIEW_OK ' "$HOME/summary")" = 38
+          test "$(grep -c '^MEASURE ' "$HOME/summary")" = 38
+          OFFLINE
+      - name: Keep sealed evidence only
+        if: ${{ !cancelled() && steps.visual.outcome != 'skipped' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: private-display
+          path: ${{ runner.temp }}/isolated/display.cms
+          if-no-files-found: warn
+          retention-days: 1
+ "$HOME/summary" | tail -8 || true
+            exit 1
+          fi
+          test -s .qa557/data.json
+          echo DATA_READY >>"$HOME/summary"
+          node .qa557/build.mjs >>"$HOME/summary" 2>&1
+          status=0
+          node .qa557/browser.mjs >>"$HOME/summary" 2>&1 || status=$?
+          grep -Eq '^PREVIEW_DONE 38 0 [0-9]+$' "$HOME/summary"
+          test "$(find "$CAPTURE_DIR" -maxdepth 1 -type f -name '*.png' | wc -l)" = 38
+          cert="$PWD/.qa557/recipient.crt"
+          (cd "$CAPTURE_DIR" && tar -cf - -- *.png) | openssl cms -encrypt -aes-256-gcm -binary -outform DER -out "$HOME/display.cms" "$cert"
+          test -s "$HOME/display.cms"
+          echo "$status" >"$HOME/result"
+          test "$status" = 0
+          grep -qx 'PREVIEW_DONE 38 0 0' "$HOME/summary"
+          test "$(grep -c '^PREVIEW_OK ' "$HOME/summary")" = 38
+          test "$(grep -c '^MEASURE ' "$HOME/summary")" = 38
+          OFFLINE
+      - name: Keep sealed evidence only
+        if: ${{ !cancelled() && steps.visual.outcome != 'skipped' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: private-display
+          path: ${{ runner.temp }}/isolated/display.cms
+          if-no-files-found: warn
+          retention-days: 1
