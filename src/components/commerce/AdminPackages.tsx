@@ -213,7 +213,7 @@ export function PackageWorkspace({ locale, rows, targets, submit, reload }: Edit
       valid = true;
       await submit(cmd);
       reset();
-      setNotice(en ? "Saved in the private workspace." : "اتحفظت في مساحة التجربة بس.");
+      setNotice(en ? "Saved in the private workspace." : "اتحفظت في مساحة التحضير بس.");
     } catch (err) {
       const conflict = err instanceof Error && err.message.includes("STALE_PACKAGE");
       setStale(conflict);
@@ -315,8 +315,8 @@ export function PackageWorkspace({ locale, rows, targets, submit, reload }: Edit
     <Panel title={en ? "Package workspace" : "إدارة الباقات"}>
       <p className="rounded-lg bg-muted p-3 text-sm">
         {en
-          ? "Private trial. Changes here never affect student access or prices."
-          : "تجربة خاصة. التعديلات هنا ما بتغيّرش الأسعار أو اشتراكات الطلاب."}
+          ? "Prepare packages here. Saving or scheduling a version does not change student access or prices."
+          : "هنا بتحضّر الباقات. الحفظ والجدولة مش بيغيّروا أسعار الطلاب أو اشتراكاتهم."}
       </p>
       {notice && <p role="status">{notice}</p>}
       {error && (
@@ -364,11 +364,11 @@ export function PackageWorkspace({ locale, rows, targets, submit, reload }: Edit
                     <strong>
                       {current.action === "stop"
                         ? en
-                          ? "Stopped in trial"
-                          : "متوقفة في التجربة"
+                          ? "Stopped in preparation"
+                          : "متوقفة في التحضير"
                         : en
-                          ? "Current trial edition"
-                          : "النسخة السارية في التجربة"}
+                          ? "Current prepared version"
+                          : "النسخة الحالية في التحضير"}
                     </strong>
                     {summary(current.draft)}
                   </section>
@@ -381,8 +381,8 @@ export function PackageWorkspace({ locale, rows, targets, submit, reload }: Edit
                           ? "Stop scheduled"
                           : "إيقاف مجدول"
                         : en
-                          ? "Scheduled for trial"
-                          : "مجدولة للتجربة"}{" "}
+                          ? "Scheduled in preparation"
+                          : "مجدولة في التحضير"}{" "}
                       ·{" "}
                       <bdi>
                         {new Intl.DateTimeFormat(en ? "en" : "ar-EG", {
@@ -703,11 +703,11 @@ export function PackageWorkspace({ locale, rows, targets, submit, reload }: Edit
                       : "تأكيد إلغاء الموعد"
                     : decision?.action === "stop"
                       ? en
-                        ? "Confirm trial stop"
-                        : "تأكيد الإيقاف في التجربة"
+                        ? "Confirm scheduled stop"
+                        : "تأكيد موعد الإيقاف"
                       : en
-                        ? "Schedule for trial"
-                        : "جدولة للتجربة"}
+                        ? "Schedule this version"
+                        : "تأكيد جدولة النسخة"}
             </Button>
           </fieldset>
           <Button disabled={busy} variant="outline" type="button" onClick={reset}>

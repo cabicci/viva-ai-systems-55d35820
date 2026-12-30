@@ -116,7 +116,7 @@ async function scheduleEditions(db: DB) {
     fireEvent.change(ui.getByLabelText("Start time in Cairo"), {
       target: { value: utcToCairoInput(new Date(start).toISOString()) },
     });
-    fireEvent.click(ui.getByRole("button", { name: "Schedule for trial" }));
+    fireEvent.click(ui.getByRole("button", { name: "Schedule this version" }));
     await ui.findByText("Saved in the private workspace.", {}, { timeout: 5000 });
     cleanup();
   }

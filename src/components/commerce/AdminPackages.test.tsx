@@ -49,6 +49,13 @@ it("keeps authoring hidden and lets an admin edit without enabling purchases in 
           submit={submit}
         />,
       );
+      expect(
+        ui.getByText(
+          en
+            ? /does not change student access or prices/
+            : /مش بيغيّروا أسعار الطلاب أو اشتراكاتهم/,
+        ),
+      ).toBeTruthy();
       fireEvent.click(ui.getByText(en ? "New package" : "باقة جديدة"));
       for (const label of en ? ["Package name", "Description"] : ["اسم الباقة", "وصف الباقة"]) {
         expect(ui.getByLabelText(label).dir).toBe(en ? "ltr" : "rtl");
@@ -163,7 +170,7 @@ it("saves, reopens, schedules, revises and stops in a disposable database throug
     ui = render(<Workspace initial={await read()} />);
     tap("Review draft");
     change("Start time in Cairo", time(1));
-    tap("Schedule for trial");
+    tap("Schedule this version");
     await saved();
     tap("Edit a copy");
     expect((ui.getByLabelText("Annual · EGP") as HTMLInputElement).value).toBe("600.00");
@@ -174,7 +181,7 @@ it("saves, reopens, schedules, revises and stops in a disposable database throug
     tap("Schedule stop");
     expect(within(ui.container).getByText("AI basics")).toBeTruthy();
     change("Stop time in Cairo", time(2));
-    tap("Confirm trial stop");
+    tap("Confirm scheduled stop");
     await saved();
     const rows = await read();
     expect(rows.map((r) => r.action)).toEqual(["stop", "save", "schedule"]);

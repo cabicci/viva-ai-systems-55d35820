@@ -85,6 +85,51 @@ describe("private authoring in a disposable catalogue", () => {
       }
     }
   });
+  it(
+    "isolates the admin-only installation and preserves saved drafts on rollback",
+    async () =>
+      isolated(async () => {
+        const before = await snapshot();
+        await db.exec(file(".rollback"));
+        const blocks = file("").split("-- END PACKAGE ADMINISTRATION");
+        expect(blocks).toHaveLength(2);
+        const adminOnly = blocks[0];
+        expect(adminOnly).not.toContain("package_line_terms");
+        expect(blocks[1]).toContain("CREATE TABLE billing.package_line_terms");
+        const revert = file(".admin.rollback");
+        await db.exec(adminOnly);
+        expect(await heads()).toEqual([]);
+        await expect(
+          isolated(async () => {
+            await db.exec("SET LOCAL ROLE anon");
+            await db.query("SELECT public.package_editor_command($1::jsonb)", [
+              JSON.stringify(list),
+            ]);
+          }),
+        ).rejects.toThrow(/permission denied/i);
+        for (const op of [list, save]) {
+          await expect(send(op, user)).rejects.toThrow("ADMIN_REQUIRED");
+          await expect(send(op, admin, "aal1")).rejects.toThrow("ADMIN_REQUIRED");
+        }
+        await db.exec(revert);
+        expect(
+          (
+            await db.query(
+              "SELECT to_regclass('billing.package_editor_events') AS events, to_regprocedure('public.package_editor_command(jsonb)') AS command",
+            )
+          ).rows,
+        ).toEqual([{ events: null, command: null }]);
+        await db.exec(adminOnly);
+        expect(await send(save)).toEqual({ revision: 1 });
+        const saved = await heads();
+        expect(saved).toHaveLength(1);
+        expect(saved[0].draft).toEqual(draft);
+        await expect(isolated(() => db.exec(revert))).rejects.toThrow("PRESERVE_PACKAGE_HISTORY");
+        expect(await heads()).toEqual(saved);
+        expect(await snapshot()).toEqual(before);
+      }),
+    20000,
+  );
   it("keeps mixed drafts and stops existing mixed editions but never schedules a new one", () =>
     isolated(async () => {
       await db.exec(`INSERT INTO curriculum_private.courses(area,id,active_version) VALUES ('academic','AC-FUTURE',repeat('b',64));

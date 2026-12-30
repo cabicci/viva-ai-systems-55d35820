@@ -1,4 +1,4 @@
--- Isolated authoring proposal only. Never loaded by the public pricing or access routines.
+-- Private authoring only. Never loaded by the public pricing or access routines.
 -- Do not connect reviewed versions to checkout until the order stores a rights
 -- revision, the student catalogue reads it and publication intervals cannot overlap.
 CREATE TABLE billing.package_editor_events (
@@ -245,6 +245,7 @@ END $$;
 REVOKE ALL ON FUNCTION public.package_editor_command(jsonb) FROM PUBLIC,anon,authenticated,service_role;
 GRANT EXECUTE ON FUNCTION public.package_editor_command(jsonb) TO authenticated;
 
+-- END PACKAGE ADMINISTRATION
 -- An immutable reference for a selected line. It does not grant or charge anything.
 CREATE TABLE billing.package_line_terms (
   source_line uuid PRIMARY KEY,
