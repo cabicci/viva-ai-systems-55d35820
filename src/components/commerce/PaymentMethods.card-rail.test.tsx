@@ -33,7 +33,7 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("card presentation preserves rail selection", () => {
-  it("drops a now-unavailable manual method and an in-flight EGP quote when the market becomes USD", async () => {
+  it("blocks an unavailable explicit transfer and discards its EGP quote when the market becomes USD", async () => {
     let complete!: (value: unknown) => void;
     mock.command.mockImplementation(({ data }: { data: { action: string } }) =>
       data.action === "methods"
@@ -63,12 +63,17 @@ describe("card presentation preserves rail selection", () => {
     fireEvent.change(screen.getByRole("combobox"), { target: { value: "wallet" } });
     fireEvent.click(screen.getByRole("button", { name: "Review price" }));
     rerender(ui("INTL"));
-    expect(screen.getByRole("combobox")).toHaveValue("stripe");
+    expect(screen.getByRole("combobox")).toHaveValue("wallet");
     expect(screen.getByRole("option", { name: /Wallet/ })).toBeDisabled();
     await act(async () =>
       complete({ original_minor: 309000, final_minor: 309000, currency: "EGP" }),
     );
     expect(screen.queryByText(/Original price:/)).toBeNull();
+    expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    expect(stripe).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "stripe" } });
+    expect(screen.getByRole("combobox")).toHaveValue("stripe");
     fireEvent.click(screen.getByRole("button", { name: "Continue" }));
     expect(stripe).toHaveBeenCalledOnce();
     expect(mock.command.mock.calls.some(([arg]) => arg.data.action === "create_order")).toBe(false);
@@ -168,4 +173,32 @@ describe("card presentation preserves rail selection", () => {
       },
     );
   }
+});
+
+it("blocks a disabled card instead of submitting a different payment method", async () => {
+  mock.command.mockResolvedValue([
+    { code: "stripe", enabled: false, destination: "", instructions: "", currencies: ["EGP"] },
+    {
+      code: "bank",
+      enabled: true,
+      destination: "Fixture",
+      instructions: "Fixture",
+      currencies: ["EGP"],
+    },
+  ]);
+  const stripe = vi.fn();
+  render(
+    <LocaleProvider initialLocale="en">
+      <PaymentMethods packageKey="kids" interval="month" market="EG" stripe={stripe}>
+        Continue
+      </PaymentMethods>
+    </LocaleProvider>,
+  );
+  await screen.findByRole("option", { name: "Bank transfer" });
+  expect(screen.getByRole("combobox")).toHaveValue("stripe");
+  const pay = screen.getByRole("button", { name: "Continue" });
+  expect(pay).toBeDisabled();
+  fireEvent.click(pay);
+  expect(stripe).not.toHaveBeenCalled();
+  expect(mock.command.mock.calls.map(([arg]) => arg.data.action)).toEqual(["methods"]);
 });

@@ -1,4 +1,5 @@
-import { PAID_PURCHASES_PAUSED, PRO_MONTH_INSTAPAY_OPEN } from "@/lib/commerce/purchase-policy";
+import { checkoutPolicy } from "@/lib/commerce/checkout-policy";
+import { PAID_PURCHASES_PAUSED } from "@/lib/commerce/purchase-policy";
 import { purchasePauseCopy } from "@/components/commerce/purchase-pause-copy";
 import { CheckoutPlanSummary } from "@/components/billing/CheckoutPlanSummary";
 import { useRef, useState } from "react";
@@ -41,9 +42,6 @@ export function StripeCheckoutButtons({
   const pause = PAID_PURCHASES_PAUSED ? purchasePauseCopy(locale) : undefined;
   const localeSearch = useLocaleLinkSearch();
   const marketCode = locale === "ar-EG" ? "EG" : "INTL";
-
-  const monthOnly =
-    PAID_PURCHASES_PAUSED && PRO_MONTH_INSTAPAY_OPEN && plan === "pro" && marketCode === "EG";
 
   async function startCheckout(billingInterval: BillingInterval) {
     if (loading) return;
@@ -95,7 +93,7 @@ export function StripeCheckoutButtons({
             }}
           >
             <span className="min-w-0 whitespace-normal text-center leading-tight">
-              {pause && !(monthOnly && period === "month")
+              {pause && !checkoutPolicy(true, plan, marketCode, period).methods.length
                 ? pause[period]
                 : t(period === "month" ? "pricing.cta.payMonthly" : "pricing.cta.payYearly")}
             </span>
@@ -104,7 +102,7 @@ export function StripeCheckoutButtons({
       </div>
       {pendingInterval && (
         <PaymentMethods
-          instaPayOnly={monthOnly && pendingInterval === "month"}
+          corePricing
           packageKey={plan}
           interval={pendingInterval}
           market={marketCode}

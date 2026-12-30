@@ -5,7 +5,9 @@ import { Link } from "@tanstack/react-router";
 import { useLocale } from "@/lib/locale/locale-context";
 import { getUiString } from "@/lib/locale/ui-strings";
 import { commerceCommand } from "@/lib/commerce/commerce.functions";
-import { PAID_PURCHASES_PAUSED } from "@/lib/commerce/purchase-policy";
+import { checkoutPolicy } from "@/lib/commerce/checkout-policy";
+import { quoteRequest, orderRequest, paymentRoute } from "@/lib/commerce/checkout-order";
+import { stripeSelection } from "@/lib/commerce/stripe-selection";
 import { purchasePauseCopy } from "./purchase-pause-copy";
 import { quoteDecision } from "@/lib/commerce/quote-decision";
 import { commerceCopy, formatAmount, paymentInstructions } from "@/lib/commerce/copy";
@@ -33,21 +35,20 @@ import {
   cardHandoffFailure,
   clearCardFailure,
   type CheckoutFailure,
-  effectivePaymentMethod,
+  paymentOptions,
   isPaymentMethodList,
-  manualMethodAvailable,
 } from "@/lib/commerce/payment-methods";
 import {
   StripeCheckoutTrust,
   stripeCardMethodLabel,
 } from "@/components/billing/StripeCheckoutTrust";
-import { resolveCheckoutUrl, type LiveCheckoutRequest } from "@/lib/billing/checkout-client";
+import { resolveCheckoutUrl } from "@/lib/billing/checkout-client";
 
 type PaymentMethodsProps = {
   market: "EG" | "INTL";
   stripe: (offer?: { code: string; phone?: string }) => void | Promise<void>;
   disabled?: boolean;
-  instaPayOnly?: boolean;
+  corePricing?: boolean;
   initialMethod?: "stripe" | "instapay";
   academicAssistant?: boolean;
   onBusyChange?: (busy: boolean) => void;
@@ -73,7 +74,7 @@ export function PaymentMethods({
   market,
   stripe,
   disabled = false,
-  instaPayOnly = false,
+  corePricing = false,
   initialMethod = "stripe",
   academicAssistant = false,
   oneTime,
@@ -87,7 +88,10 @@ export function PaymentMethods({
   const { locale } = useLocale(),
     w = commerceCopy(locale),
     s = offerCopy(locale);
-  const paused = PAID_PURCHASES_PAUSED && !instaPayOnly;
+  const policy = checkoutPolicy(corePricing, packageKey, market, interval);
+  const paused = policy.methods.length === 0;
+  const limited = policy.limited;
+  const pinned = limited && policy.methods.length === 1 ? policy.methods[0] : undefined;
   const pause = paused ? purchasePauseCopy(locale) : undefined;
   const command = useServerFn(commerceCommand);
   const [methods, setMethods] = useState<PaymentMethod[]>([]),
@@ -118,21 +122,31 @@ export function PaymentMethods({
         };
   const [requestKey, setRequestKey] = useState(() => crypto.randomUUID());
   const [renewal, setRenewal] = useState(false);
-  const availableMethods = inventoryState === "ready" ? methods : [];
+
+  const [explicit, setExplicit] = useState(false);
+  const inventoryReady = inventoryState === "ready";
+  const options = paymentOptions(
+    inventoryReady ? methods : [],
+    oneTime || market === "EG" ? "EGP" : "USD",
+    policy.methods,
+  );
   const manualInventoryUnavailable =
-    !paused && !instaPayOnly && requestedMethod !== "stripe" && inventoryState !== "ready";
-  const instaPayReady =
-    instaPayOnly &&
-    manualMethodAvailable(
-      availableMethods.find((m) => m.code === "instapay"),
-      "EGP",
-    );
-  // A missing or disabled transfer method must never fall back to a card.
-  const method = instaPayOnly
-    ? "instapay"
-    : manualInventoryUnavailable
-      ? requestedMethod
-      : effectivePaymentMethod(requestedMethod, availableMethods, market === "EG" ? "EGP" : "USD");
+    !paused && !limited && requestedMethod !== "stripe" && !inventoryReady;
+  // Product pages may suggest a starting method before the inventory loads.
+  const fallback =
+    !paused &&
+    !limited &&
+    inventoryReady &&
+    !explicit &&
+    requestedMethod !== "stripe" &&
+    !options.available(requestedMethod) &&
+    options.cardAvailable;
+  const method = pinned ?? (fallback ? "stripe" : requestedMethod);
+  const available = options.available(method);
+  const request = quoteRequest(
+    oneTime ? { oneTime } : { packageKey, market, interval, renewal, academicAssistant },
+    code,
+  );
   const oneTimeKey = JSON.stringify(oneTime);
   const ownOutcome = useCardOutcome(oneTimeKey ?? subscriptionPurchase(packageKey));
   const card = cardOutcome ?? ownOutcome;
@@ -189,15 +203,18 @@ export function PaymentMethods({
     method === "stripe" &&
     decision === "collect" &&
     quote?.live_stripe_available !== true;
-  // An uncoded card goes directly to its server checkout. Other routes need a current quote.
+
+  const route = paymentRoute({
+    decision,
+    oneTime: !!oneTime,
+    method,
+    available,
+    hasCode: hasOfferCode,
+    cardOffer: quote?.live_stripe_available === true,
+    limited,
+  });
   const confirmationBlocked =
-    (paused && !canActivate) ||
-    (instaPayOnly && !canActivate && (!instaPayReady || hasOfferCode || decision !== "collect")) ||
-    decision === "invalid" ||
-    manualInventoryUnavailable ||
-    ((method !== "stripe" || hasOfferCode) && decision === "unquoted") ||
-    codedCardUnavailable ||
-    (!!quote?.phone_required && !normalizeOfferPhone(phone));
+    route.kind === "blocked" || (!!quote?.phone_required && !normalizeOfferPhone(phone));
   const actionInFlight = useRef(false);
   const previousMethod = useRef<string>(initialMethod);
 
@@ -258,21 +275,7 @@ export function PaymentMethods({
     onActionStart?.();
     const captured = selection;
     try {
-      const result = (await command({
-        data: {
-          action: oneTime ? "one_time_quote" : "quote",
-          data: oneTime
-            ? { ...oneTime, code }
-            : {
-                package: packageKey,
-                market,
-                billing_interval: interval,
-                code,
-                renewal,
-                ...(academicAssistant ? { academicAssistant: true } : {}),
-              },
-        },
-      })) as unknown as Quote;
+      const result = (await command({ data: request })) as unknown as Quote;
       if (number === reviewNumber.current) setQuote({ selection: captured, quote: result });
     } catch (err) {
       if (number === reviewNumber.current) setError(offerError(err, locale, w.error));
@@ -285,70 +288,33 @@ export function PaymentMethods({
       return;
     }
     onActionStart?.();
-    if (oneTime && method === "stripe") {
+
+    const verifiedPhone = quote?.phone_required
+      ? (normalizeOfferPhone(phone) ?? undefined)
+      : undefined;
+    if (route.kind !== "order") {
       const attempt = card.begin();
       try {
-        await stripe(
-          hasOfferCode
-            ? {
-                code,
-                ...(quote?.phone_required
-                  ? { phone: normalizeOfferPhone(phone) ?? undefined }
-                  : {}),
-              }
-            : undefined,
-        );
-      } catch (err) {
-        if (!attempt.fail(err))
-          setCardFailure(cardHandoffFailure(err, uncertainCardCopy(locale).failed));
-      }
-      return;
-    }
-    if (!oneTime && hasOfferCode && method === "stripe" && !free) {
-      if (!quote?.live_stripe_available) return;
-      const attempt = card.begin();
-      try {
-        const selection: LiveCheckoutRequest =
-          packageKey === "pro" || packageKey === "pro_plus"
-            ? {
-                product: "core",
-                planKey: packageKey,
-                billingInterval: interval,
-                marketCode: market,
-              }
-            : packageKey === "academic"
-              ? {
-                  product: "academic",
-                  academicAssistant,
-                  billingInterval: interval,
-                  marketCode: market,
-                  locale,
-                }
-              : { product: packageKey, billingInterval: interval, marketCode: market, locale };
-        const url = await resolveCheckoutUrl(
-          {
-            ...selection,
-            offer: {
-              code,
-              key: requestKey,
-              renewal,
-              ...(quote.phone_required ? { phone: normalizeOfferPhone(phone) ?? undefined } : {}),
-            },
-          },
-          undefined,
-          attempt.check,
-        );
-        attempt.open(url);
-      } catch (err) {
-        if (!attempt.fail(err))
-          setCardFailure(cardHandoffFailure(err, uncertainCardCopy(locale).failed));
-      }
-      return;
-    }
-    if (method === "stripe" && !free) {
-      const attempt = card.begin();
-      try {
-        await stripe();
+        if (route.kind === "card_offer") {
+          const offer = { code, ...(verifiedPhone ? { phone: verifiedPhone } : {}) };
+          if (oneTime) await stripe(offer);
+          else {
+            const selection = stripeSelection(
+              packageKey,
+              market,
+              interval,
+              locale,
+              academicAssistant,
+            );
+            const url = await resolveCheckoutUrl(
+              { ...selection, offer: { ...offer, key: requestKey, renewal } },
+              undefined,
+              attempt.check,
+            );
+            attempt.open(url);
+          }
+        } else if (oneTime) await stripe(undefined);
+        else await stripe();
       } catch (err) {
         if (!attempt.fail(err))
           setCardFailure(cardHandoffFailure(err, uncertainCardCopy(locale).failed));
@@ -358,28 +324,7 @@ export function PaymentMethods({
     const captured = selection;
     try {
       const result = (await command({
-        data: {
-          action: oneTime ? "create_one_time_order" : "create_order",
-          data: oneTime
-            ? {
-                ...oneTime,
-                method,
-                code,
-                key: requestKey,
-                ...(quote?.phone_required ? { phone: normalizeOfferPhone(phone) } : {}),
-              }
-            : {
-                package: packageKey,
-                market,
-                billing_interval: interval,
-                method: free ? "admin" : method,
-                ...(quote?.phone_required ? { phone: normalizeOfferPhone(phone) } : {}),
-                code,
-                renewal,
-                ...(academicAssistant ? { academicAssistant: true } : {}),
-                key: requestKey,
-              },
-        },
+        data: orderRequest(request, route.method, requestKey, verifiedPhone),
       })) as unknown as Order;
       if (activeSelection.current === captured) setOrder(result);
     } catch (err) {
@@ -451,13 +396,13 @@ export function PaymentMethods({
         </div>
       )}
       <fieldset disabled={disabled || busy} className="space-y-3">
-        {instaPayOnly && !canActivate && (
+        {pinned && pinned !== "stripe" && !canActivate && (
           <p className="text-sm font-semibold" role="status">
-            {w.instapay}
-            {inventoryState === "ready" && !instaPayReady && " — " + w.unavailable}
+            {w[pinned]}
+            {inventoryState === "ready" && !available && " — " + w.unavailable}
           </p>
         )}
-        {!pause && !instaPayOnly && (
+        {!pause && !pinned && (
           <label className="block text-sm font-semibold">
             {w.methods}
             <select
@@ -465,21 +410,25 @@ export function PaymentMethods({
               value={method}
               onChange={(e) => {
                 if (disabled || actionInFlight.current) return;
+                setExplicit(true);
                 setMethod(e.target.value);
                 setQuote(undefined);
               }}
               disabled={disabled || busy}
             >
-              <option value="stripe">{stripeCardMethodLabel(locale)}</option>
-              {["instapay", "wallet", "bank"].map((code) => {
-                const configured = availableMethods.find((m) => m.code === code),
-                  available = manualMethodAvailable(configured, market === "EG" ? "EGP" : "USD");
+              {(options.cardAvailable || method === "stripe") && (
+                <option value="stripe" disabled={!options.cardAvailable}>
+                  {stripeCardMethodLabel(locale)}
+                  {options.cardAvailable ? "" : " — " + w.unavailable}
+                </option>
+              )}
+              {options.transfers.map(({ code, available }) => {
                 // Bank transfer is deferred until an administrator explicitly
                 // configures it for the customer's market.
                 if (code === "bank" && !available && method !== "bank") return null;
                 return (
                   <option value={code} key={code} disabled={!available}>
-                    {w[code as "instapay"]}
+                    {w[code]}
                     {available ? "" : ` — ${w.unavailable}`}
                   </option>
                 );
@@ -493,7 +442,7 @@ export function PaymentMethods({
           method !== "stripe" &&
           !free &&
           decision !== "invalid" &&
-          (!instaPayOnly || (instaPayReady && !hasOfferCode)) && (
+          (!limited || (available && !hasOfferCode)) && (
             <p className="text-sm text-muted-foreground">{w.receiptNote}</p>
           )}
         {decision === "invalid" && (
@@ -503,11 +452,9 @@ export function PaymentMethods({
         )}
         {showCode && (
           <>
-            {(pause || instaPayOnly) && (
-              <p className="text-sm">{purchasePauseCopy(locale).codeHint}</p>
-            )}
+            {(pause || limited) && <p className="text-sm">{purchasePauseCopy(locale).codeHint}</p>}
             <label className="block">
-              {pause || instaPayOnly ? s.code : w.code}
+              {pause || limited ? s.code : w.code}
               <input
                 className="min-h-11 w-full rounded border bg-background p-2"
                 value={code}
@@ -550,10 +497,10 @@ export function PaymentMethods({
             {automaticDiscount && (
               <p role="status">{getUiString(locale, "commerce.coupon.automaticBetter")}</p>
             )}
-            {instaPayOnly && hasOfferCode && decision === "collect" && (
+            {limited && hasOfferCode && decision === "collect" && (
               <p role="status">الكود ده مش بيغطّي السعر كله. امسحه عشان تكمّل بالسعر العادي.</p>
             )}
-            {!pause && !instaPayOnly && !oneTime && method !== "stripe" && (
+            {!pause && !limited && !oneTime && method !== "stripe" && (
               <>
                 <label className="flex gap-2 items-center min-h-11">
                   <input
@@ -589,14 +536,14 @@ export function PaymentMethods({
             disabled={disabled || busy || confirmationBlocked}
             onClick={() => void runAction(proceed)}
           >
-            {instaPayOnly
+            {limited
               ? canActivate
                 ? purchasePauseCopy(locale).activate
                 : "اعرض بيانات التحويل"
               : (pause?.activate ?? children)}
           </Button>
         )}
-        {!pause && method === "stripe" && !free && decision !== "invalid" && (
+        {!pause && method === "stripe" && available && !free && decision !== "invalid" && (
           <StripeCheckoutTrust showLinkHelp />
         )}
       </fieldset>
@@ -626,9 +573,7 @@ export function PaymentMethods({
       disabled={busy || disabled}
       trigger={pause?.review ?? children}
       pause={
-        instaPayOnly
-          ? { title: "اشتراك شهر", notice: "راجع السعر النهائي قبل ما تأكّد طلبك." }
-          : pause
+        limited ? { title: "اشتراك شهر", notice: "راجع السعر النهائي قبل ما تأكّد طلبك." } : pause
       }
     >
       <UncertainCardNotice card={card} />

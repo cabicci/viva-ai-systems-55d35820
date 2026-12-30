@@ -1,3 +1,4 @@
+import { transferCodes, egpOnly } from "./payment-catalog";
 import { z } from "zod";
 import { simpleOfferSchema, offerPhoneSchema } from "./offer-input";
 
@@ -14,7 +15,7 @@ export type OneTimeSelection = z.infer<typeof oneTimeSelectionSchema>;
 export type OrderPackageKey = PackageKey | OneTimeSelection["kind"];
 export const localeSchema = z.enum(["ar-EG", "ar-MSA", "ar-Gulf", "en"]);
 export const currencySchema = z.enum(["EGP", "USD"]);
-export const methodSchema = z.enum(["instapay", "wallet", "bank"]);
+export const methodSchema = z.enum(transferCodes);
 const uuid = z.string().uuid();
 const key = z.string().min(8).max(100);
 const amount = z.number().int().min(0).max(1_000_000_000);
@@ -91,7 +92,7 @@ export const commandSchemas = {
     })
     .strict(),
   create_order: selection.extend({
-    method: z.enum(["instapay", "wallet", "bank", "admin"]),
+    method: z.enum([...transferCodes, "admin"]),
     phone: offerPhoneSchema.optional(),
     key,
   }),
@@ -111,7 +112,7 @@ export const commandSchemas = {
     })
     .superRefine((method, context) => {
       if (
-        (method.code === "instapay" || method.code === "wallet") &&
+        egpOnly(method.code) &&
         (method.currencies.length !== 1 || method.currencies[0] !== "EGP")
       ) {
         context.addIssue({
@@ -213,7 +214,11 @@ export const commandSchemas = {
 export type CommerceAction = keyof typeof commandSchemas;
 export function parseCommand(input: unknown) {
   const { action, data, expectedAccountId } = z
-    .object({ action: z.string(), data: z.unknown().default({}), expectedAccountId: uuid.optional() })
+    .object({
+      action: z.string(),
+      data: z.unknown().default({}),
+      expectedAccountId: uuid.optional(),
+    })
     .parse(input);
   if (!(action in commandSchemas)) throw new Error("Invalid commerce action");
   const parsed = commandSchemas[action as CommerceAction].parse(data);

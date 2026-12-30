@@ -1,3 +1,4 @@
+import { transferCodes } from "@/lib/commerce/payment-catalog";
 import { download, packages, instant, dayInput, localDateInput } from "@/lib/commerce/admin-ui";
 import { useState, useEffect } from "react";
 import { useServerFn } from "@tanstack/react-start";
@@ -251,11 +252,7 @@ export function AdminGroups({
           label={w.methods}
           value={defaults.method!}
           onChange={(v) => setDefaults({ ...defaults, method: v as Recipient["method"] })}
-          options={[
-            ["instapay", w.instapay],
-            ["wallet", w.wallet],
-            ["bank", w.bank],
-          ]}
+          options={transferCodes.map((code) => [code, w[code]] as const)}
         />
         <Field
           label={w.original}

@@ -7,11 +7,12 @@ export function stripeSelection(
   market: "EG" | "INTL",
   interval: "month" | "year",
   locale: string,
+  academicAssistant = false,
 ): LiveCheckoutRequest {
   const common = { marketCode: market, billingInterval: interval };
   return packageKey === "pro" || packageKey === "pro_plus"
     ? { ...common, product: "core", planKey: packageKey }
     : packageKey === "academic"
-      ? { ...common, product: "academic", academicAssistant: false, locale }
+      ? { ...common, product: "academic", academicAssistant, locale }
       : { ...common, product: packageKey, locale };
 }
