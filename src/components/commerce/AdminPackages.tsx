@@ -7,6 +7,7 @@ import { getLineCopy } from "@/lib/learning-lines";
 import type { SupportedLocale } from "@/lib/locale/types";
 import {
   cairoInputToUtc,
+  utcToCairoInput,
   type FreeAccessTarget,
   type FreeAccessAdminData,
 } from "@/lib/commerce/free-access";
@@ -118,7 +119,7 @@ export function PackageWorkspace({ locale, rows, targets, submit, reload }: Edit
   const [editor, setEditor] = useState<{ id: string; expected: number } | null>(null);
   const [decision, setDecision] = useState<{
     target: PackageRevision;
-    action: "schedule" | "stop";
+    action: "schedule" | "stop" | "cancel";
     expected: number;
   } | null>(null);
   const [when, setWhen] = useState("");
@@ -187,6 +188,14 @@ export function PackageWorkspace({ locale, rows, targets, submit, reload }: Edit
           }),
         };
         cmd = { ...data, requestId: key(data) };
+      } else if (decision?.action === "cancel") {
+        const data = {
+          action: "cancel" as const,
+          packageId: decision.target.packageId,
+          expected: decision.expected,
+          targetRevision: decision.target.revision,
+        };
+        cmd = { ...data, requestId: key(data) };
       } else if (decision) {
         const effectiveAt = cairoInputToUtc(when);
         if (Date.parse(effectiveAt) <= Date.now()) throw new Error("time");
@@ -253,7 +262,11 @@ export function PackageWorkspace({ locale, rows, targets, submit, reload }: Edit
       </div>
     );
   }
-  const next = (action: "schedule" | "stop", target: PackageRevision, expected: number) => {
+  const next = (
+    action: "schedule" | "stop" | "cancel",
+    target: PackageRevision,
+    expected: number,
+  ) => {
     reset();
     setDecision({ action, target, expected });
   };
@@ -301,7 +314,7 @@ export function PackageWorkspace({ locale, rows, targets, submit, reload }: Edit
                 (r) => r.action !== "save" && r.effectiveAt && Date.parse(r.effectiveAt) > clock,
               )
               .reverse();
-            const recent = group.find((r) => r.action !== "save");
+            const recent = group.find((r) => r.action === "schedule" || r.action === "stop");
             const head = group[0];
             return (
               <article className="space-y-3 rounded-xl border p-4" key={id}>
@@ -358,9 +371,22 @@ export function PackageWorkspace({ locale, rows, targets, submit, reload }: Edit
                   >
                     {en ? "Edit a copy" : "تعديل نسخة"}
                   </Button>
-                  {head.action === "save" && canSchedule(head.draft) && (
-                    <Button onClick={() => next("schedule", head, head.revision)}>
-                      {en ? "Review draft" : "مراجعة المسودة"}
+                  {saved &&
+                    (!recent || saved.revision > recent.revision) &&
+                    canSchedule(saved.draft) && (
+                      <Button onClick={() => next("schedule", saved, head.revision)}>
+                        {en ? "Review draft" : "مراجعة المسودة"}
+                      </Button>
+                    )}
+                  {recent?.effectiveAt && Date.parse(recent.effectiveAt) > clock && (
+                    <Button variant="outline" onClick={() => next("cancel", recent, head.revision)}>
+                      {recent.action === "stop"
+                        ? en
+                          ? "Cancel pending stop"
+                          : "إلغاء موعد الإيقاف"
+                        : en
+                          ? "Cancel pending start"
+                          : "إلغاء موعد السريان"}
                     </Button>
                   )}
                   {recent?.action === "schedule" && (
@@ -487,30 +513,45 @@ export function PackageWorkspace({ locale, rows, targets, submit, reload }: Edit
             {decision && (
               <>
                 <strong>
-                  {decision.action === "stop"
-                    ? en
-                      ? "Review stop"
-                      : "مراجعة الإيقاف"
-                    : en
-                      ? "Review package"
-                      : "مراجعة الباقة"}
+                  {decision.action === "cancel"
+                    ? decision.target.action === "stop"
+                      ? en
+                        ? "Cancel the scheduled stop?"
+                        : "تلغي موعد الإيقاف؟"
+                      : en
+                        ? "Cancel the scheduled start?"
+                        : "تلغي موعد السريان؟"
+                    : decision.action === "stop"
+                      ? en
+                        ? "Review stop"
+                        : "مراجعة الإيقاف"
+                      : en
+                        ? "Review package"
+                        : "مراجعة الباقة"}
                 </strong>
                 {summary(decision.target.draft)}
-                <Field
-                  label={
-                    decision.action === "stop"
-                      ? en
-                        ? "Stop time in Cairo"
-                        : "ميعاد الإيقاف بتوقيت القاهرة"
-                      : en
-                        ? "Start time in Cairo"
-                        : "ميعاد السريان بتوقيت القاهرة"
-                  }
-                  type="datetime-local"
-                  required
-                  value={when}
-                  onChange={setWhen}
-                />
+                {decision.action === "cancel" ? (
+                  <p>
+                    {en ? "Scheduled time in Cairo" : "الموعد بتوقيت القاهرة"} ·{" "}
+                    <bdi>{utcToCairoInput(decision.target.effectiveAt!).replace("T", " ")}</bdi>
+                  </p>
+                ) : (
+                  <Field
+                    label={
+                      decision.action === "stop"
+                        ? en
+                          ? "Stop time in Cairo"
+                          : "ميعاد الإيقاف بتوقيت القاهرة"
+                        : en
+                          ? "Start time in Cairo"
+                          : "ميعاد السريان بتوقيت القاهرة"
+                    }
+                    type="datetime-local"
+                    required
+                    value={when}
+                    onChange={setWhen}
+                  />
+                )}
               </>
             )}
             <Button type="submit">
@@ -522,17 +563,27 @@ export function PackageWorkspace({ locale, rows, targets, submit, reload }: Edit
                   ? en
                     ? "Save draft"
                     : "حفظ المسودة"
-                  : decision?.action === "stop"
+                  : decision?.action === "cancel"
                     ? en
-                      ? "Confirm trial stop"
-                      : "تأكيد الإيقاف في التجربة"
-                    : en
-                      ? "Schedule for trial"
-                      : "جدولة للتجربة"}
+                      ? "Confirm cancellation"
+                      : "تأكيد إلغاء الموعد"
+                    : decision?.action === "stop"
+                      ? en
+                        ? "Confirm trial stop"
+                        : "تأكيد الإيقاف في التجربة"
+                      : en
+                        ? "Schedule for trial"
+                        : "جدولة للتجربة"}
             </Button>
           </fieldset>
           <Button disabled={busy} variant="outline" type="button" onClick={reset}>
-            {en ? "Cancel" : "إلغاء"}
+            {decision?.action === "cancel"
+              ? en
+                ? "Keep schedule"
+                : "سيب الموعد زي ما هو"
+              : en
+                ? "Cancel"
+                : "إلغاء"}
           </Button>
         </form>
       )}

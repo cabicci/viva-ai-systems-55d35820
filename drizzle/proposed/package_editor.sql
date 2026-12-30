@@ -4,16 +4,19 @@
 CREATE TABLE billing.package_editor_events (
   package_id uuid NOT NULL,
   revision integer NOT NULL CHECK (revision > 0),
-  action text NOT NULL CHECK (action IN ('save','schedule','stop')),
+  action text NOT NULL CHECK (action IN ('save','schedule','stop','cancel')),
   document jsonb NOT NULL,
   effective_at timestamptz,
+  cancels integer,
   author_id uuid NOT NULL,
   request_id uuid NOT NULL,
   recorded_at timestamptz NOT NULL DEFAULT clock_timestamp(),
   PRIMARY KEY (package_id,revision),
   UNIQUE (author_id,request_id),
-  UNIQUE (package_id,effective_at),
-  CHECK ((action='save')=(effective_at IS NULL))
+  FOREIGN KEY (package_id,cancels) REFERENCES billing.package_editor_events(package_id,revision),
+  UNIQUE (package_id,cancels),
+  CHECK ((action='cancel')=(cancels IS NOT NULL) AND (cancels IS NULL OR cancels<revision)),
+  CHECK ((action IN ('save','cancel'))=(effective_at IS NULL))
 );
 ALTER TABLE billing.package_editor_events ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON billing.package_editor_events FROM PUBLIC,anon,authenticated,service_role;
@@ -92,6 +95,14 @@ BEGIN
 END $$;
 REVOKE ALL ON FUNCTION billing.package_editor_validate(jsonb,boolean) FROM PUBLIC,anon,authenticated,service_role;
 
+-- One timeline for admin, catalogue and selection. Raw events remain immutable.
+CREATE VIEW billing.package_editor_timeline WITH (security_invoker=true) AS
+  SELECT e.* FROM billing.package_editor_events e
+   WHERE e.effective_at IS NOT NULL AND NOT EXISTS (
+     SELECT 1 FROM billing.package_editor_events x
+      WHERE x.package_id=e.package_id AND x.cancels=e.revision);
+REVOKE ALL ON billing.package_editor_timeline FROM PUBLIC,anon,authenticated,service_role;
+
 CREATE FUNCTION public.package_editor_command(cmd jsonb) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path='' SET timezone='UTC' AS $$
 DECLARE
@@ -101,6 +112,9 @@ DECLARE
   rid uuid;
   expected integer;
   effective timestamptz;
+  target integer;
+  observed timestamptz;
+  saved billing.package_editor_events%ROWTYPE;
   doc jsonb;
   latest billing.package_editor_events%ROWTYPE;
   prior billing.package_editor_events%ROWTYPE;
@@ -112,24 +126,27 @@ BEGIN
      RAISE EXCEPTION 'ADMIN_REQUIRED' USING ERRCODE='42501';
   END IF;
   IF jsonb_typeof(cmd) IS DISTINCT FROM 'object' OR octet_length(cmd::text)>65536
-     OR op IS NULL OR op NOT IN ('list','save','schedule','stop')
+     OR op IS NULL OR op NOT IN ('list','save','schedule','stop','cancel')
   THEN RAISE EXCEPTION 'INVALID_COMMAND'; END IF;
   IF op='list' THEN
     IF cmd-'action'<>'{}'::jsonb THEN RAISE EXCEPTION 'INVALID_COMMAND'; END IF;
     RETURN coalesce((SELECT jsonb_agg(jsonb_build_object('packageId',package_id,'revision',revision,
-      'action',action,'draft',document,'effectiveAt',effective_at) ORDER BY revision DESC,recorded_at DESC)
+      'action',action,'draft',document,'effectiveAt',effective_at,'cancels',cancels) ORDER BY revision DESC,recorded_at DESC)
       FROM (
         (SELECT DISTINCT ON (package_id) * FROM billing.package_editor_events
           WHERE action='save' ORDER BY package_id,revision DESC)
         UNION ALL
-        (SELECT DISTINCT ON (package_id) * FROM billing.package_editor_events
+        (SELECT DISTINCT ON (package_id) * FROM billing.package_editor_timeline
           WHERE effective_at<=statement_timestamp() ORDER BY package_id,revision DESC)
         UNION ALL
-        SELECT * FROM billing.package_editor_events WHERE effective_at>statement_timestamp()
+        SELECT * FROM billing.package_editor_timeline WHERE effective_at>statement_timestamp()
+        UNION ALL
+        SELECT * FROM (SELECT DISTINCT ON (package_id) * FROM billing.package_editor_events
+          ORDER BY package_id,revision DESC) last_event WHERE action='cancel'
       ) heads),'[]'::jsonb);
   END IF;
   IF NOT (cmd ?& ARRAY['packageId','requestId','expected'])
-    OR cmd-ARRAY['action','packageId','requestId','expected',CASE WHEN op='save' THEN 'draft' ELSE 'effectiveAt' END]<>'{}'::jsonb
+    OR cmd-ARRAY['action','packageId','requestId','expected',CASE WHEN op='save' THEN 'draft' WHEN op='cancel' THEN 'targetRevision' ELSE 'effectiveAt' END]<>'{}'::jsonb
     OR jsonb_typeof(cmd->'expected') IS DISTINCT FROM 'number'
     OR (cmd->>'expected') !~ '^[0-9]+$'
   THEN RAISE EXCEPTION 'INVALID_COMMAND'; END IF;
@@ -138,6 +155,11 @@ BEGIN
   expected:=(cmd->>'expected')::integer;
   IF pid IS NULL OR rid IS NULL OR expected>2147483646 THEN RAISE EXCEPTION 'INVALID_COMMAND'; END IF;
   IF op='save' THEN doc:=cmd->'draft';
+  ELSIF op='cancel' THEN
+    IF jsonb_typeof(cmd->'targetRevision') IS DISTINCT FROM 'number'
+       OR (cmd->>'targetRevision') !~ '^[1-9][0-9]*$'
+    THEN RAISE EXCEPTION 'INVALID_COMMAND'; END IF;
+    target:=(cmd->>'targetRevision')::integer;
   ELSE
     IF coalesce(cmd->>'effectiveAt','') !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}[.][0-9]{3}Z$'
     THEN RAISE EXCEPTION 'INVALID_TIME'; END IF;
@@ -145,10 +167,11 @@ BEGIN
   END IF;
   -- Serialize first saves too, before a row exists. A stale editor cannot overwrite a later edit.
   PERFORM pg_advisory_xact_lock(211,hashtext(pid::text));
+  observed:=clock_timestamp();
   SELECT * INTO prior FROM billing.package_editor_events WHERE author_id=actor AND request_id=rid;
   IF FOUND THEN
     IF prior.package_id<>pid OR prior.action<>op OR prior.revision<>expected+1
-       OR prior.effective_at IS DISTINCT FROM effective OR (op='save' AND prior.document IS DISTINCT FROM doc)
+       OR prior.cancels IS DISTINCT FROM target OR prior.effective_at IS DISTINCT FROM effective OR (op='save' AND prior.document IS DISTINCT FROM doc)
     THEN RAISE EXCEPTION 'REQUEST_CHANGED'; END IF;
     RETURN jsonb_build_object('revision',prior.revision);
   END IF;
@@ -157,12 +180,20 @@ BEGIN
   IF op='save' THEN
     PERFORM billing.package_editor_validate(doc,false);
   ELSE
-    SELECT * INTO previous FROM billing.package_editor_events
-      WHERE package_id=pid AND effective_at IS NOT NULL ORDER BY revision DESC LIMIT 1;
-    IF effective<statement_timestamp() OR effective<=previous.effective_at THEN RAISE EXCEPTION 'INVALID_TIME'; END IF;
-    IF op='schedule' THEN
-      IF latest.action IS DISTINCT FROM 'save' THEN RAISE EXCEPTION 'SAVE_FIRST'; END IF;
-      doc:=latest.document;
+    SELECT * INTO previous FROM billing.package_editor_timeline
+      WHERE package_id=pid ORDER BY revision DESC LIMIT 1;
+    IF op='cancel' THEN
+      IF target IS DISTINCT FROM previous.revision OR previous.effective_at<=observed
+      THEN RAISE EXCEPTION 'NOT_PENDING'; END IF;
+      doc:=previous.document;
+    ELSIF effective<=observed OR effective<=previous.effective_at THEN
+      RAISE EXCEPTION 'INVALID_TIME';
+    ELSIF op='schedule' THEN
+      SELECT * INTO saved FROM billing.package_editor_events
+        WHERE package_id=pid AND action='save' ORDER BY revision DESC LIMIT 1;
+      IF saved.revision IS NULL OR saved.revision<=coalesce(previous.revision,0)
+      THEN RAISE EXCEPTION 'SAVE_FIRST'; END IF;
+      doc:=saved.document;
       PERFORM billing.package_editor_validate(doc,true);
     ELSE
       IF previous.action IS DISTINCT FROM 'schedule'
@@ -170,9 +201,70 @@ BEGIN
       doc:=previous.document;
     END IF;
   END IF;
-  INSERT INTO billing.package_editor_events(package_id,revision,action,document,effective_at,author_id,request_id)
-    VALUES(pid,expected+1,op,doc,effective,actor,rid);
+  INSERT INTO billing.package_editor_events(package_id,revision,action,document,effective_at,author_id,request_id,cancels)
+    VALUES(pid,expected+1,op,doc,effective,actor,rid,target);
   RETURN jsonb_build_object('revision',expected+1);
 END $$;
 REVOKE ALL ON FUNCTION public.package_editor_command(jsonb) FROM PUBLIC,anon,authenticated,service_role;
 GRANT EXECUTE ON FUNCTION public.package_editor_command(jsonb) TO authenticated;
+
+-- An immutable reference for a selected line. It does not grant or charge anything.
+CREATE TABLE billing.package_line_terms (
+  source_line uuid PRIMARY KEY,
+  beneficiary uuid NOT NULL,
+  package_id uuid NOT NULL,
+  revision integer NOT NULL,
+  market text NOT NULL,
+  term text NOT NULL,
+  pinned_at timestamptz NOT NULL,
+  FOREIGN KEY (package_id,revision) REFERENCES billing.package_editor_events(package_id,revision)
+);
+ALTER TABLE billing.package_line_terms ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON billing.package_line_terms FROM PUBLIC,anon,authenticated,service_role;
+CREATE TRIGGER immutable_package_line_terms BEFORE UPDATE OR DELETE OR TRUNCATE
+ON billing.package_line_terms FOR EACH STATEMENT EXECUTE FUNCTION billing.package_editor_immutable();
+
+-- Private caller supplies the authorized recipient and the revision the learner saw.
+CREATE FUNCTION billing.pin_package_terms(
+  source_id uuid, recipient uuid, pid uuid, seen integer, region text, duration text
+) RETURNS integer LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $$
+DECLARE
+  at_time timestamptz;
+  chosen billing.package_editor_events%ROWTYPE;
+  prior billing.package_line_terms%ROWTYPE;
+BEGIN
+  IF source_id IS NULL OR recipient IS NULL OR pid IS NULL OR seen IS NULL
+    OR region IS NULL OR duration IS NULL THEN RAISE EXCEPTION 'INVALID_LINE'; END IF;
+  PERFORM pg_advisory_xact_lock(212,hashtext(source_id::text));
+  SELECT * INTO prior FROM billing.package_line_terms WHERE source_line=source_id;
+  IF FOUND THEN
+    IF (prior.beneficiary,prior.package_id,prior.revision,prior.market,prior.term)
+        IS DISTINCT FROM (recipient,pid,seen,region,duration)
+    THEN RAISE EXCEPTION 'LINE_CHANGED'; END IF;
+    RETURN prior.revision;
+  END IF;
+  PERFORM pg_advisory_xact_lock(211,hashtext(pid::text));
+  at_time:=clock_timestamp();
+  SELECT * INTO chosen FROM billing.package_editor_timeline
+    WHERE package_id=pid AND effective_at<=at_time ORDER BY revision DESC LIMIT 1;
+  IF chosen.action IS DISTINCT FROM 'schedule' OR chosen.revision<>seen THEN
+    RAISE EXCEPTION 'OFFER_CHANGED';
+  END IF;
+  PERFORM billing.package_editor_validate(chosen.document,true);
+  IF (SELECT count(*) FROM jsonb_array_elements(chosen.document->'prices') p
+      WHERE p->>'market'=region AND p->>'term'=duration)<>1
+  THEN RAISE EXCEPTION 'PRICE_UNAVAILABLE'; END IF;
+  INSERT INTO billing.package_line_terms(source_line,beneficiary,package_id,revision,market,term,pinned_at)
+    VALUES(source_id,recipient,pid,seen,region,duration,at_time);
+  RETURN seen;
+END $$;
+REVOKE ALL ON FUNCTION billing.pin_package_terms(uuid,uuid,uuid,integer,text,text)
+  FROM PUBLIC,anon,authenticated,service_role;
+
+CREATE VIEW billing.package_original_terms WITH (security_invoker=true) AS
+  SELECT t.*,e.document,p.price
+  FROM billing.package_line_terms t
+  JOIN billing.package_editor_events e USING(package_id,revision)
+  CROSS JOIN LATERAL jsonb_array_elements(e.document->'prices') p(price)
+  WHERE e.action='schedule' AND p.price->>'market'=t.market AND p.price->>'term'=t.term;
+REVOKE ALL ON billing.package_original_terms FROM PUBLIC,anon,authenticated,service_role;

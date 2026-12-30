@@ -82,6 +82,12 @@ const version = z.object({
 });
 export const editCommand = z.discriminatedUnion("action", [
   z.object({ action: z.literal("list") }).strict(),
+  version
+    .extend({
+      action: z.literal("cancel"),
+      targetRevision: z.number().int().positive().max(2147483647),
+    })
+    .strict(),
   version.extend({ action: z.literal("save"), draft: packageDraft }).strict(),
   version
     .extend({ action: z.literal("schedule"), effectiveAt: z.string().datetime({ precision: 3 }) })
@@ -96,7 +102,8 @@ export const editHistory = z.array(
     .object({
       packageId: z.string().uuid(),
       revision: z.number().int().positive(),
-      action: z.enum(["save", "schedule", "stop"]),
+      action: z.enum(["save", "schedule", "stop", "cancel"]),
+      cancels: z.number().int().positive().nullish(),
       effectiveAt: z.string().datetime({ offset: true }).nullable(),
       draft: packageDraft,
     })
@@ -105,11 +112,15 @@ export const editHistory = z.array(
 export type PackageRevision = z.infer<typeof editHistory>[number];
 // The event log is ordered independently of the clock. Saving never publishes.
 export function catalogAt(rows: readonly PackageRevision[], packageId: string, at: number) {
+  const cancelled = new Set(
+    rows.filter((r) => r.packageId === packageId && r.action === "cancel").map((r) => r.cancels),
+  );
   const event = rows
     .filter(
       (r) =>
         r.packageId === packageId &&
-        r.action !== "save" &&
+        (r.action === "schedule" || r.action === "stop") &&
+        !cancelled.has(r.revision) &&
         r.effectiveAt &&
         Date.parse(r.effectiveAt) <= at,
     )

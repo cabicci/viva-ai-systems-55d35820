@@ -96,10 +96,13 @@ describe("private authoring in a disposable catalogue", () => {
       );
       await expect(send({ ...save, requestId: randomUUID() })).rejects.toThrow("STALE_PACKAGE");
       expect((await heads())[0].draft).toEqual(draft);
+      await expect(
+        isolated(() => db.exec("TRUNCATE billing.package_editor_events")),
+      ).rejects.toThrow(/foreign key|PACKAGE_HISTORY_IMMUTABLE/i);
       for (const statement of [
         "UPDATE billing.package_editor_events SET revision=2",
         "DELETE FROM billing.package_editor_events",
-        "TRUNCATE billing.package_editor_events",
+        "TRUNCATE billing.package_editor_events, billing.package_line_terms",
       ]) {
         await expect(isolated(() => db.exec(statement))).rejects.toThrow(
           "PACKAGE_HISTORY_IMMUTABLE",
@@ -203,6 +206,150 @@ describe("private authoring in a disposable catalogue", () => {
       expect(await send(save)).toEqual({ revision: 1 });
       expect(rows[0].draft).toEqual(draft);
     }));
+  it("cancels only the last pending event, then reuses the original time without rewriting history", () =>
+    isolated(async () => {
+      await send(save);
+      const start = {
+        action: "schedule",
+        packageId,
+        requestId: randomUUID(),
+        expected: 1,
+        effectiveAt: clock(1),
+      };
+      await send(start);
+      const scheduled = (await heads())[0];
+      await send({
+        ...start,
+        action: "stop",
+        requestId: randomUUID(),
+        expected: 2,
+        effectiveAt: clock(2),
+      });
+      const stop = (await heads())[0];
+      const cancel = {
+        action: "cancel",
+        packageId,
+        requestId: randomUUID(),
+        expected: 3,
+        targetRevision: 3,
+      };
+      await expect(send({ ...cancel, targetRevision: 2 })).rejects.toThrow("NOT_PENDING");
+      expect(await send(cancel)).toEqual({ revision: 4 });
+      expect(await send(cancel)).toEqual({ revision: 4 });
+      await expect(send({ ...cancel, targetRevision: 2 })).rejects.toThrow("REQUEST_CHANGED");
+      const active = await heads();
+      expect(active.map((r) => r.revision)).toEqual([4, 2, 1]);
+      expect(catalogAt([...active, stop], packageId, Date.parse(clock(4)))?.revision).toBe(2);
+      await send({ ...cancel, requestId: randomUUID(), expected: 4, targetRevision: 2 });
+      const removed = await heads();
+      expect(removed.map((r) => r.revision)).toEqual([5, 1]);
+      expect(catalogAt([...removed, scheduled], packageId, Date.parse(clock(4)))).toBeUndefined();
+      await expect(
+        send({ ...cancel, requestId: randomUUID(), expected: 5, targetRevision: 2 }),
+      ).rejects.toThrow("NOT_PENDING");
+      await send({ ...start, requestId: randomUUID(), expected: 5 });
+      expect((await heads()).map((r) => r.revision)).toEqual([6, 1]);
+      expect(
+        (await db.query("SELECT revision FROM billing.package_editor_events ORDER BY revision"))
+          .rows,
+      ).toHaveLength(6);
+    }));
+  it("rejects a cancellation whose deadline passes inside the statement", () =>
+    isolated(async () => {
+      await send(save);
+      // One statement deliberately spans activation. Its start time is no longer authoritative.
+      await db.exec(`DO $test$
+      DECLARE x billing.package_editor_events%ROWTYPE;
+      BEGIN
+        SELECT * INTO STRICT x FROM billing.package_editor_events WHERE action='save';
+        INSERT INTO billing.package_editor_events(package_id,revision,action,document,effective_at,author_id,request_id)
+          VALUES(x.package_id,2,'schedule',x.document,clock_timestamp(),x.author_id,gen_random_uuid());
+        BEGIN
+          PERFORM public.package_editor_command(jsonb_build_object('action','cancel','packageId',x.package_id,'expected',2,'targetRevision',2,'requestId',gen_random_uuid()));
+          RAISE EXCEPTION 'CANCEL_WAS_TOO_LATE';
+        EXCEPTION WHEN raise_exception THEN
+          IF SQLERRM<>'NOT_PENDING' THEN RAISE; END IF;
+        END;
+      END $test$;`);
+      expect((await heads())[0].action).toBe("schedule");
+    }));
+  it(
+    "pins a line to its accepted terms, including after a newer price and a stop",
+    () =>
+      isolated(async () => {
+        const before = await snapshot();
+        const source = randomUUID();
+        const pin = async (id: string, seen: number, region = "EG") =>
+          (
+            await db.query<{ v: number }>(
+              "SELECT billing.pin_package_terms($1,$2,$3,$4,$5,'month') AS v",
+              [id, user, packageId, seen, region],
+            )
+          ).rows[0].v;
+        // Backdate the fixture instead of sleeping or changing the server clock.
+        const seed = async (revision: number, action: string, document: typeof draft) =>
+          db.query(
+            "INSERT INTO billing.package_editor_events(package_id,revision,action,document,effective_at,author_id,request_id) VALUES($1,$2,$3,$4::jsonb,$5,$6,$7)",
+            [
+              packageId,
+              revision,
+              action,
+              JSON.stringify(document),
+              clock(revision - 10),
+              admin,
+              randomUUID(),
+            ],
+          );
+        await send(save);
+        await expect(isolated(() => pin(source, 1))).rejects.toThrow("OFFER_CHANGED");
+        await seed(2, "schedule", draft);
+        await expect(
+          send({
+            action: "cancel",
+            packageId,
+            requestId: randomUUID(),
+            expected: 2,
+            targetRevision: 2,
+          }),
+        ).rejects.toThrow("NOT_PENDING");
+        await expect(isolated(() => pin(source, 2, "INTL"))).rejects.toThrow("PRICE_UNAVAILABLE");
+        expect(await pin(source, 2)).toBe(2);
+        const revised = {
+          ...draft,
+          prices: [packagePrice("EGP", "month", "95")],
+          rights: { ...draft.rights, monthlyQuestions: 10 },
+        };
+        await seed(3, "schedule", revised);
+        await expect(isolated(() => pin(randomUUID(), 2))).rejects.toThrow("OFFER_CHANGED");
+        expect(await pin(randomUUID(), 3)).toBe(3);
+        await seed(4, "stop", revised);
+        await expect(isolated(() => pin(randomUUID(), 3))).rejects.toThrow("OFFER_CHANGED");
+        expect(await pin(source, 2)).toBe(2);
+        await expect(isolated(() => pin(source, 3))).rejects.toThrow("LINE_CHANGED");
+        expect(
+          (
+            await db.query(
+              "SELECT revision,price,document FROM billing.package_original_terms WHERE source_line=$1",
+              [source],
+            )
+          ).rows,
+        ).toEqual([{ revision: 2, price: draft.prices[0], document: draft }]);
+        for (const op of [
+          "DELETE FROM billing.package_line_terms",
+          "TRUNCATE billing.package_line_terms",
+        ])
+          await expect(isolated(() => db.exec(op))).rejects.toThrow("PACKAGE_HISTORY_IMMUTABLE");
+        expect(
+          (
+            await db.query(
+              "SELECT has_table_privilege('authenticated','billing.package_original_terms','SELECT') AS visible, has_function_privilege('authenticated','billing.pin_package_terms(uuid,uuid,uuid,integer,text,text)','EXECUTE') AS allowed",
+            )
+          ).rows,
+        ).toEqual([{ visible: false, allowed: false }]);
+        expect(await snapshot()).toEqual(before);
+      }),
+    20000,
+  );
   it("can roll back an empty installation without touching the existing catalogue", () =>
     isolated(async () => {
       const before = await snapshot();
