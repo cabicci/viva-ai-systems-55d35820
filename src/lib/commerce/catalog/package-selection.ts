@@ -28,7 +28,9 @@ const choice = z
   .strict();
 export const packageChoices = z.array(choice).min(1);
 export type PackageChoice = z.infer<typeof choice>;
-const catalog = z.array(z.object({ packageId: id, revision, draft: packageDraft }).strict());
+export const packageCatalogue = z.array(
+  z.object({ packageId: id, revision, draft: packageDraft }).strict(),
+);
 export const pathTitle = z
   .string()
   .trim()
@@ -55,6 +57,14 @@ export type SelectionResult =
   | { ok: false; reason: string };
 const denied = (reason: string) => ({ ok: false as const, reason });
 
+export function packageKind(d: PackageDraft, term: PackageChoice["term"]) {
+  if (term === "permanent") return "course";
+  return d.lines.length || d.courses.length ? "track" : "assistant";
+}
+export const coverageTargets = (d: PackageDraft) => [
+  ...d.lines.map((line) => "line:" + line),
+  ...d.courses,
+];
 // Only the requested identifiers come from the learner. Context is resolved
 // by the server; rows are the current editions returned by package_catalog.
 export function selectPackages(
@@ -70,7 +80,7 @@ export function selectPackages(
   const requested = requestedDiscount.optional().safeParse(discount);
   if (!requested.success) return denied("invalid_coupon");
   const alreadyOwned: PackageChoice[] = [];
-  const offers = catalog.safeParse(rows);
+  const offers = packageCatalogue.safeParse(rows);
   const selected = packageChoices.safeParse(input);
   if (!offers.success) return denied("invalid_catalog");
   if (!selected.success) return denied("invalid_selection");
@@ -93,8 +103,7 @@ export function selectPackages(
       (p) => p.market === ctx.market && p.currency === ctx.currency && p.term === c.term,
     );
     if (!price) return denied("unavailable_item");
-    const kind =
-      c.term === "permanent" ? "course" : d.lines.length + d.courses.length ? "track" : "assistant";
+    const kind = packageKind(d, c.term);
     const product = who + "/" + c.packageId;
     if (seen.has(product)) {
       if (kind === "course") continue;
@@ -147,11 +156,7 @@ export function selectPackages(
     };
     const key = [kind, c.term, price.market, kind === "assistant" ? who : ""].join("/");
     const group = groups.get(key) ?? [];
-    const free = currentCoverage(
-      policy.windows,
-      [...d.lines.map((line) => "line:" + line), ...d.courses],
-      ctx.nowMs,
-    );
+    const free = currentCoverage(policy.windows, coverageTargets(d), ctx.nowMs);
     group.push({ choice: c, draft: d, item, free });
     groups.set(key, group);
   }

@@ -104,6 +104,7 @@ export function currentCoverage(windows: PackagePolicy["windows"], targets: stri
           (t) =>
             t === "platform" ||
             t === target ||
+            (target.startsWith("line:") && t === track) ||
             t === "line:" + track ||
             (t === "ai" && track === "ai"),
         )
