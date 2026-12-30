@@ -2111,7 +2111,28 @@ describe("one private selection from the current catalogue", () => {
         expect(await family.change(stop)).toBe(2);
         expect((await schedule(user, child))[0].state).toBe("confirmed");
         await db.query("SELECT public.kids_parent_withdraw_consent($1)", [child]);
-        expect((await family.read("en")).groups.map((g) => g.name)).toEqual(["Parent"]);
+        const hidden = await memberReader().read("en");
+        expect(hidden.groups.map((g) => g.name)).toEqual(["Parent"]);
+        expect((await family.read("en")).groups).toEqual(hidden.groups);
+        expect(hidden.previous).toHaveLength(1);
+        const [prior] = hidden.previous!;
+        expect(Object.keys(prior).sort()).toEqual(["approvedAt", "ref", "stop"]);
+        expect(JSON.stringify(hidden)).not.toContain(child);
+        const remove = {
+          ref: prior.ref,
+          actionKey: prior.stop,
+          decision: "stop",
+          requestId: randomUUID(),
+        };
+        await expect(isolated(() => stranger.change(remove))).rejects.toThrow(
+          "RENEWAL_UNAVAILABLE",
+        );
+        await expect(
+          isolated(() => family.change({ ...remove, decision: "accept" })),
+        ).rejects.toThrow("STALE_RENEWAL");
+        expect(await family.change(remove)).toBe(4);
+        expect(await family.change(remove)).toBe(4);
+        expect((await memberReader().read("en")).previous).toEqual([]);
         expect(await periods(user, child)).toEqual([]);
       }),
     30000,
@@ -2215,7 +2236,7 @@ describe("one private selection from the current catalogue", () => {
         expect(
           (
             await db.query(
-              "SELECT p.proname FROM pg_proc p CROSS JOIN unnest(ARRAY['anon','authenticated','service_role']) actor WHERE p.pronamespace='billing'::regnamespace AND p.proname IN ('package_membership_key','package_memberships','package_membership_change') AND has_function_privilege(actor,p.oid,'EXECUTE')",
+              "SELECT p.proname FROM pg_proc p CROSS JOIN unnest(ARRAY['anon','authenticated','service_role']) actor WHERE p.pronamespace='billing'::regnamespace AND p.proname IN ('package_membership_key','package_memberships','package_membership_change','package_previous_approvals') AND has_function_privilege(actor,p.oid,'EXECUTE')",
             )
           ).rows,
         ).toEqual([]);

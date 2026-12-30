@@ -9,7 +9,9 @@ export function isolatedMemberships(
     async rows(actor, recipients) {
       const result = await db.query<{ snapshot: Awaited<ReturnType<MembershipReader["rows"]>> }>(
         `
-     SELECT jsonb_build_object('at',statement_timestamp(),'people',coalesce(jsonb_agg(
+     SELECT jsonb_build_object('at',statement_timestamp(),
+      'previous',coalesce((SELECT jsonb_agg(row_data) FROM billing.package_previous_approvals($1) AS past(row_data)),'[]'::jsonb),
+      'people',coalesce(jsonb_agg(
       jsonb_build_object('recipient',p.recipient,'items',coalesce((
        SELECT jsonb_agg(m) FROM billing.package_memberships($1,p.recipient) AS members(m)
       ),'[]'::jsonb)) ORDER BY p.n

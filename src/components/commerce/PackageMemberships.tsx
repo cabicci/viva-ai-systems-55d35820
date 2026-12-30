@@ -9,6 +9,7 @@ import type {
   Membership,
   MembershipCommand,
   MembershipSnapshot,
+  PreviousApproval,
 } from "@/lib/commerce/catalog/package-memberships";
 import { PackageDates, CairoInstant } from "./PackageDates";
 import type { CatalogueLabel } from "./PackageCatalogue";
@@ -60,7 +61,7 @@ function Controls({
   submit,
   busy,
 }: {
-  item: Active;
+  item: Active | PreviousApproval;
   submit: (command: MembershipCommand) => void;
   busy: boolean;
 }) {
@@ -76,7 +77,8 @@ function Controls({
     else if (previous.current)
       (previous.current === "stop" ? openerStop : openerAccept).current?.focus();
   }, [mode]);
-  const { accept, stop } = item;
+  const { stop } = item;
+  const accept = "accept" in item ? item.accept : null;
   if (!accept && !stop) return null;
   const pick = (decision: MembershipCommand["decision"]) => {
     previous.current = decision;
@@ -105,7 +107,11 @@ function Controls({
             ref={openerAccept}
             onClick={() => pick("accept")}
           >
-            {t(item.timing.renewal.state === "stopped" ? "myRestart" : "myReview")}
+            {t(
+              "timing" in item && item.timing.renewal.state === "stopped"
+                ? "myRestart"
+                : "myReview",
+            )}
           </Button>
         )}
       </div>
@@ -116,7 +122,7 @@ function Controls({
     <fieldset className="mt-4 min-w-0 rounded-2xl border border-primary/30 p-4">
       <legend className="px-1 font-bold">{t(mode === "stop" ? "myStop" : "myOffer")}</legend>
       {mode === "stop" ? (
-        <p>{t("myStopInfo")}</p>
+        <p>{t("timing" in item ? "myStopInfo" : "myEarlierCancel")}</p>
       ) : (
         accept && (
           <div className="flex flex-wrap gap-3">
@@ -171,6 +177,7 @@ function Account({ accountId, read, change }: Props) {
   const [notice, setNotice] = useState<"myStale" | "myDone" | null>(null);
   const [generation, reload] = useState(0);
   const lock = useRef(false);
+  const intent = useRef(0);
   const title = useRef<HTMLHeadingElement>(null);
   const focusTitle = useRef(false);
   const reader = useRef(read);
@@ -178,18 +185,23 @@ function Account({ accountId, read, change }: Props) {
     reader.current = read;
   }, [read]);
   useEffect(() => {
-    let current = true;
+    let mounted = true;
+    const request = intent.current;
+    const current = () => mounted && request === intent.current;
     async function refresh() {
       await Promise.resolve();
-      if (!current) return;
+      if (!current()) return;
       try {
         const data = currentSubscriptionData(await reader.current(locale), accountId, false);
         if (!data) throw new Error("ACCOUNT_CHANGED");
-        if (current) setSnapshot(data);
+        if (current()) setSnapshot(data);
       } catch {
-        if (current) setFailed(true);
+        if (current()) {
+          setFailed(true);
+          setSnapshot(undefined);
+        }
       } finally {
-        if (current) {
+        if (current()) {
           setBusy(false);
           lock.current = false;
           if (focusTitle.current) {
@@ -201,24 +213,28 @@ function Account({ accountId, read, change }: Props) {
     }
     void refresh();
     return () => {
-      current = false;
+      mounted = false;
     };
   }, [generation, accountId, locale]);
   const refresh = (note: "myStale" | "myDone" | null, automatic = false) => {
     focusTitle.current = !automatic;
     setFailed(false);
-    setSnapshot(undefined);
+    if (!automatic) setSnapshot(undefined);
     setNotice(note);
     reload((x) => x + 1);
   };
   useEffect(() => {
-    if (!snapshot || busy) return;
-    const deadline = Date.parse(snapshot.serverTime) + 60000;
-    const timer = setTimeout(() => refresh(null, true), Math.max(1000, deadline - Date.now()));
+    if (!snapshot || busy || failed) return;
+    // Measure elapsed time from receipt. Keep the reviewed screen visible on
+    // background refresh. A changed action key remounts its confirmation.
+    const timer = setTimeout(() => {
+      if (!lock.current) refresh(null, true);
+    }, 60000);
     return () => clearTimeout(timer);
-  }, [snapshot, busy]);
+  }, [snapshot, busy, failed]);
   const submit = async (command: MembershipCommand) => {
     if (lock.current) return;
+    intent.current += 1;
     lock.current = true;
     setBusy(true);
     setNotice(null);
@@ -266,7 +282,20 @@ function Account({ accountId, read, change }: Props) {
         ) : (
           <>
             {notice && <p role={notice === "myStale" ? "alert" : "status"}>{t(notice)}</p>}
-            {!snapshot.groups.length && <p>{t("myEmpty")}</p>}
+            {!snapshot.groups.length && !snapshot.previous?.length && <p>{t("myEmpty")}</p>}
+            {snapshot.previous?.map((row) => (
+              <section
+                className="space-y-3 rounded-2xl border border-border bg-card p-4"
+                key={row.stop}
+              >
+                <h2 className="font-bold">{t("myEarlier")}</h2>
+                <p>{t("myEarlierInfo")}</p>
+                <p>
+                  {t("myEarlierDate")} <CairoInstant ms={row.approvedAt} /> · {t("clock")}
+                </p>
+                <Controls item={row} busy={busy} submit={submit} />
+              </section>
+            ))}
             {snapshot.groups.map((g, i) => (
               <section key={i} aria-labelledby={"subscriber-" + i} className="space-y-4">
                 <h2 id={"subscriber-" + i} className="text-2xl font-bold">
@@ -305,7 +334,17 @@ function Account({ accountId, read, change }: Props) {
                           )}
                           <PackageDates timing={item.timing} components={item.components} />
                           {item.balance && <Balance balance={item.balance} />}
-                          <Controls item={item} busy={busy} submit={submit} />
+                          <Controls
+                            key={JSON.stringify([
+                              item.ref,
+                              item.stop,
+                              item.accept?.key,
+                              item.timing.renewal.due,
+                            ])}
+                            item={item}
+                            busy={busy}
+                            submit={submit}
+                          />
                         </>
                       )}
                     </article>

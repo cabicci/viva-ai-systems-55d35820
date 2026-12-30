@@ -98,11 +98,38 @@ BEGIN
     THEN RAISE EXCEPTION 'REQUEST_CHANGED'; END IF;
     RETURN prior.version;
  END IF;
- SELECT r.version,CASE WHEN decision='accept' THEN r.offer END INTO seq,current_offer
-   FROM billing.package_renewals(who,recipient) r WHERE r.source_line=target;
+ IF decision='stop' THEN
+   -- The buyer can withdraw their own last approval after family access
+   -- ends, without reading another person's current status or allowance.
+   SELECT e.version INTO seq FROM billing.package_renewal_events e
+    WHERE e.buyer=who AND e.source_line=target ORDER BY e.version DESC LIMIT 1;
+ ELSE
+   SELECT r.version,r.offer INTO seq,current_offer
+    FROM billing.package_renewals(who,recipient) r WHERE r.source_line=target;
+ END IF;
  IF NOT FOUND OR billing.package_membership_key(who,target,seq,decision,current_offer) IS DISTINCT FROM action_key
  THEN RAISE EXCEPTION 'STALE_RENEWAL'; END IF;
  RETURN billing.package_renewal_choice(who,target,seq,request_key,decision,current_offer);
 END $change$;
 REVOKE ALL ON FUNCTION billing.package_membership_change(uuid,text,text,text,uuid)
  FROM PUBLIC,anon,authenticated,service_role;
+
+-- An old approval belongs to its buyer. Never return a former recipient,
+-- their order, their activity or a renewal offer in this restricted read.
+CREATE FUNCTION billing.package_previous_approvals(who uuid)
+RETURNS SETOF jsonb LANGUAGE sql STABLE SECURITY INVOKER SET search_path='' SET timezone='UTC' AS $previous$
+ WITH latest AS (
+   SELECT DISTINCT ON (e.source_line) e.source_line,e.choice,e.version,e.recorded_at
+   FROM billing.package_renewal_events e
+   WHERE e.buyer=who AND billing.commercial_account_allowed(who) IS TRUE
+   ORDER BY e.source_line,e.version DESC
+ )
+ SELECT jsonb_build_object('ref',billing.package_membership_key(who,e.source_line,0,'line',NULL),
+    'stop',billing.package_membership_key(who,e.source_line,e.version,'stop',NULL),
+    'approvedAt',e.recorded_at)
+ FROM latest e JOIN billing.package_chosen_terms t USING(source_line)
+ WHERE e.choice='accept' AND t.beneficiary<>who
+   AND curriculum_private.child_allowed(who,t.beneficiary) IS NOT TRUE
+ ORDER BY e.recorded_at DESC,e.source_line;
+$previous$;
+REVOKE ALL ON FUNCTION billing.package_previous_approvals(uuid) FROM PUBLIC,anon,authenticated,service_role;

@@ -122,7 +122,14 @@ function present(
   };
 }
 export type Membership = ReturnType<typeof present>;
+const previousApproval = z.object({
+  ref: token,
+  stop: token,
+  approvedAt: time.transform((d) => d.getTime()),
+});
+export type PreviousApproval = z.infer<typeof previousApproval>;
 export type MembershipSnapshot = {
+  previous?: PreviousApproval[];
   actorUserId: string;
   serverTime: string;
   groups: { name: string; items: Membership[] }[];
@@ -135,6 +142,7 @@ export function membershipSnapshot(
   locale: SupportedLocale,
   courses: PublishedOffers["courses"],
   includeUnactivated = false,
+  previous: unknown[] = [],
 ): MembershipSnapshot {
   const seen = new Set<string>();
   const at = Date.parse(serverTime);
@@ -161,5 +169,10 @@ export function membershipSnapshot(
       return { name, items };
     })
     .filter((group) => group.items.length > 0);
-  return { actorUserId, serverTime, groups };
+  return {
+    actorUserId,
+    serverTime,
+    groups,
+    previous: previous.map((item) => previousApproval.parse(item)),
+  };
 }

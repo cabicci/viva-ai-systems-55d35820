@@ -249,3 +249,58 @@ it("saves stop, remounts from the disposable database, then requests consent for
     await db.close();
   }
 }, 90000);
+
+it("keeps the same decision open across a refresh with a fast device clock", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const data = snapshot();
+    data.serverTime = new Date(Date.now() - 60000).toISOString();
+    const read = vi.fn(async () => ({ ...data }));
+    const ui = render(<PackageMemberships accountId={user} read={read} change={vi.fn()} />);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    fireEvent.click(ui.getByRole("button", { name: labels("myStop") }));
+    const cancel = ui.getByRole("button", { name: labels("myCancel") });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(59999);
+    });
+    expect(read).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(document.activeElement).toBe(cancel);
+    expect(ui.getByRole("button", { name: labels("myConfirmStop") })).toBeTruthy();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+it("shows only a buyer's withdrawal control after a family link ends", async () => {
+  const prior = { ref: "a".repeat(64), stop: "d".repeat(64), approvedAt: Date.now() };
+  const change = vi.fn(async (_: MembershipCommand) => {});
+  const ui = render(
+    <PackageMemberships
+      accountId={user}
+      read={async () => ({
+        ...snapshot(),
+        groups: [],
+        previous: change.mock.calls.length ? [] : [prior],
+      })}
+      change={change}
+    />,
+  );
+  fireEvent.click(await ui.findByRole("button", { name: labels("myStop") }));
+  expect(ui.queryByText("Parent")).toBeNull();
+  expect(ui.queryByText(labels("myUsage"))).toBeNull();
+  expect(ui.getByText(labels("myEarlierCancel"))).toBeTruthy();
+  fireEvent.click(ui.getByRole("button", { name: labels("myConfirmStop") }));
+  await ui.findByText(labels("myEmpty"));
+  expect(change).toHaveBeenCalledTimes(1);
+  expect(change).toHaveBeenCalledWith({
+    ref: prior.ref,
+    actionKey: prior.stop,
+    decision: "stop",
+    requestId: expect.any(String),
+  });
+});

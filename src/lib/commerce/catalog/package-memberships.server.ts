@@ -12,7 +12,11 @@ export type MembershipReader = {
   rows: (
     actor: string,
     recipients: string[],
-  ) => Promise<{ at: string; people: { recipient: string; items: unknown[] }[] }>;
+  ) => Promise<{
+    at: string;
+    previous: unknown[];
+    people: { recipient: string; items: unknown[] }[];
+  }>;
   execute: (actor: string, command: MembershipCommand) => Promise<number>;
 };
 export function membershipsForSession(
@@ -42,6 +46,7 @@ export function membershipsForSession(
         locale,
         courses,
         includeUnactivated,
+        view.previous,
       );
     },
     async change(input: unknown) {
