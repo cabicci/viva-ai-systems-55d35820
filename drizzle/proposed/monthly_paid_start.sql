@@ -1,5 +1,46 @@
 -- Private proposal only. Apply as one transaction. Both callers share the
 -- locked booking and ledger. A worker iteration may book only its own window.
+-- Install the compatible clock before recording overlapping manual windows.
+-- 0075 owns the target rules. Change only elapsed time for manual purchases.
+DO $clock$
+DECLARE
+  c pg_catalog.pg_proc%ROWTYPE;
+  body text;
+  digest text;
+  expected constant text := '5bd3ffde12de69a3a5c2fb98de8d8be2a54756c758def80378f20cdd12e9afa4';
+  compatible constant text := '7790dfbf54325929d945ae43dd8dfa068125d02ba8efc54983846e432145e36d';
+BEGIN
+  SELECT * INTO STRICT c FROM pg_catalog.pg_proc
+  WHERE oid='billing.campaign_paid_clock(uuid,text,timestamptz,text,text,timestamptz)'::regprocedure;
+  body:=pg_catalog.replace(c.prosrc,E'\r\n',E'\n');
+  digest:=pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(body,'UTF8')),'hex');
+  IF c.proowner<>current_user::regrole::oid OR NOT c.prosecdef OR c.prokind<>'f'
+     OR NOT c.proretset OR c.prorettype<>'record'::regtype OR c.provolatile<>'s'
+     OR c.prolang<>(SELECT oid FROM pg_catalog.pg_language WHERE lanname='sql')
+     OR (c.proconfig IS DISTINCT FROM ARRAY['search_path=""']
+         AND c.proconfig IS DISTINCT FROM ARRAY['search_path='])
+     OR EXISTS (SELECT FROM pg_catalog.aclexplode(coalesce(c.proacl,
+          pg_catalog.acldefault('f',c.proowner))) a WHERE a.grantee<>c.proowner)
+     OR digest NOT IN (expected,compatible)
+  THEN RAISE EXCEPTION 'MONTH_CLOCK_MISMATCH'; END IF;
+  IF digest=compatible THEN RETURN; END IF;
+  body:=pg_catalog.replace(body,$old$coalesce(sum(greatest(interval '0',least(p_at,b.resume_at)-b.freeze_from))
+     FILTER(WHERE b.booked AND p_at>=b.resume_at),interval '0')$old$,$new$CASE WHEN split_part(p_source,':',1)='commerce' THEN (
+     SELECT coalesce(sum(upper(part)-lower(part)),interval '0')
+     FROM unnest((SELECT range_agg(tstzrange(x.freeze_from,x.resume_at,'[)'))
+                  FROM bounds x WHERE x.booked AND x.resume_at>x.freeze_from AND p_at>=x.resume_at)) AS u(part)
+   ) ELSE coalesce(sum(greatest(interval '0',least(p_at,b.resume_at)-b.freeze_from))
+     FILTER(WHERE b.booked AND p_at>=b.resume_at),interval '0') END$new$);
+  IF pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(body,'UTF8')),'hex')<>compatible
+  THEN RAISE EXCEPTION 'MONTH_CLOCK_BODY'; END IF;
+  EXECUTE pg_catalog.replace(pg_catalog.pg_get_functiondef(c.oid),c.prosrc,body);
+  IF NOT EXISTS (
+    SELECT FROM pg_catalog.pg_proc r WHERE r.oid=c.oid AND r.proowner=c.proowner
+      AND r.proacl IS NOT DISTINCT FROM c.proacl AND r.prosecdef=c.prosecdef
+      AND r.proconfig IS NOT DISTINCT FROM c.proconfig AND r.prosrc=body
+  ) THEN RAISE EXCEPTION 'MONTH_CLOCK_VERIFY'; END IF;
+END $clock$;
+
 CREATE FUNCTION billing.monthly_book_due_freeze(p_user uuid,p_package text,p_window uuid DEFAULT NULL) RETURNS integer
 LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $due$
 DECLARE candidate record; window_row billing.free_access_windows%ROWTYPE; term_ids uuid[];
@@ -24,21 +65,38 @@ BEGIN
     AND NOT EXISTS(SELECT FROM billing.commerce_invitations i WHERE i.order_id=o.id)))
    AND o.confirmed_at<=now() AND greatest(w.starts_at,e.starts_at,o.confirmed_at)<least(w.ends_at,e.ends_at)
    AND billing.commercial_account_allowed(e.user_id)
-   AND NOT EXISTS(SELECT 1 FROM billing.campaign_manual_time_awards a
-    WHERE a.user_id=e.user_id AND a.package=e.package AND (a.window_id=w.id
-     OR (a.freeze_from<w.ends_at AND w.starts_at<a.freeze_until)))
+   -- Keep the original rule for other products. Exclude already covered
+   -- windows before pagination, even when another offer booked the days.
+   AND (NOT EXISTS(SELECT 1 FROM billing.campaign_manual_time_awards a
+     WHERE a.user_id=e.user_id AND a.package=e.package AND (a.window_id=w.id
+      OR (a.freeze_from<w.ends_at AND w.starts_at<a.freeze_until)))
+    OR (e.package IN ('pro','pro_plus') AND billing.campaign_matches(w.targets,'ai')
+    AND o.billing_interval='month' AND o.duration_days IS NULL AND o.final_minor>0
+    AND o.method IN ('bank','instapay','wallet') AND o.group_id IS NULL AND o.commercial_purchase_id IS NULL
+    AND o.start_rule IN ('confirmation','after_expiry') AND o.requested_start IS NULL
+    AND (o.start_rule='after_expiry' OR NOT o.discount_term_renewal)
+    AND NOT EXISTS(SELECT FROM billing.commerce_invitations i WHERE i.order_id=o.id)
+    AND NOT EXISTS(SELECT FROM billing.campaign_manual_time_awards a
+     WHERE a.user_id=e.user_id AND a.package=e.package AND a.window_id=w.id
+      AND a.frozen_entitlement_id IS DISTINCT FROM e.id)
+    AND NOT (tstzrange(least(w.ends_at,greatest(w.starts_at,e.starts_at,o.confirmed_at)),w.ends_at,'[)')
+      <@ coalesce((SELECT range_agg(tstzrange(a.freeze_from,a.freeze_until,'[)'))
+       FROM billing.campaign_manual_time_awards a WHERE a.user_id=e.user_id AND a.package=e.package
+        AND a.freeze_from IS NOT NULL AND a.freeze_until>a.freeze_from),'{}'::tstzmultirange))))
   ORDER BY e.user_id,e.package,w.id
  LOOP
   SELECT * INTO window_row FROM billing.free_access_windows WHERE id=candidate.window_id FOR SHARE;
   IF NOT FOUND OR NOT window_row.enabled OR NOT window_row.stripe_renewal_eligible OR now()<window_row.starts_at
    OR NOT billing.commercial_account_allowed(candidate.user_id)
-   OR EXISTS(SELECT 1 FROM billing.campaign_manual_time_awards a WHERE a.user_id=candidate.user_id
-    AND a.package=candidate.package AND (a.window_id=window_row.id
-      OR (a.freeze_from<window_row.ends_at AND window_row.starts_at<a.freeze_until)))
   THEN CONTINUE; END IF;
   -- Recover an expired balance only inside a still-open AI-wide window.
   -- Preserve 0059 for terms that are still current, including adjacent windows.
-  WITH RECURSIVE paid AS (
+  -- Recheck under the account and window locks. Subtract all previously
+  -- booked time for this package, not just the most recent window.
+  WITH RECURSIVE booked AS (
+   SELECT * FROM billing.campaign_manual_time_awards a
+   WHERE a.user_id=candidate.user_id AND a.package=candidate.package
+  ), paid AS (
    SELECT e.id,e.starts_at,e.ends_at,o.confirmed_at,
     (o.billing_interval='month' AND o.duration_days IS NULL AND o.final_minor>0
     AND o.method IN ('bank','instapay','wallet') AND o.group_id IS NULL AND o.commercial_purchase_id IS NULL
@@ -57,10 +115,23 @@ BEGIN
          AND billing.campaign_matches(window_row.targets,'ai')))
     AND greatest(window_row.starts_at,starts_at,confirmed_at)<least(window_row.ends_at,ends_at)
    ORDER BY seq LIMIT 1
+  ), credit AS (
+   SELECT f.*,
+    (SELECT sum(upper(part)-lower(part)) FROM unnest(
+      tstzmultirange(tstzrange(f.pause_at,window_row.ends_at,'[)')) -
+      coalesce((SELECT range_agg(tstzrange(b.freeze_from,b.freeze_until,'[)')) FROM booked b
+        WHERE b.freeze_from IS NOT NULL AND b.freeze_until>b.freeze_from),'{}'::tstzmultirange)
+    ) AS u(part)) AS delay
+   FROM first f
+   WHERE NOT EXISTS(SELECT FROM booked b WHERE b.window_id=window_row.id
+       OR (b.freeze_from<window_row.ends_at AND window_row.starts_at<b.freeze_until))
+    OR (f.monthly AND candidate.package IN ('pro','pro_plus') AND billing.campaign_matches(window_row.targets,'ai')
+     AND NOT EXISTS(SELECT FROM booked b WHERE b.window_id=window_row.id
+      AND b.frozen_entitlement_id IS DISTINCT FROM f.id))
   ), chain AS (
-   SELECT id,seq,ends_at,window_row.ends_at-pause_at AS delay,monthly AND now()<window_row.ends_at
+   SELECT id,seq,ends_at,delay,monthly AND now()<window_row.ends_at
      AND candidate.package IN ('pro','pro_plus') AND billing.campaign_matches(window_row.targets,'ai')
-     AS bridge_gap FROM first
+     AS bridge_gap FROM credit WHERE delay>interval '0'
    UNION ALL
    -- A prior reservation at the end of the offer absorbs the gap. Move it
    -- only by the remaining overlap and keep its entire paid duration.
@@ -69,15 +140,21 @@ BEGIN
    WHERE p.starts_at=c.ends_at OR (c.bridge_gap AND p.starts_at>c.ends_at AND p.starts_at<c.ends_at+c.delay)
   )
   SELECT ARRAY(SELECT id FROM chain ORDER BY seq),ARRAY(SELECT delay FROM chain ORDER BY seq),
-   (SELECT id FROM first),(SELECT pause_at FROM first),(SELECT ends_at FROM first),
+   (SELECT id FROM chain ORDER BY seq LIMIT 1),(SELECT pause_at FROM first),
+   (SELECT least(f.ends_at,(SELECT min(b.frozen_end) FROM booked b
+     WHERE b.frozen_entitlement_id=f.id)) FROM first f),
    (SELECT id FROM chain ORDER BY seq DESC LIMIT 1),(SELECT max(ends_at) FROM chain)
    INTO term_ids,shifts,first_term,frozen_from,first_end,last_term,original_end;
   IF first_term IS NULL THEN CONTINUE; END IF;
-  INSERT INTO billing.campaign_manual_time_awards(
+  INSERT INTO billing.campaign_manual_time_awards AS prior(
    window_id,entitlement_id,user_id,package,old_end,new_end,freeze_from,freeze_until,frozen_end,frozen_entitlement_id
   ) VALUES(window_row.id,last_term,candidate.user_id,candidate.package,original_end,
     original_end+shifts[cardinality(shifts)],frozen_from,window_row.ends_at,first_end,first_term)
-  ON CONFLICT DO NOTHING;
+  ON CONFLICT (window_id,user_id,package) DO UPDATE SET
+   freeze_from=least(prior.freeze_from,excluded.freeze_from),
+   freeze_until=greatest(prior.freeze_until,excluded.freeze_until),
+   new_end=prior.new_end+(excluded.new_end-excluded.old_end)
+  WHERE prior.frozen_entitlement_id=excluded.frozen_entitlement_id;
   IF NOT FOUND THEN CONTINUE; END IF;
   UPDATE billing.commerce_entitlements e SET
    starts_at=CASE WHEN e.id=first_term THEN e.starts_at ELSE e.starts_at+q.delay END,
@@ -200,9 +277,24 @@ BEGIN
     AND NOT EXISTS(SELECT FROM billing.commerce_invitations i WHERE i.order_id=o.id)))
    AND o.confirmed_at<=now() AND greatest(w.starts_at,e.starts_at,o.confirmed_at)<least(w.ends_at,e.ends_at)
    AND billing.commercial_account_allowed(e.user_id)
-   AND NOT EXISTS(SELECT 1 FROM billing.campaign_manual_time_awards a
-    WHERE a.user_id=e.user_id AND a.package=e.package AND (a.window_id=w.id
-     OR (a.freeze_from<w.ends_at AND w.starts_at<a.freeze_until)))
+   -- Keep the original rule for other products. Exclude already covered
+   -- windows before pagination, even when another offer booked the days.
+   AND (NOT EXISTS(SELECT 1 FROM billing.campaign_manual_time_awards a
+     WHERE a.user_id=e.user_id AND a.package=e.package AND (a.window_id=w.id
+      OR (a.freeze_from<w.ends_at AND w.starts_at<a.freeze_until)))
+    OR (e.package IN ('pro','pro_plus') AND billing.campaign_matches(w.targets,'ai')
+    AND o.billing_interval='month' AND o.duration_days IS NULL AND o.final_minor>0
+    AND o.method IN ('bank','instapay','wallet') AND o.group_id IS NULL AND o.commercial_purchase_id IS NULL
+    AND o.start_rule IN ('confirmation','after_expiry') AND o.requested_start IS NULL
+    AND (o.start_rule='after_expiry' OR NOT o.discount_term_renewal)
+    AND NOT EXISTS(SELECT FROM billing.commerce_invitations i WHERE i.order_id=o.id)
+    AND NOT EXISTS(SELECT FROM billing.campaign_manual_time_awards a
+     WHERE a.user_id=e.user_id AND a.package=e.package AND a.window_id=w.id
+      AND a.frozen_entitlement_id IS DISTINCT FROM e.id)
+    AND NOT (tstzrange(least(w.ends_at,greatest(w.starts_at,e.starts_at,o.confirmed_at)),w.ends_at,'[)')
+      <@ coalesce((SELECT range_agg(tstzrange(a.freeze_from,a.freeze_until,'[)'))
+       FROM billing.campaign_manual_time_awards a WHERE a.user_id=e.user_id AND a.package=e.package
+        AND a.freeze_from IS NOT NULL AND a.freeze_until>a.freeze_from),'{}'::tstzmultirange))))
   ORDER BY e.user_id,e.package,w.id LIMIT 40
  LOOP
   -- Only the worker isolates a single booking. A direct confirmation stays atomic.

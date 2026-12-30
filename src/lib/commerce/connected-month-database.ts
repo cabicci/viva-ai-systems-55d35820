@@ -14,6 +14,36 @@ function section(text: string, begin: string, until: string) {
   return text.slice(start, end);
 }
 
+// Use the actual 0075 reader from this disposable database as the baseline.
+// Replacing it within a savepoint keeps the comparison out of application code.
+const baselineClocks = new WeakMap<PGlite, string>();
+
+export async function compareMonthClock(db: PGlite, user: string, termId: string) {
+  const original = baselineClocks.get(db);
+  if (!original) throw new Error("Missing original campaign clock");
+  const snapshot = async () => {
+    const { rows } = await db.query(
+      `SELECT d,to_jsonb(c) AS reading
+       FROM billing.commerce_entitlements e
+       CROSS JOIN generate_series(-6,3) AS days(d)
+       CROSS JOIN LATERAL billing.campaign_paid_clock(
+         e.user_id,'commerce:'||e.id::text,e.starts_at,'ai',NULL,now()+make_interval(days=>d)
+       ) c WHERE e.user_id=$1 AND e.id=$2 ORDER BY d`,
+      [user, termId],
+    );
+    if (rows.length !== 10) throw new Error("Incomplete campaign clock sample");
+    return JSON.stringify(rows);
+  };
+  const current = await snapshot();
+  await db.exec("SAVEPOINT clock_comparison");
+  try {
+    await db.exec(original);
+    if ((await snapshot()) !== current) throw new Error("Non-overlapping campaign clock changed");
+  } finally {
+    await db.exec("ROLLBACK TO SAVEPOINT clock_comparison; RELEASE SAVEPOINT clock_comparison");
+  }
+}
+
 // Share the same schema and candidate in memory and on the disposable
 // PostgreSQL service. Only the native concurrency test supplies a connection.
 export async function openDatabase(
@@ -113,6 +143,10 @@ export async function openDatabase(
       ).rows[0];
     const before = await writer();
     const worker = () => writer("public.award_campaign_manual_time()");
+    const clock = () =>
+      writer("billing.campaign_paid_clock(uuid,text,timestamptz,text,text,timestamptz)");
+    const originalClock = await clock();
+    baselineClocks.set(db, originalClock.body);
     const job = await worker();
     const candidate = source("drizzle/proposed/monthly_paid_start.sql");
     const helper = "billing.monthly_book_due_freeze(uuid,text,uuid)";
@@ -139,6 +173,9 @@ export async function openDatabase(
     const patched = await writer();
     const same = (a: typeof before, b: typeof before) =>
       a.id === b.id && a.owner === b.owner && a.grants === b.grants;
+    const compatibleClock = await clock();
+    if (!same(originalClock, compatibleClock) || originalClock.body === compatibleClock.body)
+      throw new Error("Clock identity or change mismatch");
     const changedWorker = await worker();
     if (!same(job, changedWorker) || job.body === changedWorker.body)
       throw new Error("Campaign worker identity or change mismatch");
@@ -151,7 +188,9 @@ export async function openDatabase(
           `SELECT jsonb_agg(jsonb_build_array(oid,proowner,proacl,pg_get_functiondef(oid))
                   ORDER BY oid)::text AS snapshot
            FROM pg_proc WHERE oid IN ('billing.commerce_subscription_activate(uuid)'::regprocedure,
-              'public.award_campaign_manual_time()'::regprocedure,to_regprocedure($1))`,
+              'public.award_campaign_manual_time()'::regprocedure,
+              'billing.campaign_paid_clock(uuid,text,timestamptz,text,text,timestamptz)'::regprocedure,
+              to_regprocedure($1))`,
           [helper],
         )
       ).rows[0].snapshot;
@@ -177,6 +216,7 @@ export async function openDatabase(
         throw new Error("Monthly return did not fail closed: " + expected);
       await db.exec("ROLLBACK TO SAVEPOINT fixture_change; RELEASE SAVEPOINT fixture_change");
     };
+    await reject(originalClock.body, "MONTH_RETURN_CLOCK");
     await reject(changedWorker.body.replace("DECLARE ", "DECLARE  "), "MONTH_WORKER_MISMATCH");
     await reject(before.body, "MONTH_RETURN_INCOMPLETE");
     await reject("DROP FUNCTION " + helper, "MONTH_RETURN_INCOMPLETE");
@@ -201,6 +241,9 @@ export async function openDatabase(
       await db.exec(rollback);
       if (!(await absent())) throw new Error("Freeze helper survived restoration");
       const restored = await writer();
+      const retained = await clock();
+      if (!same(compatibleClock, retained) || retained.body !== compatibleClock.body)
+        throw new Error("Rollback must retain the compatible campaign clock");
       const restoredWorker = await worker();
       if (!same(job, restoredWorker) || job.body !== restoredWorker.body)
         throw new Error("Cannot restore the original campaign worker");

@@ -96,7 +96,8 @@ async function setup() {
     title: "Synthetic platform window",
     enabled: true,
     targets: ["platform"],
-    starts_at: new Date(Date.now() - 3600000).toISOString(),
+    // Cover the full seven-day lookback of later cohorts for these earlier buyers.
+    starts_at: new Date(Date.now() - 8 * 86400000).toISOString(),
     ends_at: until,
     assistant_questions: 100,
     email_notices: false,
@@ -388,7 +389,7 @@ async function awardRace(student: string, workerFirst = false, late = false) {
   await observer`BEGIN`;
   const previous = await seedPaidMonth(student);
   if (late) {
-    // Expired halfway between the start of the offer and settlement.
+    // Expired during the offer, half an hour before settlement.
     await observer`WITH moved AS (
       UPDATE billing.commerce_orders SET confirmed_at=now()-interval '30 minutes'-interval '1 month'
       WHERE id=${previous.id} RETURNING id,confirmed_at
@@ -507,7 +508,7 @@ async function paidBalances(ids: string[], windowId: string, late: boolean) {
     ORDER BY e.user_id`;
 }
 
-async function seedGroup(size: number, receivedAt: string, late: boolean) {
+async function seedGroup(size: number, receivedAt: string, late: boolean, finish: string) {
   const ids = Array.from({ length: size }, () => randomUUID());
   const [student, operator] = ids;
   const previous = await savedBalances(ids);
@@ -539,7 +540,7 @@ async function seedGroup(size: number, receivedAt: string, late: boolean) {
   const [campaign] = await observer`SELECT public.free_access_window_command('create',
     jsonb_build_object('key',gen_random_uuid(),'title','Synthetic paid cohort',
       'enabled',true,'targets',jsonb_build_array('platform'),'assistant_questions',100,
-      'email_notices',false,'starts_at',now(),'ends_at',${until}::timestamptz))->>'id' AS id`;
+      'email_notices',false,'starts_at',now(),'ends_at',${finish}::timestamptz))->>'id' AS id`;
   await observer`COMMIT`;
   const windowId = String(campaign.id);
   if (late) {
@@ -576,7 +577,12 @@ async function seedGroup(size: number, receivedAt: string, late: boolean) {
 
 type Group = Awaited<ReturnType<typeof seedGroup>>;
 
-async function withGroup(size: number, check: (group: Group) => Promise<void>, late = false) {
+async function withGroup(
+  size: number,
+  check: (group: Group) => Promise<void>,
+  late = false,
+  finish = until,
+) {
   let original: string | undefined;
   try {
     await observer`BEGIN`;
@@ -587,7 +593,7 @@ async function withGroup(size: number, check: (group: Group) => Promise<void>, l
       RETURNING id,now() AS paid_at`;
     expect(paused.length).toBe(1);
     original = paused[0].id;
-    await check(await seedGroup(size, paused[0].paid_at.toISOString(), late));
+    await check(await seedGroup(size, paused[0].paid_at.toISOString(), late, finish));
   } finally {
     await Promise.all(clients.map((sql) => sql`ROLLBACK`));
     if (original) {
@@ -615,6 +621,12 @@ async function verifyGroup(
   expect((await savedBalances(group.ids)) === group.previous, "Prior accounts intact").toBe(true);
 }
 
+async function matchesWorkerResult(counts: { awarded: number; failed?: number }) {
+  const [result] = await follower`SELECT public.award_campaign_manual_time()
+    = ${JSON.stringify(counts)}::text::jsonb AS matched`;
+  return result.matched === true;
+}
+
 async function workerPass(student: string, expected: number, faultOrder?: string) {
   await beginWorker(student);
   const at = await transactionTime(follower);
@@ -628,9 +640,7 @@ async function workerPass(student: string, expected: number, faultOrder?: string
     await follower`SET LOCAL ROLE service_role`;
   }
   const counts = faultOrder ? { awarded: expected, failed: 1 } : { awarded: expected };
-  const [result] = await follower`SELECT public.award_campaign_manual_time()
-    = ${JSON.stringify(counts)}::text::jsonb AS matched`;
-  expect(result.matched, "Exact worker result").toBe(true);
+  expect(await matchesWorkerResult(counts), "Exact worker result").toBe(true);
   if (faultOrder) {
     await follower`SET LOCAL ROLE NONE`;
     await follower`ALTER TABLE billing.commerce_entitlements DROP CONSTRAINT qa_month_balance`;
@@ -657,6 +667,51 @@ async function separateBatches(group: Group) {
   await noMoreAwards(group.student, 1);
 }
 
+async function coveredBatch(group: Group) {
+  const first = await workerPass(group.student, 40);
+  await verifyGroup(group, (_, index) => (index < 40 ? first : null));
+  const last = group.initial[40];
+  const previous = await savedBalances([last.buyer]);
+
+  // A distinct offer covers exactly the same interval. Its first 40 candidates
+  // must not take a slot. Both windows still qualify for buyer 41 before locking.
+  await begin(observer, admins[0]);
+  const [copy] = await observer`SELECT public.free_access_window_command('create',
+      (item-ARRAY['id','version','status']) || jsonb_build_object('key',gen_random_uuid(),
+        'title','Synthetic overlapping offer'))->>'id' AS id
+    FROM jsonb_array_elements(public.free_access_window_command('list','{}'::jsonb)->'windows')
+      AS v(item) WHERE item->>'id'=${group.windowId}`;
+  await observer`COMMIT`;
+  const windows = await observer`SELECT w.id FROM billing.free_access_windows w
+    JOIN billing.free_access_windows original ON original.id=${group.windowId}
+    WHERE w.id IN (${group.windowId},${copy.id}) AND w.enabled AND w.stripe_renewal_eligible
+      AND (w.starts_at,w.ends_at,w.targets)=(original.starts_at,original.ends_at,original.targets)
+    ORDER BY w.id`;
+  expect(windows.length).toBe(2);
+  const second = await workerPass(group.student, 1);
+  expect(second !== first).toBe(true);
+  // The UUID tie-breaker chooses the first window. Compare all other rows byte for byte.
+  const remaining = {
+    ...group,
+    ids: [last.buyer],
+    initial: [last],
+    windowId: String(windows[0].id),
+    previous,
+  };
+  await verifyGroup(remaining, () => second);
+  await noMoreAwards(group.student, 1);
+}
+
+async function workerBlocked(holder: number, worker: number, timeout: number) {
+  const deadline = Date.now() + timeout;
+  do {
+    const [row] = await observer`SELECT ${holder}::int=ANY(pg_blocking_pids(${worker})) AS blocked`;
+    if (row.blocked === true) return true;
+    await pause(15);
+  } while (Date.now() < deadline);
+  return false;
+}
+
 async function blockedBatch(student: string, orderId: string) {
   const before = await savedBalances();
   try {
@@ -671,14 +726,7 @@ async function blockedBatch(student: string, orderId: string) {
       () => null,
       (error: unknown) => (error as { code?: unknown } | null)?.code,
     );
-    const deadline = Date.now() + 2000;
-    let blocked = false;
-    do {
-      const [row] = await observer`SELECT ${locked[0].pid}::int=ANY(pg_blocking_pids(${worker}))
-        AS blocked`;
-      blocked = row.blocked === true;
-      if (!blocked) await pause(15);
-    } while (!blocked && Date.now() < deadline);
+    const blocked = await workerBlocked(Number(locked[0].pid), worker, 2000);
     expect(await waiting, "Lock timeout aborts the worker").toBe("55P03");
     expect(blocked, "Worker waited for the selected entitlement").toBe(true);
   } finally {
@@ -752,6 +800,61 @@ async function operatorRace(group: Group, workerFirst: boolean) {
   await noMoreAwards(student, 2);
 }
 
+async function extendWindow(windowId: string, expected: number, finish: string) {
+  const pid = await begin(leader, admins[0]);
+  const [row] = await leader`SELECT public.free_access_window_command('update',
+      (item-'status'-'version') || jsonb_build_object('key',gen_random_uuid(),
+        'expected_version',${expected}::int,'ends_at',${finish}::timestamptz))
+      ->>'version' AS version
+    FROM jsonb_array_elements(public.free_access_window_command('list','{}'::jsonb)->'windows')
+      AS v(item) WHERE item->>'id'=${windowId}`;
+  expect(Number(row.version)).toBe(expected + 1);
+  return pid;
+}
+
+const beforeEnd = (days: number) => new Date(Date.parse(until) - days * 86400000).toISOString();
+
+async function concurrentExtension(group: Group) {
+  const count = group.ids.length;
+  const booked = await workerPass(group.student, count);
+  await verifyGroup(group, () => booked);
+
+  // Publish two days so the worker selects this window. Keep the next three
+  // uncommitted until the observer witnesses the worker waiting on the edit.
+  await extendWindow(group.windowId, 1, beforeEnd(3));
+  await leader`COMMIT`;
+  const editor = await extendWindow(group.windowId, 2, until);
+  const worker = await beginWorker(group.student);
+  const pending = matchesWorkerResult({ awarded: count }).then(
+    (matched) => ({ ok: true as const, matched }),
+    (error: unknown) => ({ ok: false as const, error }),
+  );
+  try {
+    expect(await workerBlocked(editor, worker, 5000), "Worker waits for admin edit").toBe(true);
+    const [witness] = await observer`SELECT version=2 AND ends_at=${beforeEnd(3)}::timestamptz
+      AND EXISTS(SELECT FROM pg_locks WHERE pid=${worker} AND granted AND mode='RowShareLock'
+        AND relation='billing.free_access_windows'::regclass) AS locked
+      FROM billing.free_access_windows WHERE id=${group.windowId}`;
+    expect(witness.locked, "Worker locked the window while version two was visible").toBe(true);
+    await leader`COMMIT`;
+    const result = await pending;
+    if (!result.ok) throw result.error;
+    expect(result.matched, "Each booking extended once").toBe(true);
+    await follower`COMMIT`;
+  } finally {
+    await leader`ROLLBACK`;
+    await pending;
+    await follower`ROLLBACK`;
+  }
+
+  const [final] = await observer`SELECT version=3 AND ends_at=${until}::timestamptz
+    AND ends_at-${beforeEnd(5)}::timestamptz=interval '5 days' AS extended
+    FROM billing.free_access_windows WHERE id=${group.windowId}`;
+  expect(final.extended, "Both extensions committed").toBe(true);
+  await verifyGroup(group, () => booked);
+  await noMoreAwards(group.student, 1);
+}
+
 const suite = url ? describe.sequential : describe.skip;
 suite("Native monthly transfer serialization", () => {
   beforeAll(() => checked("setup", setup), 90000);
@@ -817,9 +920,11 @@ suite("Native monthly transfer serialization", () => {
     "preserves 41 paid balances across separate campaign batches",
     () =>
       checked("batches", async () => {
-        await withGroup(41, separateBatches);
+        // Start earlier windows first so later cohorts add no time to previous accounts.
         await withGroup(41, separateBatches, true);
         await withGroup(41, isolatedFailures, true);
+        await withGroup(41, coveredBatch, true);
+        await withGroup(41, separateBatches);
       }),
     60000,
   );
@@ -829,6 +934,7 @@ suite("Native monthly transfer serialization", () => {
       checked("operator", async () => {
         await withGroup(4, (group) => operatorRace(group, true));
         await withGroup(4, (group) => operatorRace(group, false));
+        await withGroup(2, concurrentExtension, false, beforeEnd(5));
       }),
     50000,
   );
