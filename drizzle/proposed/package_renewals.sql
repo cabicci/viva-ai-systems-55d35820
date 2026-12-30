@@ -62,7 +62,8 @@ LANGUAGE sql SECURITY INVOKER SET search_path='' SET timezone='UTC' AS $reads$
       SELECT ev.version,ev.choice,ev.offer FROM billing.package_renewal_events ev
       WHERE ev.source_line=t.source_line AND ev.buyer=who ORDER BY ev.version DESC LIMIT 1
    ) e ON true
-   WHERE t.beneficiary=recipient AND t.package_id=(line->>'packageId')::uuid
+   -- $2 is the requested beneficiary. A coupon's optional d.recipient is unrelated.
+   WHERE t.beneficiary=$2 AND t.package_id=(line->>'packageId')::uuid
      AND t.beneficiary=(line->>'beneficiaryId')::uuid AND line->>'renewal' IS NOT NULL
  ), evaluated AS (
    SELECT a.*,EXISTS(SELECT FROM entries b WHERE b.source_line<>a.source_line

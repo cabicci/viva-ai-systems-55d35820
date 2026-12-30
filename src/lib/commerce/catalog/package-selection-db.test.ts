@@ -86,7 +86,7 @@ const pin = (sid: string, rows: unknown[], region = "EG") =>
   ]);
 const selected = async () =>
   (
-    await db.query(
+    await db.query<{ source_line: string }>(
       "SELECT source_line,beneficiary,document,price,course_versions FROM billing.package_chosen_terms ORDER BY source_line",
     )
   ).rows;
