@@ -1,7 +1,7 @@
 import type { SupportedLocale } from "@/lib/locale/types";
 
-// Only enable after the reviewed editor RPC has been installed.
-export const PACKAGE_EDITOR_ENABLED: boolean = false;
+// The protected administration command is installed independently of the sales switch.
+export const PACKAGE_EDITOR_ENABLED: boolean = true;
 export type CommerceAdminView =
   | "packages"
   | "payments"

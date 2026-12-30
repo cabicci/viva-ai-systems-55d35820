@@ -92,6 +92,9 @@ vi.mock("@/components/commerce/AdminEmailAccess", () => ({
 vi.mock("@/components/commerce/AdminFreeAccess", () => ({
   AdminFreeAccess: () => <div data-testid="free-access">Access grants</div>,
 }));
+vi.mock("@/components/commerce/AdminPackages", () => ({
+  AdminPackages: ({ actorId }: { actorId: string }) => <div data-testid="packages">{actorId}</div>,
+}));
 vi.mock("@/components/commerce/AdminSettings", () => ({
   AdminSettings: () => <div data-testid="settings">Instructions</div>,
 }));
@@ -127,6 +130,16 @@ function show() {
   return render(<Page />);
 }
 const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+
+it("opens packages only when selected and passes the current administrator", async () => {
+  show();
+  click("Settings and history");
+  expect(screen.queryByTestId("packages")).toBeNull();
+  click("Packages");
+  expect((await screen.findByTestId("packages")).textContent).toBe("synthetic-admin");
+  click("Payment instructions");
+  expect(screen.queryByTestId("packages")).toBeNull();
+});
 
 it("presents four primary areas and mounts only the selected functional view", () => {
   show();

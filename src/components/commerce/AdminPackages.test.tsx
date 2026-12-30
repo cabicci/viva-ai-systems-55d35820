@@ -34,8 +34,8 @@ vi.mock("@tanstack/react-start", () => ({
   },
 }));
 
-it("keeps authoring hidden and lets an admin edit without enabling purchases in all locales", async () => {
-  expect(PACKAGE_EDITOR_ENABLED).toBe(false);
+it("lets an admin prepare packages without enabling purchases in all locales", async () => {
+  expect(PACKAGE_EDITOR_ENABLED).toBe(true);
   for (const locale of SUPPORTED_LOCALES) {
     const en = locale === "en";
     try {

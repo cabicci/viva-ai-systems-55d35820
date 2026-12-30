@@ -1,7 +1,8 @@
 # Dependency security compatibility
 
 The root overrides use Seroval 1.6.11, Minimatch 11.0.25 and React Email render
-2.2.0. The renderer's HTML-to-text 10 dependency removes the unfixed Deepmerge
+2.3.1. React Email 6.11.15 drops the vulnerable glob dependency and keeps
+its own Chokidar 5 requirement. The renderer's HTML-to-text 10 dependency removes the unfixed Deepmerge
 4.3.1 path. The other two versions fix the reported serializer injection and
 glob preprocessing advisories. Keep `bun audit` enabled for every severity.
 

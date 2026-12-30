@@ -135,7 +135,7 @@ async function scheduleEditions(db: DB) {
 }
 
 it("carries both scheduled editions through prices, access, independent question credit and renewal without charging", async () => {
-  expect(PACKAGE_EDITOR_ENABLED).toBe(false);
+  expect(PACKAGE_EDITOR_ENABLED).toBe(true);
   const db = await openDatabase(user, admin, other);
   try {
     for (const step of [
