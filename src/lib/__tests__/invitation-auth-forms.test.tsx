@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { defaultParseSearch, defaultStringifySearch } from "@tanstack/react-router";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -13,25 +14,38 @@ const mock = vi.hoisted(() => ({
   invitationId: "11111111-1111-4111-8111-111111111111",
   userId: null as string | null,
 }));
-vi.mock("@tanstack/react-router", () => ({
-  createFileRoute: () => (options: unknown) => ({
-    options,
-    useSearch: () => mock.search,
-    useParams: () => ({ invitationId: mock.invitationId }),
-  }),
-  useNavigate: () => mock.navigate,
-  Link: ({
-    children,
-    to,
-    search,
-  }: {
-    children: ReactNode;
-    to: string;
-    search?: Record<string, string>;
-  }) => <a href={search ? `${to}?${new URLSearchParams(search)}` : to}>{children}</a>,
-}));
+vi.mock("@tanstack/react-router", async () => {
+  const { defaultParseSearch, defaultStringifySearch } =
+    await vi.importActual<typeof import("@tanstack/react-router")>("@tanstack/react-router");
+  return {
+    defaultParseSearch,
+    defaultStringifySearch,
+    createFileRoute: () => (options: unknown) => ({
+      options,
+      useSearch: () => mock.search,
+      useParams: () => ({ invitationId: mock.invitationId }),
+    }),
+    useNavigate: () => mock.navigate,
+    Link: ({
+      children,
+      to,
+      search,
+    }: {
+      children: ReactNode;
+      to: string;
+      search?: Record<string, unknown>;
+    }) => <a href={to + defaultStringifySearch(search ?? {})}>{children}</a>,
+  };
+});
 vi.mock("@/lib/auth-context", () => ({
   useAuth: () => ({ loading: false, user: mock.userId ? { id: mock.userId } : null }),
+}));
+vi.mock("@/lib/commerce/access-notice.functions", () => ({ accessNoticeCommand: vi.fn() }));
+vi.mock("@/components/dashboard/Sidebar", () => ({ Sidebar: () => null }));
+vi.mock("@/components/commerce/RedeemOffer", () => ({ RedeemOffer: () => null }));
+vi.mock("@/components/commerce/ReceiptUpload", () => ({
+  ReceiptUpload: () => null,
+  ReceiptView: () => null,
 }));
 vi.mock("@/components/site/Navbar", () => ({ Navbar: () => null }));
 vi.mock(import("@tanstack/react-start"), async (importOriginal) => ({
@@ -43,7 +57,9 @@ vi.mock("@/components/auth/AuthShell", () => ({
   AuthShell: ({ children }: { children: ReactNode }) => <main>{children}</main>,
 }));
 vi.mock("@/lib/locale/use-ui-strings", () => ({ useUiString: () => (key: string) => key }));
-vi.mock("@/lib/locale/locale-context", () => ({ useLocale: () => ({ locale: "ar-Gulf" }) }));
+vi.mock("@/lib/locale/locale-context", () => ({
+  useLocale: () => ({ locale: mock.search.locale }),
+}));
 vi.mock("@/integrations/supabase/client", () => ({
   supabase: { auth: { signUp: mock.signup, signInWithPassword: mock.login } },
 }));
@@ -51,7 +67,9 @@ vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
 import { Route as SignupRoute } from "@/routes/signup";
 import { Route as LoginRoute } from "@/routes/login";
 import { Route as InvitationRoute } from "@/routes/invitations.$invitationId";
+import { Route as PaymentsRoute } from "@/routes/payments";
 beforeEach(() => {
+  mock.search.locale = "ar-Gulf";
   vi.clearAllMocks();
   mock.invitationId = "11111111-1111-4111-8111-111111111111";
   mock.userId = null;
@@ -148,6 +166,50 @@ describe("direct invitation page", () => {
     renderInvitation();
     expect(screen.getByRole("alert")).toBeInTheDocument();
     expect(mock.command).not.toHaveBeenCalled();
+  });
+
+  const paidOrder = "33333333-3333-4333-8333-333333333333";
+  function paymentDestination(search: string) {
+    const validate = PaymentsRoute.options.validateSearch;
+    if (typeof validate !== "function") throw new Error("Missing payment route validator");
+    return validate(defaultParseSearch(search));
+  }
+
+  it("keeps rejecting the old order=null URL instead of weakening the payment guard", () => {
+    const previous = defaultStringifySearch({ locale: "ar-Gulf", order: null });
+    expect(previous).toContain("order=null");
+    expect(paymentDestination(previous)).toEqual({ invalidOrder: true });
+  });
+
+  describe.each(["ar-Gulf", "en"])("accepted invitations in %s", (locale) => {
+    it.each([null, undefined, paidOrder])("keeps the destination for order %s", async (order) => {
+      mock.search.locale = locale;
+      mock.userId = "22222222-2222-4222-8222-222222222222";
+      mock.command.mockResolvedValueOnce({
+        id: mock.invitationId,
+        accepted_at: "2026-12-12T00:00:00Z",
+        accepted_by: mock.userId,
+        package: "pro",
+        duration_days: 30,
+        deadline: "2027-01-01T00:00:00Z",
+        start_rule: "acceptance",
+        access_kind: order ? "external" : "complimentary",
+        ...(order === undefined ? {} : { order_id: order }),
+      });
+      renderInvitation();
+      const link = (await screen.findByRole("link")) as HTMLAnchorElement;
+      const url = new URL(link.href);
+      expect(url.pathname).toBe("/payments");
+      expect([...url.searchParams]).toEqual(
+        order
+          ? [
+              ["locale", locale],
+              ["order", order],
+            ]
+          : [["locale", locale]],
+      );
+      expect(paymentDestination(url.search)).toEqual({ order: order ?? undefined });
+    });
   });
 
   it("never offers acceptance when the signed-in account is denied", async () => {

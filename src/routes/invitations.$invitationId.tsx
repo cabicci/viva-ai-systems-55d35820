@@ -140,7 +140,11 @@ function ScopedInvitation({
                 <p>{w.accepted}</p>
                 <Link
                   to="/payments"
-                  search={{ locale, order: result.data.order_id }}
+                  search={
+                    result.data.order_id == null
+                      ? { locale }
+                      : { locale, order: result.data.order_id }
+                  }
                   className="underline"
                 >
                   {w.orders}
