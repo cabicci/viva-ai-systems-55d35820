@@ -150,7 +150,7 @@ function reserve(lab: MonthLab, request: string, fingerprint: string) {
   );
 }
 
-async function answer(lab: MonthLab, request: string, fingerprint: string) {
+async function recordProviderAnswer(lab: MonthLab, request: string, fingerprint: string) {
   const attemptId = randomUUID();
   for (const state of ["started", "succeeded"]) {
     const { result } = await one<{ result: unknown }>(
@@ -161,14 +161,21 @@ async function answer(lab: MonthLab, request: string, fingerprint: string) {
     );
     expect(result).toEqual({ ok: true });
   }
-  const proof = JSON.stringify({ proof: [{ lessonId: lesson }] });
+}
+
+function settleAnswer(lab: MonthLab, request: string, fingerprint: string) {
+  return one<{ result: unknown }>(
+    lab,
+    "SELECT public.settle_assistant_question($1,$2,$3,'answered',$4::jsonb) AS result",
+    [lab.user, request, fingerprint, JSON.stringify({ proof: [{ lessonId: lesson }] })],
+    "service_role",
+  );
+}
+
+async function answer(lab: MonthLab, request: string, fingerprint: string) {
+  await recordProviderAnswer(lab, request, fingerprint);
   for (const replay of [false, true]) {
-    const settled = await one<{ result: unknown }>(
-      lab,
-      "SELECT public.settle_assistant_question($1,$2,$3,'answered',$4::jsonb) AS result",
-      [lab.user, request, fingerprint, proof],
-      "service_role",
-    );
+    const settled = await settleAnswer(lab, request, fingerprint);
     expect(settled.result).toMatchObject({ status: "settled", charged_units: 1, replay });
   }
 }
@@ -284,6 +291,79 @@ export async function checkExtendedOffer(lab: MonthLab, paid: string, free: stri
       outcome: "quota_exceeded",
       paidPeriods: [{ original: true, unit_limit: quota, used: 1, reserved: 0 }],
     });
+  } finally {
+    await lab.actor(lab.user);
+  }
+}
+
+export async function verifyReservedExtension(
+  lab: MonthLab,
+  paid: string,
+  extend: () => Promise<void>,
+) {
+  const request = randomUUID();
+  const fingerprint = randomBytes(32).toString("hex");
+  const ledger = () =>
+    one<{
+      period: string;
+      used: number;
+      reserved: number;
+      state: string;
+      outcome: string | null;
+      charged_units: number | null;
+    }>(
+      lab,
+      `SELECT p.id AS period,p.used,p.reserved,r.state,r.outcome,r.charged_units
+         FROM billing.assistant_allowance_periods p
+         LEFT JOIN billing.assistant_requests r ON r.user_id=p.user_id AND r.allowance_id=p.id
+           AND r.request_id=$3 AND r.funding='monthly'
+        WHERE p.user_id=$1 AND p.source_key=$2`,
+      [lab.user, paid, request],
+    );
+  await lab.actor(lab.user, true);
+  try {
+    const { result } = await reserve(lab, request, fingerprint);
+    expect(result).toMatchObject({ allowed: true, status: "reserved", replay: false });
+    const held = await ledger();
+    expect(held).toMatchObject({ used: 0, reserved: 1, state: "reserved", charged_units: null });
+
+    await extend();
+    await lab.actor(lab.user, true);
+    const { rows } = await lab.db.query(
+      "SELECT 1 FROM billing.assistant_source_specs($1,'ai','ai',NULL,now()) WHERE source_key=$2",
+      [lab.user, paid],
+    );
+    expect(rows).toHaveLength(0);
+    await recordProviderAnswer(lab, request, fingerprint);
+    await lab.db.exec("SAVEPOINT extended_settlement");
+    try {
+      await expect(settleAnswer(lab, request, fingerprint)).rejects.toThrow(
+        "ASSISTANT_QUOTA_SOURCE_EXPIRED",
+      );
+    } finally {
+      await lab.db.exec(
+        "ROLLBACK TO SAVEPOINT extended_settlement; RELEASE SAVEPOINT extended_settlement",
+      );
+    }
+    expect(await ledger()).toEqual(held);
+
+    // The failed answer does not release its hold. Exercise explicit cleanup and its replay.
+    for (const replay of [false, true]) {
+      const settled = await one<{ result: unknown }>(
+        lab,
+        "SELECT public.settle_assistant_question($1,$2,$3,'system_failure','{}') AS result",
+        [lab.user, request, fingerprint],
+        "service_role",
+      );
+      expect(settled.result).toMatchObject({ status: "settled", charged_units: 0, replay });
+      expect(await ledger()).toEqual({
+        ...held,
+        reserved: 0,
+        state: "settled",
+        outcome: "system_failure",
+        charged_units: 0,
+      });
+    }
   } finally {
     await lab.actor(lab.user);
   }

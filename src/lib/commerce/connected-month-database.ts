@@ -16,10 +16,10 @@ function section(text: string, begin: string, until: string) {
 
 // Use the actual 0075 reader from this disposable database as the baseline.
 // Replacing it within a savepoint keeps the comparison out of application code.
-const baselineClocks = new WeakMap<PGlite, string>();
+const baselineReaders = new WeakMap<PGlite, { clock: string; specs: string }>();
 
 export async function compareMonthClock(db: PGlite, user: string, termId: string) {
-  const original = baselineClocks.get(db);
+  const original = baselineReaders.get(db)?.clock;
   if (!original) throw new Error("Missing original campaign clock");
   const snapshot = async () => {
     const { rows } = await db.query(
@@ -148,7 +148,7 @@ export async function openDatabase(
     const specs = () => writer("billing.assistant_source_specs(uuid,text,text,uuid,timestamptz)");
     const originalClock = await clock();
     const originalSpecs = await specs();
-    baselineClocks.set(db, originalClock.body);
+    baselineReaders.set(db, { clock: originalClock.body, specs: originalSpecs.body });
     const job = await worker();
     const candidate = source("drizzle/proposed/monthly_paid_start.sql");
     const helper = "billing.monthly_book_due_freeze(uuid,text,uuid)";
@@ -280,4 +280,35 @@ export async function openDatabase(
     await db.close();
     throw error;
   }
+}
+
+const ledgerControls = async (db: PGlite, user: string, child: string) => {
+  const { rows } = await db.query<{ source_key: string; reading: string }>(
+    `SELECT s.source_key,jsonb_build_array(to_jsonb(s),to_jsonb(c))::text AS reading
+       FROM (VALUES ('ai',NULL::uuid),('kids',$2::uuid)) AS scope(area,profile)
+       CROSS JOIN LATERAL billing.assistant_source_specs($1,scope.area,scope.area,scope.profile,now()) s
+       CROSS JOIN LATERAL billing.campaign_paid_clock($1,s.source_key,s.anchor,scope.area,scope.area,now()) c
+      ORDER BY scope.area,s.source_key`,
+    [user, child],
+  );
+  return rows;
+};
+
+// Both versions read exactly the same subscription, invitation and family rows.
+export async function compareOtherAllowances(db: PGlite, user: string, child: string) {
+  const baseline = baselineReaders.get(db);
+  if (!baseline) throw new Error("Missing original readers");
+  const current = await ledgerControls(db, user, child);
+  await db.exec("SAVEPOINT allowance_comparison");
+  try {
+    await db.exec(baseline.clock);
+    await db.exec(baseline.specs);
+    if (JSON.stringify(current) !== JSON.stringify(await ledgerControls(db, user, child)))
+      throw new Error("Unrelated allowance changed");
+  } finally {
+    await db.exec(
+      "ROLLBACK TO SAVEPOINT allowance_comparison; RELEASE SAVEPOINT allowance_comparison",
+    );
+  }
+  return current.map((row) => row.source_key);
 }
