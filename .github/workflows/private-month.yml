@@ -1,0 +1,86 @@
+name: Offline monthly access verification
+on:
+  push:
+    branches: [review/211-current-month-preview]
+    paths: ['.qa211/**', '.github/workflows/private-month.yml']
+permissions:
+  contents: read
+jobs:
+  display:
+    if: github.repository == 'cabicci/viva-ai-systems-55d35820' && github.ref == 'refs/heads/review/211-current-month-preview' && !github.event.deleted && github.run_attempt == 1 && github.event.created && github.event.before == '0000000000000000000000000000000000000000'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify the source and isolated preview additions
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "ab17444147f67f6e306d80139b7ec4411b6f487c"
+          test "$(git rev-parse HEAD^{tree})" = "00a688105f8c697d28e2933783ce32eac75b146d"
+          test "$(git diff --name-only HEAD^ HEAD | LC_ALL=C sort | paste -sd, -)" = ".github/workflows/private-month.yml,.qa211/browser.mjs,.qa211/build.mjs,.qa211/entry.tsx,.qa211/fixtures.jsx,.qa211/lab.mjs,.qa211/probe.mjs,.qa211/recipient.crt,.qa211/session.mjs,.qa211/test-lab.mjs,.qa211/trial.css"
+          test "$(git rev-list --parents --no-walk HEAD | wc -w)" = 2
+          test "$(git diff --name-only --diff-filter=A HEAD^ HEAD | wc -l)" = 11
+          echo "9d711552e39a570197b56cd990393006fdc44ab0dd4ee83cca39cacf5651f512  .qa211/browser.mjs" | sha256sum --check --status
+          echo "e7333483129da0b0b85329d0e762697d18463488ae7e236a26e3e0c9bb0a95e0  .qa211/build.mjs" | sha256sum --check --status
+          echo "08e26b0de348bcc6f28885f23dda9c965388739fd08b31e4526ad5feefa8229e  .qa211/entry.tsx" | sha256sum --check --status
+          echo "51741f3ab2575b190f89a5f99dfb5def471865255bdb360a0a2a24ae7d4b6662  .qa211/fixtures.jsx" | sha256sum --check --status
+          echo "f97045b880d2be59a8cabb8e48c30cd8805fcf2991fe348297edf7e4c9a9fa47  .qa211/lab.mjs" | sha256sum --check --status
+          echo "1758c00a0395786603ec72fbe48fc848c32b939514c5096758d8a02f794ec941  .qa211/probe.mjs" | sha256sum --check --status
+          echo "1023eca68713c54f58f4b133f9499010728aadfd27b1ca953a6df234b9f3e191  .qa211/recipient.crt" | sha256sum --check --status
+          echo "9850385d8ba9e501b4c4693a52a57c85645c6a8d17cd9746e031237219dc4a27  .qa211/session.mjs" | sha256sum --check --status
+          echo "a86958ef414863faba8967bc508ce8510f0038f329150b00bce8399934307017  .qa211/test-lab.mjs" | sha256sum --check --status
+          echo "36f72a89a7925fdf73bf46b4b31c15e09b4056175f5ced0ba9e55a8ccd6b13ab  .qa211/trial.css" | sha256sum --check --status
+          git diff --check HEAD^ HEAD
+          test ! -e .env
+          test ! -e .env.local
+          test "$(id -u)" -ne 0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: "1.5.0"
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - name: Verify the private monthly journey without a network
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -m 700 "$RUNNER_TEMP/isolated"
+          mkdir -m 700 "$RUNNER_TEMP/images"
+          test -x /opt/google/chrome/chrome
+          tool="$(find "$RUNNER_TOOL_CACHE/node" -type f -path '*/24.*/x64/bin/node' | sort -V | tail -n 1)"
+          test -x "$tool"
+          export PATH="$(dirname "$tool"):$PATH"
+          sudo -n /usr/bin/unshare --net -- /usr/bin/setpriv \
+            --reuid="$(id -u)" --regid="$(id -g)" --clear-groups --no-new-privs \
+            /usr/bin/env -i HOME="$RUNNER_TEMP/isolated" TMPDIR="$RUNNER_TEMP/isolated" \
+              PATH="$PATH" CI=true TZ=UTC CAPTURE_DIR="$RUNNER_TEMP/images" PREVIEW_BROWSER=/opt/google/chrome/chrome /bin/bash -eu -o pipefail <<'OFFLINE'
+          test "$(id -u)" -ne 0
+          test "$(/usr/sbin/ip -o link show | cut -d: -f2 | tr -d ' ')" = lo
+          show_result() {
+            grep -E '^(NODE_OK [0-9]+|JOURNEY_OK [0-9]+|BUILD_FAIL [a-z]+ ([A-Z0-9]{5}|NONE) [0-9]+|SEED_OK [0-9]+ [0-9]+|SIZE_OK [0-9]+|LAYOUT( [0-9]+){9}|REFERENCE( [0-9]+){4}|BROWSER_FAIL [a-z]+ [a-z]+ ([A-Z0-9]{5}|NONE)( [0-9]+){5}|BROWSER_OK [0-9]+ 4 32 0)$' "$HOME/summary" || true
+          }
+          trap show_result EXIT
+          node .qa211/build.mjs >"$HOME/summary" 2>&1
+          node .qa211/browser.mjs >>"$HOME/summary" 2>&1
+          grep -qx 'NODE_OK 5' "$HOME/summary"
+          grep -Eq '^JOURNEY_OK [1-9][0-9]+$' "$HOME/summary"
+          grep -Eq '^BROWSER_OK [1-9][0-9]+ 4 32 0$' "$HOME/summary"
+          test "$(find "$CAPTURE_DIR" -maxdepth 1 -type f -name '*.png' | wc -l)" = 32
+          cp .qa211/offline.html "$CAPTURE_DIR/month.html"
+          echo "1023eca68713c54f58f4b133f9499010728aadfd27b1ca953a6df234b9f3e191  .qa211/recipient.crt" | sha256sum --check --status
+          cert="$PWD/.qa211/recipient.crt"
+          openssl x509 -checkend 3600 -noout -in "$cert" >/dev/null
+          (cd "$CAPTURE_DIR" && tar -cf - -- month.html *.png) | openssl cms -encrypt -aes-256-gcm -binary -outform DER -out "$HOME/display.cms" "$cert"
+          test -s "$HOME/display.cms"
+          OFFLINE
+      - name: Keep sealed evidence only
+        if: success()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: private-display
+          path: ${{ runner.temp }}/isolated/display.cms
+          if-no-files-found: error
+          retention-days: 1

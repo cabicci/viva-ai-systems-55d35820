@@ -1,0 +1,44 @@
+html{direction:rtl}body{background:var(--gradient-hero);min-height:100dvh;color:var(--foreground);font-family:Tajawal,sans-serif}
+#root {min-width:0}
+#hint:not(:empty){position:fixed;inset:auto 5% 26px;background:#21354b;color:white;padding:10px 18px;border-radius:16px;text-align:center;z-index:210}
+.ribbon{background:#203851;color:#fff;display:flex;align-items:center;justify-content:center;gap:10px;font-size:14px;line-height:1.3;min-height:48px;padding:6px 12px;position:sticky;top:0;z-index:120}
+.ribbon button{color:white;border-bottom:1px solid #9de6d8;font-weight:700;white-space:nowrap;padding:4px 0;cursor:pointer}
+body:has([role=dialog]) .ribbon button{display:none}
+body:has([role=dialog]) .ribbon{position:fixed;inset:0 0 auto;min-height:30px;pointer-events:none}
+body:has([role=dialog]) #journey{padding-top:48px}
+.start{min-height:calc(100dvh - 48px);display:grid;align-items:center;padding:20px 14px}
+.panel,.guide{max-width:780px;width:100%;margin-inline:auto;background:#ffffffed;box-shadow:0 15px 60px #193a5a10;border:1px solid #d2e2e7;border-radius:26px;padding:clamp(18px,4vw,42px);overflow-wrap:anywhere}
+.panel img{margin-bottom:26px;max-width:62%}
+.panel h1{font-size:clamp(26px,4vw,40px);letter-spacing:-.6px;font-weight:800;line-height:1.35;margin-bottom:12px}
+.panel p{line-height:1.75;font-size:18px}
+.choices{margin-top:27px;display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.choices button,.do{border-radius:18px;background:#215d74;color:white;padding:19px;text-align:start;cursor:pointer}
+.choices button:hover,.do:hover{background:#184759}
+.choices b,.choices span{display:block}.choices b{font-size:20px;margin-bottom:6px}.choices span{line-height:1.5;font-size:16px}
+.choices button+button{background:#deefeb;border:1px solid #9acac1;color:#193e48}
+.choices button+button:hover{background:#cce6e2}
+.guide{margin:16px auto;padding:16px 22px;display:grid;grid-template-columns:1fr 1fr;gap:16px;align-items:center;max-width:min(950px,94vw);position:relative;z-index:2}
+.guide b{font-size:18px}.guide p{line-height:1.55;font-size:15px;margin-top:3px}
+.gate{background:#eef1f6;border-radius:15px;padding:12px 16px}
+[data-gate=open] .gate{background:#ddf4ea;color:#154939}
+.do{font-size:16px;padding:10px 16px;margin-top:7px;font-weight:bold;border-radius:12px}
+.do:disabled{opacity:.6;cursor:wait}
+.actual>div{background:transparent;min-height:0}
+[data-screen=price] #main-content{background:none!important}
+[data-screen=price] #main-content>.container{padding-block:0 28px}
+[data-screen=price] #main-content header,[data-screen=price] #main-content section:not(:first-of-type),
+[data-screen=price] article:not(:nth-of-type(2)),[data-screen=price] article details,
+[data-screen=price] article .mb-5.rounded-xl p:nth-child(2),
+[data-screen=price] article .mb-5.rounded-xl p:nth-child(3),
+[data-screen=price] article .grid button:nth-of-type(2),
+fieldset label:has(input),[role=dialog] a[download],
+fieldset[data-method=stripe]>:not(label),[role=dialog] a[href="#"]:not([data-order]){display:none!important}
+[data-screen=price] #main-content section:first-of-type{grid-template-columns:minmax(0,520px);justify-content:center;margin:0}
+[data-screen=price] article .grid{grid-template-columns:1fr}
+[data-screen=price] article ul{margin-bottom:16px}
+[data-screen=order] #main-content{padding-block:12px}
+[role=dialog] a[data-order]{display:inline-flex;align-items:center;padding:8px 16px;color:#164f6a;background:#dff1f8;border-radius:12px;font-weight:700}
+[role=dialog] [data-receipt]{background:#245f75;color:white;border:0;border-radius:13px;font-weight:700;display:block;width:100%;min-height:46px;margin:6px auto;cursor:pointer}
+@media(max-width:670px){.guide,.choices{grid-template-columns:minmax(0,1fr);gap:10px}.guide{padding:13px 14px;margin-block:12px}.guide b{font-size:16px}.ribbon{font-size:12px}.panel p{font-size:16px}.choices button{padding:14px}.choices b{font-size:18px}}
+[data-screen=order] article>button,[data-screen=order] article>div:has([data-receipt]),
+[data-screen=order] article p:has(a[href="#"]){display:none!important}
