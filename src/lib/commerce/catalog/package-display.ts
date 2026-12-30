@@ -1,6 +1,6 @@
 import { getLineCopy } from "@/lib/learning-lines";
 import type { SupportedLocale } from "@/lib/locale/types";
-import { canSchedule, packageText, type PackagePrice } from "./package-editor";
+import { canSchedule, packageAudience, packageText, type PackagePrice } from "./package-editor";
 import { coverageTargets, packageCatalogue, packageKind } from "./package-selection";
 import { currentCoverage, packagePolicy, type PackagePolicy } from "./package-rates";
 
@@ -71,6 +71,7 @@ export function visiblePackages(data: PublishedOffers, locale: SupportedLocale) 
         packageId,
         revision,
         terms,
+        audience: packageAudience(draft),
         kind: packageKind(draft, first.term),
         name: copy.name,
         description: copy.description,

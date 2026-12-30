@@ -31,7 +31,8 @@ const a = offer(["ai"]),
 const first = offer([], ["curriculum:technical:P"]),
   second = offer([], ["curriculum:academic:Q"]);
 const all = offer([], ["curriculum:technical:P", "curriculum:academic:Q"]);
-const items = [a, b, c, first, second, joint, all];
+const child = offer(["kids"]);
+const items = [child, a, b, c, first, second, joint, all];
 const line = (o: ReturnType<typeof offer>, beneficiaryId: string = user): PackageChoice => ({
   packageId: o.packageId,
   revision: o.revision,
@@ -50,7 +51,7 @@ const bundle: PackagePolicy["rules"][number] = {
   code: null,
   kind: "bundle",
   person: null,
-  packageIds: [a.packageId, b.packageId],
+  packageIds: [a.packageId, b.packageId, child.packageId],
   payments: 1,
 };
 const coupon = { ...bundle, id: randomUUID(), kind: "coupon" as const, code: "TEN", bps: 1000 };
@@ -59,7 +60,7 @@ it("keeps a bundle valid across a price edition and attributes each line to the 
   const revised = { ...b, revision: 4 };
   const result = selectPackages(
     items.map((t) => (t === b ? revised : t)),
-    [line(revised), line(a), line(a, other)],
+    [line(revised), line(a), line(child, other)],
     ctx,
     policy,
     { code: "ten", group },
@@ -100,17 +101,21 @@ it("removes owned singles before checking eligibility, never estimates the remai
     totalMinor: 20000,
     alreadyOwned: [line(first)],
   });
-  expect(selectPackages(items, [line(first, other), line(second, other)], ctx, p)).toMatchObject({
+  expect(
+    selectPackages(items, [line(first, other), line(second, other)], { ...ctx, person: other }, p),
+  ).toMatchObject({
     ok: true,
     totalMinor: 32000,
   });
   expect(selectPackages(items, [line(all)], ctx, p)).toEqual({
     ok: false,
     reason: "partly_owned_package",
+    indices: [0],
   });
   expect(selectPackages(items, [line(first)], ctx, p)).toEqual({
     ok: false,
     reason: "already_owned",
+    indices: [0],
   });
 });
 it("applies one code to the chosen group only and will not mix an invitation with other choices", () => {
@@ -131,7 +136,15 @@ it("applies one code to the chosen group only and will not mix an invitation wit
     ok: false,
     reason: "invitation_only",
   });
-  expect(selectPackages(items, [line(a, other)], ctx, restricted, { code: "TEN", group })).toEqual({
+  expect(
+    selectPackages(
+      items,
+      [line(child, other)],
+      ctx,
+      { ...restricted, rules: [{ ...personal, packageIds: [child.packageId] }] },
+      { code: "TEN", group },
+    ),
+  ).toEqual({
     ok: false,
     reason: "invalid_coupon",
   });
@@ -176,4 +189,10 @@ it("does not let an annual invitation suppress a monthly coupon with the same pr
   expect(
     selectPackages(items, [line(a), line(b)], ctx, sale, { code: "TEN", group }),
   ).toMatchObject({ ok: true, totalMinor: 45000 });
+});
+
+it("never grants a bundle discount across parent and child even if both plans are eligible", () => {
+  const result = selectPackages(items, [line(a), line(child, other)], ctx, policy);
+  expect(result).toMatchObject({ ok: true, totalMinor: 40000 });
+  if (result.ok) expect(result.groups[0].quote.bundleDiscountMinor).toBe(0);
 });

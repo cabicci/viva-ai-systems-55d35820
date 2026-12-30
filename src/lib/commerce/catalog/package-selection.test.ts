@@ -4,10 +4,11 @@ import { packagePrice, type PackageDraft } from "./package-editor";
 import { personalTitle, selectPackages, type PackageChoice } from "./package-selection";
 import { COURSE_AREAS } from "@/lib/course-system/contract";
 const who = randomUUID(),
-  sibling = randomUUID();
+  sibling = randomUUID(),
+  child2 = randomUUID();
 const ctx = {
   person: who,
-  authorizedBeneficiaries: [who, sibling],
+  authorizedBeneficiaries: [who, sibling, child2],
   nowMs: 1234,
   market: "EG",
   currency: "EGP",
@@ -39,11 +40,13 @@ const ai = offer(["ai"]);
 const first = offer([], ["curriculum:academic:AC-FUTURE"], one, 0);
 const second = offer([], ["curriculum:technical:TECH-NEW"], one, 0);
 const assistant = offer([], [], [packagePrice("EGP", "month", "10")], 30);
-const catalog = [...tracks, joint, ai, first, second, assistant];
+const kids = tracks.find((t) => t.draft.lines[0] === "kids")!;
+const childCourse = offer([], ["curriculum:kids:K1"], one, 0);
+const catalog = [...tracks, childCourse, joint, ai, first, second, assistant];
 function pick(
   o: ReturnType<typeof offer>,
   term: PackageChoice["term"] = "month",
-  beneficiaryId: string = who,
+  beneficiaryId: string = o === kids ? sibling : who,
 ): PackageChoice {
   return { packageId: o.packageId, revision: o.revision, term, beneficiaryId };
 }
@@ -78,7 +81,7 @@ describe("selection from active package editions", () => {
     expect(a.groups[0].quote.lines).toHaveLength(1);
     expect(b.totalMinor).toBe(40000);
     expect(b.groups[0].quote.lines).toHaveLength(2);
-    expect(success(pick(ai), pick(ai, "month", sibling)).totalMinor).toBe(40000);
+    expect(success(pick(kids), pick(kids, "month", child2)).totalMinor).toBe(40000);
   });
   it("keeps personal names out of prices, avoids charging for repeated courses, and groups per learner", () => {
     const single = success(pick(first, "permanent"), pick(first, "permanent"));
@@ -88,9 +91,9 @@ describe("selection from active package editions", () => {
     const cart = success(
       pick(first, "permanent"),
       pick(second, "permanent"),
-      pick(second, "permanent", sibling),
+      pick(childCourse, "permanent", child2),
       pick(ai),
-      pick(tracks.find((t) => t.draft.lines[0] === "kids")!, "year"),
+      pick(kids, "year"),
     );
     expect(cart.groups).toHaveLength(3);
     expect(cart.totalMinor).toBe(213000);
@@ -117,5 +120,39 @@ describe("selection from active package editions", () => {
     expect(
       selectPackages(catalog, [pick(ai)], { ...ctx, market: "INTL", currency: "USD" }).ok,
     ).toBe(false);
+  });
+});
+
+it("explains precisely which rows to change without sharing any other learner's records", () => {
+  const check = (choices: PackageChoice[]) => selectPackages(catalog, choices, ctx);
+  expect(check([pick(ai), pick(kids, "month", who)])).toEqual({
+    ok: false,
+    reason: "invalid_beneficiary",
+    indices: [1],
+  });
+  expect(check([pick(ai, "month", sibling)])).toEqual({
+    ok: false,
+    reason: "invalid_beneficiary",
+    indices: [0],
+  });
+  expect(check([pick(kids), pick(assistant), pick(childCourse, "permanent", sibling)])).toEqual({
+    ok: false,
+    reason: "duplicate_product",
+    indices: [0, 2],
+  });
+  expect(check([pick(childCourse, "permanent", sibling), pick(kids)])).toEqual({
+    ok: false,
+    reason: "duplicate_product",
+    indices: [0, 1],
+  });
+  expect(check([pick(assistant), { ...pick(kids), revision: 1 }])).toEqual({
+    ok: false,
+    reason: "offer_changed",
+    indices: [1],
+  });
+  expect(check([pick(kids), pick(assistant, "year")])).toEqual({
+    ok: false,
+    reason: "unavailable_item",
+    indices: [1],
   });
 });

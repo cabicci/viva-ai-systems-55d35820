@@ -199,7 +199,10 @@ describe("one private selection from the current catalogue", () => {
         const sid = randomUUID();
         const choices = [
           await seed(["ai"]),
-          await seed(["kids"], [], "schedule", [packagePrice("EGP", "year", "750")]),
+          {
+            ...(await seed(["kids"], [], "schedule", [packagePrice("EGP", "year", "750")])),
+            beneficiaryId: sibling,
+          },
           await seed([]),
           await seed([], [car]),
           await seed([], [tech]),

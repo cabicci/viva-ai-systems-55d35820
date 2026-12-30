@@ -15,18 +15,26 @@ type Props = {
   source: PublishedOffers | "loading" | "error";
   onRetry: () => void;
   renderChoice?: (card: DisplayPackage) => ReactNode;
+  renderSelection?: (cards: DisplayPackage[]) => ReactNode;
+  selectionCount?: number;
 };
 const groups = [
   ["track", "tracks"],
   ["course", "courses"],
   ["assistant", "assistant"],
 ] as const;
-type Label = LabelSuffix<UiStringKey>;
+export type CatalogueLabel = LabelSuffix<UiStringKey>;
 type LabelSuffix<K> = K extends `plans.catalogue.${infer L}` ? L : never;
 
-export function PackageCatalogue({ source, onRetry, renderChoice }: Props) {
+export function PackageCatalogue({
+  source,
+  onRetry,
+  renderChoice,
+  renderSelection,
+  selectionCount,
+}: Props) {
   const { locale } = useLocale();
-  const t = (key: Label) => getUiString(locale, `plans.catalogue.${key}`);
+  const t = (key: CatalogueLabel) => getUiString(locale, `plans.catalogue.${key}`);
   const meta = LOCALE_META[locale];
   const view = typeof source === "string" ? null : visiblePackages(source, locale);
   const ownPath =
@@ -85,6 +93,16 @@ export function PackageCatalogue({ source, onRetry, renderChoice }: Props) {
               <p role="status" className="text-center">
                 {t("empty")}
               </p>
+            )}
+            {!!selectionCount && renderSelection && (
+              <div className="sticky top-20 z-10 flex justify-end pointer-events-none">
+                <a
+                  className="pointer-events-auto rounded-full bg-primary px-5 py-3 text-sm font-bold text-primary-foreground shadow-md focus-visible:outline-2 focus-visible:outline-offset-4"
+                  href="#package-choices"
+                >
+                  {t("goToChoices")} ({selectionCount})
+                </a>
+              </div>
             )}
             {groups.map(([kind, key]) => {
               const list = view.cards.filter((c) => c.kind === kind);
@@ -182,6 +200,7 @@ export function PackageCatalogue({ source, onRetry, renderChoice }: Props) {
                 </section>
               );
             })}
+            {renderSelection?.(view.cards)}
           </>
         )}
       </div>

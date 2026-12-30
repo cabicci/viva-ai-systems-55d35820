@@ -92,6 +92,14 @@ export function packageAudience(d: PackageDraft) {
   if (!areas.has("kids")) return "self";
   return areas.size === 1 ? "child" : "mixed";
 }
+// Match package_recipient_ok after the server filters to authorized people.
+export function canReceivePackage(
+  audience: ReturnType<typeof packageAudience>,
+  principal: string,
+  recipient: string,
+) {
+  return audience === "either" || audience === (principal === recipient ? "self" : "child");
+}
 export function canSchedule(d: PackageDraft) {
   if (packageAudience(d) === "mixed") return false;
   if (!d.prices.length) return false;

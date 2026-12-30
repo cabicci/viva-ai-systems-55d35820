@@ -1,5 +1,11 @@
 import { z } from "zod";
-import { canSchedule, packageDraft, type PackageDraft } from "./package-editor";
+import {
+  canSchedule,
+  canReceivePackage,
+  packageAudience,
+  packageDraft,
+  type PackageDraft,
+} from "./package-editor";
 import { priceSelection, type Context, type Item, type Quote } from "./quote";
 
 import {
@@ -54,8 +60,12 @@ export type SelectionResult =
       paths: { beneficiaryId: string; courses: string[] }[];
       totalMinor: number;
     }
-  | { ok: false; reason: string };
-const denied = (reason: string) => ({ ok: false as const, reason });
+  | { ok: false; reason: string; indices?: number[] };
+const denied = (reason: string, ...indices: number[]) => ({
+  ok: false as const,
+  reason,
+  ...(indices.length ? { indices } : {}),
+});
 
 export function packageKind(d: PackageDraft, term: PackageChoice["term"]) {
   if (term === "permanent") return "course";
@@ -89,27 +99,35 @@ export function selectPackages(
   const groups = new Map<string, SelectedPackage[]>();
   const coverage = new Map<
     string,
-    { tracks: Set<string>; courses: Set<string>; assistant: boolean; permanent: string[] }
+    {
+      tracks: Map<string, number>;
+      courses: Map<string, number>;
+      assistant?: number;
+      permanent: string[];
+    }
   >();
-  const seen = new Set<string>();
-  for (const c of selected.data) {
+  const seen = new Map<string, number>();
+  for (const [index, c] of selected.data.entries()) {
     const who = c.beneficiaryId;
-    if (!ctx.authorizedBeneficiaries.includes(who)) return denied("invalid_beneficiary");
+    if (!ctx.authorizedBeneficiaries.includes(who)) return denied("invalid_beneficiary", index);
     const offer = byId.get(c.packageId);
     if (!offer || offer.revision !== c.revision || !canSchedule(offer.draft))
-      return denied("offer_changed");
+      return denied("offer_changed", index);
     const d = offer.draft;
+    if (!canReceivePackage(packageAudience(d), ctx.person, who))
+      return denied("invalid_beneficiary", index);
     const price = d.prices.find(
       (p) => p.market === ctx.market && p.currency === ctx.currency && p.term === c.term,
     );
-    if (!price) return denied("unavailable_item");
+    if (!price) return denied("unavailable_item", index);
     const kind = packageKind(d, c.term);
     const product = who + "/" + c.packageId;
-    if (seen.has(product)) {
+    const previous = seen.get(product);
+    if (previous !== undefined) {
       if (kind === "course") continue;
-      return denied("duplicate_product");
+      return denied("duplicate_product", previous, index);
     }
-    seen.add(product);
+    seen.set(product, index);
     if (kind === "course") {
       const owned = d.courses.filter((course) =>
         policy.owned.some(
@@ -120,28 +138,29 @@ export function selectPackages(
         alreadyOwned.push(c);
         continue;
       }
-      if (owned.length) return denied("partly_owned_package");
+      if (owned.length) return denied("partly_owned_package", index);
     }
     const state = coverage.get(who) ?? {
-      tracks: new Set<string>(),
-      courses: new Set<string>(),
-      assistant: false,
+      tracks: new Map<string, number>(),
+      courses: new Map<string, number>(),
+      assistant: undefined,
       permanent: [] as string[],
     };
     if (kind === "assistant") {
-      if (state.assistant) return denied("duplicate_product");
-      state.assistant = true;
+      if (state.assistant !== undefined) return denied("duplicate_product", state.assistant, index);
+      state.assistant = index;
     }
     for (const track of d.lines) {
-      if (state.tracks.has(track) || [...state.courses].some((k) => k.startsWith(track + ":")))
-        return denied("duplicate_product");
-      state.tracks.add(track);
+      const earlier =
+        state.tracks.get(track) ?? [...state.courses].find(([k]) => k.startsWith(track + ":"))?.[1];
+      if (earlier !== undefined) return denied("duplicate_product", earlier, index);
+      state.tracks.set(track, index);
     }
     for (const course of d.courses) {
       const key = courseKey(course);
-      if (state.courses.has(key) || state.tracks.has(key.split(":")[0]))
-        return denied("duplicate_product");
-      state.courses.add(key);
+      const earlier = state.courses.get(key) ?? state.tracks.get(key.split(":")[0]);
+      if (earlier !== undefined) return denied("duplicate_product", earlier, index);
+      state.courses.set(key, index);
       if (kind === "course") state.permanent.push(course);
     }
     coverage.set(who, state);
@@ -160,7 +179,7 @@ export function selectPackages(
     group.push({ choice: c, draft: d, item, free });
     groups.set(key, group);
   }
-  if (!groups.size) return denied("already_owned");
+  if (!groups.size) return denied("already_owned", ...selected.data.keys());
   if (requested.data && !groups.has(requested.data.group)) return denied("invalid_coupon");
   const priced: PackageGroup[] = [];
   let totalMinor = 0;
