@@ -1,3 +1,4 @@
+import { isTransfer, egpOnly as limitedToEgp } from "@/lib/commerce/payment-catalog";
 import { useState } from "react";
 import { SUPPORTED_LOCALES, LOCALE_META } from "@/lib/locale/types";
 import type { AdminData, PaymentMethod } from "@/lib/commerce/contracts";
@@ -23,7 +24,7 @@ export function AdminSettings({
       <Panel title={w.settings}>
         <p>{w.configure}</p>
         {data.methods
-          .filter((x) => ["instapay", "wallet", "bank"].includes(x.code))
+          .filter((x) => isTransfer(x.code))
           .map((m) => (
             <Method key={m.code} method={m} w={w} run={run} busy={busy} />
           ))}
@@ -50,7 +51,7 @@ function Method({
   run: RunCommand;
   busy: boolean;
 }) {
-  const egpOnly = method.code === "instapay" || method.code === "wallet";
+  const egpOnly = limitedToEgp(method.code);
   const [m, set] = useState({ ...method, currencies: egpOnly ? ["EGP"] : method.currencies });
   return (
     <form

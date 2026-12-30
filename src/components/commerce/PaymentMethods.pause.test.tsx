@@ -7,12 +7,19 @@ import { PaymentMethods } from "./PaymentMethods";
 import { purchasePauseCopy } from "./purchase-pause-copy";
 
 const state = vi.hoisted(() => ({
+  firstRelease: false,
   locale: "en" as SupportedLocale,
   command: vi.fn(),
   stripe: vi.fn(),
   checkout: vi.fn(),
 }));
 
+vi.mock("@/lib/commerce/purchase-policy", () => ({
+  PAID_PURCHASES_PAUSED: true,
+  get PRO_MONTH_INSTAPAY_OPEN() {
+    return state.firstRelease;
+  },
+}));
 vi.mock("@tanstack/react-start", () => ({ useServerFn: (fn: unknown) => fn }));
 vi.mock("@tanstack/react-router", () => ({
   Link: ({ children }: { children: React.ReactNode }) => <a>{children}</a>,
@@ -41,6 +48,7 @@ const complimentary = {
 };
 
 beforeEach(() => {
+  state.firstRelease = false;
   state.locale = "en";
   state.command.mockReset().mockImplementation(async ({ data }) => {
     if (data.action === "methods") return [];
@@ -218,6 +226,7 @@ it.each(["lifetime_course", "question_topup"] as const)(
 );
 
 it("does not ask a fully covered monthly buyer to transfer money", async () => {
+  state.firstRelease = true;
   state.locale = "ar-EG";
   const w = commerceCopy(state.locale);
   render(
@@ -225,7 +234,7 @@ it("does not ask a fully covered monthly buyer to transfer money", async () => {
       packageKey="pro"
       interval="month"
       market="EG"
-      instaPayOnly
+      corePricing
       stripe={state.stripe}
       checkout={{ title: "Pro" }}
     >

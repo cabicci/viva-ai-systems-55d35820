@@ -1,5 +1,33 @@
 import type { PaymentMethod } from "./contracts";
+import { egpOnly, isTransfer, transferCodes, type CheckoutMethod } from "./payment-catalog";
 
+// The product only supplies the currency and release restrictions.
+// A method row alone never authorizes collection.
+export function paymentOptions(
+  methods: PaymentMethod[],
+  currency: "EGP" | "USD",
+  allowed: readonly CheckoutMethod[],
+) {
+  const transfers = transferCodes
+    .filter((code) => allowed.includes(code))
+    .map((code) => {
+      const row = methods.find((m) => m.code === code);
+      const available =
+        !!row &&
+        row.enabled &&
+        !!row.destination.trim() &&
+        !!row.instructions.trim() &&
+        row.currencies.includes(currency) &&
+        (!egpOnly(code) || currency === "EGP");
+      return { code, available };
+    });
+  const cardAvailable = allowed.includes("stripe");
+  function available(code: string): code is CheckoutMethod {
+    if (code === "stripe") return cardAvailable;
+    return isTransfer(code) && transfers.some((item) => item.code === code && item.available);
+  }
+  return { transfers, cardAvailable, available };
+}
 export type CheckoutFailure = { source: "card" | "general"; message: string };
 
 /** A card handoff can also report a session, price or eligibility problem. */
@@ -35,32 +63,6 @@ export function cardHandoffFailure(cause: unknown, message: string): CheckoutFai
 
 export function clearCardFailure(error: CheckoutFailure | undefined) {
   return error?.source === "card" ? undefined : error;
-}
-
-/** A configured method is usable only for the selected currency. */
-export function manualMethodAvailable(method: PaymentMethod | undefined, currency: string) {
-  return (
-    !!method &&
-    ["instapay", "wallet", "bank"].includes(method.code) &&
-    method.enabled === true &&
-    !!method.destination?.trim() &&
-    !!method.instructions?.trim() &&
-    method.currencies.includes(currency)
-  );
-}
-
-export function effectivePaymentMethod(
-  requested: string,
-  methods: PaymentMethod[],
-  currency: string,
-) {
-  return requested === "stripe" ||
-    manualMethodAvailable(
-      methods.find((item) => item.code === requested),
-      currency,
-    )
-    ? requested
-    : "stripe";
 }
 
 /** Validate declared inventory metadata before displaying configured methods. */
