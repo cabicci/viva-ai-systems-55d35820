@@ -47,6 +47,7 @@ type PaymentMethodsProps = {
   market: "EG" | "INTL";
   stripe: (offer?: { code: string; phone?: string }) => void | Promise<void>;
   disabled?: boolean;
+  instaPayOnly?: boolean;
   initialMethod?: "stripe" | "instapay";
   academicAssistant?: boolean;
   onBusyChange?: (busy: boolean) => void;
@@ -72,6 +73,7 @@ export function PaymentMethods({
   market,
   stripe,
   disabled = false,
+  instaPayOnly = false,
   initialMethod = "stripe",
   academicAssistant = false,
   oneTime,
@@ -85,7 +87,8 @@ export function PaymentMethods({
   const { locale } = useLocale(),
     w = commerceCopy(locale),
     s = offerCopy(locale);
-  const pause = PAID_PURCHASES_PAUSED ? purchasePauseCopy(locale) : undefined;
+  const paused = PAID_PURCHASES_PAUSED && !instaPayOnly;
+  const pause = paused ? purchasePauseCopy(locale) : undefined;
   const command = useServerFn(commerceCommand);
   const [methods, setMethods] = useState<PaymentMethod[]>([]),
     [requestedMethod, setMethod] = useState<string>(initialMethod),
@@ -117,10 +120,19 @@ export function PaymentMethods({
   const [renewal, setRenewal] = useState(false);
   const availableMethods = inventoryState === "ready" ? methods : [];
   const manualInventoryUnavailable =
-    !PAID_PURCHASES_PAUSED && requestedMethod !== "stripe" && inventoryState !== "ready";
-  const method = manualInventoryUnavailable
-    ? requestedMethod
-    : effectivePaymentMethod(requestedMethod, availableMethods, market === "EG" ? "EGP" : "USD");
+    !paused && !instaPayOnly && requestedMethod !== "stripe" && inventoryState !== "ready";
+  const instaPayReady =
+    instaPayOnly &&
+    manualMethodAvailable(
+      availableMethods.find((m) => m.code === "instapay"),
+      "EGP",
+    );
+  // A missing or disabled transfer method must never fall back to a card.
+  const method = instaPayOnly
+    ? "instapay"
+    : manualInventoryUnavailable
+      ? requestedMethod
+      : effectivePaymentMethod(requestedMethod, availableMethods, market === "EG" ? "EGP" : "USD");
   const oneTimeKey = JSON.stringify(oneTime);
   const ownOutcome = useCardOutcome(oneTimeKey ?? subscriptionPurchase(packageKey));
   const card = cardOutcome ?? ownOutcome;
@@ -179,7 +191,8 @@ export function PaymentMethods({
     quote?.live_stripe_available !== true;
   // An uncoded card goes directly to its server checkout. Other routes need a current quote.
   const confirmationBlocked =
-    (PAID_PURCHASES_PAUSED && !canActivate) ||
+    (paused && !canActivate) ||
+    (instaPayOnly && !canActivate && (!instaPayReady || hasOfferCode || decision !== "collect")) ||
     decision === "invalid" ||
     manualInventoryUnavailable ||
     ((method !== "stripe" || hasOfferCode) && decision === "unquoted") ||
@@ -222,7 +235,7 @@ export function PaymentMethods({
     setRequestKey(crypto.randomUUID());
   }, [packageKey, market, interval, code, method, renewal, academicAssistant, oneTimeKey]);
   useEffect(() => {
-    if (PAID_PURCHASES_PAUSED || !inventoryEnabled) return;
+    if (paused || !inventoryEnabled) return;
     let live = true;
     setInventoryState("pending");
     command({ data: { action: "methods", data: {} } })
@@ -238,7 +251,7 @@ export function PaymentMethods({
     return () => {
       live = false;
     };
-  }, [command, inventoryRevision, inventoryEnabled]);
+  }, [command, inventoryRevision, inventoryEnabled, paused]);
   async function review() {
     const number = ++reviewNumber.current;
     setQuote(undefined);
@@ -438,7 +451,13 @@ export function PaymentMethods({
         </div>
       )}
       <fieldset disabled={disabled || busy} className="space-y-3">
-        {!pause && (
+        {instaPayOnly && !canActivate && (
+          <p className="text-sm font-semibold" role="status">
+            {w.instapay}
+            {inventoryState === "ready" && !instaPayReady && " — " + w.unavailable}
+          </p>
+        )}
+        {!pause && !instaPayOnly && (
           <label className="block text-sm font-semibold">
             {w.methods}
             <select
@@ -469,9 +488,14 @@ export function PaymentMethods({
             </select>
           </label>
         )}
-        {!pause && checkout && method !== "stripe" && !free && decision !== "invalid" && (
-          <p className="text-sm text-muted-foreground">{w.receiptNote}</p>
-        )}
+        {!pause &&
+          checkout &&
+          method !== "stripe" &&
+          !free &&
+          decision !== "invalid" &&
+          (!instaPayOnly || (instaPayReady && !hasOfferCode)) && (
+            <p className="text-sm text-muted-foreground">{w.receiptNote}</p>
+          )}
         {decision === "invalid" && (
           <p role="alert" className="text-destructive">
             {w.error}
@@ -479,9 +503,11 @@ export function PaymentMethods({
         )}
         {showCode && (
           <>
-            {pause && <p className="text-sm">{pause.codeHint}</p>}
+            {(pause || instaPayOnly) && (
+              <p className="text-sm">{purchasePauseCopy(locale).codeHint}</p>
+            )}
             <label className="block">
-              {pause ? s.code : w.code}
+              {pause || instaPayOnly ? s.code : w.code}
               <input
                 className="min-h-11 w-full rounded border bg-background p-2"
                 value={code}
@@ -524,7 +550,10 @@ export function PaymentMethods({
             {automaticDiscount && (
               <p role="status">{getUiString(locale, "commerce.coupon.automaticBetter")}</p>
             )}
-            {!pause && !oneTime && method !== "stripe" && (
+            {instaPayOnly && hasOfferCode && decision === "collect" && (
+              <p role="status">الكود ده مش بيغطّي السعر كله. امسحه عشان تكمّل بالسعر العادي.</p>
+            )}
+            {!pause && !instaPayOnly && !oneTime && method !== "stripe" && (
               <>
                 <label className="flex gap-2 items-center min-h-11">
                   <input
@@ -560,7 +589,11 @@ export function PaymentMethods({
             disabled={disabled || busy || confirmationBlocked}
             onClick={() => void runAction(proceed)}
           >
-            {pause?.activate ?? children}
+            {instaPayOnly
+              ? canActivate
+                ? purchasePauseCopy(locale).activate
+                : "اعرض بيانات التحويل"
+              : (pause?.activate ?? children)}
           </Button>
         )}
         {!pause && method === "stripe" && !free && decision !== "invalid" && (
@@ -592,7 +625,11 @@ export function PaymentMethods({
       busy={busy}
       disabled={busy || disabled}
       trigger={pause?.review ?? children}
-      pause={pause}
+      pause={
+        instaPayOnly
+          ? { title: "اشتراك شهر", notice: "راجع السعر النهائي قبل ما تأكّد طلبك." }
+          : pause
+      }
     >
       <UncertainCardNotice card={card} />
       {paymentContent}

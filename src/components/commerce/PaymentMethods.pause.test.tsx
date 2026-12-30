@@ -216,3 +216,36 @@ it.each(["lifetime_course", "question_topup"] as const)(
     noPayment();
   },
 );
+
+it("does not ask a fully covered monthly buyer to transfer money", async () => {
+  state.locale = "ar-EG";
+  const w = commerceCopy(state.locale);
+  render(
+    <PaymentMethods
+      packageKey="pro"
+      interval="month"
+      market="EG"
+      instaPayOnly
+      stripe={state.stripe}
+      checkout={{ title: "Pro" }}
+    >
+      Review month
+    </PaymentMethods>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Review month" }));
+  const start = await screen.findByRole("button", { name: "اعرض بيانات التحويل" });
+  expect(start).toBeDisabled();
+  review("FREE");
+  const activate = await screen.findByRole("button", {
+    name: purchasePauseCopy(state.locale).activate,
+  });
+  expect(screen.queryByText(w.instapay, { exact: false })).toBeNull();
+  expect(screen.queryByText(w.receiptNote)).toBeNull();
+  fireEvent.change(screen.getByLabelText(offerCopy(state.locale).phone), {
+    target: { value: "+12025550123" },
+  });
+  fireEvent.click(activate);
+  expect(await screen.findByText("LAB-FREE")).toBeVisible();
+  expect(screen.queryByText(w.instapay, { exact: false })).toBeNull();
+  noPayment();
+});
