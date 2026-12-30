@@ -11,6 +11,16 @@ await mkdir(CAPTURE_DIR, { recursive: true });
 
 const origin = 'http://127.0.0.1:4181';
 const brand = new Map();
+// Lovable virtual assets aren't files on this runner. Only these exact
+// decorative brand images may use a local inert placeholder.
+const marks=new Set();
+for (const shade of ['slate','white']){
+  const filename='stripe-wordmark-'+shade+'.svg';
+  const {url}=JSON.parse(await readFile(new URL('../src/assets/billing/'+filename+'.asset.json',import.meta.url),'utf8'));
+  if (!url.startsWith('/__l5e/') || !url.endsWith('/'+filename) || new URL(url,origin).origin!==origin) throw Error('asset');
+  marks.add(origin+url);
+}
+if(marks.size!==2)throw Error('marks');
 const lockup = 'masaarat-logo-lockup.png';
 const logos = ['ai', 'tech', 'kids', 'academic'].flatMap(line =>
   ['-512.webp', '-1024.webp', '.png'].map(ext => 'masaarat-' + line + ext));
@@ -71,6 +81,7 @@ async function exercise(browser, locale, width, method) {
       await ws.close();
     });
     const page = await context.newPage();
+    const seenMarks=new Set();
     await page.clock.setFixedTime(new Date(fixed));
     page.setDefaultTimeout(8000);
     page.on('pageerror', () => { errors++; });
@@ -82,6 +93,10 @@ async function exercise(browser, locale, width, method) {
           request.isNavigationRequest() && request.frame() === page.mainFrame()) {
         served = true;
         return route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: html });
+      }
+      if (marks.has(request.url()) && request.method()==='GET' && request.resourceType()==='image'){
+        seenMarks.add(request.url());
+        return route.fulfill({status:200,contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="48" height="20"/>'});
       }
       const image = brand.get(request.url());
       if (image && request.method() === 'GET' && request.resourceType() === 'image') {
@@ -171,7 +186,7 @@ async function exercise(browser, locale, width, method) {
     check(['quote','create_order','order'].every(k=>actions.filter(a=>a===k).length===1)&&
       actions.every(a=>['methods','quote','create_order','order','my_list','access_notice'].includes(a)),'unexpected-action');
     check(page.url()===url&&errors===0,'page-error');
-    console.log('PREVIEW_OK',id);
+    console.log('PREVIEW_OK',id,seenMarks.size);
   } catch (error) {
     failures++;
     const tag=error?.message;

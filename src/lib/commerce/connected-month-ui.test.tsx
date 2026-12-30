@@ -277,6 +277,12 @@ async function journey(lab: MonthLab) {
     expect(orderReference).toHaveClass("break-all");
     expect(dialog.getByText(`${w.duration}: ${w.month}`)).toBeVisible();
     expect(dialog.getByText(`${w.amount}: ${amount}`.replace(/\s+/g, " "))).toBeVisible();
+    const instructions = dialog.getByText(order.instructions_snapshot.instructions, {
+      selector: "p",
+    });
+    expect(instructions).toBeVisible();
+    expect(instructions.textContent).toBe(order.instructions_snapshot.instructions);
+    expect(instructions).toHaveClass("whitespace-pre-wrap", "[overflow-wrap:anywhere]");
     expect(dialog.getByText(order.instructions_snapshot.destination)).toBeVisible();
 
     // Replay only the exact validated UI payload, including its original key.

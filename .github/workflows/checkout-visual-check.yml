@@ -2,12 +2,12 @@ name: Private purchase display check
 on:
   push:
     branches: [review/211-transfer-layout]
-    paths: ['.qa544/**', '.github/workflows/checkout-visual-check.yml']
+    paths: ['.qa544/**', '.github/workflows/checkout-visual-check.yml', 'src/components/commerce/**']
 permissions:
   contents: read
 jobs:
   display:
-    if: github.repository == 'cabicci/viva-ai-systems-55d35820' && github.ref == 'refs/heads/review/211-transfer-layout' && !github.event.deleted && github.run_attempt == 1 && github.event.before == '0000000000000000000000000000000000000000'
+    if: github.repository == 'cabicci/viva-ai-systems-55d35820' && github.ref == 'refs/heads/review/211-transfer-layout' && !github.event.deleted && github.run_attempt == 1 && github.event.before == '9277e325dbb4c4b881ef739c6cf0f1c44cb079ab'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -19,9 +19,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = 'f39d4368cc0afb40ba967b28eb9c5f9403f1e360'
-          test "$(git rev-parse HEAD~1^{tree})" = '8b257df77e83c3f918165e68cb0cbc7083625008'
-          test "$(git diff --name-only HEAD^ HEAD | LC_ALL=C sort | paste -sd, -)" = ".github/workflows/checkout-visual-check.yml,.qa544/browser.mjs,.qa544/build.mjs,.qa544/fixtures.jsx,.qa544/preview.tsx,.qa544/recipient.crt"
+          test "$(git rev-parse HEAD^)" = '9277e325dbb4c4b881ef739c6cf0f1c44cb079ab'
+          test "$(git rev-parse HEAD~1^{tree})" = '8971bb75457fadad81577eb21c0a39cc97333d73'
+          test "$(git diff --name-only HEAD^ HEAD | LC_ALL=C sort | paste -sd, -)" = ".github/workflows/checkout-visual-check.yml,.qa544/browser.mjs,src/components/commerce/PaymentMethods.tsx,src/lib/commerce/connected-month-ui.test.tsx"
           git diff --check HEAD^ HEAD
           test ! -e .env
           test ! -e .env.local
@@ -57,6 +57,8 @@ jobs:
           grep -qx 'PREVIEW_DONE 20 0' "$HOME/summary"
           test "$(grep -c '^PREVIEW_OK ' "$HOME/summary")" = 10
           test "$(find "$CAPTURE_DIR" -maxdepth 1 -type f -name '*.png' | wc -l)" = 20
+          test "$(grep -Ec '^MEASURE [a-z0-9-]+ dialog 0 0 0 1 [01] 1 1 1$' "$HOME/summary")" = 10
+          test "$(grep -Ec '^MEASURE [a-z0-9-]+ account 0 0 0 [01] [01] 1 1 1$' "$HOME/summary")" = 10
           cert="$PWD/.qa544/recipient.crt"
           (cd "$CAPTURE_DIR" && tar -cf - -- *.png) | openssl cms -encrypt -aes-256-gcm -binary -outform DER -out "$HOME/display.cms" "$cert"
           test -s "$HOME/display.cms"
