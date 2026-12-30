@@ -1,0 +1,80 @@
+import { describe, expect, it } from "vitest";
+import { randomUUID } from "node:crypto";
+import { canSchedule, editCommand, packageDraft, packagePrice } from "./package-editor";
+const first = {
+  name: "  باقة تجريبية  ",
+  description: "وصف",
+  lines: [],
+  courses: [],
+  prices: [],
+  rights: { videos: false, reviews: false, monthlyQuestions: 0 },
+};
+const full = {
+  ...first,
+  lines: ["ai", "technical"],
+  prices: [
+    packagePrice("EGP", "month", "١٠٫٥"),
+    packagePrice("EGP", "year", "99.99"),
+    packagePrice("USD", "year", "80"),
+  ],
+};
+describe("admin authoring", () => {
+  it("saves just a name and description privately without publishing", () => {
+    const saved = packageDraft.parse(first);
+    expect(saved.name).toBe("باقة تجريبية");
+    expect(canSchedule(saved)).toBe(false);
+    for (const bad of [
+      { name: " " },
+      { description: " " },
+      { published: true },
+      { lines: ["unknown"] },
+      { lines: ["ai", "ai"] },
+      { courses: ["intro", "intro"] },
+      { rights: { ...first.rights, monthlyQuestions: -1 } },
+    ])
+      expect(packageDraft.safeParse({ ...first, ...bad }).success).toBe(false);
+  });
+  it("uses independent amounts and refuses ambiguous prices", () => {
+    const d = packageDraft.parse(full);
+    expect(canSchedule(d)).toBe(true);
+    expect(d.prices.map((p) => p.amountMinor)).toEqual([1050, 9999, 8000]);
+    for (const bad of ["", "-1", "0", "1.234", "not a price"])
+      expect(() => packagePrice("EGP", "year", bad)).toThrow();
+    expect(
+      packageDraft.safeParse({ ...full, prices: [...full.prices, full.prices[0]] }).success,
+    ).toBe(false);
+    expect(
+      packageDraft.safeParse({ ...full, prices: [{ ...full.prices[0], market: "INTL" }] }).success,
+    ).toBe(false);
+  });
+  it("separates permanent courses from recurring assistance", () => {
+    const lifetime = packageDraft.parse({
+      ...first,
+      courses: ["intro"],
+      prices: [packagePrice("USD", "permanent", "2")],
+    });
+    expect(canSchedule(lifetime)).toBe(true);
+    expect(canSchedule({ ...lifetime, lines: ["ai"] })).toBe(false);
+    const rights = { ...first.rights, monthlyQuestions: 15 };
+    expect(canSchedule({ ...lifetime, rights })).toBe(false);
+    const assistant = packageDraft.parse({ ...first, rights, prices: [full.prices[0]] });
+    expect(canSchedule(assistant)).toBe(true);
+    expect(canSchedule({ ...assistant, prices: [full.prices[1]] })).toBe(false);
+  });
+  it("never trusts client-supplied approval content, actor or extra fields", () => {
+    const schedule = {
+      action: "schedule",
+      packageId: randomUUID(),
+      expected: 1,
+      effectiveAt: new Date().toISOString(),
+    };
+    expect(editCommand.parse(schedule)).toEqual(schedule);
+    for (const change of [
+      { draft: full },
+      { actor: randomUUID() },
+      { expected: -1 },
+      { action: "activate" },
+    ])
+      expect(editCommand.safeParse({ ...schedule, ...change }).success).toBe(false);
+  });
+});
