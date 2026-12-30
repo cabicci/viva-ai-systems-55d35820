@@ -20,3 +20,29 @@ diff --git a/dist/esm/index.js b/dist/esm/index.js
 +export default minimatch;
  //# sourceMappingURL=index.js.map
 \ No newline at end of file
+diff --git a/package.json b/package.json
+--- a/package.json
++++ b/package.json
+@@ -28,11 +28,11 @@
+     ".": {
+       "module-sync": {
+         "types": "./dist/esm/index.d.ts",
+-        "default": "./dist/esm/index.min.js"
++        "default": "./dist/esm/index.js"
+       },
+       "import": {
+         "types": "./dist/esm/index.d.ts",
+-        "default": "./dist/esm/index.min.js"
++        "default": "./dist/esm/index.js"
+       },
+       "require": {
+         "types": "./dist/commonjs/index.d.ts",
+@@ -87,7 +87,7 @@
+     }
+   },
+   "type": "module",
+-  "module": "./dist/esm/index.min.js",
++  "module": "./dist/esm/index.js",
+   "dependencies": {
+     "@isaacs/nonrecursive-glob-match": "^1.1.13",
+     "brace-expansion": "^5.1.6"

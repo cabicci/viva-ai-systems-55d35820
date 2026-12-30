@@ -8,6 +8,9 @@ glob preprocessing advisories. Keep `bun audit` enabled for every severity.
 `minimatch@11.0.25.patch` adds an ESM default export and its type declaration for
 the existing named `minimatch` function. Installed ESLint 9 dependencies import
 that legacy default; the function already carries their `Minimatch` static API.
+Version 11.0.25 points its ESM entry points at a minified file. Route the
+root import, module-sync and module field to the same patched ESM source
+used by the raw entry. The CommonJS paths stay unchanged.
 The patch changes no matcher, parser, limits or security fix. `vite.config.ts`
 also limits the old bare `entities` alias to that exact entry, so HTML-to-text
 10 can resolve its own modern `entities/decode` export. CJS consumers use
