@@ -117,9 +117,16 @@ BEGIN
   IF op='list' THEN
     IF cmd-'action'<>'{}'::jsonb THEN RAISE EXCEPTION 'INVALID_COMMAND'; END IF;
     RETURN coalesce((SELECT jsonb_agg(jsonb_build_object('packageId',package_id,'revision',revision,
-      'action',action,'draft',document,'effectiveAt',effective_at) ORDER BY recorded_at DESC,revision DESC)
-      FROM (SELECT DISTINCT ON (package_id) * FROM billing.package_editor_events
-            ORDER BY package_id,revision DESC) heads),'[]'::jsonb);
+      'action',action,'draft',document,'effectiveAt',effective_at) ORDER BY revision DESC,recorded_at DESC)
+      FROM (
+        (SELECT DISTINCT ON (package_id) * FROM billing.package_editor_events
+          WHERE action='save' ORDER BY package_id,revision DESC)
+        UNION ALL
+        (SELECT DISTINCT ON (package_id) * FROM billing.package_editor_events
+          WHERE effective_at<=statement_timestamp() ORDER BY package_id,revision DESC)
+        UNION ALL
+        SELECT * FROM billing.package_editor_events WHERE effective_at>statement_timestamp()
+      ) heads),'[]'::jsonb);
   END IF;
   IF NOT (cmd ?& ARRAY['packageId','requestId','expected'])
     OR cmd-ARRAY['action','packageId','requestId','expected',CASE WHEN op='save' THEN 'draft' ELSE 'effectiveAt' END]<>'{}'::jsonb
@@ -132,7 +139,7 @@ BEGIN
   IF pid IS NULL OR rid IS NULL OR expected>2147483646 THEN RAISE EXCEPTION 'INVALID_COMMAND'; END IF;
   IF op='save' THEN doc:=cmd->'draft';
   ELSE
-    IF coalesce(cmd->>'effectiveAt','') !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]{1,3})?Z$'
+    IF coalesce(cmd->>'effectiveAt','') !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}[.][0-9]{3}Z$'
     THEN RAISE EXCEPTION 'INVALID_TIME'; END IF;
     effective:=(cmd->>'effectiveAt')::timestamptz;
   END IF;
@@ -158,7 +165,7 @@ BEGIN
       doc:=latest.document;
       PERFORM billing.package_editor_validate(doc,true);
     ELSE
-      IF previous.action IS DISTINCT FROM 'schedule' OR latest.action IS DISTINCT FROM 'schedule'
+      IF previous.action IS DISTINCT FROM 'schedule'
       THEN RAISE EXCEPTION 'NOT_SCHEDULED'; END IF;
       doc:=previous.document;
     END IF;

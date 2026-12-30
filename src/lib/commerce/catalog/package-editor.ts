@@ -83,8 +83,12 @@ const version = z.object({
 export const editCommand = z.discriminatedUnion("action", [
   z.object({ action: z.literal("list") }).strict(),
   version.extend({ action: z.literal("save"), draft: packageDraft }).strict(),
-  version.extend({ action: z.literal("schedule"), effectiveAt: z.string().datetime() }).strict(),
-  version.extend({ action: z.literal("stop"), effectiveAt: z.string().datetime() }).strict(),
+  version
+    .extend({ action: z.literal("schedule"), effectiveAt: z.string().datetime({ precision: 3 }) })
+    .strict(),
+  version
+    .extend({ action: z.literal("stop"), effectiveAt: z.string().datetime({ precision: 3 }) })
+    .strict(),
 ]);
 export type EditCommand = z.infer<typeof editCommand>;
 export const editHistory = z.array(

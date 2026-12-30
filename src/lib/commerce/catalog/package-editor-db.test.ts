@@ -51,9 +51,14 @@ async function send(input: object, actor = admin, aal = "aal2") {
 }
 const heads = async () => editHistory.parse(await send(list));
 async function snapshot() {
+  await db.query(
+    "SELECT set_config('request.jwt.claim.sub',$1,true),set_config('request.jwt.claim.role','service_role',true),set_config('request.jwt.claim.aal','aal1',true)",
+    [user],
+  );
   return (
     await db.query(
-      "SELECT (SELECT count(*) FROM billing.plan_versions) AS plans, (SELECT jsonb_agg(to_jsonb(m) ORDER BY id) FROM billing.market_prices m) AS prices, (SELECT jsonb_agg(to_jsonb(p) ORDER BY id) FROM billing.entitlement_policy_versions p) AS policies, (SELECT jsonb_agg(to_jsonb(e) ORDER BY id) FROM billing.commerce_entitlements e) AS grants",
+      "SELECT billing.evaluate_access($1,'lesson','creator-m1-l2-attention-economy')->>'allowed' AS allowed, (SELECT count(*) FROM billing.plan_versions) AS plans, (SELECT jsonb_agg(to_jsonb(m) ORDER BY id) FROM billing.market_prices m) AS prices, (SELECT jsonb_agg(to_jsonb(p) ORDER BY id) FROM billing.entitlement_policy_versions p) AS policies, (SELECT jsonb_agg(to_jsonb(e) ORDER BY id) FROM billing.commerce_entitlements e) AS grants",
+      [user],
     )
   ).rows;
 }
@@ -121,6 +126,7 @@ describe("private authoring in a disposable catalogue", () => {
     () =>
       isolated(async () => {
         const before = await snapshot();
+        expect(before[0]).toMatchObject({ allowed: expect.stringMatching(/^(true|false)$/) });
         const start = clock(1),
           next = clock(2),
           end = clock(3);
@@ -170,6 +176,33 @@ describe("private authoring in a disposable catalogue", () => {
       }),
     20000,
   );
+  it("stops the reviewed edition without losing a newer draft", () =>
+    isolated(async () => {
+      await send(save);
+      await send({
+        action: "schedule",
+        packageId,
+        requestId: randomUUID(),
+        expected: 1,
+        effectiveAt: clock(1),
+      });
+      const editing = { ...draft, name: "التعديل التالي" };
+      await send({ ...save, requestId: randomUUID(), expected: 2, draft: editing });
+      expect((await heads()).map((r) => r.action)).toEqual(["save", "schedule"]);
+      await send({
+        action: "stop",
+        packageId,
+        requestId: randomUUID(),
+        expected: 3,
+        effectiveAt: clock(2),
+      });
+      const rows = await heads();
+      expect(rows.map((r) => r.action)).toEqual(["stop", "save"]);
+      expect(rows[1].draft).toEqual(editing);
+      expect(rows[2].action).toBe("schedule");
+      expect(await send(save)).toEqual({ revision: 1 });
+      expect(rows[0].draft).toEqual(draft);
+    }));
   it("can roll back an empty installation without touching the existing catalogue", () =>
     isolated(async () => {
       const before = await snapshot();
