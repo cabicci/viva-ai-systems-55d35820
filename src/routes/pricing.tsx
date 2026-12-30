@@ -158,7 +158,9 @@ function PricingPage() {
               </ul>
               <p className="mb-5 text-3xl font-black">{t("pricing.price.free")}</p>
               <Button asChild variant="hero" size="lg" className="w-full">
-                <Link to={user ? "/dashboard" : "/signup"} search={localeSearch()}>{t("pricing.cta.startFree")}</Link>
+                <Link to={user ? "/dashboard" : "/signup"} search={localeSearch()}>
+                  {t("pricing.cta.startFree")}
+                </Link>
               </Button>
             </article>
 
