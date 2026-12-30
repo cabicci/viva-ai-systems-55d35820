@@ -13,6 +13,7 @@ import {
 import type { RequestedDiscount } from "@/lib/commerce/catalog/package-rates";
 import { CouponControls, PriceDetails, PriceTotal, type CouponGroup } from "./PackagePriceDetails";
 import type { PackageReview } from "@/lib/commerce/catalog/package-review";
+import { PackageDates } from "./PackageDates";
 import { PackageCatalogue, type CatalogueLabel } from "./PackageCatalogue";
 
 type Person = { id: string; name: string };
@@ -421,7 +422,15 @@ function Basket({
                 </Button>
               </div>
               {!invalid && !unapplied && line && result?.ok && (
-                <PriceDetails line={line} currency={result.currency} term={c.term} />
+                <>
+                  <PriceDetails line={line} currency={result.currency} term={c.term} />
+                  {line.timing && card && (
+                    <PackageDates
+                      timing={line.timing}
+                      components={card.components.map((x) => x.name)}
+                    />
+                  )}
+                </>
               )}
               {issue && (
                 <p role="status" className="text-sm font-medium">

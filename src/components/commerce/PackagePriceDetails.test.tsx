@@ -14,6 +14,9 @@ import {
 } from "@/lib/commerce/catalog/package-rates";
 import { packageReview, type PackageReview } from "@/lib/commerce/catalog/package-review";
 import { PackagePicker, type PickerProps } from "./PackagePicker";
+import { PackageDates } from "./PackageDates";
+import type { CatalogueLabel } from "./PackageCatalogue";
+import type { PackageTiming } from "@/lib/commerce/catalog/package-calendar";
 const settings = vi.hoisted(() => ({ locale: "en" as SupportedLocale }));
 vi.mock("@/lib/locale/locale-context", () => ({ useLocale: () => settings }));
 afterEach(() => {
@@ -250,3 +253,128 @@ it("allows choosing the target before entering a code without losing the reviewe
   await ui.findByText("Code applied.");
   expect(basket().getByText(/EGP\s*1,080/)).toBeTruthy();
 });
+
+it("removes both the old dates and price when editing and identifies the chosen group", async () => {
+  const review = vi.fn(async (s: PackageChoice[], d?: RequestedDiscount) => {
+    const rowsForDates = s.map((c) => ({
+      source_line: null,
+      recipient_id: person,
+      package_id: c.packageId,
+      revision: 1,
+      selected_term: c.term,
+      scope_key: c.packageId === first.packageId ? "ai" : "technical",
+      cycle: 1,
+      starts_at: new Date("2027-01-30T23:00:00Z"),
+      ends_at: new Date(c.term === "year" ? "2028-01-30T23:00:00Z" : "2027-02-27T23:00:00Z"),
+      as_of: new Date("2027-01-15T00:00:00Z"),
+      after_credit: true,
+      free_delay: false,
+      paused: false,
+      permanent: false,
+      questions: 0,
+    }));
+    return packageReview(selectPackages(rows, s, ctx, policy, d), rowsForDates);
+  });
+  const { ui, add, basket, open, type, apply } = mount(review);
+  add("Essentials");
+  add("Engineering");
+  await open();
+  expect(basket().getAllByText("Estimated dates if activated now")).toHaveLength(2);
+  expect(basket().getAllByText("Starts after your existing credit runs out.")).toHaveLength(2);
+  expect(basket().getAllByText(/31 Jan 2027/)).toHaveLength(2);
+  expect(basket().getAllByText(/28 Feb 2027/)).toHaveLength(2);
+  const select = basket().getByRole("combobox", { name: /Apply to/ });
+  const monthly = within(select).getByRole("option", { name: /Monthly/ }) as HTMLOptionElement;
+  fireEvent.change(select, { target: { value: monthly.value } });
+  type("WELCOME");
+  expect(basket().queryByText("Estimated dates if activated now")).toBeNull();
+  expect(basket().queryByText("Total due now")).toBeNull();
+  apply();
+  await ui.findByText("Code applied.");
+  expect(review.mock.calls.at(-1)?.[1]).toEqual({ group: "track/month/EG/", code: "WELCOME" });
+  expect(basket().getAllByText("Optional renewal")).toHaveLength(2);
+  expect(basket().getByText("This coupon applies to the first term only.")).toBeTruthy();
+});
+it.each(SUPPORTED_LOCALES)(
+  "shows paused, permanent and annual rights without a made-up renewal in %s",
+  (locale) => {
+    settings.locale = locale;
+    const t = (key: CatalogueLabel) => getUiString(locale, `plans.catalogue.${key}`);
+    const start = Date.parse("2027-01-30T23:00:00Z");
+    const end = Date.parse("2028-01-30T23:00:00Z");
+    const base = {
+      component: 0,
+      starts: start,
+      ends: end,
+      afterCredit: false,
+      freeDelay: false,
+      questions: 0,
+      nextCycle: null,
+    };
+    const annual: PackageTiming = {
+      estimate: false,
+      rights: [
+        { ...base, status: "paused", starts: null, ends: null, freeDelay: true },
+        {
+          ...base,
+          component: null,
+          status: "active",
+          questions: 20,
+          nextCycle: Date.parse("2027-02-27T23:00:00Z"),
+        },
+      ],
+      renewal: { state: "separateDates", due: null, amountMinor: null, currency: "EGP" },
+    };
+    const ui = render(<PackageDates timing={annual} components={["History"]} />);
+    for (const key of [
+      "datesActual",
+      "clock",
+      "datesPause",
+      "datesUnknown",
+      "datesOpen",
+      "datesSplit",
+      "datesRefill",
+    ] as const)
+      expect(ui.getByText(t(key))).toBeTruthy();
+    expect(ui.container.querySelectorAll("time")).toHaveLength(3);
+    expect(ui.queryByText(t("datesAlways"))).toBeNull();
+    ui.rerender(
+      <PackageDates
+        timing={{
+          ...annual,
+          rights: [{ ...base, status: "permanent", ends: null }],
+          renewal: { ...annual.renewal, state: "none" },
+        }}
+        components={["History"]}
+      />,
+    );
+    expect(ui.getByText(t("datesAlways"))).toBeTruthy();
+    expect(ui.container.querySelectorAll("time")).toHaveLength(1);
+    ui.rerender(
+      <PackageDates
+        timing={{
+          ...annual,
+          rights: [{ ...base, status: "active" }],
+          renewal: { ...annual.renewal, state: "confirmed", amountMinor: 25000, due: end },
+        }}
+        components={["History"]}
+      />,
+    );
+    expect(ui.getByText(t("datesAgreed"))).toBeTruthy();
+    expect(ui.getByText(/EGP/)).toBeTruthy();
+    ui.rerender(
+      <PackageDates
+        timing={{
+          ...annual,
+          rights: [{ ...base, status: "active" }],
+          renewal: { ...annual.renewal, state: "stopped" },
+        }}
+        components={["History"]}
+      />,
+    );
+    expect(ui.getByText(t("datesStop"))).toBeTruthy();
+    expect(ui.getByText(t("datesActive"))).toBeTruthy();
+    expect(ui.queryByText(/EGP/)).toBeNull();
+    expect(ui.container.querySelectorAll("time")).toHaveLength(2);
+  },
+);

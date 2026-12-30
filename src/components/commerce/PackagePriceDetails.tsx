@@ -44,11 +44,17 @@ export function PriceDetails({
         {line.bundleDiscountMinor > 0 && detail("bundleSaving", line.bundleDiscountMinor, true)}
         {line.couponDiscountMinor > 0 && detail("couponSaving", line.couponDiscountMinor, true)}
         {detail("due", line.finalMinor)}
-        {line.renewalMinor !== null && detail("nextPrice", line.renewalMinor)}
+        {line.renewalMinor !== null &&
+          line.timing?.renewal.due == null &&
+          detail("nextPrice", line.renewalMinor)}
         {line.afterCouponMinor !== null &&
           line.afterCouponMinor !== line.renewalMinor &&
           detail("regular", line.afterCouponMinor)}
       </dl>
+      {line.couponDiscountMinor > 0 &&
+        line.renewalMinor !== null &&
+        line.renewalMinor > line.finalMinor &&
+        line.afterCouponMinor === line.renewalMinor && <p>{t("datesFirstOnly")}</p>}
       {term === "permanent" ? (
         <p>{t("once")}</p>
       ) : line.renewalMinor === null ? (

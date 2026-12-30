@@ -7,6 +7,7 @@ import { packagePrice, type PackageDraft } from "./package-editor";
 import type { PackagePolicy } from "./package-rates";
 import { confirmedTerms, selectPackages, type PackageChoice } from "./package-selection";
 import { packageReview } from "./package-review";
+import { packageTiming, type CalendarRow } from "./package-calendar";
 
 const user = randomUUID(),
   sibling = randomUUID(),
@@ -826,6 +827,7 @@ describe("one private selection from the current catalogue", () => {
       sourceLine: string;
       amountMinor: number;
       afterCouponMinor: number;
+      currency: string;
       remainingDiscountedTerms: number;
       dueAt: string;
     };
@@ -1015,6 +1017,164 @@ describe("one private selection from the current catalogue", () => {
             ),
           ).rejects.toThrow(/RENEWAL_UNAVAILABLE|RENEWAL_OFFER_CHANGED/);
         }
+      }),
+    20000,
+  );
+  const readDates = async (
+    choice: PackageChoice | null,
+    actor: string = user,
+    recipient: string = user,
+  ) =>
+    (
+      await db.query<CalendarRow>(
+        "SELECT source_line,package_id,revision,scope_key,cycle,starts_at,ends_at,paused,permanent,questions,after_credit,free_delay,as_of,recipient_id,selected_term FROM billing.package_calendar($1,$2,'EG',$3::jsonb)",
+        [actor, recipient, choice ? JSON.stringify(choice) : null],
+      )
+    ).rows;
+  const counts = async () =>
+    (
+      await db.query(
+        "SELECT (SELECT count(*) FROM billing.package_selections) AS selections,(SELECT count(*) FROM billing.package_confirmed_prices) AS prices,(SELECT count(*) FROM billing.package_activations) AS activations,(SELECT count(*) FROM billing.package_term_promises) AS promises",
+      )
+    ).rows;
+  it(
+    "projects a second term without writes and matches its activated dates to the millisecond",
+    () =>
+      isolated(async () => {
+        const row = await seed(["ai"]);
+        await activate(await confirm([row]));
+        const before = await counts();
+        const estimate = await readDates(row);
+        expect(estimate).toHaveLength(2);
+        const selection = await review([row]);
+        const summary = packageReview(selection, estimate);
+        if (!summary.ok) throw new Error("missing review");
+        const timing = summary.groups[0].lines[0].timing!;
+        expect(timing.rights).toHaveLength(2);
+        expect(timing.rights.every((r) => r.afterCredit)).toBe(true);
+        expect(timing.renewal).toMatchObject({
+          state: "estimate",
+          due: timing.rights[0].ends,
+          amountMinor: 20000,
+        });
+        expect(JSON.stringify(timing)).not.toContain(row.packageId);
+        expect(JSON.stringify(timing)).not.toContain(user);
+        expect(await counts()).toEqual(before);
+        await activate(await confirm([row]));
+        const actual = await readDates(null);
+        expect(actual).toHaveLength(4);
+        for (const r of estimate) {
+          const pinned = actual.find((a) => a.after_credit && a.scope_key === r.scope_key);
+          expect(pinned?.starts_at?.getTime()).toBe(r.starts_at?.getTime());
+          expect(pinned?.ends_at?.getTime()).toBe(r.ends_at?.getTime());
+        }
+      }),
+    20000,
+  );
+  it("rejects stale or foreign date lookups and keeps the calendar routines private", () =>
+    isolated(async () => {
+      const row = await seed(["ai"]);
+      expect(await readDates({ ...row, revision: 1 })).toEqual([]);
+      expect(await readDates({ ...row, term: "year" })).toEqual([]);
+      expect(await readDates({ ...row, beneficiaryId: sibling })).toEqual([]);
+      expect(await readDates(row, sibling, user)).toEqual([]);
+      expect(await readDates(row, user, sibling)).toEqual([]);
+      expect(await readDates(await seed(["kids"]))).toEqual([]);
+      const periods = await readDates(row);
+      expect(periods.length).toBe(2);
+      const selection = await review([row]);
+      for (const tampered of [
+        [],
+        periods.slice(1),
+        periods.map((p) => ({ ...p, recipient_id: sibling })),
+        periods.map((p) => ({ ...p, selected_term: "year" })),
+      ]) {
+        expect(() => packageReview(selection, tampered)).toThrow("INCOMPLETE_PACKAGE_DATES");
+      }
+      expect(
+        (
+          await db.query(
+            "SELECT p.proname FROM pg_proc p CROSS JOIN unnest(ARRAY['anon','authenticated','service_role']) actor WHERE p.pronamespace='billing'::regnamespace AND p.proname IN ('package_calendar','package_components','package_periods') AND has_function_privilege(actor,p.oid,'EXECUTE')",
+          )
+        ).rows,
+      ).toEqual([]);
+    }));
+  it(
+    "presents a permanent right without renewal, preserves an independent free delay and folds annual questions",
+    () =>
+      isolated(async () => {
+        const row = await seed(["ai", "academic"], [], "schedule", [
+          packagePrice("EGP", "year", "500"),
+        ]);
+        const course = await seed([], [tech]);
+        await db.exec(
+          "INSERT INTO billing.free_access_windows(title,targets,starts_at,ends_at,enabled,assistant_questions) VALUES('Pause',ARRAY['line:academic'],now()-interval '1 day',now()+interval '10 days',true,0)",
+        );
+        const before = await counts();
+        const estimate = await readDates(row);
+        expect(estimate).toHaveLength(14);
+        const courseDates = await readDates(course);
+        const summary = packageReview(await review([row, course]), [...estimate, ...courseDates]);
+        if (!summary.ok) throw new Error("missing dates");
+        const timings = summary.groups
+          .flatMap((g) => g.lines)
+          .sort((a, b) => a.index - b.index)
+          .map((l) => l.timing!);
+        expect(timings[0].renewal).toMatchObject({
+          state: "separateDates",
+          due: null,
+          amountMinor: null,
+        });
+        expect(timings[0].rights).toHaveLength(3);
+        const [ai, academic, questions] = timings[0].rights;
+        expect(ai.freeDelay).toBe(false);
+        expect(academic.freeDelay).toBe(true);
+        expect(academic.starts!).toBeGreaterThan(ai.starts!);
+        expect(questions).toMatchObject({
+          questions: 20,
+          component: null,
+          nextCycle: estimate.find((p) => p.cycle === 2)!.starts_at!.getTime(),
+        });
+        expect(questions.ends).toBe(estimate.find((p) => p.cycle === 12)!.ends_at!.getTime());
+        expect(timings[1].rights[0]).toMatchObject({ status: "permanent", ends: null });
+        expect(timings[1].renewal.state).toBe("none");
+        expect(await counts()).toEqual(before);
+      }),
+    20000,
+  );
+  it(
+    "uses the actual renewal agreement after activation and keeps access dates when stopped",
+    () =>
+      isolated(async () => {
+        const item = await seed(["academic"]);
+        const selection = await review([item]);
+        const draft = selection.groups[0].selections[0].draft;
+        await activate(await confirm([item]));
+        const [entry] = await schedule();
+        const read = async () => {
+          const [renewal] = await schedule();
+          return packageTiming(
+            item,
+            draft,
+            await readDates(null),
+            { estimate: false, line: entry.source_line, renewal },
+            "EGP",
+          );
+        };
+        const initial = await read();
+        expect(initial.renewal).toMatchObject({
+          state: "needsConsent",
+          amountMinor: 20000,
+          due: Date.parse(entry.offer!.dueAt),
+        });
+        await decide(entry, "accept");
+        const active = await read();
+        expect(active.renewal.state).toBe("confirmed");
+        expect(active.rights[0].status).toBe("active");
+        await decide((await schedule())[0], "stop");
+        const stopped = await read();
+        expect(stopped.renewal).toMatchObject({ state: "stopped", amountMinor: null, due: null });
+        expect(stopped.rights).toEqual(active.rights);
       }),
     20000,
   );

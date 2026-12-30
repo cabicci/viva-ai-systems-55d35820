@@ -103,28 +103,33 @@ REVOKE ALL ON FUNCTION billing.package_coverage(text[],boolean) FROM PUBLIC,anon
 -- One entitlement per actual right, resolved against the immutable edition.
 -- Annual question allowances are twelve consecutive monthly periods. A
 -- bundled allowance is counted once even when a package has multiple tracks.
-CREATE VIEW billing.package_right_parts WITH (security_invoker=true) AS
- WITH signed AS (
-   SELECT t.*,a.activated_at,s.buyer,
-     ARRAY(SELECT jsonb_array_elements_text(t.document->'lines')
-       UNION ALL SELECT jsonb_array_elements_text(t.document->'courses')) AS scopes,
-     (t.document#>>'{rights,monthlyQuestions}')::integer AS allowance
-   FROM billing.package_chosen_terms t JOIN billing.package_activations a USING(selection_id,source_line)
-   JOIN billing.package_selections s ON s.id=t.selection_id
+-- Expand both an activated edition and a proposed edition identically.
+CREATE FUNCTION billing.package_components(pid uuid, doc jsonb, selected_term text)
+RETURNS TABLE(scope_key text,scopes text[],allowance integer,cycle integer,duration text,
+ videos boolean,reviews boolean)
+LANGUAGE sql IMMUTABLE STRICT SECURITY INVOKER SET search_path='' AS $parts$
+ WITH input AS (
+   SELECT ARRAY(SELECT jsonb_array_elements_text(doc->'lines')
+       UNION ALL SELECT jsonb_array_elements_text(doc->'courses')) AS targets,
+     (doc#>>'{rights,monthlyQuestions}')::integer AS quota
  )
- SELECT i.selection_id,i.source_line,i.package_id,i.revision,i.buyer,i.beneficiary,i.activated_at,
-   p.scope_key,p.scopes,p.allowance,p.cycle,p.duration,
-   (i.document#>>'{rights,videos}')::boolean AND p.allowance=0 AS videos,
-   (i.document#>>'{rights,reviews}')::boolean AND p.allowance=0 AS reviews
- FROM signed i CROSS JOIN LATERAL (
-    SELECT c AS scope_key,ARRAY[c] AS scopes,0 AS allowance,1 AS cycle,i.term AS duration
-      FROM unnest(i.scopes) c
-    UNION ALL
-    SELECT CASE WHEN cardinality(i.scopes)=0 THEN 'questions:assistant' ELSE 'questions:'||i.package_id::text END,
-      CASE WHEN cardinality(i.scopes)=0 THEN ARRAY['platform'] ELSE i.scopes END,
-      i.allowance,n,'month'
-      FROM generate_series(1,CASE WHEN i.term='year' THEN 12 ELSE 1 END) n WHERE i.allowance>0
- ) p;
+ SELECT c,ARRAY[c],0,1,selected_term,
+   (doc#>>'{rights,videos}')::boolean,(doc#>>'{rights,reviews}')::boolean
+ FROM input i CROSS JOIN LATERAL unnest(i.targets) c
+ UNION ALL
+ SELECT CASE WHEN cardinality(i.targets)=0 THEN 'questions:assistant' ELSE 'questions:'||pid::text END,
+    CASE WHEN cardinality(i.targets)=0 THEN ARRAY['platform'] ELSE i.targets END,
+    i.quota,n,'month',false,false
+ FROM input i CROSS JOIN LATERAL generate_series(1,CASE WHEN selected_term='year' THEN 12 ELSE 1 END) n
+ WHERE i.quota>0;
+$parts$;
+REVOKE ALL ON FUNCTION billing.package_components(uuid,jsonb,text) FROM PUBLIC,anon,authenticated,service_role;
+
+CREATE VIEW billing.package_right_parts WITH (security_invoker=true) AS
+ SELECT t.selection_id,t.source_line,t.package_id,t.revision,s.buyer,t.beneficiary,a.activated_at,p.*
+ FROM billing.package_chosen_terms t JOIN billing.package_activations a USING(selection_id,source_line)
+ JOIN billing.package_selections s ON s.id=t.selection_id
+ CROSS JOIN LATERAL billing.package_components(t.package_id,t.document,t.term) p;
 REVOKE ALL ON billing.package_right_parts FROM PUBLIC,anon,authenticated,service_role;
 
 -- Preserve exactly what was promised for this addition when its line began.
@@ -144,11 +149,14 @@ CREATE TRIGGER immutable_package_term_promises BEFORE UPDATE OR DELETE OR TRUNCA
  FOR EACH STATEMENT EXECUTE FUNCTION billing.package_editor_immutable();
 
 -- Read only. No caller-supplied instant or allowance, and no mutation on refresh.
-CREATE FUNCTION billing.package_periods(who uuid,recipient uuid)
+-- One server-only calculation. A preview appends one hypothetical reviewed
+-- edition after existing credit and returns only that edition, with no writes.
+CREATE FUNCTION billing.package_calendar(who uuid,recipient uuid,region_code text,preview_choice jsonb)
 RETURNS TABLE(
  source_line uuid,package_id uuid,revision integer,scope_key text,cycle integer,
  starts_at timestamptz,ends_at timestamptz,paused boolean,permanent boolean,
- questions integer,videos boolean,reviews boolean,nominal tstzrange
+ questions integer,videos boolean,reviews boolean,nominal tstzrange,
+ after_credit boolean,free_delay boolean,as_of timestamptz,recipient_id uuid,selected_term text
 )
 LANGUAGE plpgsql SECURITY INVOKER SET search_path=pg_catalog AS $periods$
 DECLARE
@@ -160,14 +168,39 @@ DECLARE
  cover tstzmultirange;
  span record;
  pending boolean;
+ edition jsonb;
 BEGIN
  IF who IS NULL OR recipient IS NULL OR billing.commercial_account_allowed(who) IS NOT TRUE THEN RETURN; END IF;
  IF who<>recipient AND curriculum_private.child_allowed(who,recipient) IS NOT TRUE THEN RETURN; END IF;
+ as_of:=statement_timestamp();
+ recipient_id:=recipient;
+ selected_term:=preview_choice->>'term';
+ IF preview_choice IS NOT NULL THEN
+   -- Only the reference is accepted. Never trust a duration, date or document
+   -- from the caller, including a price term absent in this market.
+   SELECT e INTO edition FROM jsonb_array_elements(billing.package_catalog(region_code)) e
+     WHERE e->>'packageId'=preview_choice->>'packageId'
+       AND e->'revision'=preview_choice->'revision'
+       AND preview_choice->>'beneficiaryId'=recipient::text
+       AND EXISTS(SELECT FROM jsonb_array_elements(e#>'{draft,prices}') price
+                   WHERE price->>'term'=preview_choice->>'term');
+   IF billing.package_recipient_ok(who,recipient,edition->'draft') IS NOT TRUE THEN RETURN; END IF;
+ END IF;
  FOR p IN
-   SELECT x.*,m.promise FROM billing.package_right_parts x
-   LEFT JOIN billing.package_term_promises m ON (m.source_line,m.scope_key,m.cycle)=(x.source_line,x.scope_key,x.cycle)
-   WHERE x.beneficiary=recipient AND x.buyer=who
-   ORDER BY x.scope_key,x.activated_at,x.source_line,x.cycle
+   WITH parts AS (
+     SELECT x.source_line,x.package_id,x.revision,x.activated_at,x.scope_key,x.scopes,x.allowance,
+            x.cycle,x.duration,x.videos,x.reviews,m.promise
+     FROM billing.package_right_parts x
+     LEFT JOIN billing.package_term_promises m ON (m.source_line,m.scope_key,m.cycle)=(x.source_line,x.scope_key,x.cycle)
+     WHERE x.beneficiary=recipient AND x.buyer=who
+     UNION ALL
+     SELECT NULL::uuid,(edition->>'packageId')::uuid,(edition->>'revision')::integer,as_of,
+       c.*,NULL::tstzrange
+     FROM billing.package_components((edition->>'packageId')::uuid,edition->'draft',preview_choice->>'term') c
+     WHERE edition IS NOT NULL
+   )
+   SELECT x.* FROM parts x
+   ORDER BY x.scope_key,x.source_line IS NULL,x.activated_at,x.source_line,x.cycle
  LOOP
    IF prev_scope IS DISTINCT FROM p.scope_key THEN
      last_end:=NULL;anchor:=NULL;count_months:=NULL;pending:=false;prev_scope:=p.scope_key;
@@ -177,24 +210,41 @@ BEGIN
    videos:=p.videos;reviews:=p.reviews;
    nominal:=p.promise;
    permanent:=p.duration='permanent';
+   after_credit:=NOT permanent AND (pending OR coalesce(last_end>p.activated_at,false));
+   free_delay:=false;
    IF permanent THEN
      starts_at:=p.activated_at;ends_at:=NULL;paused:=false;
    ELSIF pending THEN
-     starts_at:=NULL;ends_at:=NULL;paused:=true;
+     starts_at:=NULL;ends_at:=NULL;paused:=true;free_delay:=true;
    ELSE
      cover:=billing.package_coverage(p.scopes,p.allowance>0);
      SELECT * INTO STRICT span FROM billing.package_term_span(
        last_end,anchor,count_months,p.duration,p.activated_at,cover,p.promise);
      nominal:=span.nominal;
      starts_at:=span.starts_at;ends_at:=span.ends_at;
+     free_delay:=starts_at IS NULL OR starts_at>greatest(last_end,p.activated_at)
+       OR ends_at IS NULL OR cover && tstzrange(starts_at,ends_at,'[)');
      pending:=ends_at IS NULL;
      paused:=pending OR ((cover @> statement_timestamp()) AND statement_timestamp()>=p.activated_at
                       AND statement_timestamp()<ends_at);
      last_end:=ends_at;anchor:=span.anchor_at;count_months:=span.months;
    END IF;
-   RETURN NEXT;
+   IF (preview_choice IS NULL)=(p.source_line IS NOT NULL) THEN RETURN NEXT; END IF;
  END LOOP;
 END $periods$;
+REVOKE ALL ON FUNCTION billing.package_calendar(uuid,uuid,text,jsonb) FROM PUBLIC,anon,authenticated,service_role;
+
+CREATE FUNCTION billing.package_periods(who uuid,recipient uuid)
+RETURNS TABLE(
+ source_line uuid,package_id uuid,revision integer,scope_key text,cycle integer,
+ starts_at timestamptz,ends_at timestamptz,paused boolean,permanent boolean,
+ questions integer,videos boolean,reviews boolean,nominal tstzrange
+)
+LANGUAGE sql SECURITY INVOKER SET search_path='' AS $actual$
+ SELECT p.source_line,p.package_id,p.revision,p.scope_key,p.cycle,p.starts_at,p.ends_at,
+   p.paused,p.permanent,p.questions,p.videos,p.reviews,p.nominal
+ FROM billing.package_calendar(who,recipient,NULL,NULL) p;
+$actual$;
 REVOKE ALL ON FUNCTION billing.package_periods(uuid,uuid) FROM PUBLIC,anon,authenticated,service_role;
 
 -- Capture all components together. The original terms, recipient and time
