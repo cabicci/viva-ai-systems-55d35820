@@ -604,7 +604,10 @@ async function withGroup(
 }
 
 async function verifyGroup(
-  group: Group,
+  group: Pick<Group, "student" | "windowId" | "previous" | "late"> & {
+    ids: string[];
+    initial: readonly Balance[];
+  },
   expected: (buyer: string, index: number) => string | null,
   secondMonth = false,
 ) {
