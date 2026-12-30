@@ -1,7 +1,6 @@
 import { isRedirect, redirect } from "@tanstack/react-router";
 
 import { isSupportedLocale } from "../locale/resolve-locale";
-import { DEFAULT_LOCALE } from "../locale/types";
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export function parsePaymentSearch(raw: Record<string, unknown>): {
@@ -32,13 +31,14 @@ export async function guardPaymentLink(
   try {
     await guard();
   } catch (error) {
-    const preserveLocale = isSupportedLocale(locale) && locale !== DEFAULT_LOCALE;
-    if ((order || preserveLocale) && isRedirect(error) && error.options.to === "/login") {
+    if (isRedirect(error) && error.options.to === "/login") {
+      // Router search can include original values merged back after validation.
+      const safe = parsePaymentSearch({ order, locale });
       throw redirect({
         to: "/login",
         search: {
-          ...(preserveLocale ? { locale } : {}),
-          ...(order ? { order, paymentView } : {}),
+          ...(safe.locale ? { locale: safe.locale } : {}),
+          ...(safe.order ? { order: safe.order, paymentView } : {}),
         },
         replace: true,
       });

@@ -55,7 +55,7 @@ export const Route = createFileRoute("/payments")({
   component: PaymentRoute,
 });
 function PaymentRoute() {
-  const { order, locale } = Route.useSearch();
+  const { order, locale } = parsePaymentSearch(Route.useSearch());
   const { user, loading } = useAuth();
   const ready = !loading && !!user;
 
@@ -83,7 +83,8 @@ function ErrorMark() {
 }
 function Payments() {
   const t = useUiString();
-  const { order: targetOrderId, invalidOrder } = Route.useSearch();
+  const { order, invalidOrder } = Route.useSearch();
+  const targetOrderId = invalidOrder ? undefined : order;
   const { locale } = useLocale(),
     w = commerceCopy(locale),
     { user } = useAuth(),

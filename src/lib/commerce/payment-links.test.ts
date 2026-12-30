@@ -27,7 +27,7 @@ describe("private payment deep links", () => {
   it.each(["customer", "admin"] as const)(
     "preserves supported language and only the intended %s order on login",
     async (view) => {
-      for (const locale of ["en", "ar-MSA", "ar-Gulf"]) {
+      for (const locale of ["en", "ar-MSA", "ar-Gulf", "ar-EG"]) {
         for (const id of [undefined, order]) {
           const search = parsePaymentSearch({ order: id, locale, returnTo: "//other.example" });
           const guard = vi.fn().mockRejectedValue(redirect({ to: "/login" }));
@@ -47,17 +47,34 @@ describe("private payment deep links", () => {
   );
   it("rejects invalid languages and leaves the default login and MFA redirects alone", async () => {
     expect(parsePaymentSearch({ locale: "//other.example", order })).toEqual({ order });
-    for (const locale of ["//other.example", "ar-EG"]) {
+    for (const locale of ["//other.example", undefined]) {
       const login = redirect({ to: "/login" });
       await expect(
         guardPaymentLink(vi.fn().mockRejectedValue(login), undefined, "admin", locale),
-      ).rejects.toBe(login);
+      ).rejects.toMatchObject({ options: { to: "/login", search: {}, replace: true } });
     }
     const mfa = redirect({ to: "/account" });
     await expect(
       guardPaymentLink(vi.fn().mockRejectedValue(mfa), order, "admin", "en"),
     ).rejects.toBe(mfa);
   });
+  it.each([
+    ["fr-XX", "not-a-uuid", {}],
+    ["en", "not-a-uuid", { locale: "en" }],
+    ["fr-XX", order, { order, paymentView: "customer" }],
+  ] as const)(
+    "filters the original query %s / %s even if the router merges it back",
+    async (locale, id, expected) => {
+      const guard = vi.fn().mockRejectedValue(redirect({ to: "/login" }));
+      try {
+        await guardPaymentLink(guard, id, "customer", locale);
+        throw new Error("expected redirect");
+      } catch (error) {
+        if (!isRedirect(error)) throw error;
+        expect(error.options.search).toEqual(expected);
+      }
+    },
+  );
   it("preserves authorization failures and non-admin redirects", async () => {
     const denied = redirect({ to: "/dashboard" });
     await expect(

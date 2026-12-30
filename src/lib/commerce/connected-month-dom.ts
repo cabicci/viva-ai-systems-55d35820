@@ -1,6 +1,8 @@
 // Keep the Node realm for PostgreSQL's WebAssembly, fetch, crypto and byte arrays.
 // Only the rendered React tree needs a DOM. Nothing external is loaded.
 import { createRequire } from "node:module";
+import { setImmediate } from "node:timers/promises";
+import { act } from "react";
 import { afterAll, vi } from "vitest";
 
 const { JSDOM } = createRequire(import.meta.url)("jsdom");
@@ -63,7 +65,11 @@ vi.stubGlobal(
     disconnect() {}
   },
 );
-afterAll(() => {
+afterAll(async () => {
+  // Let callbacks queued by React unmount finish while the DOM still exists.
+  await act(async () => {
+    await setImmediate();
+  });
   view.close();
   vi.unstubAllGlobals();
 });
