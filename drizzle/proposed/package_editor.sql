@@ -1,6 +1,28 @@
 -- Private authoring only. Never loaded by the public pricing or access routines.
 -- Do not connect reviewed versions to checkout until the order stores a rights
 -- revision, the student catalogue reads it and publication intervals cannot overlap.
+-- Fail before creating anything if the migration runs under a different owner.
+DO $package_owner$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_catalog.pg_namespace
+    WHERE nspname = 'billing' AND pg_catalog.pg_get_userbyid(nspowner) = current_user
+  ) THEN
+    RAISE EXCEPTION 'PACKAGE_OWNER_REQUIRED';
+  END IF;
+  IF 4 <> (
+    SELECT count(*) FROM pg_catalog.pg_proc
+    WHERE oid IN (
+      pg_catalog.to_regprocedure('public.has_role(uuid,public.app_role)'),
+      pg_catalog.to_regprocedure('billing.commerce_assert_identity(uuid)'),
+      pg_catalog.to_regprocedure('billing.campaign_target_line(text)'),
+      pg_catalog.to_regprocedure('billing.free_access_targets()')
+    ) AND pg_catalog.pg_get_userbyid(proowner) = current_user
+  ) THEN
+    RAISE EXCEPTION 'PACKAGE_OWNER_REQUIRED';
+  END IF;
+END $package_owner$;
+
 CREATE TABLE billing.package_editor_events (
   package_id uuid NOT NULL,
   revision integer NOT NULL CHECK (revision > 0),

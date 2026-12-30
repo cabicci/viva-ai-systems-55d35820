@@ -96,6 +96,19 @@ describe("private authoring in a disposable catalogue", () => {
         const adminOnly = blocks[0];
         expect(adminOnly).not.toContain("package_line_terms");
         expect(blocks[1]).toContain("CREATE TABLE billing.package_line_terms");
+        expect(adminOnly.indexOf("DO $package_owner$")).toBeGreaterThanOrEqual(0);
+        expect(adminOnly.indexOf("DO $package_owner$")).toBeLessThan(
+          adminOnly.indexOf("CREATE TABLE"),
+        );
+        await expect(
+          isolated(async () => {
+            await db.exec("SET LOCAL ROLE authenticated");
+            await db.exec(adminOnly);
+          }),
+        ).rejects.toThrow("PACKAGE_OWNER_REQUIRED");
+        expect(
+          (await db.query("SELECT to_regclass('billing.package_editor_events') AS events")).rows,
+        ).toEqual([{ events: null }]);
         const revert = file(".admin.rollback");
         await db.exec(adminOnly);
         expect(await heads()).toEqual([]);

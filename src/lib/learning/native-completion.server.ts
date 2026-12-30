@@ -1,3 +1,4 @@
+import type { Database } from "@/integrations/supabase/types";
 import { PATHS } from "@/lib/curriculum-data";
 import { aiLessonAccessExpiry, seconds } from "@/lib/ai-lesson-access.server";
 import type { VerifiedRequestUser } from "@/lib/ssr-request-auth.server";
@@ -45,11 +46,15 @@ export async function completeNativeLessonForUser(
   }
   const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
   if (expiry <= seconds()) throw new Error("LESSON_ACCESS_REQUIRED");
-  const result = await supabaseAdmin.rpc("complete_native_lesson", {
+  // SQL 0084 and 0094 accept null for lessons without a mission. The generated
+  // RPC signature can drop that nullability when the schema is refreshed.
+  type Args = Database["public"]["Functions"]["complete_native_lesson"]["Args"];
+  const args = {
     p_user: user.userId,
     p_lesson: input.lessonId,
     p_mission: missionId,
-  });
+  } satisfies Omit<Args, "p_mission"> & { p_mission: Args["p_mission"] | null };
+  const result = await supabaseAdmin.rpc("complete_native_lesson", args as Args);
   if (result.error) throw new Error(result.error.message);
   const receipt = result.data as { userId?: string; lessonId?: string; status?: string } | null;
   if (
