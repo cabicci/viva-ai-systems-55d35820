@@ -580,6 +580,126 @@ it.each(["equal", "before", "revoked", "ended", "partial", "kids", "year"] as co
   15_000,
 );
 
+// Record what pausing the offer does today, without choosing a refund policy.
+async function pauseOffer() {
+  await lab.actor(lab.admin);
+  await lab.db.exec("SET LOCAL ROLE authenticated");
+  const { rows } = await lab.db.query(
+    `WITH offer AS (
+       SELECT item FROM jsonb_array_elements(
+         public.free_access_window_command('list','{}'::jsonb)->'windows'
+       ) AS v(item) WHERE item->>'status'='active'
+     )
+     SELECT public.free_access_window_command('update',
+       (item-'status'-'version') || jsonb_build_object('key',$1::uuid,
+         'expected_version',item->'version','enabled',false)
+     )->>'id' = item->>'id' AS updated FROM offer`,
+    [randomUUID()],
+  );
+  expect(rows).toEqual([{ updated: true }]);
+  const status = await lab.db.query(
+    `SELECT item->>'status' AS status,(item->>'version')::int AS version
+     FROM jsonb_array_elements(public.free_access_window_command('list','{}'::jsonb)->'windows')
+     AS v(item)`,
+  );
+  await lab.db.exec("RESET ROLE");
+  expect(status.rows).toEqual([{ status: "paused", version: 2 }]);
+}
+
+it.each(["three", "gap", "touch", "refund", "pause-before", "pause-after"] as const)(
+  "reconciles reserved months and an interrupted offer (%s)",
+  async (mode) => {
+    await lab.db.exec("SAVEPOINT reservation");
+    try {
+      const first = await earlierPaidMonth(true);
+      const second = mode.startsWith("pause") ? null : await purchase();
+      const third = mode === "three" ? await purchase() : null;
+      const day = 86_400_000;
+      await campaign(new Date(Date.now() - 3 * day), new Date(Date.now() + 13 * day));
+      await lab.db.exec(`UPDATE billing.free_access_windows
+        SET starts_at=now()-interval '3 days',ends_at=now()+interval '13 days'`);
+      if (second) {
+        const gap = mode === "gap" ? 3 : mode === "touch" ? 2 : 0;
+        await lab.db.query(
+          `WITH plan AS (
+             SELECT b.id,b.ends_at-b.starts_at AS span,
+               w.ends_at + make_interval(days=>$1::integer)
+               + (b.starts_at-a.starts_at) AS anchor
+             FROM billing.commerce_entitlements b
+             JOIN billing.commerce_entitlements a ON a.order_id=$2 AND a.user_id=b.user_id
+             CROSS JOIN billing.free_access_windows w
+             WHERE b.order_id IN ($2,$3)
+           )
+           UPDATE billing.commerce_entitlements b SET starts_at=p.anchor,ends_at=p.anchor+p.span
+           FROM plan p WHERE b.id=p.id`,
+          [gap, second.order.id, third?.order.id ?? null],
+        );
+      }
+      const original = await bookingRows(lab.user);
+      if (mode === "pause-before") {
+        await pauseOffer();
+        await worker(0);
+        expect(await bookingRows(lab.user)).toEqual(original);
+        return;
+      }
+      await worker(1);
+      const booked = await bookingRows(lab.user);
+      expect(booked.marks).toHaveLength(1);
+      const { rows } = await lab.db.query(
+        `SELECT a.ends_at=w.ends_at+interval '2 days' AS restored
+         FROM billing.commerce_entitlements a CROSS JOIN billing.free_access_windows w
+         WHERE a.id=$1 AND a.revoked_at IS NULL`,
+        [first.id],
+      );
+      expect(rows).toEqual([{ restored: true }]);
+      if (mode === "pause-after") await pauseOffer();
+      if (mode === "gap" || mode === "touch") {
+        expect(booked.terms[1]).toEqual(original.terms[1]);
+      }
+      if (mode === "three" || mode === "refund") {
+        expect(booked.terms).toHaveLength(third ? 3 : 2);
+        for (let i = 1; i < booked.terms.length; i++) {
+          const now = booked.terms[i].term;
+          const old = original.terms[i].term;
+          expect(now.starts_at).toBe(booked.terms[i - 1].term.ends_at);
+          expect(now.order_id).toBe(old.order_id);
+          const span = await lab.db.query(
+            `SELECT $1::timestamptz-$2::timestamptz=$3::timestamptz-$4::timestamptz AS intact`,
+            [now.ends_at, now.starts_at, old.ends_at, old.starts_at],
+          );
+          expect(span.rows).toEqual([{ intact: true }]);
+        }
+      }
+      if (mode === "refund") {
+        await lab.actor(lab.admin);
+        await lab.command("refund", {
+          payment_id: first.payment.id,
+          order_id: first.order.id,
+          amount_minor: first.order.final_minor,
+          reference: randomUUID(),
+          reason: "Refund the earlier month without moving its successor",
+          revoke_access: true,
+          funds_verified: true,
+          key: randomUUID(),
+        });
+        await worker(0);
+        const after = await bookingRows(lab.user);
+        expect(after.terms).toHaveLength(2);
+        expect(after.terms[0].term).toMatchObject({ revoked_at: expect.any(String) });
+        expect(after.terms[0].purchase).toMatchObject({ review_status: "refunded" });
+        expect(after.terms[1]).toEqual(booked.terms[1]);
+        expect(after.marks).toEqual(booked.marks);
+        return;
+      }
+      await worker(0);
+      expect(await bookingRows(lab.user)).toEqual(booked);
+    } finally {
+      await lab.db.exec("ROLLBACK TO SAVEPOINT reservation; RELEASE SAVEPOINT reservation");
+    }
+  },
+  15_000,
+);
+
 it("preserves a booking through rollback, queues its renewal and compensates a new buyer once", async () => {
   await lab.db.exec("SAVEPOINT booked_rollback");
   try {

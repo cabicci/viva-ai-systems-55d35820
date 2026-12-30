@@ -460,7 +460,7 @@ function verifyBalanceChecks(row: Balance) {
   }
 }
 
-async function paidBalances(ids: string[], windowId: string) {
+async function paidBalances(ids: string[], windowId: string, late: boolean) {
   return observer<Balance[]>`SELECT e.user_id AS buyer,e.order_id,
     jsonb_build_array(e.id,e.starts_at,coalesce(a.old_end,e.ends_at))::text AS original,
     a.awarded_at::text AS stamp,
@@ -476,10 +476,13 @@ async function paidBalances(ids: string[], windowId: string) {
       'seed_confirmation_time',p.created_at=o.confirmed_at,
       'seed_started_on_confirmation',e.starts_at=o.confirmed_at,
       'seed_predates_window',e.starts_at<w.starts_at,
-      'window_started_on_creation',w.starts_at=w.created_at,
+      'window_seed_time',CASE WHEN ${late}::boolean THEN w.starts_at<w.created_at
+        ELSE w.starts_at=w.created_at END,
       'window_started',w.starts_at<=now(),
       'window_not_ended',now()<w.ends_at,
-      'seed_month_not_ended',now()<e.starts_at+interval '1 month'
+      'seed_clock',CASE WHEN ${late}::boolean
+        THEN w.starts_at<coalesce(a.old_end,e.ends_at) AND coalesce(a.old_end,e.ends_at)<now()
+        ELSE now()<e.starts_at+interval '1 month' END
     ) || CASE WHEN a.window_id IS NULL THEN
       jsonb_build_object('seed_full_month',e.ends_at=e.starts_at+interval '1 month')
     ELSE jsonb_build_object(
@@ -504,12 +507,14 @@ async function paidBalances(ids: string[], windowId: string) {
     ORDER BY e.user_id`;
 }
 
-async function seedGroup(size: number, receivedAt: string) {
+async function seedGroup(size: number, receivedAt: string, late: boolean) {
   const ids = Array.from({ length: size }, () => randomUUID());
   const [student, operator] = ids;
   const previous = await savedBalances(ids);
   await observer`INSERT INTO auth.users(id,email,created_at,email_confirmed_at)
-    SELECT id,id::text||'@example.test',now()-interval '30 days',now()-interval '29 days'
+    SELECT id,id::text||'@example.test',
+      now()-make_interval(days=>CASE WHEN ${late}::boolean THEN 35 ELSE 30 END),
+      now()-make_interval(days=>CASE WHEN ${late}::boolean THEN 34 ELSE 29 END)
     FROM unnest(${observer.array(ids)}::uuid[]) AS people(id)`;
   const orders = new Map<string, string>();
   for (const id of ids) {
@@ -537,7 +542,27 @@ async function seedGroup(size: number, receivedAt: string) {
       'email_notices',false,'starts_at',now(),'ends_at',${until}::timestamptz))->>'id' AS id`;
   await observer`COMMIT`;
   const windowId = String(campaign.id);
-  const initial = await paidBalances(ids, windowId);
+  if (late) {
+    // Keep each synthetic receipt and allocation. Backdate this synthetic cohort only,
+    // after confirmation, so the paid end falls inside the still-open offer.
+    await observer`WITH paid AS (
+      UPDATE billing.commerce_orders SET confirmed_at=now()-interval '32 days'
+      WHERE id=ANY(${observer.array(Array.from(orders.values()))}::uuid[])
+      RETURNING id,user_id,confirmed_at
+    ), receipts AS (
+      UPDATE billing.commerce_payments p SET created_at=b.confirmed_at,received_at=b.confirmed_at
+      FROM paid b JOIN billing.commerce_allocations a ON a.order_id=b.id
+      WHERE p.id=a.payment_id AND p.user_id=b.user_id RETURNING p.id
+    ), terms AS (
+      UPDATE billing.commerce_entitlements e
+      SET starts_at=b.confirmed_at,ends_at=b.confirmed_at+interval '1 month'
+      FROM paid b WHERE e.order_id=b.id AND e.user_id=b.user_id RETURNING e.id
+    )
+    UPDATE billing.free_access_windows SET starts_at=now()-interval '7 days'
+    WHERE id=${windowId} AND (SELECT count(*) FROM receipts)=${size}
+      AND (SELECT count(*) FROM terms)=${size}`;
+  }
+  const initial = await paidBalances(ids, windowId, late);
   expect(initial.length).toBe(size);
   expect(new Set(initial.map((row) => row.buyer)).size).toBe(size);
   for (const row of initial) {
@@ -546,12 +571,12 @@ async function seedGroup(size: number, receivedAt: string) {
     expect(row.terms).toBe(1);
     expect(row.stamp).toBeNull();
   }
-  return { ids, student, operator, initial, previous, windowId };
+  return { ids, student, operator, initial, previous, windowId, late };
 }
 
 type Group = Awaited<ReturnType<typeof seedGroup>>;
 
-async function withGroup(size: number, check: (group: Group) => Promise<void>) {
+async function withGroup(size: number, check: (group: Group) => Promise<void>, late = false) {
   let original: string | undefined;
   try {
     await observer`BEGIN`;
@@ -562,7 +587,7 @@ async function withGroup(size: number, check: (group: Group) => Promise<void>) {
       RETURNING id,now() AS paid_at`;
     expect(paused.length).toBe(1);
     original = paused[0].id;
-    await check(await seedGroup(size, paused[0].paid_at.toISOString()));
+    await check(await seedGroup(size, paused[0].paid_at.toISOString(), late));
   } finally {
     await Promise.all(clients.map((sql) => sql`ROLLBACK`));
     if (original) {
@@ -577,7 +602,7 @@ async function verifyGroup(
   expected: (buyer: string, index: number) => string | null,
   secondMonth = false,
 ) {
-  const rows = await paidBalances(group.ids, group.windowId);
+  const rows = await paidBalances(group.ids, group.windowId, group.late);
   expect(rows.length).toBe(group.initial.length);
   for (const [index, row] of rows.entries()) {
     const seed = group.initial[index];
@@ -729,7 +754,11 @@ suite("Native monthly transfer serialization", () => {
   );
   it(
     "preserves 41 paid balances across separate campaign batches",
-    () => checked("batches", () => withGroup(41, separateBatches)),
+    () =>
+      checked("batches", async () => {
+        await withGroup(41, separateBatches);
+        await withGroup(41, separateBatches, true);
+      }),
     60000,
   );
   it(
