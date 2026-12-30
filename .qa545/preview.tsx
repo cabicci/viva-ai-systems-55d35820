@@ -9,13 +9,24 @@ import { isSupportedLocale } from "@/lib/locale/resolve-locale";
 import { Route as Core } from "@/routes/pricing";
 import { Route as Payments } from "@/routes/payments";
 
+import { AdminSettings } from "@/components/commerce/AdminSettings";
+import { commerceCopy } from "@/lib/commerce/copy";
 function Journey(){
+  const [sample,showAdmin]=React.useState("");
+  React.useEffect(()=>{
+    const show=(event)=>showAdmin(event.detail);
+    window.addEventListener("fixture-preview",show);
+    return ()=>window.removeEventListener("fixture-preview",show);
+  },[]);
   const [opened,view]=React.useState(false);
   React.useEffect(()=>{
     const show=()=>view(true);
     window.addEventListener("show-order",show);
     return ()=>window.removeEventListener("show-order",show);
   },[]);
+  if(sample)return <div data-admin="" style={{padding:16}}><AdminSettings
+    data={{methods:[{code:"bank",enabled:true,currencies:["EGP"],destination:sample,instructions:"Demo"}]}}
+    w={commerceCopy(locale)} run={()=>{throw Error("blocked")}} busy={false}/></div>;
   const Component=opened?Payments.options.component:Core.options.component;
   return <Component/>;
 }

@@ -81,6 +81,8 @@ const samples = [
   {prefix:"",parts:["٠١٢","٣٤٥","٦٧٨"]},
   {prefix:"بند ",parts:["12","34"],separator:" يوم ",independent:true},
   {prefix:"",parts:["ZZ00","1234","5678","9012","3456","7890","1234","5678"]},
+  {prefix:"رقم ",parts:["ZZ00","1234","5678"]},
+  {prefix:"رقم ",parts:["(013","245","679)"]},
 ];
 const example=s=>s.prefix+s.parts.join(s.separator??" ");
 const target=example(samples[Number(params.get("row"))]);

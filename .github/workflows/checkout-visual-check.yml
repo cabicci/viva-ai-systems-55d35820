@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   display:
-    if: github.repository == 'cabicci/viva-ai-systems-55d35820' && github.ref == 'refs/heads/review/211-transfer-direction' && !github.event.deleted && github.run_attempt == 1 && github.event.before == '0000000000000000000000000000000000000000'
+    if: github.repository == 'cabicci/viva-ai-systems-55d35820' && github.ref == 'refs/heads/review/211-transfer-direction' && !github.event.deleted && github.run_attempt == 1 && github.event.before == '7eb13017c34e1ff8776d6651d134cdbdd1722005'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -19,9 +19,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = '7b9df4df1fea67542bdd9e7885e3440eab25209a'
-          test "$(git rev-parse HEAD~1^{tree})" = '8628fa53db0847e11ed51e65f1d475321b7cfe93'
-          test "$(git diff --name-only HEAD^ HEAD | LC_ALL=C sort | paste -sd, -)" = ".github/workflows/checkout-visual-check.yml,.qa545/browser.mjs,.qa545/build.mjs,.qa545/fixtures.jsx,.qa545/preview.tsx,.qa545/recipient.crt"
+          test "$(git rev-parse HEAD^)" = '7eb13017c34e1ff8776d6651d134cdbdd1722005'
+          test "$(git rev-parse HEAD~1^{tree})" = '5931c220304dfe57cbe210c76d87368c62a09989'
+          test "$(git diff --name-only HEAD^ HEAD | LC_ALL=C sort | paste -sd, -)" = ".github/workflows/checkout-visual-check.yml,.qa545/browser.mjs,.qa545/fixtures.jsx,.qa545/preview.tsx,src/components/commerce/AdminSettings.tsx,src/components/commerce/PaymentMethods.tsx,src/components/commerce/TransferDestination.test.tsx,src/components/commerce/TransferDestination.tsx,src/lib/commerce/copy.ts,src/routes/payments.tsx"
           git diff --check HEAD^ HEAD
           test ! -e .env
           test ! -e .env.local
@@ -54,10 +54,10 @@ jobs:
           trap show_result EXIT
           node .qa545/build.mjs >"$HOME/summary" 2>&1
           node .qa545/browser.mjs >>"$HOME/summary" 2>&1
-          grep -qx 'PREVIEW_DONE 112 0' "$HOME/summary"
-          test "$(grep -c '^PREVIEW_OK ' "$HOME/summary")" = 56
-          test "$(find "$CAPTURE_DIR" -maxdepth 1 -type f -name '*.png' | wc -l)" = 112
-          test "$(grep -c '^MEASURE ' "$HOME/summary")" = 224
+          grep -qx 'PREVIEW_DONE 146 0' "$HOME/summary"
+          test "$(grep -c '^PREVIEW_OK ' "$HOME/summary")" = 72
+          test "$(find "$CAPTURE_DIR" -maxdepth 1 -type f -name '*.png' | wc -l)" = 146
+          test "$(grep -c '^MEASURE ' "$HOME/summary")" = 288
           cert="$PWD/.qa545/recipient.crt"
           (cd "$CAPTURE_DIR" && tar -cf - -- *.png) | openssl cms -encrypt -aes-256-gcm -binary -outform DER -out "$HOME/display.cms" "$cert"
           test -s "$HOME/display.cms"

@@ -56,6 +56,8 @@ const samples = [
   {prefix:"",parts:["٠١٢","٣٤٥","٦٧٨"]},
   {prefix:"بند ",parts:["12","34"],separator:" يوم ",independent:true},
   {prefix:"",parts:["ZZ00","1234","5678","9012","3456","7890","1234","5678"]},
+  {prefix:"رقم ",parts:["ZZ00","1234","5678"]},
+  {prefix:"رقم ",parts:["(013","245","679)"]},
 ];
 const example=s=>s.prefix+s.parts.join(s.separator??" ");
 async function exercise(browser,locale,width,row) {
@@ -161,11 +163,18 @@ async function exercise(browser,locale,width,row) {
       check(await para.textContent()===expected,'instruction-text');
       check(await scope.locator(h+' bdi').textContent()==='DEMO-ORDER-ONLY-0000000000000000','reference');
       check((await scope.locator(h+' + p').textContent()).includes(money),'price');
-      const destination=scope.locator(which==="dialog"?'p.break-all[dir="auto"]':'bdi.break-all');
+      const destination=scope.locator('bdi[dir="auto"]').filter({hasText:target});
       check(await destination.textContent()===target,'destination');
       await para.evaluate(p=>p.scrollIntoView({block:'center',inline:'start'}));
 
       for(const [node,kind,base] of [[para,'instructions',expected.indexOf('\n')+1],[destination,'destination',0]]){
+        if(kind==="destination"){
+          check(await node.evaluate(e=>{
+            const parts=Array.from(e.querySelectorAll('span[dir="ltr"]'));
+            return parts.length>0 && parts.every(el=>getComputedStyle(el).unicodeBidi==='isolate-override')
+              && getComputedStyle(e).overflowWrap==='anywhere';
+          }),'isolation');
+        }
         const v=await node.evaluate(async(p,{base,sample,kind})=>{
           await document.fonts.ready;
           const fonts=await document.fonts.load("400 16px Tajawal","مثال 01");
@@ -209,6 +218,7 @@ async function exercise(browser,locale,width,row) {
         },{base,sample,kind});
         console.log('MEASURE',id,which,kind,...v);
         check(!v[4],'overflow');
+        if(kind==='destination')check(v[0] && v[1] && v[3]===0,'destination-layout');
         if(row===0 && kind==='instructions'){
           check(v[2]===1 && v[0]===1 && v[1]===Number(locale==='en'),'measurement-control');
         }
@@ -224,6 +234,18 @@ async function exercise(browser,locale,width,row) {
     await press(link);
     await dialog.waitFor({state:'hidden'});
     await measure(root.locator('article').filter({has:page.locator('h2 bdi')}),'h2','account');
+    if(row===4 && width===320 && (locale==='ar-EG'||locale==='en')){
+      step('admin');
+      await page.evaluate(value=>window.dispatchEvent(new CustomEvent('fixture-preview',{detail:value})),target);
+      const preview=page.locator('[data-admin] bdi[dir="auto"]');
+      await preview.waitFor();
+      check((await preview.textContent())===target,'admin-text');
+      check(await preview.locator('span').evaluate(e=>getComputedStyle(e).unicodeBidi==='isolate-override'),'admin-isolated');
+      await preview.scrollIntoViewIfNeeded();
+      const name=id+'-admin.png';
+      await page.screenshot({path:join(CAPTURE_DIR,name),animations:'disabled'});
+      captures.add(name);
+    }
     const actions=await page.evaluate(()=>window.__qaActions);
     check(['quote','create_order','order'].every(k=>actions.filter(a=>a===k).length===1)&&
       actions.every(a=>['methods','quote','create_order','order','my_list','access_notice'].includes(a)),'unexpected-action');
@@ -246,4 +268,4 @@ try {
   }
 }finally{await browser.close()}
 console.log('PREVIEW_DONE',captures.size,blocked);
-if(failures||blocked||captures.size!==112)process.exitCode=1;
+if(failures||blocked||captures.size!==146)process.exitCode=1;
