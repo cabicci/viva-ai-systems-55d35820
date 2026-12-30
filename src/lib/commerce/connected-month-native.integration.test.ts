@@ -1036,7 +1036,14 @@ suite("Native monthly transfer serialization", () => {
     () =>
       checked("package windows", async () => {
         // Existing disposable PostgreSQL 17 service only. All inputs are synthetic.
-        for (const proposal of ["editor", "selection", "pricing", "balances"]) {
+        for (const proposal of [
+          "editor",
+          "selection",
+          "pricing",
+          "balances",
+          "access",
+          "questions",
+        ]) {
           await observer
             .unsafe(readFileSync("drizzle/proposed/package_" + proposal + ".sql", "utf8"))
             .simple();
@@ -1123,6 +1130,122 @@ suite("Native monthly transfer serialization", () => {
        count(*) FILTER(WHERE lower(nominal)=starts_at)::int AS promises
      FROM terms`;
           expect(status).toEqual({ periods: 2, adjoining: 1, promises: 2 });
+          const paused =
+            await observer`UPDATE billing.free_access_windows SET enabled=false WHERE enabled RETURNING id`;
+          try {
+            // The same two sessions now compete for the last general assistant question.
+            const one = randomUUID(),
+              subscription = randomUUID();
+            const questionsDoc = JSON.stringify({
+              name: "Assistant",
+              description: "One question",
+              lines: [],
+              courses: [],
+              prices: [{ market: "EG", term: "month", currency: "EGP", amountMinor: 9000 }],
+              rights: { videos: false, reviews: false, monthlyQuestions: 1 },
+            });
+            await observer`INSERT INTO billing.package_editor_events(package_id,revision,action,document,effective_at,author_id,request_id) VALUES
+          (${one},1,'save',${questionsDoc}::text::jsonb,NULL,${admins[0]},gen_random_uuid()),
+          (${one},2,'schedule',${questionsDoc}::text::jsonb,now()-interval '2 days',${admins[0]},gen_random_uuid())`;
+            await observer`SELECT billing.confirm_package_price(
+            ${subscription},${buyer},'EG',ARRAY[${buyer}::uuid],${proof.replace(pkg, one)}::text::jsonb)`;
+            await start(observer, subscription);
+            const reserveLast = async (sql: Sql) => {
+              await sql`SELECT set_config('request.jwt.claim.role','service_role',true)`;
+              const [result] =
+                await sql`SELECT billing.package_reserve_question(${buyer},${buyer},'general',NULL,NULL,'en',${randomUUID()},repeat('e',64))->>'status' AS state`;
+              return result.state as string;
+            };
+            const winner = await beginSession(leader),
+              loser = await beginSession(follower);
+            expect(await reserveLast(leader)).toBe("reserved");
+            const blocked = reserveLast(follower).catch(() => "failed");
+            try {
+              expect(await workerBlocked(winner, loser, 5000)).toBe(true);
+              await leader`COMMIT`;
+              expect(await blocked).toBe("quota_exceeded");
+              await follower`COMMIT`;
+            } finally {
+              await leader`ROLLBACK`;
+              await blocked;
+            }
+            const rows = await observer`SELECT p.reserved,p.used,p.unit_limit,
+             (SELECT count(*)::int FROM billing.assistant_requests a WHERE a.allowance_id=p.id) AS holds
+             FROM billing.assistant_allowance_periods p WHERE p.user_id=${buyer} AND p.source_key LIKE 'package:%:questions:%'`;
+            expect([...rows]).toEqual([{ reserved: 1, used: 0, unit_limit: 1, holds: 1 }]);
+            // A parent asks while a new term for the same beneficiary is being activated.
+            const policy = randomUUID(),
+              notice = randomUUID(),
+              kidPack = randomUUID(),
+              granted = randomUUID(),
+              extension = randomUUID();
+            await observer`BEGIN`;
+            let profile: string;
+            try {
+              await observer`SELECT set_config('request.jwt.claim.sub',${buyer},true),set_config('request.jwt.claim.role','authenticated',true)`;
+              await observer`UPDATE public.kids_release_control SET accepts_child_data=true,lesson_access_enabled=true`;
+              await observer`UPDATE public.kids_market_release SET accepts_child_data=true,reviewed_at=now(),review_reference='synthetic-only' WHERE country_code='EG'`;
+              await observer`INSERT INTO public.kids_consent_policies(id,country_code,version,locale,notice_text,consent_text,review_reference,enabled)
+              VALUES(${policy},'EG','synthetic','en',repeat('x',80),repeat('x',20),'synthetic-only',true)`;
+              await observer`INSERT INTO public.kids_parent_access_requests(parent_id,parent_email,status,country_code,adult_confirmed)
+              VALUES(${buyer},${buyer + "@example.test"},'approved','EG',true)`;
+              await observer`INSERT INTO public.kids_parent_attestations(parent_id,policy_id,country_code) VALUES(${buyer},${policy},'EG')`;
+              const [childRow] =
+                await observer`SELECT public.kids_parent_create_consented_profile('Synthetic','level-1',${policy},true) AS id`;
+              profile = String(childRow.id);
+              const [currentNotice] =
+                await observer`INSERT INTO public.kids_ai_consent_notices(id,country_code,version,texts,review_reference,enabled,published_at)
+              VALUES(${notice},'EG','synthetic-only','{"en":"Test","ar-EG":"اختبار","ar-MSA":"اختبار","ar-Gulf":"اختبار"}'::jsonb,'synthetic-only',true,now()) RETURNING text_hashes->>'en' AS hash`;
+              await observer`SELECT public.kids_parent_accept_ai_consent(${profile},${notice},'en',${String(currentNotice.hash)},${randomUUID()},true)`;
+              await observer`INSERT INTO curriculum_private.courses(area,id,active_version) VALUES('kids','K-RACE',repeat('e',64))`;
+              await observer`INSERT INTO curriculum_private.versions VALUES('kids','K-RACE',repeat('e',64))`;
+              await observer`INSERT INTO curriculum_private.lessons VALUES('kids','K-RACE',repeat('e',64),'first','en')`;
+              const kidDoc = JSON.stringify({
+                name: "Children",
+                description: "Two starts",
+                lines: ["kids"],
+                courses: [],
+                prices: [{ market: "EG", term: "month", currency: "EGP", amountMinor: 9000 }],
+                rights: { videos: true, reviews: false, monthlyQuestions: 2 },
+              });
+              await observer`INSERT INTO billing.package_editor_events(package_id,revision,action,document,effective_at,author_id,request_id) VALUES
+            (${kidPack},1,'save',${kidDoc}::text::jsonb,NULL,${admins[0]},gen_random_uuid()),
+            (${kidPack},2,'schedule',${kidDoc}::text::jsonb,now()-interval '2 days',${admins[0]},gen_random_uuid())`;
+              const kidTerms = proof.replace(pkg, kidPack).replace(buyer, profile);
+              for (const id of [granted, extension])
+                await observer`SELECT billing.confirm_package_price(
+              ${id},${buyer},'EG',ARRAY[${profile}::uuid],${kidTerms}::text::jsonb)`;
+              await start(observer, granted);
+              await observer`COMMIT`;
+            } finally {
+              await observer`ROLLBACK`;
+            }
+            const extender = await beginSession(leader),
+              asker = await beginSession(follower);
+            await start(leader, extension);
+            await follower`SELECT set_config('request.jwt.claim.role','service_role',true),set_config('request.jwt.claim.sub',${buyer},true)`;
+            const asking =
+              follower`SELECT billing.package_reserve_question(${buyer},${profile},'kids','K-RACE','first','en',${randomUUID()},repeat('b',64))->>'status' AS state`.then(
+                (result) => String(result[0].state),
+                () => "failed",
+              );
+            try {
+              expect(await workerBlocked(extender, asker, 5000)).toBe(true);
+              await leader`COMMIT`;
+              expect(await asking).toBe("reserved");
+              await follower`COMMIT`;
+            } finally {
+              await leader`ROLLBACK`;
+              await asking;
+            }
+            const [kidStatus] = await observer`SELECT
+            (SELECT count(*)::int FROM billing.package_periods(${buyer},${profile}) WHERE scope_key='kids') AS terms,
+            (SELECT count(*)::int FROM billing.assistant_requests WHERE child_id=${profile} AND state='reserved') AS holds`;
+            expect(kidStatus).toEqual({ terms: 2, holds: 1 });
+          } finally {
+            for (const row of paused)
+              await observer`UPDATE billing.free_access_windows SET enabled=true WHERE id=${String(row.id)}`;
+          }
         } finally {
           await Promise.all([leader`ROLLBACK`, follower`ROLLBACK`]);
         }

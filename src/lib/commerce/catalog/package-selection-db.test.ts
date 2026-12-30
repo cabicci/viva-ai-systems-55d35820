@@ -162,6 +162,7 @@ describe("one private selection from the current catalogue", () => {
     await db.exec(read("balances"));
     await db.exec(read("renewals"));
     await db.exec(read("access"));
+    await db.exec(read("questions"));
     expect(await currentReaders()).toEqual(previousReaders);
     await db.exec(`INSERT INTO curriculum_private.courses(area,id,active_version) VALUES
  ('academic','AC-FUTURE',repeat('a',64)),('technical','TECH-NEW',repeat('b',64));
@@ -1287,6 +1288,231 @@ describe("one private selection from the current catalogue", () => {
       }),
     20000,
   );
+  // Private routines execute only inside this disposable owner session, never via a client grant.
+  const questionCall = async (body: string, args: unknown[]) => {
+    await db.exec("SAVEPOINT package_call");
+    try {
+      const role = (
+        await db.query<{ role: string | null }>(
+          "SELECT current_setting('request.jwt.claim.role',true) AS role",
+        )
+      ).rows[0].role;
+      await db.exec("SELECT set_config('request.jwt.claim.role','service_role',true)");
+      const v = (await db.query<{ v: unknown }>("SELECT billing.package_" + body + " AS v", args))
+        .rows[0].v;
+      await db.query("SELECT set_config('request.jwt.claim.role',$1,true)", [role ?? ""]);
+      await db.exec("RELEASE SAVEPOINT package_call");
+      return v;
+    } catch (error) {
+      await db.exec("ROLLBACK TO SAVEPOINT package_call; RELEASE SAVEPOINT package_call");
+      throw error;
+    }
+  };
+  const hold = (
+    id: string,
+    area = "academic",
+    course: string | null = "AC-FUTURE",
+    lesson: string | null = "first",
+    target = user,
+  ) =>
+    questionCall("reserve_question($1,$2,$3,$4,$5,'en',$6,repeat('b',64))", [
+      user,
+      target,
+      area,
+      course,
+      lesson,
+      id,
+    ]);
+  const record = (id: string, attempt: string, stage: string) =>
+    questionCall("question_attempt($1,$2,repeat('b',64),'synthetic-only',$3,$4)", [
+      user,
+      id,
+      attempt,
+      stage,
+    ]);
+  const simulateAnswer = async (id: string) => {
+    const attempt = randomUUID();
+    for (const stage of ["started", "succeeded"])
+      expect(await record(id, attempt, stage)).toEqual({ ok: true });
+  };
+  const settle = (id: string, outcome = "answered", result: unknown = { answer: "synthetic" }) =>
+    questionCall("settle_question($1,$2,repeat('b',64),$3,$4::jsonb)", [
+      user,
+      id,
+      outcome,
+      JSON.stringify(result),
+    ]);
+  const receive = (id: string, actor = user) =>
+    questionCall("question_delivery($1,$2,repeat('b',64))", [actor, id]);
+  const usage = async () =>
+    (
+      await db.query(
+        "SELECT used,reserved,unit_limit FROM billing.assistant_allowance_periods WHERE user_id=$1 AND source_key LIKE 'package:%:questions:%'",
+        [user],
+      )
+    ).rows;
+  const startQuota = async () => {
+    await academicLesson();
+    await activate(await confirm([await seed(["academic"])]));
+  };
+  const installedBalances = async () =>
+    (
+      await db.query(
+        "SELECT billing.assistant_balance(p,'academic','AC-FUTURE',NULL) AS current_balance FROM unnest(ARRAY[$1::uuid,$2::uuid]) p ORDER BY p",
+        [user, sibling],
+      )
+    ).rows;
+  it(
+    "charges a delivered question once despite replays, rejects other sources and preserves prior readers",
+    () =>
+      isolated(async () => {
+        await startQuota();
+        const prior = await installedBalances();
+        const exposed = await db.query(
+          "SELECT p.proname FROM pg_proc p CROSS JOIN unnest(ARRAY['anon','authenticated','service_role']) actor WHERE p.pronamespace='billing'::regnamespace AND p.proname IN ('package_hold_cycle','package_check_question','package_reserve_question','package_question_attempt','package_settle_question','package_question_delivery') AND has_function_privilege(actor,p.oid,'EXECUTE')",
+        );
+        expect(exposed.rows).toEqual([]);
+        const id = randomUUID();
+        expect(await hold(id)).toMatchObject({ allowed: true });
+        expect(await hold(id)).toMatchObject({ allowed: false, status: "in_progress" });
+        await expect(
+          questionCall(
+            "reserve_question($1,$1,'academic','AC-FUTURE','first','en',$2,repeat('c',64))",
+            [user, id],
+          ),
+        ).rejects.toThrow("ASSISTANT_REQUEST_CONFLICT");
+        expect(await usage()).toEqual([{ used: 0, reserved: 1, unit_limit: 20 }]);
+        await expect(settle(id)).rejects.toThrow("ASSISTANT_NO_SUCCESSFUL_ATTEMPT");
+        await simulateAnswer(id);
+        await expect(
+          settle(id, "answered", { proof: [{ lessonId: "first" }, { lessonId: "hidden" }] }),
+        ).rejects.toThrow("ASSISTANT_PROOF_ACCESS_DENIED");
+        for (const replay of [false, true])
+          expect(await settle(id)).toEqual({ status: "settled", charged_units: 1, replay });
+        expect(await receive(id)).toEqual({ answer: "synthetic" });
+        await expect(receive(id, sibling)).rejects.toThrow("ASSISTANT_REQUEST_UNAVAILABLE");
+        expect(await hold(id)).toEqual({ allowed: false, status: "replay", replay: true });
+        expect(await usage()).toEqual([{ used: 1, reserved: 0, unit_limit: 20 }]);
+        expect(await questionSources()).toMatchObject([{ remaining: 19 }]);
+        expect(await currentReaders()).toEqual(previousReaders);
+        expect(await installedBalances()).toEqual(prior);
+        await expect(isolated(() => db.exec(read("questions.rollback")))).rejects.toThrow(
+          "PRESERVE_QUESTION_HISTORY",
+        );
+      }),
+    20000,
+  );
+  it(
+    "keeps a late success and failure from consuming or releasing the replacement hold",
+    () =>
+      isolated(async () => {
+        await startQuota();
+        const late = randomUUID(),
+          fresh = randomUUID();
+        expect(await hold(late)).toMatchObject({ allowed: true });
+        await simulateAnswer(late);
+        await db.query(
+          "UPDATE billing.assistant_requests SET lease_until=now()-interval '1 second' WHERE user_id=$1 AND request_id=$2",
+          [user, late],
+        );
+        await db.query("SELECT billing.assistant_expire_requests($1)", [user]);
+        expect(await usage()).toEqual([{ used: 0, reserved: 0, unit_limit: 20 }]);
+        expect(await hold(late)).toMatchObject({ allowed: false, replay: true, status: "expired" });
+        expect(await hold(fresh)).toMatchObject({ allowed: true });
+        for (const outcome of ["answered", "system_failure"])
+          expect(await settle(late, outcome)).toMatchObject({ replay: true, charged_units: 0 });
+        await expect(receive(late)).rejects.toThrow("ASSISTANT_REQUEST_UNAVAILABLE");
+        expect(await usage()).toEqual([{ used: 0, reserved: 1, unit_limit: 20 }]);
+        await simulateAnswer(fresh);
+        for (const replay of [false, true])
+          expect(await settle(fresh)).toMatchObject({ charged_units: 1, replay });
+        expect(await usage()).toEqual([{ used: 1, reserved: 0, unit_limit: 20 }]);
+      }),
+    20000,
+  );
+  it(
+    "protects the same cycle across a rescheduled start, failure and free campaign",
+    () =>
+      isolated(async () => {
+        await startQuota();
+        const a = randomUUID(),
+          b = randomUUID();
+        await hold(a);
+        await simulateAnswer(a);
+        await settle(a);
+        const [source] = await questionSources();
+        await db.query(
+          "UPDATE billing.assistant_allowance_periods SET starts_at=starts_at-interval '1 day',ends_at=ends_at-interval '1 day' WHERE user_id=$1",
+          [user],
+        );
+        expect(await hold(b)).toMatchObject({ allowed: true });
+        expect(await usage()).toEqual([{ used: 1, reserved: 1, unit_limit: 20 }]);
+        expect(
+          (
+            await db.query(
+              "SELECT starts_at,ends_at FROM billing.assistant_allowance_periods WHERE user_id=$1",
+              [user],
+            )
+          ).rows,
+        ).toEqual([{ starts_at: source.anchor, ends_at: source.valid_until }]);
+        await simulateAnswer(b);
+        await db.exec(
+          "INSERT INTO billing.free_access_windows(title,targets,starts_at,ends_at,enabled,assistant_questions) VALUES('Open',ARRAY['line:academic'],now()-interval '1 hour',now()+interval '1 day',true,2)",
+        );
+        await expect(settle(b)).rejects.toThrow("ASSISTANT_ACCESS_DENIED");
+        expect(await settle(b, "system_failure")).toMatchObject({ charged_units: 0 });
+        expect(await hold(randomUUID())).toMatchObject({
+          allowed: false,
+          status: "campaign_first",
+        });
+        expect(await usage()).toEqual([{ used: 1, reserved: 0, unit_limit: 20 }]);
+      }),
+    20000,
+  );
+  it(
+    "keeps the general assistant independent of locked lessons and disallows private citations",
+    () =>
+      isolated(async () => {
+        await academicLesson();
+        await activate(await confirm([await seed([])]));
+        const id = randomUUID();
+        await expect(hold(id)).rejects.toThrow("ASSISTANT_ACCESS_DENIED");
+        expect(await hold(id, "general", null, null)).toMatchObject({ allowed: true });
+        await simulateAnswer(id);
+        await expect(settle(id, "answered", { proof: [{ lessonId: "first" }] })).rejects.toThrow(
+          "ASSISTANT_PROOF_ACCESS_DENIED",
+        );
+        expect(await settle(id)).toMatchObject({ charged_units: 1 });
+        expect(await receive(id)).toEqual({ answer: "synthetic" });
+        expect(await canRead()).toBe(false);
+      }),
+    20000,
+  );
+  it(
+    "ties an AI answer to every cited lesson and the reserved question source",
+    () =>
+      isolated(async () => {
+        const [own, other] = (
+          await db.query<{ path_id: string; lesson_id: string }>(
+            "SELECT path_id,min(lesson_id) AS lesson_id FROM billing.commerce_lesson_catalog WHERE NOT billing.assistant_free_lesson(lesson_id) GROUP BY path_id ORDER BY path_id LIMIT 2",
+          )
+        ).rows;
+        await activate(await confirm([await seed([], ["ai:" + own.path_id])]));
+        await activate(await confirm([await seed([])]));
+        const id = randomUUID();
+        expect(await hold(id, "ai", "ai", own.lesson_id)).toMatchObject({ allowed: true });
+        await simulateAnswer(id);
+        await expect(settle(id)).rejects.toThrow("ASSISTANT_PROOF_REQUIRED");
+        const evidence = { proof: [{ lessonId: own.lesson_id }] };
+        await expect(
+          settle(id, "answered", { proof: [...evidence.proof, { lessonId: other.lesson_id }] }),
+        ).rejects.toThrow("ASSISTANT_PROOF_ACCESS_DENIED");
+        expect(await settle(id, "answered", evidence)).toMatchObject({ charged_units: 1 });
+        expect(await receive(id)).toEqual(evidence);
+        expect(await usage()).toEqual([{ used: 1, reserved: 0, unit_limit: 20 }]);
+      }),
+    20000,
+  );
   // Exercise the installed reservation and settlement path in the disposable database.
   // A real campaign pays for these questions, never a second copy of the package quota.
   const asAssistant = async (sql: string, args: unknown[]) => {
@@ -1403,6 +1629,17 @@ describe("one private selection from the current catalogue", () => {
         ).rows[0].event;
         expect(await permitted()).toBe(true);
         expect(await questions()).toMatchObject([{ origin: "package", remaining: 20 }]);
+        const ask = (id: string) => hold(id, "kids", "K-ONE", "first", profile);
+        const first = randomUUID(),
+          pending = randomUUID(),
+          inFlight = randomUUID();
+        expect(await ask(first)).toMatchObject({ allowed: true });
+        await simulateAnswer(first);
+        expect(await settle(first)).toMatchObject({ charged_units: 1 });
+        expect(await receive(first)).toEqual({ answer: "synthetic" });
+        expect(await ask(pending)).toMatchObject({ allowed: true });
+        expect(await ask(inFlight)).toMatchObject({ allowed: true });
+        await simulateAnswer(inFlight);
         const before = await periods(user, profile);
         await db.query("SELECT public.kids_parent_withdraw_ai_consent($1,$2,$3)", [
           profile,
@@ -1413,6 +1650,22 @@ describe("one private selection from the current catalogue", () => {
         expect(await open()).toBe(true);
         expect(await questions()).toEqual([]);
         expect(await periods(user, profile)).toEqual(before);
+        await expect(record(pending, randomUUID(), "started")).rejects.toThrow(
+          "ASSISTANT_AI_CONSENT_REQUIRED",
+        );
+        await expect(settle(inFlight)).rejects.toThrow("ASSISTANT_AI_CONSENT_REQUIRED");
+        await expect(receive(first)).rejects.toThrow("ASSISTANT_AI_CONSENT_REQUIRED");
+        await expect(ask(first)).rejects.toThrow("ASSISTANT_AI_CONSENT_REQUIRED");
+        for (const key of [pending, inFlight])
+          expect(await settle(key, "system_failure")).toMatchObject({ charged_units: 0 });
+        expect(await usage()).toEqual([{ used: 1, reserved: 0, unit_limit: 20 }]);
+        await db.query(
+          "SELECT public.kids_parent_accept_ai_consent($1,$2,'en',$3,$4,true,(billing.kids_ai_consent_state($5,$1)->>'current_event_id')::uuid)",
+          [profile, notice, rows[0].hash, randomUUID(), user],
+        );
+        expect(await permitted()).toBe(true);
+        expect(await questions()).toMatchObject([{ origin: "package", remaining: 19 }]);
+        await expect(receive(first)).rejects.toThrow("ASSISTANT_AI_CONSENT_CHANGED");
       }),
     20000,
   );
@@ -1425,6 +1678,7 @@ describe("one private selection from the current catalogue", () => {
           )
         ).rows,
       ).toEqual([{ read: false, write: false, rename: false }]);
+      await db.exec(read("questions.rollback"));
       await db.exec(read("access.rollback"));
       await db.exec(read("renewals.rollback"));
       await db.exec(read("balances.rollback"));
