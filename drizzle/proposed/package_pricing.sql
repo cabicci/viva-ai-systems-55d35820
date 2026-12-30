@@ -251,6 +251,16 @@ BEGIN
      IF scope IS NOT NULL AND this_scope<>scope THEN RAISE EXCEPTION 'ONE_COUPON'; END IF;
      scope:=this_scope;chosen_version:=d.revision;
    ELSIF coupon_off<>0 THEN RAISE EXCEPTION 'INVALID_ALLOCATION'; END IF;
+   -- A correct total alone cannot authorize a different future amount.
+   -- Count the initial period as the first use. No payable renewal for
+   -- permanent ownership, invitations or fully waived selections.
+   IF terms.term='permanent' OR net=0 THEN
+     IF line->'renewal' IS DISTINCT FROM 'null'::jsonb OR line->'afterCoupon' IS DISTINCT FROM 'null'::jsonb
+     THEN RAISE EXCEPTION 'INVALID_RENEWAL_TERMS'; END IF;
+   ELSIF line->'afterCoupon' IS DISTINCT FROM to_jsonb(base-bundle_off)
+      OR line->'renewal' IS DISTINCT FROM to_jsonb(CASE WHEN line#>>'{coupon,id}' IS NOT NULL AND d.periods>1
+                                                      THEN net ELSE base-bundle_off END)
+   THEN RAISE EXCEPTION 'INVALID_RENEWAL_TERMS'; END IF;
    due:=due+net;
  END LOOP;
  IF EXISTS (

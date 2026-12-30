@@ -49,6 +49,9 @@ BEGIN
    -(lower(nominal) AT TIME ZONE zone_name))) AT TIME ZONE zone_name);
  -- A shifted Cairo calendar day need not contain 24 hours. Preserve the
  -- promised local interval first, then measure actual interruptions as well.
+ -- Pin the duration the learner actually saw at activation. A pre-existing
+ -- window may defer this very first start to a longer calendar month.
+ IF agreed IS NULL THEN nominal:=tstzrange(starts_at,local_end,'[)'); END IF;
  elapsed_end:=local_end;
  FOR span IN SELECT w FROM unnest(coverage) w WHERE lower(w)>starts_at ORDER BY lower(w) LOOP
    EXIT WHEN lower(span)>=greatest(local_end,elapsed_end);

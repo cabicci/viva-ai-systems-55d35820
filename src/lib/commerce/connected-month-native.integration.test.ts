@@ -1031,4 +1031,101 @@ suite("Native monthly transfer serialization", () => {
       }),
     35000,
   );
+  it(
+    "serializes package activations for one beneficiary across two real sessions",
+    () =>
+      checked("package windows", async () => {
+        // Existing disposable PostgreSQL 17 service only. All inputs are synthetic.
+        for (const proposal of ["editor", "selection", "pricing", "balances"]) {
+          await observer
+            .unsafe(readFileSync("drizzle/proposed/package_" + proposal + ".sql", "utf8"))
+            .simple();
+        }
+        const buyer = randomUUID(),
+          pkg = randomUUID(),
+          a = randomUUID(),
+          b = randomUUID();
+        await observer`INSERT INTO auth.users(id,email,created_at,email_confirmed_at)
+    VALUES (${buyer},${buyer + "@example.test"},now()-interval '30 days',now()-interval '29 days')`;
+        const doc = JSON.stringify({
+          name: "Concurrency",
+          description: "Two simultaneous starts",
+          lines: ["technical"],
+          courses: [],
+          prices: [{ market: "EG", term: "month", currency: "EGP", amountMinor: 9000 }],
+          rights: { videos: true, reviews: false, monthlyQuestions: 0 },
+        });
+        await observer`INSERT INTO billing.package_editor_events(package_id,revision,action,document,effective_at,author_id,request_id) VALUES
+    (${pkg},1,'save',${doc}::text::jsonb,NULL,${admins[0]},gen_random_uuid()),
+    (${pkg},2,'schedule',${doc}::text::jsonb,now()-interval '2 days',${admins[0]},gen_random_uuid())`;
+        const proof = JSON.stringify([
+          {
+            packageId: pkg,
+            revision: 2,
+            term: "month",
+            beneficiaryId: buyer,
+            original: 9000,
+            bundle: null,
+            bundleOff: 0,
+            coupon: null,
+            couponOff: 0,
+            final: 9000,
+            renewal: 9000,
+            afterCoupon: 9000,
+          },
+        ]);
+        for (const sid of [a, b])
+          await observer`SELECT billing.confirm_package_price(
+     ${sid},${buyer},'EG',ARRAY[${buyer}::uuid],${proof}::text::jsonb)`;
+        const start = (
+          sql: Sql,
+          sid: string,
+        ) => sql`INSERT INTO billing.package_activations(selection_id,source_line,evidence_id)
+     SELECT selection_id,source_line,gen_random_uuid() FROM billing.package_chosen_terms WHERE selection_id=${sid}`;
+        const beginSession = async (sql: Sql) => {
+          await sql`BEGIN ISOLATION LEVEL READ COMMITTED`;
+          await sql`SET LOCAL statement_timeout='12s'`;
+          const [row] = await sql`SELECT pg_backend_pid() AS pid`;
+          return row.pid as number;
+        };
+        try {
+          const first = await beginSession(leader),
+            second = await beginSession(follower);
+          expect(first).not.toBe(second);
+          await start(leader, a);
+          const waiting = start(follower, b).then(
+            () => true,
+            () => false,
+          );
+          try {
+            expect(await workerBlocked(first, second, 5000)).toBe(true);
+            const [witness] = await observer`SELECT EXISTS (
+              SELECT FROM pg_locks WHERE pid=${second} AND locktype='advisory' AND NOT granted
+                AND classid=215 AND objsubid=2 AND objid=hashtext(${buyer}::text)::oid
+            ) AS exact_lock, clock_timestamp()::text AS observed_at`;
+            expect(witness.exact_lock).toBe(true);
+            await leader`COMMIT`;
+            expect(await waiting).toBe(true);
+            await follower`COMMIT`;
+            const [timing] = await observer`SELECT activated_at>=${witness.observed_at}::timestamptz AS waited
+              FROM billing.package_activations WHERE selection_id=${b}`;
+            expect(timing.waited).toBe(true);
+          } finally {
+            await leader`ROLLBACK`;
+            await waiting;
+          }
+          const [status] = await observer`WITH terms AS (
+       SELECT p.*,lag(p.ends_at) OVER(ORDER BY p.starts_at) AS prior_end
+       FROM billing.package_periods(${buyer},${buyer}) p WHERE p.scope_key='technical'
+     )
+     SELECT count(*)::int AS periods, count(*) FILTER(WHERE starts_at=prior_end)::int AS adjoining,
+       count(*) FILTER(WHERE lower(nominal)=starts_at)::int AS promises
+     FROM terms`;
+          expect(status).toEqual({ periods: 2, adjoining: 1, promises: 2 });
+        } finally {
+          await Promise.all([leader`ROLLBACK`, follower`ROLLBACK`]);
+        }
+      }),
+    30000,
+  );
 });

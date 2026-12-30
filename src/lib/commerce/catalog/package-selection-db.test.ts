@@ -104,10 +104,12 @@ const accept = async (sid: string, proof: unknown) =>
       [sid, user, JSON.stringify(proof)],
     )
   ).rows[0].v;
-async function offerRule(kind: string, choices: PackageChoice[], code: string | null, bps: number) {
+async function offerRule(
+  kind: string, choices: PackageChoice[], code: string | null, bps: number, periods = 1,
+) {
   const ruleId = randomUUID();
   await db.query(
-    "INSERT INTO billing.package_deals(id,revision,kind,package_ids,term,region,bps,code,recipient,starts_at,ends_at,max_uses) VALUES ($1,1,$2,ARRAY(SELECT value::uuid FROM jsonb_array_elements_text($3::jsonb)),$4,'EG',$5,$6,$7,clock_timestamp()-interval '1 day',clock_timestamp()+interval '1 day',$8)",
+    "INSERT INTO billing.package_deals(id,revision,kind,package_ids,term,region,bps,code,recipient,starts_at,ends_at,max_uses,periods) VALUES ($1,1,$2,ARRAY(SELECT value::uuid FROM jsonb_array_elements_text($3::jsonb)),$4,'EG',$5,$6,$7,clock_timestamp()-interval '1 day',clock_timestamp()+interval '1 day',$8,$9)",
     [
       ruleId,
       kind,
@@ -117,6 +119,7 @@ async function offerRule(kind: string, choices: PackageChoice[], code: string | 
       code,
       kind === "invitation" ? user : null,
       kind === "invitation" ? 1 : null,
+      periods,
     ],
   );
   return ruleId;
@@ -141,6 +144,7 @@ describe("one private selection from the current catalogue", () => {
     await db.exec(read("selection"));
     await db.exec(read("pricing"));
     await db.exec(read("balances"));
+    await db.exec(read("renewals"));
     await db.exec(`INSERT INTO curriculum_private.courses(area,id,active_version) VALUES
  ('academic','AC-FUTURE',repeat('a',64)),('technical','TECH-NEW',repeat('b',64));
  INSERT INTO curriculum_private.versions SELECT area,id,active_version FROM curriculum_private.courses WHERE id IN ('AC-FUTURE','TECH-NEW');`);
@@ -525,9 +529,10 @@ describe("one private selection from the current catalogue", () => {
         questions: number;
         starts_at: Date | null;
         ends_at: Date | null;
+        local_seconds: number;
         paused: boolean;
         permanent: boolean;
-      }>("SELECT * FROM billing.package_periods($1,$2) ORDER BY scope_key,starts_at,cycle", [
+      }>("SELECT *,extract(epoch FROM (ends_at AT TIME ZONE 'Africa/Cairo')-(starts_at AT TIME ZONE 'Africa/Cairo'))::int AS local_seconds FROM billing.package_periods($1,$2) ORDER BY scope_key,starts_at,cycle", [
         actor,
         recipient,
       ])
@@ -689,9 +694,7 @@ describe("one private selection from the current catalogue", () => {
         const after = (await periods()).filter((r) => r.scope_key === "ai");
         expect(after[0].ends_at).toEqual(after[1].starts_at);
         expect(await saved()).toEqual(original);
-        expect(after[1].ends_at!.getTime() - after[1].starts_at!.getTime()).toBeGreaterThanOrEqual(
-          lines[1].ends_at!.getTime() - lines[1].starts_at!.getTime(),
-        );
+        expect(after[1].local_seconds).toBeGreaterThanOrEqual(lines[1].local_seconds);
         await expect(
           isolated(() => db.exec("DELETE FROM billing.package_term_promises")),
         ).rejects.toThrow("PACKAGE_HISTORY_IMMUTABLE");
@@ -722,6 +725,251 @@ describe("one private selection from the current catalogue", () => {
         ),
       ).toBe("2027-03-10 10:00");
     }));
+  it("keeps a full March promised during a free offer even if the offer is later extended through March", () =>
+    isolated(async () => {
+      const choice = await seed(["ai"]);
+      const sid = await confirm([choice]);
+      const spring = (
+        await db.query<{ yr: number }>(
+          "SELECT extract(year from now() AT TIME ZONE 'Africa/Cairo')::int+1 AS yr",
+        )
+      ).rows[0].yr;
+      const w = (
+        await db.query<{ id: string }>(
+          `INSERT INTO billing.free_access_windows(title,targets,starts_at,ends_at,enabled,assistant_questions)
+ VALUES ('At activation',ARRAY['line:ai'],now()-interval '1 day',make_timestamptz($1,3,1,10,0,0,'Africa/Cairo'),true,0) RETURNING id`,
+          [spring],
+        )
+      ).rows[0].id;
+      await activate(sid);
+      const snapshot = async () =>
+        (
+          await db.query(
+            `SELECT to_char(lower(p.nominal) AT TIME ZONE 'Africa/Cairo','MM-DD HH24:MI') AS promised_start,
+   to_char(upper(p.nominal) AT TIME ZONE 'Africa/Cairo','MM-DD HH24:MI') AS promised_end,
+   to_char(p.starts_at AT TIME ZONE 'Africa/Cairo','MM-DD HH24:MI') AS actual_start,
+   to_char(p.ends_at AT TIME ZONE 'Africa/Cairo','MM-DD HH24:MI') AS actual_end
+   FROM billing.package_periods($1,$1) p WHERE scope_key='ai'`,
+            [user],
+          )
+        ).rows[0];
+      expect(await snapshot()).toEqual({
+        promised_start: "03-01 10:00",
+        promised_end: "04-01 10:00",
+        actual_start: "03-01 10:00",
+        actual_end: "04-01 10:00",
+      });
+      await db.query(
+        "UPDATE billing.free_access_windows SET ends_at=make_timestamptz($1,4,1,10,0,0,'Africa/Cairo') WHERE id=$2",
+        [spring, w],
+      );
+      expect(await snapshot()).toEqual({
+        promised_start: "03-01 10:00",
+        promised_end: "04-01 10:00",
+        actual_start: "04-01 10:00",
+        actual_end: "05-02 10:00",
+      });
+    }));
+  type Schedule = {
+    source_line: string;
+    version: number;
+    state: string;
+    offer: null | {
+      sourceLine: string;
+      amountMinor: number;
+      afterCouponMinor: number;
+      remainingDiscountedTerms: number;
+      dueAt: string;
+    };
+    components: Array<{ right: string; startsAt: string; until: string }>;
+  };
+  const schedule = async (actor = user, recipient = user) =>
+    (
+      await db.query<Schedule>(
+        "SELECT * FROM billing.package_renewals($1,$2) ORDER BY source_line",
+        [actor, recipient],
+      )
+    ).rows;
+  const decide = async (
+    entry: Schedule,
+    decision: "accept" | "stop",
+    id: string = randomUUID(),
+    actor = user,
+    seen = entry.offer,
+  ) =>
+    (
+      await db.query<{ v: number }>(
+        "SELECT billing.package_renewal_choice($1,$2,$3,$4,$5,$6::jsonb) AS v",
+        [
+          actor,
+          entry.source_line,
+          entry.version,
+          id,
+          decision,
+          decision === "stop" ? null : JSON.stringify(seen),
+        ],
+      )
+    ).rows[0].v;
+  it(
+    "rejects renewal changes even when the purchase amount is intact and counts the first coupon period",
+    () =>
+      isolated(async () => {
+        const row = await seed(["ai"]);
+        await offerRule("coupon", [row], "TWICE", 1000, 2);
+        const proof = confirmedTerms(await review([row], "TWICE"));
+        expect(proof[0]).toMatchObject({ final: 18000, renewal: 18000, afterCoupon: 20000 });
+        for (const key of ["renewal", "afterCoupon"]) {
+          await expect(
+            isolated(() => accept(randomUUID(), [{ ...proof[0], [key]: 1 }])),
+          ).rejects.toThrow("INVALID_RENEWAL_TERMS");
+        }
+        expect(await selected()).toEqual([]);
+        const sid = randomUUID();
+        await accept(sid, proof);
+        expect(await schedule()).toEqual([]);
+        await activate(sid);
+        const [pending] = await schedule();
+        expect(pending.offer).toMatchObject({
+          amountMinor: 18000,
+          afterCouponMinor: 20000,
+          remainingDiscountedTerms: 1,
+          currency: "EGP",
+          term: "month",
+        });
+        await expect(
+          isolated(() => decide(pending, "accept", randomUUID(), sibling)),
+        ).rejects.toThrow("RENEWAL_UNAVAILABLE");
+        await expect(
+          isolated(() =>
+            decide(pending, "accept", randomUUID(), user, { ...pending.offer!, amountMinor: 1 }),
+          ),
+        ).rejects.toThrow("RENEWAL_OFFER_CHANGED");
+        expect(await schedule(sibling, user)).toEqual([]);
+        expect((await schedule())[0].version).toBe(0);
+      }),
+    20000,
+  );
+  it(
+    "keeps each discounted track independent and never revives a stopped agreement by replaying an old request",
+    () =>
+      isolated(async () => {
+        const pair = [
+          await seed(["academic"]),
+          await seed(["ai"], [], "schedule", [packagePrice("EGP", "month", "300")]),
+        ];
+        await offerRule("bundle", pair, null, 2000);
+        await offerRule("coupon", pair, "FIRST", 1000);
+        const sid = randomUUID();
+        await accept(sid, confirmedTerms(await review(pair, "FIRST")));
+        await activate(sid);
+        const entries = await schedule();
+        expect(entries).toHaveLength(2);
+        const a = entries.find((x) => x.offer?.amountMinor === 16000)!;
+        const b = entries.find((x) => x.offer?.amountMinor === 24000)!;
+        expect(a.state).toBe("needsConsent");
+        expect(b.offer?.remainingDiscountedTerms).toBe(0);
+        const key = randomUUID();
+        expect(await decide(a, "accept", key)).toBe(1);
+        expect(await decide(a, "accept", key)).toBe(1);
+        expect(await decide(b, "accept")).toBe(1);
+        const old = await periods();
+        const first = (await schedule()).find((x) => x.source_line === a.source_line)!;
+        expect(first.state).toBe("confirmed");
+        expect(await decide(first, "stop")).toBe(2);
+        expect(await decide(a, "accept", key)).toBe(1);
+        await expect(isolated(() => decide(a, "accept"))).rejects.toThrow("STALE_RENEWAL");
+        const updated = await schedule();
+        expect(updated.find((x) => x.source_line === a.source_line)).toMatchObject({
+          state: "stopped",
+          version: 2,
+        });
+        expect(updated.find((x) => x.source_line === b.source_line)).toMatchObject({
+          state: "confirmed",
+          offer: { amountMinor: 24000 },
+        });
+        expect(await periods()).toEqual(old);
+        await expect(isolated(() => db.exec(read("renewals.rollback")))).rejects.toThrow(
+          "PRESERVE_RENEWALS",
+        );
+      }),
+    20000,
+  );
+  it(
+    "defers one choice behind a second month of credit and prevents two agreements for that balance",
+    () =>
+      isolated(async () => {
+        const row = await seed(["technical"]);
+        await activate(await confirm([row]));
+        const [first] = await schedule();
+        await decide(first, "accept");
+        await activate(await confirm([row]));
+        const schedules = await schedule();
+        expect(schedules).toHaveLength(2);
+        const original = schedules.find((x) => x.source_line === first.source_line)!;
+        const second = schedules.find((x) => x.source_line !== first.source_line)!;
+        expect(original.state).toBe("confirmed");
+        expect(Date.parse(original.offer!.dueAt)).toBeGreaterThan(Date.parse(first.offer!.dueAt));
+        expect(second).toMatchObject({ state: "covered", offer: null });
+        await expect(isolated(() => decide(second, "accept"))).rejects.toThrow(
+          "RENEWAL_OFFER_CHANGED",
+        );
+        expect(await decide(original, "stop")).toBe(2);
+        const stopped = (await schedule()).find((x) => x.source_line === first.source_line)!;
+        expect(stopped.state).toBe("stopped");
+        expect(await decide(stopped, "accept")).toBe(3);
+        expect((await schedule()).filter((x) => x.state === "confirmed")).toHaveLength(1);
+      }),
+    20000,
+  );
+  it(
+    "quotes an annual package once, holds all twelve question cycles and never gives split rights a single earlier due date",
+    () =>
+      isolated(async () => {
+        const joint = await seed(["ai", "academic"], [], "schedule", [
+          packagePrice("EGP", "year", "500"),
+        ]);
+        await activate(await confirm([joint]));
+        const entries = await schedule();
+        expect(entries).toHaveLength(1);
+        const [annual] = entries;
+        expect(annual.components).toHaveLength(3);
+        expect(annual.offer).toMatchObject({ amountMinor: 50000, term: "year" });
+        await decide(annual, "accept");
+        await db.exec(`INSERT INTO billing.free_access_windows(title,targets,starts_at,ends_at,enabled,assistant_questions)
+       VALUES ('Pause one track',ARRAY['line:academic'],now()-interval '1 day',now()+interval '10 days',true,0)`);
+        const [split] = await schedule();
+        expect(split).toMatchObject({ state: "separateDates", offer: null });
+        expect(new Set(split.components.map((x) => x.until)).size).toBeGreaterThan(1);
+        expect(await decide(split, "stop")).toBe(2);
+        expect((await periods()).filter((x) => x.questions > 0)).toHaveLength(12);
+      }),
+    20000,
+  );
+  it(
+    "does not offer renewal for a permanent course or a waived invitation",
+    () =>
+      isolated(async () => {
+        await activate(await confirm([await seed([], [tech])]));
+        const row = await seed(["technical"]);
+        await offerRule("invitation", [row], "WELCOME", 10000);
+        const sid = randomUUID();
+        await accept(sid, confirmedTerms(await review([row], "WELCOME")));
+        await activate(sid);
+        expect(await schedule()).toEqual([]);
+        for (const line of await selected()) {
+          await expect(
+            isolated(() =>
+              db.query("SELECT billing.package_renewal_choice($1,$2,0,$3,'accept','{}'::jsonb)", [
+                user,
+                line.source_line,
+                randomUUID(),
+              ]),
+            ),
+          ).rejects.toThrow(/RENEWAL_UNAVAILABLE|RENEWAL_OFFER_CHANGED/);
+        }
+      }),
+    20000,
+  );
   it("keeps the new reader and writer private and reverses an unused installation", () =>
     isolated(async () => {
       expect(
@@ -731,6 +979,7 @@ describe("one private selection from the current catalogue", () => {
           )
         ).rows,
       ).toEqual([{ read: false, write: false, rename: false }]);
+      await db.exec(read("renewals.rollback"));
       await db.exec(read("balances.rollback"));
       await db.exec(read("pricing.rollback"));
       await db.exec(read("selection.rollback"));
