@@ -437,27 +437,51 @@ type Balance = {
   original: string;
   stamp: string | null;
   terms: number;
-  preserved: boolean;
+  checks: Record<string, boolean | null>;
 };
+
+function verifyBalanceChecks(row: Balance) {
+  const checks = Object.entries(row.checks);
+  expect(checks.length, "Balance check count").toBe(row.stamp === null ? 15 : 24);
+  for (const [condition, passed] of checks) {
+    expect(passed, condition).toBe(true);
+  }
+}
 
 async function paidBalances(ids: string[], windowId: string) {
   return observer<Balance[]>`SELECT e.user_id AS buyer,e.order_id,
     jsonb_build_array(e.id,e.starts_at,coalesce(a.old_end,e.ends_at))::text AS original,
     a.awarded_at::text AS stamp,
     (SELECT count(*)::int FROM billing.commerce_entitlements x WHERE x.user_id=e.user_id) AS terms,
-    e.package='pro' AND e.revoked_at IS NULL AND o.review_status='confirmed' AND o.final_minor>0
-      AND p.confirmed_by=${admins[0]} AND p.amount_minor=o.final_minor
-      AND p.received_at<=p.created_at AND p.created_at=o.confirmed_at
-      AND e.starts_at=o.confirmed_at AND e.starts_at<w.starts_at
-      AND w.starts_at=w.created_at AND w.starts_at<=now() AND now()<w.ends_at
-      AND now()<e.starts_at+interval '1 month'
-      AND CASE WHEN a.window_id IS NULL THEN e.ends_at=e.starts_at+interval '1 month'
-        ELSE a.window_id=w.id AND a.package=e.package AND a.entitlement_id=e.id
-          AND a.frozen_entitlement_id=e.id
-          AND a.freeze_from=w.starts_at AND a.freeze_until=w.ends_at
-          AND a.frozen_end=a.old_end AND a.old_end=e.starts_at+interval '1 month'
-          AND a.new_end=e.ends_at AND e.ends_at=a.old_end+(w.ends_at-w.starts_at)
-        END AS preserved
+    jsonb_build_object(
+      'seed_plan',e.package='pro',
+      'seed_not_revoked',e.revoked_at IS NULL,
+      'seed_confirmed',o.review_status='confirmed',
+      'seed_positive_price',o.final_minor>0,
+      'seed_operator',p.confirmed_by=${admins[0]},
+      'seed_payment_amount',p.amount_minor=o.final_minor,
+      'seed_received_in_time',p.received_at<=p.created_at,
+      'seed_confirmation_time',p.created_at=o.confirmed_at,
+      'seed_started_on_confirmation',e.starts_at=o.confirmed_at,
+      'seed_predates_window',e.starts_at<w.starts_at,
+      'window_started_on_creation',w.starts_at=w.created_at,
+      'window_started',w.starts_at<=now(),
+      'window_not_ended',now()<w.ends_at,
+      'seed_month_not_ended',now()<e.starts_at+interval '1 month'
+    ) || CASE WHEN a.window_id IS NULL THEN
+      jsonb_build_object('seed_full_month',e.ends_at=e.starts_at+interval '1 month')
+    ELSE jsonb_build_object(
+      'award_window',a.window_id=w.id,
+      'award_plan',a.package=e.package,
+      'award_term',a.entitlement_id=e.id,
+      'frozen_term',a.frozen_entitlement_id=e.id,
+      'freeze_start',a.freeze_from=w.starts_at,
+      'freeze_end',a.freeze_until=w.ends_at,
+      'frozen_end',a.frozen_end=a.old_end,
+      'original_full_month',a.old_end=e.starts_at+interval '1 month',
+      'award_end',a.new_end=e.ends_at,
+      'paid_days_preserved',e.ends_at=a.old_end+(w.ends_at-w.starts_at)
+    ) END AS checks
     FROM billing.commerce_entitlements e
     JOIN billing.commerce_orders o ON o.id=e.order_id AND o.user_id=e.user_id
     JOIN billing.commerce_allocations x ON x.order_id=o.id AND x.amount_minor=o.final_minor
@@ -505,7 +529,8 @@ async function seedGroup(size: number, receivedAt: string) {
   expect(initial.length).toBe(size);
   expect(new Set(initial.map((row) => row.buyer)).size).toBe(size);
   for (const row of initial) {
-    expect(orders.get(row.buyer) === row.order_id && row.preserved).toBe(true);
+    expect(orders.get(row.buyer) === row.order_id, "Seed order").toBe(true);
+    verifyBalanceChecks(row);
     expect(row.terms).toBe(1);
     expect(row.stamp).toBeNull();
   }
@@ -545,8 +570,9 @@ async function verifyGroup(
   for (const [index, row] of rows.entries()) {
     const seed = group.initial[index];
     expect(row.buyer === seed.buyer && row.order_id === seed.order_id).toBe(true);
-    expect(row.original === seed.original && row.preserved).toBe(true);
-    expect(row.stamp).toBe(expected(row.buyer, index));
+    expect(row.original === seed.original, "Original paid term").toBe(true);
+    verifyBalanceChecks(row);
+    expect(row.stamp === expected(row.buyer, index), "Award transaction time").toBe(true);
     expect(row.terms).toBe(secondMonth && row.buyer === group.student ? 2 : 1);
   }
   expect((await savedBalances(group.ids)) === group.previous, "Prior accounts intact").toBe(true);
@@ -596,11 +622,15 @@ async function operatorRace(group: Group, workerFirst: boolean) {
     (buyer) => (!workerFirst && buyer === student ? confirmedAt : workerAt),
     true,
   );
-  const rows = await observer`SELECT o.review_status='confirmed'
-      AND o.confirmed_at=${confirmedAt}::timestamptz AND p.confirmed_by=${operator}
-      AND p.amount_minor=o.final_minor AND x.amount_minor=o.final_minor
-      AND e.starts_at=a.new_end AND e.ends_at=e.starts_at+interval '1 month'
-      AND e.revoked_at IS NULL AS contiguous,
+  const rows = await observer`SELECT o.review_status='confirmed' AS confirmed,
+      o.confirmed_at::text=${confirmedAt}::text AS confirmation_time,
+      o.confirmed_at=p.created_at AS payment_time,
+      p.confirmed_by=${operator} AS correct_operator,
+      p.amount_minor=o.final_minor AS payment_amount,
+      x.amount_minor=o.final_minor AS allocation_amount,
+      e.starts_at=a.new_end AS contiguous,
+      e.ends_at=e.starts_at+interval '1 month' AS full_month,
+      e.revoked_at IS NULL AS not_revoked,
       (SELECT count(*)::int FROM billing.commerce_payments WHERE user_id=o.user_id) AS payments
     FROM billing.commerce_orders o
     JOIN billing.commerce_allocations x ON x.order_id=o.id
@@ -609,7 +639,18 @@ async function operatorRace(group: Group, workerFirst: boolean) {
     JOIN billing.campaign_manual_time_awards a ON a.user_id=e.user_id AND a.package=e.package
     WHERE o.id=${next.id} AND o.user_id=${student} AND a.window_id=${group.windowId}`;
   expect(rows.length).toBe(1);
-  expect(rows[0]).toEqual({ contiguous: true, payments: 2 });
+  expect(rows[0]).toEqual({
+    confirmed: true,
+    confirmation_time: true,
+    payment_time: true,
+    correct_operator: true,
+    payment_amount: true,
+    allocation_amount: true,
+    contiguous: true,
+    full_month: true,
+    not_revoked: true,
+    payments: 2,
+  });
   await noMoreAwards(student, 2);
 }
 
