@@ -142,7 +142,7 @@ async function balance(lab: MonthLab) {
 }
 
 function reserve(lab: MonthLab, request: string, fingerprint: string) {
-  return one<{ result: unknown }>(
+  return one<{ result: { allowed: boolean; status: string; replay: boolean } }>(
     lab,
     "SELECT public.reserve_assistant_question($1,'ai','ai',$2,'ar-EG',NULL,$3,$4) AS result",
     [lab.user, lesson, request, fingerprint],
@@ -150,14 +150,7 @@ function reserve(lab: MonthLab, request: string, fingerprint: string) {
   );
 }
 
-async function spendOneQuestion(lab: MonthLab, source: string, units = quota) {
-  await lab.actor(lab.user, true);
-  expect(units).toBeGreaterThan(0);
-  expect(await balance(lab)).toBe(units);
-  const request = randomUUID();
-  const fingerprint = randomBytes(32).toString("hex");
-  const reserved = await reserve(lab, request, fingerprint);
-  expect(reserved.result).toMatchObject({ allowed: true, status: "reserved", replay: false });
+async function recordProviderAnswer(lab: MonthLab, request: string, fingerprint: string) {
   const attemptId = randomUUID();
   for (const state of ["started", "succeeded"]) {
     const { result } = await one<{ result: unknown }>(
@@ -168,23 +161,51 @@ async function spendOneQuestion(lab: MonthLab, source: string, units = quota) {
     );
     expect(result).toEqual({ ok: true });
   }
-  const proof = JSON.stringify({ proof: [{ lessonId: lesson }] });
+}
+
+function settleAnswer(lab: MonthLab, request: string, fingerprint: string) {
+  return one<{ result: unknown }>(
+    lab,
+    "SELECT public.settle_assistant_question($1,$2,$3,'answered',$4::jsonb) AS result",
+    [lab.user, request, fingerprint, JSON.stringify({ proof: [{ lessonId: lesson }] })],
+    "service_role",
+  );
+}
+
+async function answer(lab: MonthLab, request: string, fingerprint: string) {
+  await recordProviderAnswer(lab, request, fingerprint);
   for (const replay of [false, true]) {
-    const settled = await one<{ result: unknown }>(
-      lab,
-      "SELECT public.settle_assistant_question($1,$2,$3,'answered',$4::jsonb) AS result",
-      [lab.user, request, fingerprint, proof],
-      "service_role",
-    );
+    const settled = await settleAnswer(lab, request, fingerprint);
     expect(settled.result).toMatchObject({ status: "settled", charged_units: 1, replay });
   }
-  const row = await one(
+}
+
+async function chargeOneQuestion(lab: MonthLab) {
+  const request = randomUUID();
+  const fingerprint = randomBytes(32).toString("hex");
+  const reserved = await reserve(lab, request, fingerprint);
+  expect(reserved.result).toMatchObject({ allowed: true, status: "reserved", replay: false });
+  await answer(lab, request, fingerprint);
+  return one<{
+    source_key: string;
+    unit_limit: number;
+    used: number;
+    reserved: number;
+    charged_units: number;
+  }>(
     lab,
     `SELECT p.source_key, p.unit_limit, p.used, p.reserved, r.charged_units
        FROM billing.assistant_requests r JOIN billing.assistant_allowance_periods p ON p.id=r.allowance_id
       WHERE r.request_id=$1 AND r.user_id=$2 AND p.user_id=r.user_id AND r.lesson=$3`,
     [request, lab.user, lesson],
   );
+}
+
+export async function spendOneQuestion(lab: MonthLab, source: string, units = quota) {
+  await lab.actor(lab.user, true);
+  expect(units).toBeGreaterThan(0);
+  expect(await balance(lab)).toBe(units);
+  const row = await chargeOneQuestion(lab);
   expect(row).toEqual({
     source_key: source,
     unit_limit: units,
@@ -193,6 +214,159 @@ async function spendOneQuestion(lab: MonthLab, source: string, units = quota) {
     charged_units: 1,
   });
   expect(await balance(lab)).toBe(Number(units) - 1);
+}
+
+export async function expectPaidRemaining(lab: MonthLab, units: number) {
+  await lab.actor(lab.user, true);
+  try {
+    expect(await balance(lab)).toBe(units);
+  } finally {
+    await lab.actor(lab.user);
+  }
+}
+
+export async function checkExtendedOffer(lab: MonthLab, paid: string, free: string) {
+  await lab.actor(lab.user, true);
+  try {
+    const label = (key: string) => (key === paid ? "paid" : key === free ? "offer" : "other");
+    const { rows: sources } = await lab.db.query<{ source_key: string }>(
+      "SELECT source_key FROM billing.assistant_source_specs($1,'ai','ai',NULL,now())",
+      [lab.user],
+    );
+    const before = await balance(lab);
+    const first = await chargeOneQuestion(lab);
+    const remaining = await balance(lab);
+
+    // An unfunded hold is valid for out-of-scope questions. An answer must not spend paid units.
+    const request = randomUUID();
+    const fingerprint = randomBytes(32).toString("hex");
+    const { result } = await reserve(lab, request, fingerprint);
+    const { rows: holds } = await lab.db.query<{ funding: string; source_key: string | null }>(
+      `SELECT r.funding,p.source_key FROM billing.assistant_requests r
+         LEFT JOIN billing.assistant_allowance_periods p ON p.id=r.allowance_id
+        WHERE r.user_id=$1 AND r.request_id=$2`,
+      [lab.user, request],
+    );
+    let outcome = result.status;
+    if (result.allowed) {
+      await lab.db.exec("SAVEPOINT extended_answer");
+      try {
+        await answer(lab, request, fingerprint);
+        outcome = "charged";
+      } catch (error) {
+        await lab.db.exec("ROLLBACK TO SAVEPOINT extended_answer");
+        if (!(error instanceof Error) || error.message !== "ASSISTANT_QUOTA_EXCEEDED") {
+          throw error;
+        }
+        outcome = "quota_exceeded";
+      } finally {
+        await lab.db.exec("RELEASE SAVEPOINT extended_answer");
+      }
+    }
+    const { rows: paidPeriods } = await lab.db.query(
+      `SELECT source_key=$2 AS original,unit_limit,used,reserved
+         FROM billing.assistant_allowance_periods
+        WHERE user_id=$1 AND source_key LIKE 'commerce:%'`,
+      [lab.user, paid],
+    );
+    const evidence = {
+      sources: sources.map((s) => label(s.source_key)).sort(),
+      before,
+      first: { ...first, source_key: label(first.source_key) },
+      remaining,
+      reservation: result.status,
+      replay: result.replay,
+      holds: holds.map((h) => (h.source_key === null ? h.funding : label(h.source_key))),
+      outcome,
+      paidPeriods,
+    };
+    expect.soft(evidence, JSON.stringify(evidence)).toEqual({
+      sources: ["offer"],
+      before: 1,
+      first: { source_key: "offer", unit_limit: 1, used: 1, reserved: 0, charged_units: 1 },
+      remaining: 0,
+      reservation: result.allowed ? "reserved" : "quota_exceeded",
+      replay: false,
+      holds: result.allowed ? ["unfunded"] : [],
+      outcome: "quota_exceeded",
+      paidPeriods: [{ original: true, unit_limit: quota, used: 1, reserved: 0 }],
+    });
+  } finally {
+    await lab.actor(lab.user);
+  }
+}
+
+export async function verifyReservedExtension(
+  lab: MonthLab,
+  paid: string,
+  extend: () => Promise<void>,
+) {
+  const request = randomUUID();
+  const fingerprint = randomBytes(32).toString("hex");
+  const ledger = () =>
+    one<{
+      period: string;
+      used: number;
+      reserved: number;
+      state: string;
+      outcome: string | null;
+      charged_units: number | null;
+    }>(
+      lab,
+      `SELECT p.id AS period,p.used,p.reserved,r.state,r.outcome,r.charged_units
+         FROM billing.assistant_allowance_periods p
+         LEFT JOIN billing.assistant_requests r ON r.user_id=p.user_id AND r.allowance_id=p.id
+           AND r.request_id=$3 AND r.funding='monthly'
+        WHERE p.user_id=$1 AND p.source_key=$2`,
+      [lab.user, paid, request],
+    );
+  await lab.actor(lab.user, true);
+  try {
+    const { result } = await reserve(lab, request, fingerprint);
+    expect(result).toMatchObject({ allowed: true, status: "reserved", replay: false });
+    const held = await ledger();
+    expect(held).toMatchObject({ used: 0, reserved: 1, state: "reserved", charged_units: null });
+
+    await extend();
+    await lab.actor(lab.user, true);
+    const { rows } = await lab.db.query(
+      "SELECT 1 FROM billing.assistant_source_specs($1,'ai','ai',NULL,now()) WHERE source_key=$2",
+      [lab.user, paid],
+    );
+    expect(rows).toHaveLength(0);
+    await recordProviderAnswer(lab, request, fingerprint);
+    await lab.db.exec("SAVEPOINT extended_settlement");
+    try {
+      await expect(settleAnswer(lab, request, fingerprint)).rejects.toThrow(
+        "ASSISTANT_QUOTA_SOURCE_EXPIRED",
+      );
+    } finally {
+      await lab.db.exec(
+        "ROLLBACK TO SAVEPOINT extended_settlement; RELEASE SAVEPOINT extended_settlement",
+      );
+    }
+    expect(await ledger()).toEqual(held);
+
+    // The failed answer does not release its hold. Exercise explicit cleanup and its replay.
+    for (const replay of [false, true]) {
+      const settled = await one<{ result: unknown }>(
+        lab,
+        "SELECT public.settle_assistant_question($1,$2,$3,'system_failure','{}') AS result",
+        [lab.user, request, fingerprint],
+        "service_role",
+      );
+      expect(settled.result).toMatchObject({ status: "settled", charged_units: 0, replay });
+      expect(await ledger()).toEqual({
+        ...held,
+        reserved: 0,
+        state: "settled",
+        outcome: "system_failure",
+        charged_units: 0,
+      });
+    }
+  } finally {
+    await lab.actor(lab.user);
+  }
 }
 
 async function isolated(lab: MonthLab, check: () => Promise<void>) {
