@@ -229,3 +229,24 @@ it("does not revive a previous quote when the code is erased by keyboard", async
   expect(ui.getByTestId("reviewed")).toBeTruthy();
   expect(basket().getByText("Total due now")).toBeTruthy();
 });
+
+it("allows choosing the target before entering a code without losing the reviewed total", async () => {
+  const { ui, add, open, type, apply, basket } = mount();
+  add("Essentials");
+  add("Engineering");
+  await open();
+  const select = basket().getByRole("combobox", { name: /Apply to/ });
+  const monthly = within(select).getByRole("option", { name: /Monthly/ }) as HTMLOptionElement;
+  fireEvent.change(select, { target: { value: monthly.value } });
+  expect(ui.getByTestId("reviewed")).toBeTruthy();
+  expect(basket().getByText(/EGP\s*1,100/)).toBeTruthy();
+  type("W");
+  type("");
+  await ui.findByTestId("reviewed");
+  expect(basket().getByText(/EGP\s*1,100/)).toBeTruthy();
+  type("WELCOME");
+  expect(ui.queryByTestId("reviewed")).toBeNull();
+  apply();
+  await ui.findByText("Code applied.");
+  expect(basket().getByText(/EGP\s*1,080/)).toBeTruthy();
+});
