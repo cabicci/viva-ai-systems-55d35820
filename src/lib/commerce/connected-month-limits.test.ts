@@ -518,7 +518,9 @@ it.each(["worker", "purchase", "contiguous", "reserved", "early"] as const)(
          WHERE a.id=$1 AND a.revoked_at IS NULL AND b.revoked_at IS NULL`,
         [first.id, next.order.id, Boolean(prior), mode === "early"],
       );
-      expect(rows).toEqual([{ preserved: true, contiguous: true, full: true, final_boundary: true }]);
+      expect(rows).toEqual([
+        { preserved: true, contiguous: true, full: true, final_boundary: true },
+      ]);
       const saved = await bookingRows(lab.user);
       expect(saved.marks).toHaveLength(1);
       await worker(0);
@@ -550,13 +552,15 @@ it.each(["equal", "before", "revoked", "ended", "partial", "kids", "year"] as co
           [first.id, mode === "before"],
         );
       } else if (mode === "year") {
-        await lab.db.query("UPDATE billing.commerce_orders SET billing_interval='year' WHERE id=$1", [
-          first.order.id,
-        ]);
+        await lab.db.query(
+          "UPDATE billing.commerce_orders SET billing_interval='year' WHERE id=$1",
+          [first.order.id],
+        );
       } else if (mode === "revoked") {
-        await lab.db.query("UPDATE billing.commerce_entitlements SET revoked_at=now() WHERE id=$1", [
-          first.id,
-        ]);
+        await lab.db.query(
+          "UPDATE billing.commerce_entitlements SET revoked_at=now() WHERE id=$1",
+          [first.id],
+        );
       } else if (mode === "partial" || mode === "kids") {
         await lab.db.query("UPDATE billing.free_access_windows SET targets=ARRAY[$1::text]", [
           mode === "kids" ? "line:kids" : "ai:business",
