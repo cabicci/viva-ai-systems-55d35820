@@ -59,7 +59,11 @@ export function PackageCatalogue({
     >
       <div className="mx-auto w-full max-w-7xl space-y-9 px-4 py-10 sm:px-6 md:py-16">
         <header className="mx-auto max-w-3xl space-y-4 text-center">
-          <h1 className="text-3xl font-black tracking-tight text-foreground sm:text-5xl">
+          <h1
+            id="package-plans-title"
+            tabIndex={-1}
+            className="text-3xl font-black tracking-tight text-foreground sm:text-5xl"
+          >
             {t("title")}
           </h1>
           {view?.cards.length ? (
@@ -141,7 +145,12 @@ export function PackageCatalogue({
                           {c.original && (
                             <span className="text-sm text-muted-foreground">{t("original")}</span>
                           )}
-                          <h3 dir="auto" id={"offer-" + c.packageId} className="text-xl font-black">
+                          <h3
+                            tabIndex={-1}
+                            dir="auto"
+                            id={"offer-" + c.packageId}
+                            className="text-xl font-black"
+                          >
                             {c.name}
                           </h3>
                           <p

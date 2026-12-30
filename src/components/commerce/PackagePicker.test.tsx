@@ -232,3 +232,52 @@ it.each(SUPPORTED_LOCALES)(
     expect(ui.getByText(getUiString(locale, "plans.catalogue.ready"))).toBeTruthy();
   },
 );
+
+it("keeps a title only for the reviewed courses and restores keyboard focus after removal", async () => {
+  const third = "curriculum:academic:C";
+  const alternative = offer("Next", [], [third]);
+  const catalog = [...rows, alternative];
+  const review = vi.fn(async (choices: PackageChoice[]) =>
+    packageReview(selectPackages(catalog, choices, ctx)),
+  );
+  const { ui, add, cart } = mount({
+    ...base,
+    source: {
+      ...source,
+      rows: catalog,
+      courses: { ...source.courses, [third]: names("Next course") },
+    },
+    review,
+    renderReviewed: (value) => <output data-testid="parent">{JSON.stringify(value)}</output>,
+  });
+
+  const output = () => JSON.parse(ui.getByTestId("parent").textContent!);
+  add("Workshop", "Permanent access");
+  add("Foundation", "Permanent access");
+  const name = await ui.findByRole("textbox");
+  fireEvent.change(name, { target: { value: "  First path  " } });
+  expect(output().titles).toEqual([{ beneficiaryId: user, label: "First path" }]);
+  expect(JSON.stringify(review.mock.calls)).not.toContain("First path");
+  add("Skills");
+  await ui.findByText(ready);
+  expect(output().titles[0].label).toBe("First path");
+  const remove = (label: string) =>
+    fireEvent.click(cart().getByRole("button", { name: "Remove " + label + " Myself" }));
+  remove("Foundation");
+  expect(document.activeElement?.id).toBe("choices-title");
+  await ui.findByText(ready);
+  expect(output().titles).toEqual([]);
+  add("Next", "Permanent access");
+  expect(((await ui.findByRole("textbox")) as HTMLInputElement).value).toBe("");
+  expect(output().titles[0].label).toBeNull();
+  fireEvent.change(ui.getByRole("textbox"), { target: { value: "Second path" } });
+  remove("Skills");
+  remove("Next");
+  remove("Workshop");
+  expect(document.activeElement?.id).toBe("offer-" + one.packageId);
+  expect(ui.queryByTestId("parent")).toBeNull();
+  add("Workshop", "Permanent access");
+  add("Next", "Permanent access");
+  expect(((await ui.findByRole("textbox")) as HTMLInputElement).value).toBe("");
+  expect(output().titles[0].label).toBeNull();
+});

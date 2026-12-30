@@ -85,7 +85,8 @@ export function packageText(d: PackageDraft, locale: SupportedLocale) {
 export const missingPackageText = (d: PackageDraft) =>
   SUPPORTED_LOCALES.filter((l) => !packageText(d, l));
 // Mirrors the database audience. Account and child eligibility remain server checks.
-export function packageAudience(d: PackageDraft) {
+export type PackageAudience = "self" | "child" | "either" | "mixed";
+export function packageAudience(d: PackageDraft): PackageAudience {
   const areas = new Set<string>(d.lines);
   for (const course of d.courses) areas.add(course.replace(/^curriculum:/, "").split(":")[0]);
   if (!areas.size) return "either";
@@ -93,11 +94,7 @@ export function packageAudience(d: PackageDraft) {
   return areas.size === 1 ? "child" : "mixed";
 }
 // Match package_recipient_ok after the server filters to authorized people.
-export function canReceivePackage(
-  audience: ReturnType<typeof packageAudience>,
-  principal: string,
-  recipient: string,
-) {
+export function canReceivePackage(audience: PackageAudience, principal: string, recipient: string) {
   return audience === "either" || audience === (principal === recipient ? "self" : "child");
 }
 export function canSchedule(d: PackageDraft) {

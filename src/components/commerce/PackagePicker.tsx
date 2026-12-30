@@ -1,4 +1,4 @@
-import { useId, useState, useEffect, useRef } from "react";
+import { useId, useState, useEffect, useRef, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useLocale } from "@/lib/locale/locale-context";
@@ -14,6 +14,12 @@ import type { PackageReview } from "@/lib/commerce/catalog/package-review";
 import { PackageCatalogue, type CatalogueLabel } from "./PackageCatalogue";
 
 type Person = { id: string; name: string };
+type LearningPath = Extract<PackageReview, { ok: true }>["paths"][number];
+const titleKey = (p: LearningPath) => JSON.stringify([p.beneficiaryId, [...p.courses].sort()]);
+export type ReviewedChoices = {
+  choices: PackageChoice[];
+  titles: { beneficiaryId: string; label: string | null }[];
+};
 export type PickerProps = {
   source: PublishedOffers;
   // The server supplies the allowed recipients and changes snapshot whenever
@@ -23,6 +29,9 @@ export type PickerProps = {
   snapshot: string;
   review: (choices: PackageChoice[]) => Promise<PackageReview>;
   onRetry: () => void;
+  // This outlet is only available for the exact reviewed choices. Path titles
+  // go to the parent separately, never into the price request.
+  renderReviewed?: (value: ReviewedChoices) => ReactNode;
 };
 type Translate = (key: CatalogueLabel) => string;
 const field =
@@ -222,7 +231,15 @@ function Basket({
       if (!current) return;
       try {
         const result = await latest.current(choices);
-        if (current) setAnswer({ request, items: choices, result });
+        if (current) {
+          if (result.ok) {
+            const active = new Set(result.paths.map(titleKey));
+            setNames((old) =>
+              Object.fromEntries(Object.entries(old).filter(([key]) => active.has(key))),
+            );
+          }
+          setAnswer({ request, items: choices, result });
+        }
       } catch {
         if (current)
           setAnswer({ request, items: choices, result: { ok: false, reason: "offline" } });
@@ -245,7 +262,7 @@ function Basket({
       aria-labelledby="choices-title"
       className="scroll-mt-40 space-y-4 rounded-3xl border border-primary/30 bg-card p-4 shadow-sm [overflow-wrap:anywhere] sm:p-6"
     >
-      <h2 id="choices-title" className="text-2xl font-black">
+      <h2 tabIndex={-1} id="choices-title" className="text-2xl font-black">
         {t("myChoices")}
       </h2>
       <ol className="divide-y">
@@ -313,7 +330,16 @@ function Basket({
                   aria-label={[t("remove"), card?.name ?? t("missingOffer"), person?.name].join(
                     " ",
                   )}
-                  onClick={() => update(choices.filter((_, i) => i !== index))}
+                  onClick={() => {
+                    const target =
+                      rows.length > 1
+                        ? "choices-title"
+                        : card
+                          ? "offer-" + card.packageId
+                          : "package-plans-title";
+                    document.getElementById(target)?.focus();
+                    update(choices.filter((_, i) => i !== index));
+                  }}
                 >
                   {t("remove")}
                 </Button>
@@ -351,14 +377,22 @@ function Basket({
                   key={person.id}
                   t={t}
                   person={person}
-                  value={names[person.id] ?? ""}
-                  onName={(name) => setNames((prev) => ({ ...prev, [person.id]: name }))}
+                  value={names[titleKey(path)] ?? ""}
+                  onName={(name) => setNames((prev) => ({ ...prev, [titleKey(path)]: name }))}
                   courseNames={path.courses.map(
                     (id) => labels.find((x) => x.target === id)?.name ?? t("missingOffer"),
                   )}
                 />
               );
             })}
+            {result.paths.every((p) => pathTitle.safeParse(names[titleKey(p)] ?? "").success) &&
+              props.renderReviewed?.({
+                choices: choices.filter((c) => !owned.has(slot(c))),
+                titles: result.paths.map((p) => ({
+                  beneficiaryId: p.beneficiaryId,
+                  label: names[titleKey(p)]?.trim() || null,
+                })),
+              })}
           </>
         ) : (
           <div className="space-y-2">
@@ -404,9 +438,11 @@ function Selection(props: PickerProps) {
           </>
         );
       }}
-      renderSelection={(cards) => (
-        <Basket props={props} choices={choices} update={update} cards={cards} t={t} />
-      )}
+      renderSelection={(cards) =>
+        choices.length ? (
+          <Basket props={props} choices={choices} update={update} cards={cards} t={t} />
+        ) : null
+      }
     />
   );
 }
