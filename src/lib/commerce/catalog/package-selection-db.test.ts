@@ -7,6 +7,8 @@ import { packagePrice, type PackageDraft } from "./package-editor";
 import type { PackagePolicy } from "./package-rates";
 import { confirmedTerms, selectPackages, type PackageChoice } from "./package-selection";
 import { packageReview } from "./package-review";
+import { membershipsForSession } from "./package-memberships.server";
+import { isolatedMemberships } from "./package-memberships.fixture";
 import { packageTiming, type CalendarRow } from "./package-calendar";
 
 const user = randomUUID(),
@@ -165,6 +167,7 @@ describe("one private selection from the current catalogue", () => {
     await db.exec(read("renewals"));
     await db.exec(read("access"));
     await db.exec(read("questions"));
+    await db.exec(read("memberships"));
     expect(await currentReaders()).toEqual(previousReaders);
     await db.exec(`INSERT INTO curriculum_private.courses(area,id,active_version) VALUES
  ('academic','AC-FUTURE',repeat('a',64)),('technical','TECH-NEW',repeat('b',64));
@@ -2021,6 +2024,204 @@ describe("one private selection from the current catalogue", () => {
       }),
     20000,
   );
+  function memberReader(
+    people: { id: string; name: string }[] = [{ id: user, name: "Parent" }],
+    actor: string = user,
+  ) {
+    return membershipsForSession(isolatedMemberships(db), actor, people, {}, true);
+  }
+  it(
+    "keeps a parent and child separate across reload, replay and withdrawal",
+    () =>
+      isolated(async () => {
+        const child = await childPlan();
+        await activate(await confirm([await seed(["technical"])]));
+        await confirm([await seed(["academic"])]);
+        const roster = [
+          { id: user, name: "Parent" },
+          { id: child, name: "Child" },
+          { id: sibling, name: "Other" },
+        ];
+        const family = memberReader(roster);
+        const view = await family.read("en");
+        expect(view.groups.map((p) => p.name)).toEqual(["Parent", "Child"]);
+        const pending = view.groups[0].items.find((i) => !i.active)!;
+        expect(pending.active).toBe(false);
+        expect(pending).not.toHaveProperty("timing");
+        expect(pending).not.toHaveProperty("balance");
+        expect(pending).not.toHaveProperty("stop");
+        const liveView = await membershipsForSession(
+          isolatedMemberships(db),
+          user,
+          roster,
+          {},
+        ).read("en");
+        expect(liveView.groups[0].items).toHaveLength(1);
+        expect(JSON.stringify(view.groups)).not.toContain(child);
+        for (const line of await selected())
+          expect(JSON.stringify(view.groups)).not.toContain(line.source_line);
+        const plan = view.groups[1].items[0];
+        if (!plan.active || !plan.accept) throw new Error("Expected child offer");
+        const enable = {
+          ref: plan.ref,
+          decision: "accept",
+          actionKey: plan.accept.key,
+          requestId: randomUUID(),
+        };
+        const stranger = memberReader(roster, sibling);
+        expect((await stranger.read("en")).groups).toEqual([]);
+        await expect(isolated(() => stranger.change(enable))).rejects.toThrow(
+          "RENEWAL_UNAVAILABLE",
+        );
+        expect(await family.change(enable)).toBe(1);
+        const active = (await family.read("en")).groups[1].items[0];
+        if (!active.active || !active.stop) throw new Error("Expected stop");
+        const stop = {
+          ref: active.ref,
+          decision: "stop",
+          actionKey: active.stop,
+          requestId: randomUUID(),
+        };
+        const parent = view.groups[0].items.find((x) => x.active)!;
+        expect(await family.change(stop)).toBe(2);
+        expect(await family.change(stop)).toBe(2);
+        await expect(isolated(() => family.change({ ...stop, ref: parent.ref }))).rejects.toThrow(
+          "REQUEST_CHANGED",
+        );
+        await expect(
+          isolated(() => family.change({ ...stop, requestId: randomUUID() })),
+        ).rejects.toThrow("STALE_RENEWAL");
+        expect(
+          (await db.query("SELECT count(*)::int AS n FROM billing.package_renewal_events")).rows[0],
+        ).toEqual({ n: 2 });
+        const reloaded = await memberReader(roster).read("en");
+        expect(reloaded.groups[0]).toEqual(view.groups[0]);
+        const stopped = reloaded.groups[1].items[0];
+        if (!stopped.active || !stopped.accept) throw new Error("Expected fresh offer");
+        expect(stopped.timing.rights).toEqual(active.timing.rights);
+        expect(stopped.timing.renewal.state).toBe("stopped");
+        expect(stopped.accept.amountMinor).toBe(plan.accept.amountMinor);
+        expect(
+          await family.change({
+            ...enable,
+            requestId: randomUUID(),
+            actionKey: stopped.accept.key,
+          }),
+        ).toBe(3);
+        expect(await family.change(stop)).toBe(2);
+        expect((await schedule(user, child))[0].state).toBe("confirmed");
+        await db.query("SELECT public.kids_parent_withdraw_consent($1)", [child]);
+        expect((await family.read("en")).groups.map((g) => g.name)).toEqual(["Parent"]);
+        expect(await periods(user, child)).toEqual([]);
+      }),
+    30000,
+  );
+  it(
+    "rejects an obsolete offer and never takes the buyer or terms from the button",
+    () =>
+      isolated(async () => {
+        const item = await seed(["ai"]);
+        await activate(await confirm([item]));
+        const account = memberReader();
+        const plan = (await account.read("en")).groups[0].items[0];
+        if (!plan.active || !plan.accept) throw new Error("Expected offer");
+        const command = {
+          ref: plan.ref,
+          actionKey: plan.accept.key,
+          decision: "accept",
+          requestId: randomUUID(),
+        };
+        await expect(account.change({ ...command, amountMinor: 1 })).rejects.toThrow();
+        await expect(account.change({ ...command, buyer: sibling })).rejects.toThrow();
+        await activate(await confirm([item]));
+        await expect(isolated(() => account.change(command))).rejects.toThrow("STALE_RENEWAL");
+        expect((await schedule()).every((s) => s.state === "needsConsent")).toBe(true);
+        const fresh = (await account.read("en")).groups[0].items.find((p) => p.ref === plan.ref)!;
+        if (!fresh.active || !fresh.accept) throw new Error("Expected changed offer");
+        expect(fresh.accept.due).toBeGreaterThan(plan.accept.due);
+        expect(fresh.accept.key).not.toBe(plan.accept.key);
+      }),
+    20000,
+  );
+  it(
+    "reads reservations, delivery, release and frozen credit from the same ledger without allocating rows",
+    () =>
+      isolated(async () => {
+        await startQuota();
+        const remaining = async () => {
+          const row = (await memberReader().read("en")).groups[0].items[0];
+          if (!row.active) throw new Error("Expected credit");
+          return row.balance;
+        };
+        expect(await remaining()).toMatchObject({
+          used: 0,
+          reserved: 0,
+          remaining: 20,
+          status: "active",
+        });
+        expect(await usage()).toEqual([]);
+        const id = randomUUID();
+        await hold(id);
+        expect(await remaining()).toMatchObject({ used: 0, reserved: 1, remaining: 19 });
+        await simulateAnswer(id);
+        await settle(id);
+        expect(await remaining()).toMatchObject({ used: 1, reserved: 0, remaining: 19 });
+        const cancelled = randomUUID();
+        await hold(cancelled);
+        expect(await remaining()).toMatchObject({ used: 1, reserved: 1, remaining: 18 });
+        await settle(cancelled, "system_failure");
+        expect(await remaining()).toMatchObject({ used: 1, reserved: 0, remaining: 19 });
+        await db.exec(
+          "INSERT INTO billing.free_access_windows(title,targets,starts_at,ends_at,enabled,assistant_questions) VALUES('Account freeze',ARRAY['line:academic'],now()-interval '1 hour',now()+interval '1 day',true,2)",
+        );
+        expect(await remaining()).toMatchObject({
+          used: 1,
+          reserved: 0,
+          remaining: 19,
+          status: "paused",
+        });
+        expect(await usage()).toEqual([{ used: 1, reserved: 0, unit_limit: 20 }]);
+      }),
+    20000,
+  );
+  it(
+    "defers the second allowance exactly at a database cycle boundary and shields permanent rights",
+    () =>
+      isolated(async () => {
+        const row = await seed(["ai"], [], "schedule", [packagePrice("EGP", "year", "500")]);
+        await activate(await confirm([row]));
+        await activate(await confirm([await seed([], [tech])]));
+        await db.query(
+          `INSERT INTO billing.free_access_windows(title,targets,starts_at,ends_at,enabled,assistant_questions)
+ SELECT 'At boundary',ARRAY['line:ai'],ends_at,ends_at+interval '10 days',true,2
+ FROM billing.package_periods($1,$1) WHERE questions>0 AND cycle=1`,
+          [user],
+        );
+        const parts = await readDates(null);
+        const first = parts.find((r) => r.questions > 0 && r.cycle === 1)!;
+        const second = parts.find((r) => r.cycle === 2)!;
+        expect(second.starts_at!.getTime()).toBeGreaterThan(first.ends_at!.getTime());
+        const view = await memberReader().read("en");
+        const annual = view.groups[0].items.find((i) => i.term === "year")!;
+        const permanent = view.groups[0].items.find((i) => i.term === "permanent")!;
+        if (!annual.active || !permanent.active) throw new Error("Expected activated plans");
+        expect(annual.timing.rights.find((r) => r.questions > 0)?.nextCycle).toBe(
+          second.starts_at!.getTime(),
+        );
+        expect(permanent.timing.rights[0]).toMatchObject({ status: "permanent", ends: null });
+        expect(permanent.accept).toBeNull();
+        expect(permanent.stop).toBeNull();
+        expect(permanent.balance).toBeNull();
+        expect(
+          (
+            await db.query(
+              "SELECT p.proname FROM pg_proc p CROSS JOIN unnest(ARRAY['anon','authenticated','service_role']) actor WHERE p.pronamespace='billing'::regnamespace AND p.proname IN ('package_membership_key','package_memberships','package_membership_change') AND has_function_privilege(actor,p.oid,'EXECUTE')",
+            )
+          ).rows,
+        ).toEqual([]);
+      }),
+    20000,
+  );
   it("keeps the new reader and writer private and reverses an unused installation", () =>
     isolated(async () => {
       expect(
@@ -2030,6 +2231,7 @@ describe("one private selection from the current catalogue", () => {
           )
         ).rows,
       ).toEqual([{ read: false, write: false, rename: false }]);
+      await db.exec(read("memberships.rollback"));
       await db.exec(read("questions.rollback"));
       await db.exec(read("access.rollback"));
       await db.exec(read("renewals.rollback"));

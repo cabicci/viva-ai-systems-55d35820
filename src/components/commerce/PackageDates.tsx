@@ -19,20 +19,24 @@ const formatters = {
   ar: new Intl.DateTimeFormat("ar-EG", options),
 };
 
+export function CairoInstant({ ms }: { ms: number }) {
+  const { locale } = useLocale();
+  return (
+    <time className="tabular-nums" dateTime={new Date(ms).toISOString()}>
+      {formatters[locale === "en" ? "en" : "ar"].format(ms)}
+    </time>
+  );
+}
 export function PackageDates({
   timing,
   components,
 }: {
   timing: PackageTiming;
-  components: readonly (string | undefined)[];
+  components: readonly (string | undefined | null)[];
 }) {
   const { locale } = useLocale();
   const t = (key: CatalogueLabel) => getUiString(locale, `plans.catalogue.${key}`);
-  const date = (ms: number) => (
-    <time className="tabular-nums" dateTime={new Date(ms).toISOString()}>
-      {formatters[locale === "en" ? "en" : "ar"].format(ms)}
-    </time>
-  );
+  const date = (ms: number) => <CairoInstant ms={ms} />;
   const r = timing.renewal;
   return (
     <section className="mt-3 space-y-3 rounded-2xl border border-border bg-background p-4 text-sm">
