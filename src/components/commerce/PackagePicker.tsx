@@ -305,6 +305,7 @@ function Basket({
   );
   const error = result && !result.ok ? message(result.reason) : null;
   const edit = (value: string, target: string) => {
+    setAnswer(undefined);
     setCode(value);
     setCoupon({ items: choices, snapshot, groups, group: target, editing: !!value });
   };

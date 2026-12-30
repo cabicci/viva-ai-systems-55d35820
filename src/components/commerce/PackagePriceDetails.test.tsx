@@ -203,3 +203,29 @@ it.each(SUPPORTED_LOCALES)(
     expect(basket().queryByText(getUiString(locale, "plans.catalogue.nextPrice"))).toBeNull();
   },
 );
+
+it("does not revive a previous quote when the code is erased by keyboard", async () => {
+  let send!: (value: PackageReview) => void;
+  const deferred = new Promise<PackageReview>((resolve) => {
+    send = resolve;
+  });
+  const review = vi
+    .fn(async (s: PackageChoice[], d?: RequestedDiscount) => read(s, d))
+    .mockImplementationOnce(async (s) => read(s))
+    .mockImplementationOnce(() => deferred);
+  const { ui, add, open, type, basket } = mount(review);
+  add("Essentials");
+  await open();
+  expect(ui.getByTestId("reviewed")).toBeTruthy();
+  type("W");
+  type("");
+  await waitFor(() => expect(review).toHaveBeenCalledTimes(2));
+  expect(ui.queryByTestId("reviewed")).toBeNull();
+  expect(basket().queryByText("Total due now")).toBeNull();
+  await act(async () => {
+    send(read(review.mock.calls[1][0]));
+    await deferred;
+  });
+  expect(ui.getByTestId("reviewed")).toBeTruthy();
+  expect(basket().getByText("Total due now")).toBeTruthy();
+});

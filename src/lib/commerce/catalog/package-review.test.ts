@@ -131,6 +131,13 @@ it("does not create a bundle across two children and attributes each amount to t
 it("never discloses why a private or expired code did not apply", () => {
   for (const rule of [
     { ...coupon, person: b },
+    {
+      ...coupon,
+      kind: "invitation" as const,
+      person: b,
+      bps: 10000,
+      packageIds: [first.packageId],
+    },
     { ...coupon, endsAtMs: 20 },
   ]) {
     const result = selectPackages(
