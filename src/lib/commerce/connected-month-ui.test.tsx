@@ -313,6 +313,8 @@ async function journey(lab: MonthLab) {
         expect(client.isFetching()).toBe(0);
       });
       expect(pending.querySelector("time")).toBeNull();
+      expect(within(pending).queryByRole("link", { name: w.renew })).toBeNull();
+      expect(pending).not.toHaveTextContent(w.noAutopay);
       await settle();
       readCount = uiCalls("order").length;
       listCount = uiCalls("my_list").length;
@@ -323,6 +325,12 @@ async function journey(lab: MonthLab) {
     await lab.confirm(order.id);
     await lab.confirm(order.id);
     const expected = await lab.expectedDates(order.id);
+    // Keep the display on the scheduled side even if the runner is slow.
+    // PostgreSQL owns the actual boundaries and timers continue to run.
+    if (lab.campaignEnd) {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(Date.parse(lab.campaignEnd) - 1000);
+    }
     const account = waiting ?? mount(Payments, client);
     if (waiting) {
       expect(uiCalls("order")).toHaveLength(readCount);
@@ -375,7 +383,17 @@ async function journey(lab: MonthLab) {
       expect
         .soft(Date.parse(right.starts_at), "paid time starts after free access")
         .toBe(Date.parse(lab.campaignEnd));
+      expect(receipt.queryByRole("link", { name: w.renew })).toBeNull();
+      expect(article).not.toHaveTextContent(w.noAutopay);
+    } else {
+      expect(receipt.getByText(w.active)).toBeVisible();
+      expect(receipt.getByRole("link", { name: w.renew })).toHaveAttribute(
+        "href",
+        "/pricing?locale=" + locale,
+      );
+      expect(article).toHaveTextContent(w.noAutopay);
     }
+    if (lab.campaignEnd) vi.useRealTimers();
     const times = article.querySelectorAll("time[datetime]");
     expect(times).toHaveLength(2);
     for (const [i, raw, wanted] of [
@@ -387,6 +405,9 @@ async function journey(lab: MonthLab) {
         .soft(compact(article.textContent!), "Cairo day on this receipt " + i)
         .toContain(compact(cairoDay(wanted)));
       expect.soft(Date.parse(times[i].getAttribute("datetime") ?? "")).toBe(Date.parse(wanted));
+      expect(compact(times[i].textContent!)).toContain(
+        compact(new Date(wanted).toLocaleTimeString(locale, { timeZone: "Africa/Cairo" })),
+      );
     }
     await settle();
     const allocations = await lab.db.query<{ amount_minor: number }>(
@@ -419,6 +440,7 @@ async function journey(lab: MonthLab) {
   } catch (error) {
     throw transport.failures[0] ?? error;
   } finally {
+    if (vi.isFakeTimers()) vi.useRealTimers();
     cleanup();
     client.clear();
     focusManager.setFocused(undefined);

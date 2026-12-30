@@ -36,8 +36,18 @@ it.each([
 ] as const)("shows Cairo dates and state in %s", (locale, future, zone) => {
   vi.useFakeTimers();
   vi.setSystemTime(Date.parse(access.starts_at) - 1);
-  const page = render(<AccessDates access={access} locale={locale} />);
+  const w = commerceCopy(locale);
+  const content = (
+    <p>
+      {w.noAutopay} <a href="/pricing">{w.renew}</a>
+    </p>
+  );
+  const page = render(
+    <AccessDates access={access} locale={locale} renewal={{ interval: "month", content }} />,
+  );
   expect(page.getByText(future)).toBeVisible();
+  expect(page.queryByRole("link")).toBeNull();
+  expect(page.queryByText(w.noAutopay)).toBeNull();
   expect(page.container).toHaveTextContent(zone);
   const times = page.container.querySelectorAll("time");
   expect(times).toHaveLength(2);
@@ -54,6 +64,8 @@ it.each([
   });
   expect(page.queryByText(future)).toBeNull();
   expect(page.getByText(commerceCopy(locale).active)).toBeVisible();
+  expect(page.getByRole("link", { name: w.renew })).toBeVisible();
+  expect(page.getByText(w.noAutopay)).toBeVisible();
   // The 28-day interval crosses the maximum delay of a single browser timer.
   act(() => {
     vi.advanceTimersByTime(Date.parse(access.ends_at) - Date.parse(access.starts_at) - 1);
@@ -63,6 +75,32 @@ it.each([
     vi.advanceTimersByTime(1);
   });
   expect(page.getByText(commerceCopy(locale).expired)).toBeVisible();
+  expect(page.getByRole("link", { name: w.renew })).toBeVisible();
+  expect(page.getByText(w.noAutopay)).toBeVisible();
+});
+
+it("waits for the exact end of annual access before showing renewal", () => {
+  vi.useFakeTimers();
+  const annual = { ...access, ends_at: "2028-01-31T22:15:30.000Z" };
+  vi.setSystemTime(Date.parse(annual.ends_at) - 1);
+  const w = commerceCopy("en");
+  const content = (
+    <p>
+      {w.noAutopay} <a href="/pricing">{w.renew}</a>
+    </p>
+  );
+  const page = render(
+    <AccessDates access={annual} locale="en" renewal={{ interval: "year", content }} />,
+  );
+  expect(page.getByText(w.active)).toBeVisible();
+  expect(page.queryByRole("link")).toBeNull();
+  expect(page.queryByText(w.noAutopay)).toBeNull();
+  act(() => {
+    vi.advanceTimersByTime(1);
+  });
+  expect(page.getByText(w.expired)).toBeVisible();
+  expect(page.getByRole("link", { name: w.renew })).toBeVisible();
+  expect(page.getByText(w.noAutopay)).toBeVisible();
 });
 
 it("cancels the pending boundary when the receipt closes", () => {

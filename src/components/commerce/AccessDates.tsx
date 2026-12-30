@@ -1,4 +1,4 @@
-import { useEffect, useReducer } from "react";
+import { useEffect, useReducer, type ReactNode } from "react";
 import type { Entitlement } from "@/lib/commerce/contracts";
 import { accessState, commerceCopy } from "@/lib/commerce/copy";
 import type { SupportedLocale } from "@/lib/locale/types";
@@ -30,7 +30,15 @@ const labels = {
   },
 };
 
-export function AccessDates({ access, locale }: { access: Entitlement; locale: SupportedLocale }) {
+export function AccessDates({
+  access,
+  locale,
+  renewal,
+}: {
+  access: Entitlement;
+  locale: SupportedLocale;
+  renewal?: { interval: "month" | "year"; content: ReactNode };
+}) {
   const text = labels[locale];
   const state = accessState(access);
   const start = new Date(access.starts_at);
@@ -38,9 +46,9 @@ export function AccessDates({ access, locale }: { access: Entitlement; locale: S
   const [, refreshLabel] = useReducer((tick: number) => tick + 1, 0);
   const deadline =
     state === "scheduled" ? start.getTime() : state === "active" ? end.getTime() : null;
-  const valid = start < end;
+  const valid = !!access.starts_at && !!access.ends_at && start < end;
 
-  // The clock only refreshes the label for an existing right. Access stays server-controlled.
+  // The clock only refreshes the display. Access stays server-controlled.
   useEffect(() => {
     if (!valid || deadline === null) return;
     const target = deadline;
@@ -82,6 +90,9 @@ export function AccessDates({ access, locale }: { access: Entitlement; locale: S
       <p>
         {text.end}: {boundary(end)}
       </p>
+      {renewal &&
+        (state === "expired" || (state === "active" && renewal.interval === "month")) &&
+        renewal.content}
     </div>
   );
 }

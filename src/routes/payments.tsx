@@ -20,6 +20,7 @@ import { Sidebar } from "@/components/dashboard/Sidebar";
 import { Button } from "@/components/ui/button";
 import { RedeemOffer } from "@/components/commerce/RedeemOffer";
 import { orderAccess } from "@/lib/commerce/order-access";
+import { PAID_PURCHASES_PAUSED } from "@/lib/commerce/purchase-policy";
 import { AccessDates } from "@/components/commerce/AccessDates";
 import { ReceiptUpload, ReceiptView } from "@/components/commerce/ReceiptUpload";
 import { useUiString } from "@/lib/locale/use-ui-strings";
@@ -67,6 +68,11 @@ function PaymentRoute() {
         </AuthSessionGate>
       </main>
     </div>
+  );
+}
+function ErrorMark() {
+  return (
+    <span aria-hidden="true" className="me-2 inline-block size-2 rounded-full bg-destructive" />
   );
 }
 function Payments() {
@@ -124,6 +130,36 @@ function Payments() {
         entitlement: mine && user ? orderAccess(linked, mine.entitlements, user.id) : undefined,
       };
     });
+  function renewalFor(order: Order) {
+    const { billing_interval: interval, entitlement } = order;
+    if (
+      PAID_PURCHASES_PAUSED ||
+      order.review_status !== "confirmed" ||
+      (order.package !== "pro" && order.package !== "pro_plus") ||
+      (interval !== "month" && interval !== "year") ||
+      !["bank", "wallet", "instapay"].includes(order.method) ||
+      !(order.final_minor > 0) ||
+      order.group_id !== null ||
+      order.commercial_purchase_id ||
+      order.commercial_purchase ||
+      !entitlement ||
+      entitlement.order_id !== order.id ||
+      entitlement.grant_id !== null ||
+      entitlement.revoked_at !== null
+    )
+      return;
+    return {
+      interval,
+      content: (
+        <p>
+          {w.noAutopay}{" "}
+          <Link to="/pricing" search={{ locale }} className="text-foreground underline">
+            {w.renew}
+          </Link>
+        </p>
+      ),
+    } as const;
+  }
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: ["commerce-my", user?.id] });
     void qc.invalidateQueries({ queryKey: ["user-subscription"] });
@@ -147,7 +183,7 @@ function Payments() {
       <h1 className="text-2xl font-bold">{w.orders}</h1>
       <div className="flex gap-3">
         <Button onClick={refresh}>{w.refresh}</Button>
-        <Link to="/pricing" search={{ locale }} className="text-primary underline">
+        <Link to="/pricing" search={{ locale }} className="text-foreground underline">
           {w.package}
         </Link>
       </div>
@@ -155,19 +191,21 @@ function Payments() {
         <Link
           to="/payments"
           search={{ locale, order: undefined }}
-          className="block text-primary underline"
+          className="block text-foreground underline"
         >
           {w.all}
         </Link>
       )}
       {error && (
-        <p role="alert" className="text-destructive">
+        <p role="alert" className="text-foreground">
+          <ErrorMark />
           {error}
         </p>
       )}
       {(rows.isError || (targetOrderId && target.isError)) && (
-        <div role="alert" className="space-y-2 text-destructive">
+        <div role="alert" className="space-y-2 text-foreground">
           <p>
+            <ErrorMark />
             {t(
               targetOrderId && target.isError
                 ? "payments.state.requestedError"
@@ -228,7 +266,9 @@ function Payments() {
                 ? w.complimentary
                 : (w[o.review_status as "pending"] ?? o.review_status)}
             </p>
-            {o.entitlement && <AccessDates access={o.entitlement} locale={locale} />}
+            {o.entitlement && (
+              <AccessDates access={o.entitlement} locale={locale} renewal={renewalFor(o)} />
+            )}
             <p>{o.review_reason}</p>
             {o.commercial_purchase && (
               <p>
@@ -260,7 +300,7 @@ function Payments() {
                   <Link
                     to="/contact"
                     search={{ locale }}
-                    className="inline-flex min-h-11 items-center font-bold text-primary underline"
+                    className="inline-flex min-h-11 items-center font-bold text-foreground underline"
                   >
                     {t("nav.contact")}
                   </Link>
@@ -271,17 +311,25 @@ function Payments() {
               !o.entitlement &&
               !o.commercial_purchase_id &&
               rows.isSuccess && (
-                <Link to="/kids/family" search={{ locale }} className="block underline">
+                <Link
+                  to="/kids/family"
+                  search={{ locale }}
+                  className="block text-foreground underline"
+                >
                   {w.kids}
                 </Link>
               )}
             {o.review_status === "confirmed" && o.package === "academic" && (
-              <Link to="/academic" search={{ locale }} className="block underline">
+              <Link to="/academic" search={{ locale }} className="block text-foreground underline">
                 Masaarat Academic
               </Link>
             )}
             {o.review_status === "confirmed" && o.package === "technical" && (
-              <Link to="/technical/curriculum" search={{ locale }} className="block underline">
+              <Link
+                to="/technical/curriculum"
+                search={{ locale }}
+                className="block text-foreground underline"
+              >
                 Masaarat TECH
               </Link>
             )}
@@ -309,14 +357,6 @@ function Payments() {
               </>
             )}
             {targetOrderId ? <ReceiptList order={o} /> : <OrderReceipts id={o.id} />}
-            {o.review_status === "confirmed" && !o.commercial_purchase_id && (
-              <p>
-                {w.noAutopay}{" "}
-                <Link to="/pricing" search={{ locale }} className="underline">
-                  {w.renew}
-                </Link>
-              </p>
-            )}
           </article>
         ))}
       </section>
@@ -416,7 +456,8 @@ function MailPreferences() {
           : "أوافق على استقبال عروض مسارات بالبريد"}
       </label>
       {(failed || offers.isError) && (
-        <p role="alert">
+        <p role="alert" className="text-foreground">
+          <ErrorMark />
           {locale === "en"
             ? "Could not update offer emails."
             : "تعذر تحميل أو حفظ إعداد رسائل العروض."}
