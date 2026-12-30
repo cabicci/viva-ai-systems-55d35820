@@ -342,6 +342,124 @@ async function adjacentCampaign(first: FirstMonth) {
   expect(await schedule(first, second.order.id, 2)).toEqual(moved);
 }
 
+async function listedWindows() {
+  await lab.actor(lab.admin);
+  const { rows } = await lab.db.query<{ id: string; version: number; start: Date; finish: Date }>(
+    `SELECT item->>'id' AS id,(item->>'version')::int AS version,
+       (item->>'starts_at')::timestamptz AS start,(item->>'ends_at')::timestamptz AS finish
+     FROM jsonb_array_elements(public.free_access_window_command('list','{}'::jsonb)->'windows')
+       AS v(item)
+     WHERE item->>'status'='active' AND item->'targets'='["platform"]'::jsonb
+     ORDER BY (item->>'starts_at')::timestamptz`,
+  );
+  return rows;
+}
+
+it.each(["overlap", "reverse", "extend", "contained"] as const)(
+  "preserves fifteen distinct free days and the full reserved month (%s)",
+  async (mode) => {
+    await lab.db.exec("SAVEPOINT covered_days; SET LOCAL TIME ZONE 'UTC'");
+    try {
+      const first = await earlierPaidMonth(false);
+      const { rows: seed } = await lab.db.query<{ anchor: Date; original: string }>(
+        `SELECT date_trunc('minute',now()) AS anchor,ends_at::text AS original
+         FROM billing.commerce_entitlements WHERE id=$1`,
+        [first.id],
+      );
+      const day = (n: number) => new Date(seed[0].anchor.getTime() + n * 86400000);
+      const early = { start: day(-5), finish: day(5) };
+      const late = { start: day(0), finish: day(10) };
+      const whole = { start: day(-5), finish: day(10) };
+      const inside = { start: day(0), finish: day(5) };
+      const initial = mode === "reverse" ? late : mode === "contained" ? whole : early;
+      await campaign(initial.start, initial.finish);
+      const listed = await listedWindows();
+      expect(listed).toEqual([{ ...initial, id: expect.any(String), version: 1 }]);
+      await worker(1);
+      const second = await purchase();
+      const booked = await schedule(first, second.order.id);
+
+      if (mode === "extend") {
+        await lab.actor(lab.admin);
+        await lab.db.query(
+          `SELECT public.free_access_window_command('update',
+             (item-'status'-'version') || jsonb_build_object('key',$1::uuid,
+               'expected_version',item->'version','ends_at',$2::timestamptz))
+           FROM jsonb_array_elements(public.free_access_window_command('list','{}'::jsonb)->'windows')
+             AS v(item) WHERE item->>'id'=$3`,
+          [randomUUID(), whole.finish.toISOString(), listed[0].id],
+        );
+        expect(await listedWindows()).toEqual([{ ...whole, id: listed[0].id, version: 2 }]);
+      } else {
+        const added = mode === "reverse" ? early : mode === "contained" ? inside : late;
+        await campaign(added.start, added.finish);
+        const windows = await listedWindows();
+        const extra = { ...added, id: expect.any(String), version: 1 };
+        expect(windows).toEqual(mode === "reverse" ? [extra, listed[0]] : [listed[0], extra]);
+        expect(windows[0].id).not.toBe(windows[1].id);
+      }
+
+      // Measure the buyer's actual extension before checking the worker response.
+      // The initial booking already accounts for ten days (fifteen for containment).
+      await lab.actor(lab.user, true);
+      await lab.db.exec("SET LOCAL ROLE service_role");
+      const { rows: run } = await lab.db.query<{ result: { failed?: number } }>(
+        "SELECT public.award_campaign_manual_time() AS result",
+      );
+      await lab.db.exec("RESET ROLE");
+      const { rows: delta } = await lab.db.query<{ days: number }>(
+        `SELECT extract(epoch FROM (ends_at-$2::timestamptz))::double precision/86400 AS days
+         FROM billing.commerce_entitlements WHERE id=$1`,
+        [first.id, seed[0].original],
+      );
+      expect(run[0].result.failed ?? 0).toBe(0);
+      expect(delta[0].days).toBe(15);
+
+      const { rows } = await lab.db.query(
+        `SELECT a.starts_at=$3::timestamptz AS anchored,a.ends_at=b.starts_at AS contiguous,
+           b.starts_at=$4::timestamptz+make_interval(days=>$7::int) AS shifted_start,
+           b.ends_at=$5::timestamptz+make_interval(days=>$7::int) AS shifted_end,
+           b.ends_at-b.starts_at=$5::timestamptz-$4::timestamptz AS full,
+           c.paused,c.elapsed=interval '15 days' AS elapsed,c.paid_until=a.ends_at AS paid_until
+         FROM billing.commerce_entitlements a JOIN billing.commerce_entitlements b
+           ON b.user_id=a.user_id AND b.package=a.package
+         CROSS JOIN LATERAL billing.campaign_paid_clock(
+           a.user_id,'commerce:'||a.id::text,a.starts_at,'ai',NULL,$6::timestamptz
+         ) c WHERE a.id=$1 AND b.order_id=$2 AND a.revoked_at IS NULL AND b.revoked_at IS NULL`,
+        [
+          first.id,
+          second.order.id,
+          booked.first_start,
+          booked.second_start,
+          booked.second_end,
+          whole.finish.toISOString(),
+          mode === "contained" ? 0 : 5,
+        ],
+      );
+      expect(rows).toEqual([
+        {
+          anchored: true,
+          contiguous: true,
+          shifted_start: true,
+          shifted_end: true,
+          full: true,
+          paused: false,
+          elapsed: true,
+          paid_until: true,
+        },
+      ]);
+      const saved = await bookingRows(lab.user);
+      expect(saved.terms).toHaveLength(2);
+      if (mode === "extend") expect(saved.marks).toHaveLength(1);
+      await worker(0);
+      expect(await bookingRows(lab.user)).toEqual(saved);
+    } finally {
+      await lab.db.exec("ROLLBACK TO SAVEPOINT covered_days; RELEASE SAVEPOINT covered_days");
+    }
+  },
+  15_000,
+);
+
 async function withoutPreviousTerm() {
   // Another eligible buyer must remain untouched until the global worker runs.
   const other = await earlierPaidMonth(false, lab.other);
