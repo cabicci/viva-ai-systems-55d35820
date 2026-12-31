@@ -112,7 +112,7 @@ async function scheduleEditions(db: DB) {
     expect(ui.queryByLabelText("Task reviews")).toBeNull();
     change("Questions per month", "20");
     fireEvent.click(ui.getByText("Save draft"));
-    await ui.findByText("Saved in the private workspace.", {}, { timeout: 5000 });
+    await ui.findByText("Draft saved.", {}, { timeout: 5000 });
     cleanup();
   }
   // Run against the real clock. The admin editor accepts whole Cairo minutes.
@@ -125,7 +125,7 @@ async function scheduleEditions(db: DB) {
       target: { value: utcToCairoInput(new Date(start).toISOString()) },
     });
     fireEvent.click(ui.getByRole("button", { name: "Schedule this version" }));
-    await ui.findByText("Saved in the private workspace.", {}, { timeout: 5000 });
+    await ui.findByText("Version scheduled.", {}, { timeout: 5000 });
     cleanup();
   }
   const scheduled = (await read()).filter((r) => r.action === "schedule");

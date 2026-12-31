@@ -53,8 +53,15 @@ it("lets an admin prepare packages without enabling purchases in all locales", a
       expect(
         ui.getByText(
           en
-            ? /does not change student access or prices/
-            : /مش بيغيّروا أسعار الطلاب أو اشتراكاتهم/,
+            ? /Only admins can see drafts.*prices may appear on the pricing page.*does not open sales or change existing subscriptions/
+            : /المسودة للإدارة بس.*أسعارها ممكن تظهر في صفحة الأسعار.*ما بتفتحش البيع ولا بتغيّر الاشتراكات الحالية/,
+        ),
+      ).toBeTruthy();
+      expect(
+        ui.getByText(
+          en
+            ? /replaced or stopped.*discount cards.*pending quotes/
+            : /تتبدّل أو تتوقف.*بطاقات الخصم.*عروض أسعارها/,
         ),
       ).toBeTruthy();
       fireEvent.click(ui.getByText(en ? "New package" : "باقة جديدة"));
@@ -73,7 +80,9 @@ it("lets an admin prepare packages without enabling purchases in all locales", a
         target: { value: "245.50" },
       });
       fireEvent.click(ui.getByText(en ? "Save draft" : "حفظ المسودة"));
-      await ui.findByRole("status");
+      expect((await ui.findByRole("status")).textContent).toBe(
+        en ? "Draft saved." : "المسودة اتحفظت.",
+      );
       expect(submit).toHaveBeenCalledTimes(1);
       expect(submit.mock.calls[0][0]).toMatchObject({
         action: "save",
@@ -173,7 +182,7 @@ it("saves, reopens, schedules, revises and stops in a disposable database throug
     tap("Review draft");
     change("Start time in Cairo", time(1));
     tap("Schedule this version");
-    await saved();
+    expect((await saved()).textContent).toBe("Version scheduled.");
     tap("Edit a copy");
     expect((ui.getByLabelText("Annual · EGP") as HTMLInputElement).value).toBe("600.00");
     change("Package name", "Version two");
@@ -184,7 +193,7 @@ it("saves, reopens, schedules, revises and stops in a disposable database throug
     expect(within(ui.container).getByText("AI basics")).toBeTruthy();
     change("Stop time in Cairo", time(2));
     tap("Confirm scheduled stop");
-    await saved();
+    expect((await saved()).textContent).toBe("Stop scheduled.");
     const rows = await read();
     expect(rows.map((r) => r.action)).toEqual(["stop", "save", "schedule"]);
     expect(rows[1].draft.name).toBe("Version two");
@@ -204,11 +213,11 @@ it("saves, reopens, schedules, revises and stops in a disposable database throug
     expect((await read())[0].revision).toBe(5);
     tap("Cancel pending stop");
     tap("Confirm cancellation");
-    await saved();
+    expect((await saved()).textContent).toBe("Schedule cancelled.");
     expect((await read()).map((r) => r.revision)).toEqual([6, 4, 3]);
     tap("Cancel pending start");
     tap("Confirm cancellation");
-    await saved();
+    expect((await saved()).textContent).toBe("Schedule cancelled.");
     expect((await read()).map((r) => r.revision)).toEqual([7, 4]);
     tap("Review draft");
     expect(ui.getByText("Version two")).toBeTruthy();

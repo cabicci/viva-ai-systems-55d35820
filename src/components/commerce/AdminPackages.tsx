@@ -220,7 +220,13 @@ export function PackageWorkspace({ locale, rows, targets, submit, reload }: Edit
       valid = true;
       await submit(cmd);
       reset();
-      setNotice(en ? "Saved in the private workspace." : "اتحفظت في مساحة التحضير بس.");
+      const messages = {
+        save: en ? "Draft saved." : "المسودة اتحفظت.",
+        schedule: en ? "Version scheduled." : "اتحدّد ميعاد بدء النسخة.",
+        stop: en ? "Stop scheduled." : "اتحدّد ميعاد إيقاف الباقة.",
+        cancel: en ? "Schedule cancelled." : "اتلغى الموعد.",
+      };
+      setNotice(messages[cmd.action]);
     } catch (err) {
       const conflict = err instanceof Error && err.message.includes("STALE_PACKAGE");
       setStale(conflict);
@@ -316,8 +322,13 @@ export function PackageWorkspace({ locale, rows, targets, submit, reload }: Edit
     <Panel title={en ? "Package workspace" : "إدارة الباقات"}>
       <p className="rounded-lg bg-muted p-3 text-sm">
         {en
-          ? "Prepare packages here. Saving or scheduling a version does not change student access or prices."
-          : "هنا بتحضّر الباقات. الحفظ والجدولة مش بيغيّروا أسعار الطلاب أو اشتراكاتهم."}
+          ? "Only admins can see drafts. From the scheduled start time, the package and its prices may appear on the pricing page. Scheduling does not open sales or change existing subscriptions."
+          : "المسودة للإدارة بس. من ميعاد البدء، الباقة وأسعارها ممكن تظهر في صفحة الأسعار. الجدولة ما بتفتحش البيع ولا بتغيّر الاشتراكات الحالية."}
+        <span className="mt-2 block">
+          {en
+            ? "Once a version is replaced or stopped, students can no longer redeem its discount cards or confirm its pending quotes."
+            : "لما النسخة تتبدّل أو تتوقف، الطالب مش هيقدر يستخدم بطاقات الخصم بتاعتها أو يأكّد عروض أسعارها اللي لسه ما اتأكدتش."}
+        </span>
       </p>
       {notice && <p role="status">{notice}</p>}
       {error && (
@@ -365,11 +376,11 @@ export function PackageWorkspace({ locale, rows, targets, submit, reload }: Edit
                     <strong>
                       {current.action === "stop"
                         ? en
-                          ? "Stopped in preparation"
-                          : "متوقفة في التحضير"
+                          ? "Stopped"
+                          : "متوقفة"
                         : en
-                          ? "Current prepared version"
-                          : "النسخة الحالية في التحضير"}
+                          ? "Current version"
+                          : "النسخة الحالية"}
                     </strong>
                     {summary(current.draft)}
                   </section>
@@ -382,8 +393,8 @@ export function PackageWorkspace({ locale, rows, targets, submit, reload }: Edit
                           ? "Stop scheduled"
                           : "إيقاف مجدول"
                         : en
-                          ? "Scheduled in preparation"
-                          : "مجدولة في التحضير"}{" "}
+                          ? "Scheduled version"
+                          : "نسخة مجدولة"}{" "}
                       ·{" "}
                       <bdi>
                         {new Intl.DateTimeFormat(en ? "en" : "ar-EG", {
