@@ -994,10 +994,10 @@ async function checkGuestPrices(doc: string) {
     /\r\n/g,
     "\n",
   );
-  const release = readFileSync(
-    "drizzle/proposed/package_public_prices.install.sql",
-    "utf8",
-  ).replace(/\r\n/g, "\n");
+  const release = readFileSync("drizzle/migrations/0103_package_public_prices.sql", "utf8").replace(
+    /\r\n/g,
+    "\n",
+  );
   const end = "END;\n$install_package_public_prices_0103$;\n";
   expect(release).toBe(
     "DO $install_package_public_prices_0103$\nBEGIN\n" +
