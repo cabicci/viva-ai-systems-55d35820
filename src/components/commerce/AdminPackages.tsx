@@ -1,3 +1,5 @@
+import { AdminPackageCards } from "./AdminPackageCards";
+import { PACKAGE_CARDS_ENABLED } from "@/lib/commerce/catalog/package-discounts";
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
@@ -70,15 +72,20 @@ export function AdminPackages({ actorId }: { actorId: string }) {
     await data.refetch({ throwOnError: true });
   };
   return (
-    <PackageWorkspace
-      locale={locale}
-      {...data.data}
-      reload={reload}
-      submit={async (input) => {
-        await command({ data: input });
-        await reload();
-      }}
-    />
+    <>
+      {PACKAGE_CARDS_ENABLED && (
+        <AdminPackageCards key={actorId} actorId={actorId} locale={locale} rows={data.data.rows} />
+      )}
+      <PackageWorkspace
+        locale={locale}
+        {...data.data}
+        reload={reload}
+        submit={async (input) => {
+          await command({ data: input });
+          await reload();
+        }}
+      />
+    </>
   );
 }
 const empty: PackageDraft = {

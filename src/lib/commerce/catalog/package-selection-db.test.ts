@@ -2,6 +2,7 @@
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { beforeAll, afterAll, describe, it, expect } from "vitest";
+import { cardList, cardReceipt, discountAction } from "./package-discounts";
 import { openDatabase } from "../connected-month-database";
 import { setupChild, allowAssistant, questionFixture } from "./package-family.fixture";
 import { packagePrice, type PackageDraft } from "./package-editor";
@@ -193,6 +194,147 @@ describe("one private selection from the current catalogue", () => {
         await db.close();
       }
   });
+  async function cardCommand(cmd: object, actor = admin, aal = "aal2") {
+    await db.query(
+      "SELECT set_config('request.jwt.claim.sub',$1,true),set_config('request.jwt.claim.role','authenticated',true),set_config('request.jwt.claim.aal',$2,true)",
+      [actor, aal],
+    );
+    const { rows } = await db.query<{ v: unknown }>(
+      "SELECT public.package_discount_command($1::jsonb) AS v",
+      [JSON.stringify(cmd)],
+    );
+    return rows[0].v;
+  }
+  function issueInput(row: PackageChoice) {
+    return {
+      action: "issue" as const,
+      requestId: randomUUID(),
+      packageId: row.packageId,
+      revision: row.revision,
+      market: "EG" as const,
+      term: row.term,
+      bps: 10000,
+      maxUses: 2,
+      endsAt: new Date(Date.now() + 86400000).toISOString(),
+    };
+  }
+  it(
+    "issues one card from an actual published edition, confirms access once and stops the card without revoking access",
+    () =>
+      isolated(async () => {
+        const row = await seed(["ai"]);
+        await db.exec(read("discounts"));
+        const issue = discountAction.parse(issueInput(row));
+        const saved = cardReceipt.parse(await cardCommand(issue));
+        expect(await cardCommand(issue)).toEqual(saved);
+        await expect(isolated(() => cardCommand({ ...issue, maxUses: 9 }))).rejects.toThrow(
+          "DISCOUNT_REQUEST_CONFLICT",
+        );
+        const list = async () => cardList.parse(await cardCommand({ action: "list" }));
+        const cards = await list();
+        expect(cards).toHaveLength(1);
+        expect(cards[0]).toMatchObject({
+          ...saved,
+          bps: 10000,
+          enabled: true,
+          used: 0,
+          maxUses: 2,
+          expired: false,
+          name: "Selection",
+        });
+        const session = quotationsForSession(db, { buyer: user, market: "EG", recipients: [user] });
+        const discount = { code: cards[0].code, group: "track/month/EG/" };
+        const { quoteId, view } = await session.prepare([row], discount);
+        if (!quoteId || !view.ok) throw new Error("Missing card offer");
+        expect(view.totalMinor).toBe(0);
+        const pending = await session.prepare([row], discount);
+        if (!pending.quoteId) throw new Error("Missing second offer");
+        const accepted = await session.confirm(quoteId);
+        expect((await list())[0].used).toBe(1);
+        const stop = { ...saved, action: "stop", requestId: randomUUID() };
+        const stopped = await cardCommand(stop);
+        expect(stopped).toEqual({ id: saved.id, revision: 2 });
+        expect(await cardCommand(stop)).toEqual(stopped);
+        expect(await list()).toMatchObject([{ enabled: false, revision: 2, used: 1 }]);
+        await expect(isolated(() => session.confirm(pending.quoteId))).rejects.toThrow(
+          "COUPON_UNAVAILABLE",
+        );
+        expect(await session.confirm(quoteId)).toEqual(accepted);
+        expect((await session.review([row], discount)).view.ok).toBe(false);
+        expect(
+          (await db.query("SELECT source_line FROM billing.package_activations")).rows,
+        ).toHaveLength(1);
+        await expect(isolated(() => db.exec(read("discounts.rollback")))).rejects.toThrow(
+          "DISCOUNT_HISTORY_PRESENT",
+        );
+      }),
+    20000,
+  );
+  it(
+    "requires a verified administrator and refuses altered, stale, expired or unsold card terms",
+    () =>
+      isolated(async () => {
+        const row = await seed(["technical"]);
+        await db.exec(read("discounts"));
+        const cmd = issueInput(row);
+        for (const op of [
+          cmd,
+          { action: "list" },
+          { action: "stop", id: randomUUID(), requestId: randomUUID(), revision: 1 },
+        ]) {
+          await expect(isolated(() => cardCommand(op, user))).rejects.toThrow("ADMIN_REQUIRED");
+          await expect(isolated(() => cardCommand(op, admin, "aal1"))).rejects.toThrow(
+            "ADMIN_REQUIRED",
+          );
+        }
+        for (const bad of [
+          { kind: "invitation" },
+          { code: "custom" },
+          { maxUses: 0 },
+          { bps: 10001 },
+          { endsAt: "infinity" },
+          { bps: 0 },
+        ]) {
+          expect(discountAction.safeParse({ ...cmd, ...bad }).success).toBe(false);
+          await expect(isolated(() => cardCommand({ ...cmd, ...bad }))).rejects.toThrow(
+            "INVALID_COMMAND",
+          );
+        }
+        await expect(
+          isolated(() => cardCommand({ ...cmd, endsAt: "2020-01-01T00:00:00Z" })),
+        ).rejects.toThrow("DISCOUNT_EXPIRED");
+        await expect(isolated(() => cardCommand({ ...cmd, revision: 1 }))).rejects.toThrow(
+          "OFFER_CHANGED",
+        );
+        for (const state of ["future", "stop", "draft"]) {
+          const unavailable = issueInput(await seed(["ai"], [], state));
+          await expect(isolated(() => cardCommand(unavailable))).rejects.toThrow("OFFER_CHANGED");
+        }
+        for (const mismatched of [{ market: "INTL" }, { term: "year" }]) {
+          await expect(isolated(() => cardCommand({ ...cmd, ...mismatched }))).rejects.toThrow(
+            "PRICE_UNAVAILABLE",
+          );
+        }
+        expect(await cardCommand({ action: "list" })).toEqual([]);
+        expect((await db.query("SELECT * FROM billing.package_discount_events")).rows).toEqual([]);
+        expect(
+          (
+            await db.query(
+              "SELECT r FROM unnest(ARRAY['anon','authenticated','service_role']) AS t(r) WHERE has_function_privilege(r,'public.package_discount_command(jsonb)','EXECUTE')",
+            )
+          ).rows,
+        ).toEqual([]);
+        await db.exec(read("discounts.rollback"));
+        expect(
+          (
+            await db.query(
+              "SELECT to_regprocedure('public.package_discount_command(jsonb)') AS command",
+            )
+          ).rows,
+        ).toEqual([{ command: null }]);
+      }),
+    20000,
+  );
   it("hides drafts, future and stopped editions, and keeps the other market off the page", () =>
     isolated(async () => {
       const live = await seed(["kids"], [], "schedule", [price, packagePrice("USD", "year", "25")]);
