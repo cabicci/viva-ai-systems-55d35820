@@ -2,6 +2,10 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
+import { PackageMemberships } from "@/components/commerce/PackageMemberships";
+import { readPackageAccount } from "@/lib/commerce/catalog/package-account.functions";
+import type { MembershipSnapshot } from "@/lib/commerce/catalog/package-memberships";
+import type { SupportedLocale } from "@/lib/locale/types";
 import { getAccountSubscriptions } from "@/lib/billing/subscription-display.functions";
 import { currentSubscriptionData, subscriptionRefreshInterval, subscriptionCopy, sourceState, sourceTitle, paymentLabel, allowedPortalScope, type AccountSubscriptions, type DisplayLocale } from "@/lib/billing/subscription-display";
 import {
@@ -101,6 +105,9 @@ function AccountPage() {
   );
 }
 
+// Keep the existing source list independent until the read-only command is installed.
+const PACKAGE_ACCOUNT_ENABLED = false;
+
 function AccountContent() {
   const t = useUiString();
   const { locale, dir } = useLocale();
@@ -137,6 +144,7 @@ function AccountContent() {
   const totalLessons = ALL_LESSON_IDS.size;
 
   const subscriptionFn = useServerFn(getAccountSubscriptions);
+  const packages = useServerFn(readPackageAccount);
   const subscriptions = useQuery({
     queryKey: ["account-subscription-display", userId],
     queryFn: () => subscriptionFn({ data: { expectedAccountId: userId! } }),
@@ -277,6 +285,7 @@ function AccountContent() {
           {admin && <p className="mb-3 text-sm text-primary">{t("account.subscription.adminAccessNotice")}</p>}
           <SubscriptionSources data={subscriptions.data} accountId={userId} locale={locale}
             loading={subscriptions.isLoading} error={subscriptions.isError}
+            readPackages={PACKAGE_ACCOUNT_ENABLED ? (language) => packages({ data: language }) : undefined}
             retry={() => { void subscriptions.refetch(); }} />
           <Button asChild variant="outline" className="mt-5">
             <Link to="/pricing">{subscriptionCopy[locale].browse}</Link>
@@ -391,7 +400,9 @@ export function SubscriptionSources({
   loading,
   error,
   retry,
+  readPackages,
 }: {
+  readPackages?: (language: SupportedLocale) => Promise<MembershipSnapshot>;
   data?: AccountSubscriptions;
   accountId: string | null;
   locale: DisplayLocale;
@@ -414,7 +425,7 @@ export function SubscriptionSources({
           </Button>
         </div>
       ) : current.sources.length === 0 ? (
-        <p>{c.empty}</p>
+        readPackages && accountId ? null : <p>{c.empty}</p>
       ) : (
         <ul className="space-y-4">
           {current.sources.map((source) => (
@@ -493,6 +504,13 @@ export function SubscriptionSources({
             </li>
           ))}
         </ul>
+      )}
+      {readPackages && accountId && (
+        <PackageMemberships
+          accountId={accountId}
+          read={readPackages}
+          embedded={{ empty: !loading && current?.sources.length === 0 ? c.empty : null }}
+        />
       )}
       <p className="mt-4 text-xs text-muted-foreground">{c.note}</p>
     </div>

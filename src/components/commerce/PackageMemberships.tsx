@@ -18,6 +18,7 @@ type Props = {
   accountId: string;
   read: (locale: SupportedLocale) => Promise<MembershipSnapshot>;
   change?: (command: MembershipCommand) => Promise<unknown>;
+  embedded?: { empty: string | null };
 };
 type Active = Extract<Membership, { active: true }>;
 function useLabels() {
@@ -167,7 +168,10 @@ function Controls({
     </fieldset>
   );
 }
-function Account({ accountId, read, change }: Props) {
+function Account({ accountId, read, change, embedded }: Props) {
+  const Container = embedded ? "div" : "main";
+  const GroupTitle = embedded ? "h3" : "h2";
+  const ItemTitle = embedded ? "h4" : "h3";
   const { locale } = useLocale();
   const t = useLabels();
   const meta = LOCALE_META[locale];
@@ -245,34 +249,48 @@ function Account({ accountId, read, change }: Props) {
       refresh("myStale");
     }
   };
+  if (embedded && !busy && !failed && snapshot && !snapshot.groups.length)
+    return embedded.empty ? <p>{embedded.empty}</p> : null;
   return (
-    <main
-      id="main-content"
+    <Container
+      id={embedded ? undefined : "main-content"}
       lang={meta.lang}
       dir={meta.dir}
-      style={{ background: "var(--gradient-hero)" }}
-      className="flex-1"
+      style={embedded ? undefined : { background: "var(--gradient-hero)" }}
+      className={embedded ? "mt-4 min-w-0" : "flex-1"}
     >
-      <div className="mx-auto max-w-6xl space-y-7 px-4 py-10 [overflow-wrap:anywhere] sm:px-6 md:py-16">
-        <header className="flex flex-wrap items-center justify-between gap-3">
-          <h1 tabIndex={-1} ref={title} className="text-3xl font-black text-foreground sm:text-4xl">
-            {t("myPlans")}
-          </h1>
-          {snapshot && (
-            <Button
-              variant="outline"
-              type="button"
-              className="min-h-11"
-              disabled={busy}
-              onClick={() => refresh(null)}
+      <div
+        className={
+          embedded
+            ? "space-y-4 [overflow-wrap:anywhere]"
+            : "mx-auto max-w-6xl space-y-7 px-4 py-10 [overflow-wrap:anywhere] sm:px-6 md:py-16"
+        }
+      >
+        {!embedded && (
+          <header className="flex flex-wrap items-center justify-between gap-3">
+            <h1
+              tabIndex={-1}
+              ref={title}
+              className="text-3xl font-black text-foreground sm:text-4xl"
             >
-              {t("myRefresh")}
-            </Button>
-          )}
-        </header>
+              {t("myPlans")}
+            </h1>
+            {snapshot && (
+              <Button
+                variant="outline"
+                type="button"
+                className="min-h-11"
+                disabled={busy}
+                onClick={() => refresh(null)}
+              >
+                {t("myRefresh")}
+              </Button>
+            )}
+          </header>
+        )}
         {failed ? (
           <div role="alert" className="space-y-3">
-            <p>{t("myFailed")}</p>
+            <p>{t(embedded ? "myPackagesFailed" : "myFailed")}</p>
             <Button type="button" onClick={() => refresh(null)}>
               {t("retry")}
             </Button>
@@ -283,25 +301,33 @@ function Account({ accountId, read, change }: Props) {
           <>
             {notice && <p role={notice === "myStale" ? "alert" : "status"}>{t(notice)}</p>}
             {!snapshot.groups.length && !snapshot.previous?.length && <p>{t("myEmpty")}</p>}
-            {snapshot.previous?.map((row) => (
-              <section
-                className="space-y-3 rounded-2xl border border-border bg-card p-4"
-                key={row.stop}
-              >
-                <h2 className="font-bold">{t("myEarlier")}</h2>
-                <p>{t("myEarlierInfo")}</p>
-                <p>
-                  {t("myEarlierDate")} <CairoInstant ms={row.approvedAt} /> · {t("clock")}
-                </p>
-                {change && <Controls item={row} busy={busy} submit={submit} />}
-              </section>
-            ))}
+            {!embedded &&
+              snapshot.previous?.map((row) => (
+                <section
+                  className="space-y-3 rounded-2xl border border-border bg-card p-4"
+                  key={row.stop}
+                >
+                  <h2 className="font-bold">{t("myEarlier")}</h2>
+                  <p>{t("myEarlierInfo")}</p>
+                  <p>
+                    {t("myEarlierDate")} <CairoInstant ms={row.approvedAt} /> · {t("clock")}
+                  </p>
+                  {change && <Controls item={row} busy={busy} submit={submit} />}
+                </section>
+              ))}
             {snapshot.groups.map((g, i) => (
               <section key={i} aria-labelledby={"subscriber-" + i} className="space-y-4">
-                <h2 id={"subscriber-" + i} className="text-2xl font-bold">
+                <GroupTitle
+                  id={"subscriber-" + i}
+                  className={embedded ? "text-lg font-bold" : "text-2xl font-bold"}
+                >
                   <bdi>{g.name}</bdi>
-                </h2>
-                <div className="grid gap-5 lg:grid-cols-2">
+                </GroupTitle>
+                <div
+                  className={
+                    embedded ? "grid min-w-0 grid-cols-1 gap-4" : "grid gap-5 lg:grid-cols-2"
+                  }
+                >
                   {g.items.map((item) => (
                     <article
                       key={item.ref}
@@ -309,9 +335,11 @@ function Account({ accountId, read, change }: Props) {
                       className="min-w-0 rounded-3xl border border-border bg-card p-4 text-card-foreground shadow-sm sm:p-6"
                     >
                       <header className="flex flex-wrap items-center justify-between gap-2">
-                        <h3 className="text-xl font-bold">
+                        <ItemTitle
+                          className={embedded ? "text-base font-bold" : "text-xl font-bold"}
+                        >
                           <bdi>{item.name}</bdi>
-                        </h3>
+                        </ItemTitle>
                         <span className="text-sm">{t(item.term)}</span>
                       </header>
                       {item.path && (
@@ -359,7 +387,7 @@ function Account({ accountId, read, change }: Props) {
                               )}
                             </div>
                           )}
-                          {change && (
+                          {!embedded && change && (
                             <Controls
                               key={JSON.stringify([
                                 item.ref,
@@ -382,7 +410,7 @@ function Account({ accountId, read, change }: Props) {
           </>
         )}
       </div>
-    </main>
+    </Container>
   );
 }
 export function PackageMemberships(props: Props) {
