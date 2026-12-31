@@ -8,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { openDatabase } from "./connected-month-database";
 import { publicPriceCards, publishedOffers } from "./catalog/package-public-prices";
 import { accountInstallation, accountLayers } from "./catalog/package-memberships.fixture";
+import { quotationsForSession } from "./catalog/package-quotation.server";
 import { parseCommand, type Order } from "./contracts";
 
 type Sql = ReturnType<typeof postgres>;
@@ -959,6 +960,11 @@ async function packageOrderTrial(buyer: string, doc: string, proof: string) {
   await sql`BEGIN`;
   try {
     const original = await signature();
+    for (const dependency of ["discounts", "checkout"]) {
+      await sql
+        .unsafe(readFileSync("drizzle/proposed/package_" + dependency + ".sql", "utf8"))
+        .simple();
+    }
     await sql.unsafe(source("")).simple();
     await sql.unsafe(source(".rollback")).simple();
     expect((await signature()) === original).toBe(true);
@@ -1399,8 +1405,7 @@ async function packageOrderTrial(buyer: string, doc: string, proof: string) {
     // Ensure the real input contract passes the line through to the verified admin command.
     await sql`SAVEPOINT discounted_package`;
     const bundle = randomUUID(),
-      coupon = randomUUID(),
-      joint = randomUUID();
+      coupon = randomUUID();
     const parts = [
       { tag: randomUUID(), scope: "technical", price: 20000 },
       { tag: randomUUID(), scope: "academic", price: 30000 },
@@ -1420,27 +1425,93 @@ async function packageOrderTrial(buyer: string, doc: string, proof: string) {
     await sql`INSERT INTO billing.package_deals(id,revision,kind,package_ids,term,region,bps,code,starts_at,ends_at)
       VALUES(${bundle},1,'bundle',${ids}::uuid[],'month','EG',1000,NULL,now()-interval '1 day',now()+interval '1 day'),
             (${coupon},1,'coupon',${ids}::uuid[],'month','EG',2000,'SAVE20',now()-interval '1 day',now()+interval '1 day')`;
-    const offer = JSON.stringify(
-      parts.map(({ tag, price }) => ({
-        ...line,
-        packageId: tag,
-        original: price,
-        bundle: { id: bundle, revision: 1 },
-        bundleOff: price / 10,
-        coupon: { id: coupon, revision: 1 },
-        couponOff: (price * 18) / 100,
-        final: (price * 72) / 100,
-        renewal: (price * 9) / 10,
-        afterCoupon: (price * 9) / 10,
-      })),
-    );
+    // Carry the actual two catalogue choices and coupon through the server quotation.
+    // The caller supplies no line prices, discounts or net amount.
     await buyerContext(buyer);
-    await sql`INSERT INTO billing.package_quotes(id,buyer,region,allocation,shown_minor)
-      VALUES(${joint},${buyer},'EG',${offer}::text::jsonb,36000)`;
-    const [quoted] =
-      await sql`SELECT billing.accept_package_quote(${joint},${buyer},'EG',ARRAY[${buyer}::uuid])::int AS due`;
-    expect(quoted.due).toBe(36000);
-    const pair = await prepare("instapay", randomUUID(), joint);
+    const session = quotationsForSession(
+      {
+        async query<T>(statement: string, parameters: unknown[]) {
+          const args = parameters.map((value) => {
+            if (value === null || typeof value === "number" || typeof value === "string")
+              return value;
+            if (
+              Array.isArray(value) &&
+              value.every((id) => typeof id === "string" && /^[a-f0-9-]{36}$/.test(id))
+            )
+              return "{" + value.join(",") + "}";
+            throw new Error("Invalid quotation parameters");
+          });
+          return {
+            rows: Array.from(
+              await sql.unsafe(
+                statement
+                  .replaceAll("::uuid[]", "::text::uuid[]")
+                  .replaceAll("::jsonb", "::text::jsonb"),
+                args,
+              ),
+            ) as unknown as T[],
+          };
+        },
+      },
+      { buyer, recipients: [buyer], market: "EG" },
+    );
+    const choices = parts.map(({ tag }) => ({
+      packageId: tag,
+      revision: 2,
+      term: "month",
+      beneficiaryId: buyer,
+    }));
+    const discount = { code: "SAVE20", group: "track/month/EG/" };
+    const { quoteId: joint, view } = await session.prepare(choices, discount);
+    if (!joint || !view.ok) throw new Error("Missing discounted package quote");
+    expect(view.totalMinor).toBe(36000);
+    expect(view.groups[0].lines).toEqual(
+      parts.map(({ price }) =>
+        expect.objectContaining({
+          originalMinor: price,
+          bundleDiscountMinor: price / 10,
+          couponDiscountMinor: (price * 18) / 100,
+          finalMinor: (price * 72) / 100,
+          renewalMinor: (price * 9) / 10,
+          afterCouponMinor: (price * 9) / 10,
+        }),
+      ),
+    );
+    const checkoutKey = randomUUID();
+    const purchase = () => prepare("instapay", checkoutKey, joint);
+    const effects = async () =>
+      (
+        await sql`SELECT
+      (SELECT count(*)::int FROM billing.package_confirmed_prices WHERE coupon_id=${coupon}) AS uses,
+      (SELECT count(*)::int FROM billing.commerce_orders WHERE package_selection_id=${joint}) AS orders,
+      (SELECT count(*)::int FROM billing.package_activations WHERE selection_id=${joint}) AS grants`
+      )[0];
+    await sql`UPDATE billing.package_order_control SET enabled=false WHERE singleton`;
+    await invalid(purchase, "P0001", "PACKAGE_SALES_PAUSED");
+    await sql`UPDATE billing.package_order_control SET enabled=true WHERE singleton`;
+    await sql`SAVEPOINT zero_quote`;
+    await sql`UPDATE billing.package_quotes SET shown_minor=0 WHERE id=${joint}`;
+    await invalid(purchase, "P0001", "PACKAGE_ORDER_UNAVAILABLE");
+    await sql`ROLLBACK TO SAVEPOINT zero_quote`;
+    await sql`RELEASE SAVEPOINT zero_quote`;
+    await invalid(
+      () => prepare("paymob", checkoutKey, joint),
+      "P0001",
+      "COMMERCE_METHOD_UNAVAILABLE",
+    );
+    expect(await effects()).toEqual({ uses: 0, orders: 0, grants: 0 });
+    const pair = await purchase();
+    const [match] =
+      await sql`SELECT p.total_minor::int AS due,o.final_minor::int AS amount FROM billing.package_confirmed_prices p
+      JOIN billing.commerce_orders o ON o.package_selection_id=p.selection_id
+      WHERE p.selection_id=${joint} AND o.id=${pair}`;
+    expect(match).toEqual({ due: 36000, amount: view.totalMinor });
+    await sql`SAVEPOINT paid_quote_replay`;
+    await sql`UPDATE billing.package_quotes SET created_at=now()-interval '1 hour',expires_at=now()-interval '1 minute' WHERE id=${joint}`;
+    expect(await purchase()).toBe(pair);
+    expect(await effects()).toEqual({ uses: 1, orders: 1, grants: 0 });
+    await sql`ROLLBACK TO SAVEPOINT paid_quote_replay`;
+    await sql`RELEASE SAVEPOINT paid_quote_replay`;
     const settlePair = async (n: number) =>
       confirm({ ...funds(n), allocations: [{ order_id: pair, amount_minor: n }] });
     const deposit = await settlePair(7000);

@@ -165,6 +165,8 @@ RETURNS uuid LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $prepare$
 DECLARE
  buyer_id uuid := auth.uid();
  email_address text;
+ market_code text;
+ permitted uuid[];
  key_text text;
  prior billing.commerce_orders%ROWTYPE;
  channel billing.commerce_methods%ROWTYPE;
@@ -209,6 +211,20 @@ BEGIN
  PERFORM 1 FROM billing.commerce_control a JOIN billing.package_order_control b USING(singleton)
    WHERE a.singleton AND a.enabled AND b.enabled FOR SHARE OF a,b;
  IF NOT FOUND THEN RAISE EXCEPTION 'PACKAGE_SALES_PAUSED'; END IF;
+ -- Confirm the offer and create its order together. A refused order
+ -- rolls back the selection and coupon. Waivers use the card flow only.
+ IF NOT EXISTS (SELECT FROM billing.package_confirmed_prices WHERE selection_id=choice) THEN
+   SELECT q.region INTO market_code FROM billing.package_quotes q
+   WHERE q.id=choice AND q.buyer=buyer_id AND q.shown_minor>0 AND q.expires_at>clock_timestamp()
+   FOR UPDATE;
+   IF NOT FOUND THEN RAISE EXCEPTION 'PACKAGE_ORDER_UNAVAILABLE'; END IF;
+   permitted:=array_prepend(buyer_id,ARRAY(
+     SELECT k.id FROM public.kids_profiles k WHERE k.parent_id=buyer_id
+       AND curriculum_private.child_allowed(buyer_id,k.id) IS TRUE
+   ));
+   IF coalesce(billing.confirm_package_checkout(choice,buyer_id,market_code,permitted),0)<=0
+   THEN RAISE EXCEPTION 'PACKAGE_ORDER_UNAVAILABLE'; END IF;
+ END IF;
  SELECT CASE s.region WHEN 'EG' THEN 'EGP' WHEN 'INTL' THEN 'USD' END,p.total_minor,
         (SELECT sum((x->>'original')::bigint) FROM jsonb_array_elements(p.terms) x)
  INTO denomination,due,gross FROM billing.package_selections s
