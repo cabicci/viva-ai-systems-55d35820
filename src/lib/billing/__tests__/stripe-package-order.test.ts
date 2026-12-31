@@ -69,8 +69,8 @@ function fixture(currency = "egp", result = "confirmed") {
   const deps: LiveDeps = {
     getEnv: (n) => (n === "STRIPE_LIVE_WEBHOOK_SECRET" ? secret : undefined),
     databaseLiveEnabled: async () => false,
-    stripe: async <T,>(path: string) => (await stripe(path)) as T,
-    rpc: async <T,>(name: string, body: Record<string, unknown>) => (await rpc(name, body)) as T,
+    stripe: async <T>(path: string) => (await stripe(path)) as T,
+    rpc: async <T>(name: string, body: Record<string, unknown>) => (await rpc(name, body)) as T,
   };
   const send = async (
     options: {
