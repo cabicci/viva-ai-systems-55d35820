@@ -664,6 +664,9 @@ function Access({
         <bdi>{row.user_id}</bdi> · {commerceProductLabel(row.package, locale)} ·{" "}
         {w[accessState(row)]} · {row.starts_at.slice(0, 10)} — {row.ends_at.slice(0, 10)}
       </p>
+      <p className="text-xs text-muted-foreground break-all">
+        {locale === "en" ? "Record reference" : "مرجع السجل"} <bdi dir="ltr">{row.id}</bdi>
+      </p>
       <div className="flex flex-wrap items-end gap-2">
         <Field label={w.reason} value={reason} onChange={setReason} />
         {canExtend && (

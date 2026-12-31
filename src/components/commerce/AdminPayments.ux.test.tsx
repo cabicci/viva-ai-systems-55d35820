@@ -168,7 +168,7 @@ it.each(["en", "ar-EG", "ar-MSA", "ar-Gulf"] as const)(
 );
 it.each(["en", "ar-EG", "ar-MSA", "ar-Gulf"] as const)(
   "keeps both access records and hides retired tiers in %s",
-  (locale) => {
+  async (locale) => {
     h.locale = locale;
     const rows: Entitlement[] = [
       entitlement("access-a"),
@@ -186,7 +186,17 @@ it.each(["en", "ar-EG", "ar-MSA", "ar-Gulf"] as const)(
       expect(row.textContent).toContain("2020-01-01 — 2099-01-01");
       expect(within(row).getByRole("button", { name: s.w.revoke })).toBeTruthy();
     }
+    expect(within(records[0]).getByText("access-a")).toBeTruthy();
+    const second = within(records[1]);
+    expect(second.getByText("access-b")).toBeTruthy();
     expect(s.run).not.toHaveBeenCalled();
+    input(second, s.w.reason, "Check the selected record");
+    await act(async () => fireEvent.click(second.getByRole("button", { name: s.w.revoke })));
+    expect(s.run).toHaveBeenCalledTimes(1);
+    expect(s.run).toHaveBeenCalledWith(
+      "manage_access",
+      expect.objectContaining({ id: "access-b", operation: "revoke" }),
+    );
   },
 );
 it("uses the supplied filtered orders/access and preserves the initial order selection in its summary", () => {

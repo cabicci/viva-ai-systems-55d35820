@@ -75,16 +75,22 @@ describe("manual payment confirmation mail", () => {
   it.each(["ar-EG", "ar-MSA", "ar-Gulf", "en"])(
     "uses contextual branded confirmation in %s",
     (locale) => {
-      const mail = paymentConfirmationContent({
-        ...row.payload,
-        locale,
-        name: "<script>name</script>",
-      });
-      expect(mail.subject).toContain("Pro");
-      expect(mail.text).toContain("MS-SYNTHETIC");
-      expect(mail.html).toContain("&lt;script&gt;name&lt;/script&gt;");
-      expect(mail.html).toContain(locale === "en" ? 'dir="ltr"' : 'dir="rtl"');
-      expect(mail.html).toContain(`https://masaarat.ai/payments?order=${row.payload.order_id}`);
+      for (const product of ["pro", "pro_plus"]) {
+        const mail = paymentConfirmationContent({
+          ...row.payload,
+          package: product,
+          locale,
+          name: "<script>name</script>",
+        });
+        expect(mail.subject).toContain(
+          locale === "en" ? "AI subscription" : "اشتراك الذكاء الاصطناعي",
+        );
+        expect(mail.subject).not.toMatch(/\bpro(?:_plus)?\b/i);
+        expect(mail.text).toContain("MS-SYNTHETIC");
+        expect(mail.html).toContain("&lt;script&gt;name&lt;/script&gt;");
+        expect(mail.html).toContain(locale === "en" ? 'dir="ltr"' : 'dir="rtl"');
+        expect(mail.html).toContain(`https://masaarat.ai/payments?order=${row.payload.order_id}`);
+      }
     },
   );
   it.each(["ar-EG", "ar-MSA", "ar-Gulf", "en"])(
