@@ -17,7 +17,7 @@ import type { CatalogueLabel } from "./PackageCatalogue";
 type Props = {
   accountId: string;
   read: (locale: SupportedLocale) => Promise<MembershipSnapshot>;
-  change: (command: MembershipCommand) => Promise<unknown>;
+  change?: (command: MembershipCommand) => Promise<unknown>;
 };
 type Active = Extract<Membership, { active: true }>;
 function useLabels() {
@@ -233,7 +233,7 @@ function Account({ accountId, read, change }: Props) {
     return () => clearTimeout(timer);
   }, [snapshot, busy, failed]);
   const submit = async (command: MembershipCommand) => {
-    if (lock.current) return;
+    if (!change || lock.current) return;
     intent.current += 1;
     lock.current = true;
     setBusy(true);
@@ -293,7 +293,7 @@ function Account({ accountId, read, change }: Props) {
                 <p>
                   {t("myEarlierDate")} <CairoInstant ms={row.approvedAt} /> · {t("clock")}
                 </p>
-                <Controls item={row} busy={busy} submit={submit} />
+                {change && <Controls item={row} busy={busy} submit={submit} />}
               </section>
             ))}
             {snapshot.groups.map((g, i) => (
@@ -342,6 +342,11 @@ function Account({ accountId, read, change }: Props) {
                                   <summary className="min-h-11 cursor-pointer py-3 font-semibold">
                                     {t("familyChildren")}
                                   </summary>
+                                  {item.children.some((c) => c.balance) && (
+                                    <p className="mb-3 text-sm text-muted-foreground">
+                                      {t("childHelp")}
+                                    </p>
+                                  )}
                                   <ul className="space-y-3">
                                     {item.children.map((child, index) => (
                                       <li key={index}>
@@ -354,17 +359,19 @@ function Account({ accountId, read, change }: Props) {
                               )}
                             </div>
                           )}
-                          <Controls
-                            key={JSON.stringify([
-                              item.ref,
-                              item.stop,
-                              item.accept?.key,
-                              item.timing.renewal.due,
-                            ])}
-                            item={item}
-                            busy={busy}
-                            submit={submit}
-                          />
+                          {change && (
+                            <Controls
+                              key={JSON.stringify([
+                                item.ref,
+                                item.stop,
+                                item.accept?.key,
+                                item.timing.renewal.due,
+                              ])}
+                              item={item}
+                              busy={busy}
+                              submit={submit}
+                            />
+                          )}
                         </>
                       )}
                     </article>

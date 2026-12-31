@@ -15,7 +15,11 @@ import {
   questionFixture,
 } from "@/lib/commerce/catalog/package-family.fixture";
 import { membershipsForSession } from "@/lib/commerce/catalog/package-memberships.server";
-import { isolatedMemberships } from "@/lib/commerce/catalog/package-memberships.fixture";
+import { accountView } from "@/lib/commerce/catalog/package-account";
+import {
+  isolatedMemberships,
+  sessionView,
+} from "@/lib/commerce/catalog/package-memberships.fixture";
 import { getLineCopy } from "@/lib/learning-lines";
 import { PACKAGE_EDITOR_ENABLED } from "@/lib/commerce/admin-navigation";
 import { openDatabase } from "@/lib/commerce/connected-month-database";
@@ -147,6 +151,7 @@ it("carries both scheduled editions through prices, access, independent question
       "access",
       "questions",
       "memberships",
+      "account",
     ]) {
       await db.exec(readFileSync("drizzle/proposed/package_" + step + ".sql", "utf8"));
     }
@@ -397,6 +402,32 @@ it("carries both scheduled editions through prices, access, independent question
       expect(await open()).toBe(true);
       cleanup();
     }
+    const payload = await sessionView(db, user);
+    for (const language of ["ar-EG", "ar-Gulf", "ar-MSA"] as const) {
+      const translated = accountView(payload, user, language);
+      expect(translated.groups[0].items.map((i) => i.name).sort()).toEqual(
+        ["تعليم الأطفال", "الدراسة"].sort(),
+      );
+    }
+    const readOnly = render(
+      <PackageMemberships
+        accountId={user}
+        read={async (locale) => accountView(payload, user, locale)}
+      />,
+    );
+    const familyCard = within(await readOnly.findByRole("article", { name: "Young learners" }));
+    expect(readOnly.getAllByRole("article")).toHaveLength(2);
+    fireEvent.click(familyCard.getByText(getUiString("en", "plans.catalogue.familyChildren")));
+    expect(familyCard.getByText("Synthetic")).toBeTruthy();
+    expect(familyCard.getByText("19 / 20")).toBeTruthy();
+    expect(familyCard.getByText(getUiString("en", "plans.catalogue.childHelp"))).toBeTruthy();
+    expect(
+      readOnly.queryByRole("button", { name: getUiString("en", "plans.catalogue.myReview") }),
+    ).toBeNull();
+    expect(
+      readOnly.queryByRole("button", { name: getUiString("en", "plans.catalogue.myStop") }),
+    ).toBeNull();
+    cleanup();
     expect(
       (await readPlans()).map(
         (p) => p.active && (p.balance ?? p.children?.[0]?.balance)?.remaining,

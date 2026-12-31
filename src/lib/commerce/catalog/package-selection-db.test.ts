@@ -10,7 +10,8 @@ import { confirmedTerms, selectPackages, type PackageChoice } from "./package-se
 import { packageReview } from "./package-review";
 import { quotationsForSession } from "./package-quotation.server";
 import { membershipsForSession } from "./package-memberships.server";
-import { isolatedMemberships } from "./package-memberships.fixture";
+import { accountView } from "./package-account";
+import { isolatedMemberships, sessionView } from "./package-memberships.fixture";
 import { packageTiming, type CalendarRow } from "./package-calendar";
 
 const user = randomUUID(),
@@ -170,6 +171,7 @@ describe("one private selection from the current catalogue", () => {
     await db.exec(read("access"));
     await db.exec(read("questions"));
     await db.exec(read("memberships"));
+    await db.exec(read("account"));
     expect(await currentReaders()).toEqual(previousReaders);
     await db.exec(`INSERT INTO curriculum_private.courses(area,id,active_version) VALUES
  ('academic','AC-FUTURE',repeat('a',64)),('technical','TECH-NEW',repeat('b',64));
@@ -1519,7 +1521,14 @@ describe("one private selection from the current catalogue", () => {
         expect(await open(sibling)).toBe(false);
         expect(await canRead(sibling, first, "kids", "K-ONE")).toBe(false);
         const family = async () => {
-          const snapshot = await memberReader().read("en");
+          const internal = await memberReader().read("en");
+          const raw = await sessionView(db, user);
+          expect(JSON.stringify(raw)).not.toContain(user);
+          for (const id of children) expect(JSON.stringify(raw)).not.toContain(id);
+          const snapshot = accountView(raw, user, "en");
+          const original = internal.groups[0].items[0];
+          if (!original.active) throw new Error("Expected activated family plan");
+          expect(snapshot.groups[0].items[0]).toEqual({ ...original, stop: null, accept: null });
           expect(snapshot.groups).toHaveLength(1);
           expect(snapshot.groups[0].items).toHaveLength(1);
           const plan = snapshot.groups[0].items[0];
@@ -2166,6 +2175,11 @@ describe("one private selection from the current catalogue", () => {
           {},
         ).read("en");
         expect(liveView.groups[0].items).toHaveLength(1);
+        const direct = accountView(await sessionView(db, user), user, "en");
+        expect(direct.groups.map((g) => g.name)).toEqual(["Myself", "Synthetic"]);
+        expect(direct.groups.map((g) => g.items.length)).toEqual([1, 1]);
+        expect(JSON.stringify(direct)).not.toContain(child);
+        expect(accountView(await sessionView(db, sibling), sibling, "en").groups).toEqual([]);
         expect(JSON.stringify(view.groups)).not.toContain(child);
         for (const line of await selected())
           expect(JSON.stringify(view.groups)).not.toContain(line.source_line);
@@ -2220,6 +2234,9 @@ describe("one private selection from the current catalogue", () => {
         expect(await family.change(stop)).toBe(2);
         expect((await schedule(user, child))[0].state).toBe("confirmed");
         await db.query("SELECT public.kids_parent_withdraw_consent($1)", [child]);
+        const afterWithdrawal = await sessionView(db, user);
+        expect(JSON.stringify(afterWithdrawal)).not.toContain("Synthetic");
+        expect(accountView(afterWithdrawal, user, "en").groups).toHaveLength(1);
         const hidden = await memberReader().read("en");
         expect(hidden.groups.map((g) => g.name)).toEqual(["Parent"]);
         expect((await family.read("en")).groups).toEqual(hidden.groups);
@@ -2332,6 +2349,16 @@ describe("one private selection from the current catalogue", () => {
         const second = parts.find((r) => r.cycle === 2)!;
         expect(second.starts_at!.getTime()).toBeGreaterThan(first.ends_at!.getTime());
         const view = await memberReader().read("en");
+        const direct = accountView(await sessionView(db, user), user, "en");
+        expect(direct.groups[0].items).toHaveLength(2);
+        for (const r of direct.groups[0].items) {
+          const original = view.groups[0].items.find((i) => i.ref === r.ref);
+          if (!original?.active || !r.active) throw new Error("Expected active term");
+          expect(r.timing).toEqual(original.timing);
+          expect(r.balance).toEqual(original.balance);
+          expect(r.accept).toBeNull();
+          expect(r.stop).toBeNull();
+        }
         const annual = view.groups[0].items.find((i) => i.term === "year")!;
         const permanent = view.groups[0].items.find((i) => i.term === "permanent")!;
         if (!annual.active || !permanent.active) throw new Error("Expected activated plans");
@@ -2352,6 +2379,61 @@ describe("one private selection from the current catalogue", () => {
       }),
     20000,
   );
+  it(
+    "reads only activated memberships for the session and refuses guests and raw access",
+    () =>
+      isolated(async () => {
+        const writes = async () =>
+          (
+            await db.query(
+              "SELECT coalesce(sum(n_tup_ins+n_tup_upd+n_tup_del),0)::text AS changed FROM pg_stat_xact_user_tables WHERE schemaname IN ('billing','public')",
+            )
+          ).rows;
+        const before = await writes();
+        expect(accountView(await sessionView(db, user), user, "en").groups).toEqual([]);
+        expect(await writes()).toEqual(before);
+        await expect(sessionView(db, user, "anon")).rejects.toThrow(/permission denied/i);
+        expect(
+          (
+            await db.query(
+              "SELECT r FROM unnest(ARRAY['anon','authenticated','service_role']) r WHERE has_function_privilege(r,'billing.package_account_snapshot(uuid)','EXECUTE') OR (r<>'authenticated' AND has_function_privilege(r,'public.package_account_read()','EXECUTE'))",
+            )
+          ).rows,
+        ).toEqual([]);
+        const choice = await seed(["ai"]);
+        const id = await confirm([choice]);
+        expect(accountView(await sessionView(db, user), user, "en").groups).toEqual([]);
+        await activate(id);
+        const start = await writes();
+        const raw = await sessionView(db, user);
+        const view = accountView(raw, user, "en");
+        expect(view.groups).toHaveLength(1);
+        expect(view.groups[0].items).toHaveLength(1);
+        expect(view.groups[0].items[0]).toMatchObject({
+          name: "Selection",
+          active: true,
+          accept: null,
+          stop: null,
+        });
+        const json = JSON.stringify(raw);
+        for (const secret of [
+          user,
+          choice.packageId,
+          id,
+          (await selected())[0].source_line,
+          "Trial",
+        ])
+          expect(json).not.toContain(secret);
+        expect(json).not.toMatch(
+          /"(document|buyer|beneficiaryId|packageId|revision|stop|accept|prices|source_line|scope_key|recipient_id|actionKey|description)"\s*:/,
+        );
+        const polluted = { ...JSON.parse(json), buyer: user };
+        expect(() => accountView(polluted, user, "en")).toThrow("SUBSCRIPTIONS_UNAVAILABLE");
+        expect(accountView(await sessionView(db, sibling), sibling, "en").groups).toEqual([]);
+        expect(await writes()).toEqual(start);
+      }),
+    20000,
+  );
   it("keeps the new reader and writer private and reverses an unused installation", () =>
     isolated(async () => {
       expect(
@@ -2368,6 +2450,14 @@ describe("one private selection from the current catalogue", () => {
           )
         ).rows,
       ).toEqual([]);
+      await db.exec(read("account.rollback"));
+      expect(
+        (
+          await db.query(
+            "SELECT to_regprocedure('public.package_account_read()') AS reader,to_regprocedure('billing.package_account_snapshot(uuid)') AS internal",
+          )
+        ).rows,
+      ).toEqual([{ reader: null, internal: null }]);
       await db.exec(read("memberships.rollback"));
       await db.exec(read("questions.rollback"));
       await db.exec(read("access.rollback"));

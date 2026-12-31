@@ -13,7 +13,7 @@ const time = z
   .pipe(z.date());
 const token = z.string().regex(/^[a-f0-9]{64}$/);
 const money = z.enum(["USD", "EGP"]);
-const balance = z
+export const membershipBalance = z
   .object({
     limit: count,
     used: count,
@@ -21,6 +21,7 @@ const balance = z
     remaining: count,
     status: z.enum(["paused", "active", "queued"]),
   })
+  .strict()
   .refine((x) => x.remaining === Math.max(0, x.limit - x.used - x.reserved));
 const period = z.object({
   source_line: id,
@@ -54,9 +55,9 @@ const member = z.object({
   asOf: time,
   activated: z.boolean(),
   dates: z.array(period),
-  balance: balance.nullable(),
+  balance: membershipBalance.nullable(),
   children: z
-    .array(z.object({ name: z.string().min(1), balance: balance.nullable() }))
+    .array(z.object({ name: z.string().min(1), balance: membershipBalance.nullable() }))
     .max(3)
     .optional(),
   renewal: z
