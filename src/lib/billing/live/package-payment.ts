@@ -170,18 +170,19 @@ async function paymentChanges(
       await stripe<unknown>("/disputes?charge=" + paid.id + "&limit=100"),
     );
     check(list.data.length > 0);
+    let matched = false;
     for (const item of list.data) {
       const row = disputed.parse(item);
       match(row);
+      if (row.id === raw.id && row.amount === raw.amount) matched = true;
+      // An issuer inquiry is not a dispute. In particular do not record
+      // warning_closed as a win: a later chargeback may use the same ID.
+      if (row.status.startsWith("warning_")) continue;
       const state =
-        row.status === "lost"
-          ? "lost"
-          : ["won", "prevented", "warning_closed"].includes(row.status)
-            ? "won"
-            : "open";
+        row.status === "lost" ? "lost" : ["won", "prevented"].includes(row.status) ? "won" : "open";
       changes.push({ id: row.id, amount: row.amount, state });
     }
-    if (fromDispute) check(changes.some((c) => c.id === raw.id && c.amount === raw.amount));
+    if (fromDispute) check(matched);
   }
   return changes;
 }

@@ -256,7 +256,7 @@ describe("signed package adjustments", () => {
     ["charge.dispute.created", "needs_response", "open"],
     ["charge.dispute.updated", "under_review", "open"],
     ["charge.dispute.closed", "lost", "lost"],
-    ["charge.dispute.closed", "warning_closed", "won"],
+    ["charge.dispute.closed", "prevented", "won"],
     ["charge.dispute.created", "won", "won"],
   ])("uses the current verdict on %s (%s)", async (type, status, state) => {
     const f = adjustment();
@@ -273,6 +273,56 @@ describe("signed package adjustments", () => {
       }),
     );
     expect(f.settled).not.toHaveBeenCalled();
+  });
+  it.each(["warning_needs_response", "warning_under_review", "warning_closed"])(
+    "leaves access alone for %s and recognises a later dispute on the same reference",
+    async (status) => {
+      const f = adjustment();
+      f.charge.disputed = true;
+      f.charge.amount_refunded = 0;
+      f.dispute.status = status;
+      const type = status === "warning_closed" ? "charge.dispute.closed" : "charge.dispute.updated";
+      const data = { ...f.dispute };
+      expect((await f.send({ id: "evt_warning", type, data })).body.status).toBe("confirmed");
+      expect(f.adjusted).not.toHaveBeenCalled();
+      f.dispute.status = "needs_response";
+      expect(
+        (await f.send({ id: "evt_open", type: "charge.dispute.created", data: { ...f.dispute } }))
+          .body.status,
+      ).toBe("recorded");
+      expect(f.adjusted).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          changes: [{ id: f.dispute.id, amount: f.dispute.amount, state: "open" }],
+        }),
+      );
+      f.dispute.status = "lost";
+      expect(
+        (await f.send({ id: "evt_lost", type: "charge.dispute.closed", data: { ...f.dispute } }))
+          .body.status,
+      ).toBe("recorded");
+      expect(f.adjusted).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          changes: [{ id: f.dispute.id, amount: f.dispute.amount, state: "lost" }],
+        }),
+      );
+    },
+  );
+  it("keeps the actual dispute when an inquiry arrives for the same payment", async () => {
+    const f = adjustment();
+    f.charge.disputed = true;
+    f.dispute.status = "warning_under_review";
+    f.disputes.data.push({ ...f.dispute, id: "dp_second", status: "under_review" });
+    expect(
+      (await f.send({ type: "charge.dispute.updated", data: { ...f.dispute } })).body.status,
+    ).toBe("recorded");
+    expect(f.adjusted).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        changes: [
+          { id: "re_partial", state: "refund", amount: 2300 },
+          { id: "dp_second", state: "open", amount: 2300 },
+        ],
+      }),
+    );
   });
   it.each([
     "truncated",

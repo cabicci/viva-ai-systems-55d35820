@@ -1136,11 +1136,11 @@ async function packageOrderTrial(buyer: string, doc: string, proof: string) {
     await sql`ROLLBACK TO SAVEPOINT elapsed`;
 
     // Private receipt manifest and queue only. No file upload or email worker.
-    const attach = async (receipt: string) => {
+    const attach = async (receipt: string, target = id) => {
       const data = JSON.stringify({
-        order_id: id,
+        order_id: target,
         id: receipt,
-        storage_path: id + "/" + receipt,
+        storage_path: target + "/" + receipt,
         mime: "image/png",
         size_bytes: 1024,
         digest: createHash("sha256").update(receipt).digest("hex"),
@@ -1445,7 +1445,10 @@ async function packageOrderTrial(buyer: string, doc: string, proof: string) {
         ...JSON.parse(doc),
         name: "Test " + part.scope,
         lines: [part.scope],
-        prices: [{ market: "EG", term: "month", currency: "EGP", amountMinor: part.price }],
+        prices: [
+          { market: "EG", term: "month", currency: "EGP", amountMinor: part.price },
+          { market: "EG", term: "year", currency: "EGP", amountMinor: 90000 },
+        ],
       });
       await sql`INSERT INTO billing.package_editor_events(package_id,revision,action,document,effective_at,author_id,request_id)
         VALUES(${part.tag},1,'save',${item}::text::jsonb,NULL,${admins[0]},gen_random_uuid()),
@@ -1465,6 +1468,46 @@ async function packageOrderTrial(buyer: string, doc: string, proof: string) {
       term: "month",
       beneficiaryId: buyer,
     }));
+    // Receipt uploaded on time, reviewed after the deadline. Check the actual
+    // transfer path, then return one annual line without cancelling the month.
+    await sql`SAVEPOINT mixed_review`;
+    const mixed = await session.prepare([choices[0], { ...choices[1], term: "year" }]);
+    if (!mixed.quoteId || !mixed.view.ok) throw new Error("Missing mixed quote");
+    expect(mixed.view.totalMinor).toBe(110000);
+    const mixedId = await prepare("instapay", randomUUID(), mixed.quoteId);
+    const mixedReceipt = randomUUID();
+    await attach(mixedReceipt, mixedId);
+    await sql`UPDATE billing.commerce_orders SET created_at=now()-interval '4 days',expires_at=now()-interval '2 days' WHERE id=${mixedId}`;
+    await sql`UPDATE billing.commerce_receipts SET created_at=now()-interval '3 days' WHERE id=${mixedReceipt}`;
+    await sql`INSERT INTO storage.objects(bucket_id,name)
+       SELECT 'commerce-receipts',storage_path FROM billing.commerce_receipts WHERE id=${mixedReceipt}`;
+    const mixedFunds = {
+      ...funds(110000),
+      allocations: [{ order_id: mixedId, amount_minor: 110000 }],
+    };
+    const mixedPaid = await confirm(mixedFunds);
+    expect(await confirm(mixedFunds)).toBe(mixedPaid);
+    const mixedStatus = async () =>
+      await sql`SELECT t.term, a.activated_at>=o.confirmed_at AND o.confirmed_at>o.expires_at AS reviewed,
+        r.source_line IS NOT NULL AS cancelled
+        FROM billing.commerce_orders o JOIN billing.package_chosen_terms t ON t.selection_id=o.package_selection_id
+        JOIN billing.package_activations a ON a.source_line=t.source_line
+        LEFT JOIN billing.package_returned_lines r ON r.source_line=t.source_line
+        WHERE o.id=${mixedId} AND o.billing_interval='custom' ORDER BY t.term`;
+    const monthLine = { term: "month", reviewed: true, cancelled: false };
+    const yearLine = { ...monthLine, term: "year" };
+    expect(await mixedStatus()).toEqual([monthLine, yearLine]);
+    const [annualLine] = await sql`SELECT source_line FROM billing.package_chosen_terms
+      WHERE selection_id=${mixed.quoteId} AND term='year'`;
+    await returnFunds({
+      ...refund(mixedPaid, 90000, mixedId),
+      revoke_access: true,
+      package_return_line: annualLine.source_line,
+    });
+    expect(await mixedStatus()).toEqual([monthLine, { ...yearLine, cancelled: true }]);
+    expect(await periods()).toHaveLength(fresh.length + 1);
+    await sql`ROLLBACK TO SAVEPOINT mixed_review`;
+    await sql`RELEASE SAVEPOINT mixed_review`;
     const discount = { code: "SAVE20", group: "track/month/EG/" };
     const { quoteId: joint, view } = await session.prepare(choices, discount);
     if (!joint || !view.ok) throw new Error("Missing discounted package quote");

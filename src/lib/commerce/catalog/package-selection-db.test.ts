@@ -1612,7 +1612,7 @@ FROM billing.package_editor_events WHERE package_id=$1 AND revision=2`,
             expect(await canRead()).toBe(true);
             expect(
               await asService(
-                "SELECT public.package_stripe_adjust($1,$2,'cs_live_terms','evt_terms_return','pi_terms','ch_terms',$3,'EGP',$4,$5::jsonb) AS v",
+                "SELECT public.package_stripe_adjust($1,$2,'cs_live_terms','evt_termsReturn','pi_terms','ch_terms',$3,'EGP',$4,$5::jsonb) AS v",
                 [
                   user,
                   order,
