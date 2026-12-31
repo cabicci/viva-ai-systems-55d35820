@@ -15,7 +15,11 @@ import {
   questionFixture,
 } from "@/lib/commerce/catalog/package-family.fixture";
 import { membershipsForSession } from "@/lib/commerce/catalog/package-memberships.server";
-import { isolatedMemberships } from "@/lib/commerce/catalog/package-memberships.fixture";
+import { accountView } from "@/lib/commerce/catalog/package-account";
+import {
+  isolatedMemberships,
+  sessionView,
+} from "@/lib/commerce/catalog/package-memberships.fixture";
 import { getLineCopy } from "@/lib/learning-lines";
 import { PACKAGE_EDITOR_ENABLED } from "@/lib/commerce/admin-navigation";
 import { openDatabase } from "@/lib/commerce/connected-month-database";
@@ -147,6 +151,7 @@ it("carries both scheduled editions through prices, access, independent question
       "access",
       "questions",
       "memberships",
+      "account",
     ]) {
       await db.exec(readFileSync("drizzle/proposed/package_" + step + ".sql", "utf8"));
     }
@@ -174,11 +179,13 @@ it("carries both scheduled editions through prices, access, independent question
       { id: user, name: "Parent" },
       { id: child, name: "Child" },
     ];
-    const quotes = quotationsForSession(db, {
-      buyer: user,
-      recipients: [user, child],
-      market: "EG",
-    });
+    const sessionQuotes = () =>
+      quotationsForSession(db, {
+        buyer: user,
+        recipients: [user, child],
+        market: "EG",
+      });
+    const quotes = sessionQuotes();
     const status = membershipsForSession(isolatedMemberships(db), user, people, {});
     expect((await quotes.catalogue({})).rows).toEqual([]);
     await new Promise((resolve) => setTimeout(resolve, Math.max(0, start - Date.now()) + 100));
@@ -206,33 +213,40 @@ it("carries both scheduled editions through prices, access, independent question
       const question = (id: string) => hold(id, plan.area, plan.course, "first", recipient);
       const open = () => lesson(recipient, plan.area, plan.course);
       const review = vi.fn(quotes.review);
-      const confirmed = vi.fn(async () => {
-        const last = (await review.mock.results[0].value) as Awaited<
-          ReturnType<typeof quotes.review>
-        >;
-        if (!last.confirm) throw new Error("Missing confirmation");
-        return last.confirm();
-      });
-      const ui = render(
-        <PackagePicker
-          renderReviewed={({ choices }) => (
+      const prepared = vi.fn(quotes.prepare);
+      const confirmed = vi.fn((id: string) => sessionQuotes().confirm(id));
+      function Continue({ choices }: { choices: Parameters<typeof quotes.prepare>[0] }) {
+        const [offer, setOffer] = useState<Awaited<ReturnType<typeof quotes.prepare>>>();
+        if (!offer?.quoteId || !offer.view.ok) {
+          return (
             <button
               type="button"
-              onClick={() => {
+              onClick={async () => {
                 expect(choices).toEqual([
                   {
-                    beneficiaryId: recipient,
+                    beneficiaryId: user,
                     packageId: edition.packageId,
                     revision: edition.revision,
                     term: "month",
                   },
                 ]);
-                void confirmed();
+                setOffer(await prepared(choices));
               }}
             >
-              Confirm trial price
+              Review trial price
             </button>
-          )}
+          );
+        }
+        const { quoteId } = offer;
+        return (
+          <button type="button" onClick={() => void confirmed(quoteId)}>
+            Confirm trial price {offer.view.totalMinor}
+          </button>
+        );
+      }
+      const ui = render(
+        <PackagePicker
+          renderReviewed={({ choices }) => <Continue choices={choices} />}
           source={source}
           principal={user}
           recipients={people}
@@ -247,10 +261,10 @@ it("carries both scheduled editions through prices, access, independent question
       const cart = within(ui.getByRole("region", { name: "My choices" }));
       expect(cart.getAllByText(new RegExp("EGP\\s*" + plan.amount)).length).toBeGreaterThan(0);
       expect(review).toHaveBeenCalledTimes(1);
-      const { view, confirm } = (await review.mock.results[0].value) as Awaited<
+      const { view } = (await review.mock.results[0].value) as Awaited<
         ReturnType<typeof quotes.review>
       >;
-      if (!confirm || !view.ok) throw new Error("Missing confirmation");
+      if (!view.ok) throw new Error("Missing confirmation");
       expect(view.totalMinor).toBe(plan.amount * 100);
       const estimate = view.groups[0].lines[0].timing!;
       expect(estimate.rights).toHaveLength(2);
@@ -261,10 +275,32 @@ it("carries both scheduled editions through prices, access, independent question
         expect(displayed).toContain(right.starts);
         expect(displayed).toContain(right.ends);
       }
-      fireEvent.click(ui.getByRole("button", { name: "Confirm trial price" }));
+      expect(prepared).not.toHaveBeenCalled();
+      fireEvent.click(ui.getByRole("button", { name: "Review trial price" }));
+      const confirmButton = await ui.findByRole(
+        "button",
+        { name: "Confirm trial price " + view.totalMinor },
+        { timeout: 6000 },
+      );
+      // End the preparation transaction in this test's own in-memory database.
+      await db.exec("COMMIT; BEGIN");
+      // A new request must authenticate the same parent again, with no admin privileges.
+      await db.query(
+        "SELECT set_config('request.jwt.claim.sub',$1,true),set_config('request.jwt.claim.role','authenticated',true),set_config('request.jwt.claim.aal','aal1',true)",
+        [user],
+      );
+      expect(
+        (
+          await db.query(
+            "SELECT auth.uid() AS buyer, auth.role() AS role, auth.jwt()->>'aal' AS assurance",
+          )
+        ).rows,
+      ).toEqual([{ buyer: user, role: "authenticated", assurance: "aal1" }]);
+      fireEvent.click(confirmButton);
+      expect(prepared).toHaveBeenCalledTimes(1);
       expect(confirmed).toHaveBeenCalledTimes(1);
       const saved = await confirmed.mock.results[0].value;
-      expect(await confirm()).toEqual(saved);
+      expect(await sessionQuotes().confirm(saved.selectionId)).toEqual(saved);
       expect(saved.totalMinor).toBe(view.totalMinor);
       cleanup();
       const original = await db.query<{
@@ -281,7 +317,7 @@ it("carries both scheduled editions through prices, access, independent question
         expect.objectContaining({
           package_id: edition.packageId,
           revision: edition.revision,
-          beneficiary: recipient,
+          beneficiary: user,
           minor: String(view.totalMinor),
         }),
       ]);
@@ -306,10 +342,16 @@ it("carries both scheduled editions through prices, access, independent question
         return item;
       };
       const started = await active();
-      expect(started.balance?.remaining).toBe(20);
+      const balanceFor = (item: typeof started) =>
+        recipient === child ? item.children?.[0]?.balance : item.balance;
+      if (recipient === child) {
+        expect(started.balance).toBeNull();
+        expect(started.children).toHaveLength(1);
+      }
+      expect(balanceFor(started)?.remaining).toBe(20);
       const times = await db.query<{ starts_at: Date; ends_at: Date }>(
         "SELECT starts_at,ends_at FROM billing.package_dates($1,$2,'EG',NULL) WHERE source_line=$3",
-        [user, recipient, original.rows[0].source_line],
+        [user, user, original.rows[0].source_line],
       );
       expect(times.rows).toHaveLength(2);
       for (const row of times.rows)
@@ -324,7 +366,7 @@ it("carries both scheduled editions through prices, access, independent question
       expect(await receive(id)).toEqual(validAnswer);
       expect(await settle(id)).toMatchObject({ charged_units: 1, replay: true });
       expect(await question(id)).toMatchObject({ allowed: false, replay: true });
-      expect((await active()).balance?.remaining).toBe(19);
+      expect(balanceFor(await active())?.remaining).toBe(19);
       const after = await units();
       expect(after).toHaveLength(recipient === user ? 1 : 2);
       for (const line of before) expect(after).toContainEqual(line);
@@ -341,6 +383,10 @@ it("carries both scheduled editions through prices, access, independent question
         fireEvent.click(
           await (await inPlan()).findByRole("button", { name: label(key) }, { timeout: 5000 }),
         );
+      if (recipient === child) {
+        fireEvent.click((await inPlan()).getByText(label("familyChildren")));
+        expect((await inPlan()).getByText("Synthetic")).toBeTruthy();
+      }
       expect((await inPlan()).getByText("19 / 20")).toBeTruthy();
       await tap("myReview");
       await tap("myConsent");
@@ -356,7 +402,37 @@ it("carries both scheduled editions through prices, access, independent question
       expect(await open()).toBe(true);
       cleanup();
     }
-    expect((await readPlans()).map((p) => p.active && p.balance?.remaining)).toEqual([19, 19]);
+    const payload = await sessionView(db, user);
+    for (const language of ["ar-EG", "ar-Gulf", "ar-MSA"] as const) {
+      const translated = accountView(payload, user, language);
+      expect(translated.groups[0].items.map((i) => i.name).sort()).toEqual(
+        ["تعليم الأطفال", "الدراسة"].sort(),
+      );
+    }
+    const readOnly = render(
+      <PackageMemberships
+        accountId={user}
+        read={async (locale) => accountView(payload, user, locale)}
+      />,
+    );
+    const familyCard = within(await readOnly.findByRole("article", { name: "Young learners" }));
+    expect(readOnly.getAllByRole("article")).toHaveLength(2);
+    fireEvent.click(familyCard.getByText(getUiString("en", "plans.catalogue.familyChildren")));
+    expect(familyCard.getByText("Synthetic")).toBeTruthy();
+    expect(familyCard.getByText("19 / 20")).toBeTruthy();
+    expect(familyCard.getByText(getUiString("en", "plans.catalogue.childHelp"))).toBeTruthy();
+    expect(
+      readOnly.queryByRole("button", { name: getUiString("en", "plans.catalogue.myReview") }),
+    ).toBeNull();
+    expect(
+      readOnly.queryByRole("button", { name: getUiString("en", "plans.catalogue.myStop") }),
+    ).toBeNull();
+    cleanup();
+    expect(
+      (await readPlans()).map(
+        (p) => p.active && (p.balance ?? p.children?.[0]?.balance)?.remaining,
+      ),
+    ).toEqual([19, 19]);
     expect(
       (await db.query("SELECT count(*)::int n FROM billing.package_confirmed_prices")).rows,
     ).toEqual([{ n: 2 }]);

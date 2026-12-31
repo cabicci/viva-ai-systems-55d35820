@@ -21,6 +21,17 @@ export type CalendarRow = {
   permanent: boolean;
   questions: number;
 };
+export type AccountDate = Pick<
+  CalendarRow,
+  | "cycle"
+  | "starts_at"
+  | "ends_at"
+  | "after_credit"
+  | "free_delay"
+  | "paused"
+  | "permanent"
+  | "questions"
+> & { component: number | null };
 export type RenewalRow = {
   source_line: string;
   state: string;
@@ -66,6 +77,7 @@ function requireTiming(value: unknown): asserts value {
 }
 function instant(date: Date | null) {
   if (date === null) return null;
+  requireTiming(typeof date?.getTime === "function");
   const time = date.getTime();
   requireTiming(Number.isFinite(time));
   return time;
@@ -73,6 +85,9 @@ function instant(date: Date | null) {
 type Source =
   | { estimate: true; renewalMinor: number | null }
   | { estimate: false; line: string; renewal: RenewalRow | null };
+type TimingSource =
+  | { estimate: true; renewalMinor: number | null; covered: boolean }
+  | { estimate: false; renewal: Omit<RenewalRow, "source_line"> | null };
 
 export function packageTiming(
   choice: PackageChoice,
@@ -83,37 +98,101 @@ export function packageTiming(
 ): PackageTiming {
   const targets = [...draft.lines, ...draft.courses];
   const count = draft.rights.monthlyQuestions;
-  if (count) targets.push("questions:" + (targets.length ? choice.packageId : "assistant"));
+  const questionScope = "questions:" + (targets.length ? choice.packageId : "assistant");
   const first = rows[0];
-  requireTiming(first && targets.length > 0);
+  requireTiming(first && new Set(targets).size === targets.length);
   const now = instant(first.as_of);
   requireTiming(now !== null);
-  const annual = count > 0 && choice.term === "year";
   requireTiming(
-    rows.length === targets.length + (annual ? 11 : 0) &&
-      rows.every(
-        (r) =>
-          r.source_line === (source.estimate ? null : source.line) &&
-          r.recipient_id === choice.beneficiaryId &&
-          typeof r.existing_agreement === "boolean" &&
-          (!source.estimate || r.selected_term === choice.term) &&
-          r.package_id === choice.packageId &&
-          r.revision === choice.revision &&
-          instant(r.as_of) === now,
-      ),
+    rows.every(
+      (r) =>
+        r.source_line === (source.estimate ? null : source.line) &&
+        r.recipient_id === choice.beneficiaryId &&
+        typeof r.existing_agreement === "boolean" &&
+        (!source.estimate || r.selected_term === choice.term) &&
+        r.package_id === choice.packageId &&
+        r.revision === choice.revision &&
+        instant(r.as_of) === now,
+    ),
   );
-  const rights = targets.map((scope, i): Right => {
-    const parts = rows.filter((r) => r.scope_key === scope).sort((a, b) => a.cycle - b.cycle);
-    const quota = scope.startsWith("questions:") ? count : 0;
+  if (!source.estimate && source.renewal) requireTiming(source.renewal.source_line === source.line);
+  const dates = rows.map((r) => ({
+    ...r,
+    component: r.scope_key === questionScope ? null : targets.indexOf(r.scope_key),
+  }));
+  return timing(
+    choice.term,
+    currency,
+    targets.length,
+    count,
+    now,
+    dates,
+    source.estimate
+      ? { ...source, covered: rows.some((r) => r.existing_agreement) }
+      : { estimate: false, renewal: source.renewal },
+  );
+}
+
+// The account reader has already scoped the dates to one activated line.
+// Positions follow the displayed tracks then courses. Only the quota has no position.
+export function accountTiming(
+  term: PackageChoice["term"],
+  currency: Renewal["currency"],
+  componentCount: number,
+  monthlyQuestions: number,
+  asOf: Date,
+  dates: readonly AccountDate[],
+  renewal: Omit<RenewalRow, "source_line"> | null,
+): PackageTiming {
+  const now = instant(asOf);
+  requireTiming(now !== null);
+  return timing(term, currency, componentCount, monthlyQuestions, now, dates, {
+    estimate: false,
+    renewal,
+  });
+}
+
+function timing(
+  term: PackageChoice["term"],
+  currency: Renewal["currency"],
+  componentCount: number,
+  count: number,
+  now: number,
+  dates: readonly AccountDate[],
+  source: TimingSource,
+): PackageTiming {
+  const annual = count > 0 && term === "year";
+  const size = componentCount + (count > 0 ? 1 : 0);
+  requireTiming(
+    Number.isSafeInteger(componentCount) &&
+      componentCount >= 0 &&
+      Number.isSafeInteger(count) &&
+      count >= 0 &&
+      size > 0 &&
+      dates.length === size + (annual ? 11 : 0),
+  );
+  const rights = Array.from({ length: size }, (_, i): Right => {
+    const component = i === componentCount ? null : i;
+    const parts = dates.filter((r) => r.component === component).sort((a, b) => a.cycle - b.cycle);
+    const quota = component === null ? count : 0;
     requireTiming(parts.length === (quota && annual ? 12 : 1));
-    requireTiming(
-      parts.every(
-        (r, j) =>
-          r.cycle === j + 1 &&
+    for (const [j, r] of parts.entries()) {
+      const from = instant(r.starts_at);
+      const until = instant(r.ends_at);
+      requireTiming(
+        r.cycle === j + 1 &&
           r.questions === quota &&
-          r.permanent === (choice.term === "permanent"),
-      ),
-    );
+          r.permanent === (term === "permanent") &&
+          typeof r.paused === "boolean" &&
+          typeof r.after_credit === "boolean" &&
+          typeof r.free_delay === "boolean" &&
+          (r.permanent
+            ? from !== null && until === null
+            : until === null
+              ? r.paused
+              : from !== null && from < until),
+      );
+    }
     const start = instant(parts[0].starts_at);
     const end = instant(parts[parts.length - 1].ends_at);
     const perpetual = parts[0].permanent;
@@ -151,7 +230,7 @@ export function packageTiming(
           )
         : undefined;
     return {
-      component: quota ? null : i,
+      component,
       status,
       starts: start,
       ends: end,
@@ -174,10 +253,10 @@ export function packageTiming(
     rights,
     renewal,
   });
-  if (choice.term === "permanent") return result(unavailable("none"));
+  if (term === "permanent") return result(unavailable("none"));
   if (source.estimate) {
     if (source.renewalMinor === null) return result(unavailable("none"));
-    if (rows.some((r) => r.existing_agreement)) return result(unavailable("covered"));
+    if (source.covered) return result(unavailable("covered"));
     const due = rights[0].ends;
     if (due === null || !rights.every((r) => r.ends === due))
       return result(unavailable("separateDates"));
@@ -185,7 +264,6 @@ export function packageTiming(
   }
   const entry = source.renewal;
   if (!entry) return result(unavailable("none"));
-  requireTiming(entry.source_line === source.line);
   const { state, offer } = entry;
   if (state === "stopped" || state === "ended" || state === "covered" || state === "separateDates")
     return result(unavailable(state));

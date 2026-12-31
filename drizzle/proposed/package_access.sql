@@ -24,7 +24,8 @@ BEGIN
    OR btrim(course_id)='' OR btrim(lesson_id)='' OR lesson_id='__course__'
    OR billing.commercial_account_allowed(principal) IS NOT TRUE THEN RETURN NULL; END IF;
  IF area_id='kids' THEN
-   IF curriculum_private.child_allowed(principal,recipient) IS NOT TRUE THEN RETURN NULL; END IF;
+   IF principal=recipient OR curriculum_private.child_allowed(principal,recipient) IS NOT TRUE
+   THEN RETURN NULL; END IF;
  ELSIF recipient<>principal THEN RETURN NULL;
  END IF;
  IF area_id='technical' AND NOT EXISTS(SELECT FROM public.technical_release_control WHERE enabled)
@@ -61,6 +62,29 @@ END $target$;
 REVOKE ALL ON FUNCTION billing.package_lesson_target(uuid,uuid,text,text,text,text)
  FROM PUBLIC,anon,authenticated,service_role;
 
+-- Family duration stays on the parent's line. Only a currently eligible child
+-- can use that line. Existing lines pinned to one child stay personal.
+CREATE FUNCTION billing.package_usage_periods(principal uuid,recipient uuid,area_id text)
+RETURNS TABLE(source_line uuid,scope_key text,cycle integer,starts_at timestamptz,
+ ends_at timestamptz,paused boolean,permanent boolean,questions integer,is_family boolean)
+LANGUAGE sql SECURITY INVOKER SET search_path='' AS $usage$
+ WITH allowed AS MATERIALIZED (
+   SELECT $1 AS buyer,$2 AS learner
+   WHERE CASE WHEN $3='kids' THEN $1<>$2 AND curriculum_private.child_allowed($1,$2) IS TRUE
+              ELSE $1=$2 END
+ ), holders AS (
+   SELECT buyer,learner AS holder,false AS shared FROM allowed
+   UNION ALL
+   SELECT buyer,buyer,true FROM allowed WHERE buyer<>learner
+ )
+ SELECT p.source_line,p.scope_key,p.cycle,p.starts_at,p.ends_at,p.paused,p.permanent,p.questions,h.shared
+ FROM holders h CROSS JOIN LATERAL billing.package_periods(h.buyer,h.holder) p
+ JOIN billing.package_chosen_terms t ON t.source_line=p.source_line AND t.beneficiary=h.holder
+ WHERE h.holder<>h.buyer OR billing.package_is_family(t.document)=h.shared;
+$usage$;
+REVOKE ALL ON FUNCTION billing.package_usage_periods(uuid,uuid,text)
+ FROM PUBLIC,anon,authenticated,service_role;
+
 CREATE FUNCTION billing.package_lesson_open(
  principal uuid, recipient uuid, area_id text, course_id text, lesson_id text, language_id text
 ) RETURNS boolean LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $lesson$
@@ -77,7 +101,7 @@ BEGIN
    THEN RETURN true; END IF;
  ELSIF billing.assistant_content_allowed(principal,area_id,course_id,lesson_id,language_id,child) IS TRUE
  THEN RETURN true; END IF;
- RETURN EXISTS(SELECT FROM billing.package_periods(principal,recipient) p
+ RETURN EXISTS(SELECT FROM billing.package_usage_periods(principal,recipient,area_id) p
    WHERE p.scope_key IN (area_id,target) AND p.questions=0
      AND billing.package_period_open(p.starts_at,p.ends_at,p.paused,p.permanent));
 END $lesson$;
@@ -123,9 +147,10 @@ BEGIN
     WHERE is_general AND w.enabled AND w.assistant_questions>0 AND 'platform'=ANY(w.targets)
       AND w.starts_at<=statement_timestamp() AND statement_timestamp()<w.ends_at
  ), active AS (
-    SELECT 'package:'||p.source_line||':questions:'||p.cycle AS source_key,
+    SELECT 'package:'||p.source_line||CASE WHEN p.is_family THEN ':child:'||recipient::text ELSE '' END
+      ||':questions:'||p.cycle AS source_key,
       p.starts_at AS anchor,p.ends_at AS valid_until,p.questions AS units,'package'::text AS origin
-    FROM billing.package_periods(principal,recipient) p
+    FROM billing.package_usage_periods(principal,recipient,area_id) p
     JOIN billing.package_right_parts r ON (p.source_line,p.scope_key,p.cycle)=(r.source_line,r.scope_key,r.cycle)
     WHERE p.questions>0 AND billing.package_period_open(p.starts_at,p.ends_at,p.paused,p.permanent)
       AND (p.scope_key='questions:assistant' OR

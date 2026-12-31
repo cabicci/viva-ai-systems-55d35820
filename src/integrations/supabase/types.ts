@@ -4915,7 +4915,9 @@ export type Database = {
         }
         Returns: Json
       }
+      package_account_read: { Args: Record<PropertyKey, never>; Returns: Json }
       package_editor_command: { Args: { cmd: Json }; Returns: Json }
+      package_public_prices: { Args: Record<PropertyKey, never>; Returns: Json }
       prepare_commercial_purchase: {
         Args: {
           p_area: string

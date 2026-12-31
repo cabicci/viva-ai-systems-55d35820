@@ -50,21 +50,23 @@ function offer(name: string, lines: PackageDraft["lines"], courses: string[] = [
   };
 }
 const first = "curriculum:technical:A",
-  second = "curriculum:academic:B";
+  second = "curriculum:academic:B",
+  kidsCourse = "curriculum:kids:K1";
 const ai = offer("Skills", ["ai"]),
   tech = offer("Tech", ["technical"]),
-  kids = offer("Junior", ["kids"]),
+  kids = offer("Family", ["kids"]),
+  junior = offer("Junior", [], [kidsCourse]),
   one = offer("Workshop", [], [first]),
   two = offer("Foundation", [], [second]),
   both = offer("Combined", [], [first, second]);
-const rows = [ai, tech, kids, one, two, both];
+const rows = [ai, tech, kids, junior, one, two, both];
 const names = (name: string) => ({ en: name, "ar-MSA": name, "ar-Gulf": name, "ar-EG": name });
 const source = {
   rows,
   market: "EG" as const,
   nowMs: 100,
   windows: [],
-  courses: { [first]: names("Craft"), [second]: names("Study") },
+  courses: { [first]: names("Craft"), [second]: names("Study"), [kidsCourse]: names("Games") },
 };
 const read = (choices: PackageChoice[]) => packageReview(selectPackages(rows, choices, ctx));
 const base: PickerProps = {
@@ -112,7 +114,7 @@ it("replaces the term, changes a child, keeps the other rows and removes exactly
   ]);
   add("Tech");
   await ui.findByText(ready);
-  add("Junior");
+  add("Junior", "Permanent access");
   await ui.findByText(ready);
   const childChoice = cart().getByRole("combobox", { name: "Who is this for?" });
   expect(within(childChoice).queryByText("Myself")).toBeNull();
@@ -121,7 +123,7 @@ it("replaces the term, changes a child, keeps the other rows and removes exactly
   expect(cart().getByRole("button", { name: "Remove Junior Omar" })).toBeTruthy();
   const option = card("Junior").getByRole("combobox");
   fireEvent.change(option, { target: { value: child } });
-  add("Junior");
+  add("Junior", "Permanent access");
   await ui.findByText(ready);
   expect(review.mock.calls.at(-1)?.[0].map((x) => x.beneficiaryId)).toEqual([
     user,
@@ -133,6 +135,31 @@ it("replaces the term, changes a child, keeps the other rows and removes exactly
   await ui.findByText(ready);
   expect(review.mock.calls.at(-1)?.[0].map((x) => x.beneficiaryId)).toEqual([user, user, other]);
   expect(ui.container.querySelector("form")).toBeNull();
+});
+it("keeps one family choice under the guardian across term changes and child consent changes", async () => {
+  const review = vi.fn(base.review);
+  const label = getUiString("en", "plans.catalogue.familyLabel");
+  const { ui, add, cart, card, refresh } = mount({ ...base, review });
+  expect(card("Family").getByText(label)).toBeTruthy();
+  expect(card("Family").queryByRole("combobox")).toBeNull();
+  add("Family");
+  await ui.findByText(ready);
+  const choice = { packageId: kids.packageId, revision: 1, beneficiaryId: user, term: "month" };
+  expect(review).toHaveBeenLastCalledWith([choice]);
+  expect(cart().getByText(label)).toBeTruthy();
+  expect(cart().queryByRole("combobox", { name: "Who is this for?" })).toBeNull();
+  add("Family", "Annual");
+  await ui.findByText(ready);
+  expect(review).toHaveBeenLastCalledWith([{ ...choice, term: "year" }]);
+  expect(cart().getAllByRole("listitem")).toHaveLength(1);
+  refresh({ ...base, review, recipients: recipients.slice(0, 2), snapshot: "consent" });
+  expect(ui.queryByRole("region", { name: "My choices" })).toBeNull();
+  add("Family");
+  await ui.findByText(ready);
+  expect(review).toHaveBeenLastCalledWith([choice]);
+  add("Junior", "Permanent access");
+  expect(await cart().findAllByText(/These choices overlap/)).toHaveLength(2);
+  expect(ui.queryByText(ready)).toBeNull();
 });
 it("keeps a private title outside the quote and drops the path when a course is removed", async () => {
   const review = vi.fn(base.review);
@@ -223,6 +250,9 @@ it.each(SUPPORTED_LOCALES)(
     settings.locale = locale;
     const { ui, card } = mount({ ...base, recipients: recipients.slice(0, 1) });
     expect(card("Junior").queryByRole("button")).toBeNull();
+    expect(card("Family").getAllByRole("button")).toHaveLength(2);
+    const label = getUiString(locale, "plans.catalogue.familyLabel");
+    expect(card("Family").getByText(label)).toBeTruthy();
     const btn = card("Combined").getByRole("button");
     btn.focus();
     expect(document.activeElement).toBe(btn);

@@ -39,7 +39,7 @@ const translation = z
   })
   .strict()
   .optional();
-export const packageDraft = z
+const fields = z
   .object({
     name: z.string().trim().min(1).max(100),
     description: z.string().trim().min(1).max(800),
@@ -67,7 +67,9 @@ export const packageDraft = z
       })
       .strict(),
   })
-  .strict()
+  .strict();
+export const publicPackageFields = fields.omit({ courses: true });
+export const packageDraft = fields
   .refine((d) => !d.translations || (!!d.sourceLocale && !d.translations[d.sourceLocale]))
   .refine((d) =>
     d.courses.every(
@@ -75,9 +77,16 @@ export const packageDraft = z
     ),
   );
 export type PackageDraft = z.infer<typeof packageDraft>;
+
+export function isFamilyPackage(d: PackageDraft) {
+  return d.lines.length === 1 && d.lines[0] === "kids" && d.courses.length === 0;
+}
 // A legacy document has no declared language. It stays readable and pinnable.
 // Only scheduling a new edition requires all four versions of the text.
-export function packageText(d: PackageDraft, locale: SupportedLocale) {
+export function packageText(
+  d: Pick<PackageDraft, "name" | "description" | "sourceLocale" | "translations">,
+  locale: SupportedLocale,
+) {
   const pair = d.sourceLocale === locale ? d : d.translations?.[locale];
   if (!pair?.name.trim() || !pair.description.trim()) return undefined;
   return { name: pair.name, description: pair.description };

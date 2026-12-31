@@ -10,6 +10,10 @@ vi.mock("@tanstack/react-router", () => ({
 vi.mock("@/lib/lesson-catalog", () => ({ LESSONS: [] }));
 vi.mock("@/lib/curriculum-data", () => ({ PATHS: [] }));
 vi.mock("@/lib/entitlements", () => ({ useEntitlement: vi.fn(), useStreak: vi.fn() }));
+vi.mock("@/lib/commerce/catalog/package-account.functions", () => ({
+  readPackageAccount: vi.fn(),
+}));
+vi.mock("@/lib/locale/locale-context", () => ({ useLocale: () => ({ locale: "en" }) }));
 vi.mock("@/lib/billing/subscription-display.functions", () => ({
   getAccountSubscriptions: vi.fn(),
 }));
@@ -87,6 +91,27 @@ describe("real account/admin display JSX with isolated imports", () => {
       expect(html).not.toContain("PRIVATE CHILD");
       expect(html).toContain("could not be loaded");
     }
+  });
+  it("keeps the old sources and defers an empty message until packages have loaded", () => {
+    const readPackages = vi.fn();
+    for (const sources of [[], [source]]) {
+      const html = renderToStaticMarkup(
+        <SubscriptionSources
+          data={snapshot(sources)}
+          accountId={owner}
+          locale="en"
+          loading={false}
+          error={false}
+          retry={() => {}}
+          readPackages={readPackages}
+        />,
+      );
+      expect(html).not.toContain(subscriptionCopy.en.empty);
+      expect(html).not.toContain("<main");
+      expect(html.match(/<h2/g)).toHaveLength(1);
+      if (sources.length) expect(html).toContain(subscriptionCopy.en.bank);
+    }
+    expect(readPackages).not.toHaveBeenCalled();
   });
   it("distinguishes a successful empty list from an unavailable read", () => {
     const html = renderToStaticMarkup(

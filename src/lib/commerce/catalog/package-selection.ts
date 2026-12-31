@@ -2,6 +2,7 @@ import { z } from "zod";
 import {
   canSchedule,
   canReceivePackage,
+  isFamilyPackage,
   packageAudience,
   packageDraft,
   type PackageDraft,
@@ -108,6 +109,8 @@ export function selectPackages(
     }
   >();
   const seen = new Map<string, number>();
+  let familyIndex: number | undefined;
+  let childCourseIndex: number | undefined;
   for (const [index, c] of selected.data.entries()) {
     const who = c.beneficiaryId;
     if (!ctx.authorizedBeneficiaries.includes(who)) return denied("invalid_beneficiary", index);
@@ -115,8 +118,11 @@ export function selectPackages(
     if (!offer || offer.revision !== c.revision || !canSchedule(offer.draft))
       return denied("offer_changed", index);
     const d = offer.draft;
-    if (!canReceivePackage(packageAudience(d), ctx.person, who))
+    const family = isFamilyPackage(d);
+    const audience = packageAudience(d);
+    if (family ? who !== ctx.person : !canReceivePackage(audience, ctx.person, who))
       return denied("invalid_beneficiary", index);
+    if (family && policy.familyActive) return denied("already_owned", index);
     const price = d.prices.find(
       (p) => p.market === ctx.market && p.currency === ctx.currency && p.term === c.term,
     );
@@ -140,6 +146,16 @@ export function selectPackages(
         continue;
       }
       if (owned.length) return denied("partly_owned_package", index);
+    }
+    // The family line covers all eligible children, including a child whose
+    // individual course uses a different beneficiary ID in this same basket.
+    if (family) {
+      if (childCourseIndex !== undefined)
+        return denied("duplicate_product", childCourseIndex, index);
+      familyIndex = index;
+    } else if (audience === "child") {
+      if (familyIndex !== undefined) return denied("duplicate_product", familyIndex, index);
+      childCourseIndex ??= index;
     }
     const state = coverage.get(who) ?? {
       tracks: new Map<string, number>(),
@@ -174,7 +190,8 @@ export function selectPackages(
       rightsRevision: c.revision,
       enabled: true,
     };
-    const key = [kind, c.term, price.market, kind === "assistant" ? who : ""].join("/");
+    const scope = family ? "family" : kind === "assistant" ? who : "";
+    const key = [kind, c.term, price.market, scope].join("/");
     const group = groups.get(key) ?? [];
     const free = currentCoverage(policy.windows, coverageTargets(d), ctx.nowMs);
     group.push({ index, choice: c, draft: d, item, free });

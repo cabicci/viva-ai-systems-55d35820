@@ -21,7 +21,8 @@ BEGIN
  PERFORM billing.commercial_require_service();
  IF principal IS NULL OR recipient IS NULL THEN RAISE EXCEPTION 'INVALID_BENEFICIARY'; END IF;
  PERFORM billing.commercial_lock(principal);
- PERFORM pg_advisory_xact_lock(215,hashtext(recipient::text));
+ PERFORM pg_advisory_xact_lock(215,hashtext(principal::text));
+ IF recipient<>principal THEN PERFORM pg_advisory_xact_lock(215,hashtext(recipient::text)); END IF;
  FOR source IN
    SELECT x.* FROM billing.package_question_sources(principal,recipient,area_id,course_id,lesson_id,language_id) x
    WHERE x.remaining>0 ORDER BY x.valid_until,x.source_key
@@ -69,7 +70,8 @@ BEGIN
    digest !~ '^[a-f0-9]{64}$' OR area_id IS NULL OR language_id IS NULL
  THEN RAISE EXCEPTION 'ASSISTANT_INVALID_REQUEST'; END IF;
  PERFORM billing.commercial_lock(principal);
- PERFORM pg_advisory_xact_lock(215,hashtext(recipient::text));
+ PERFORM pg_advisory_xact_lock(215,hashtext(principal::text));
+ IF recipient<>principal THEN PERFORM pg_advisory_xact_lock(215,hashtext(recipient::text)); END IF;
  IF billing.commercial_account_allowed(principal) IS NOT TRUE THEN RAISE EXCEPTION 'ASSISTANT_ACCESS_DENIED'; END IF;
  IF area_id='general' THEN
    IF recipient<>principal OR course_id IS NOT NULL OR lesson_id IS NOT NULL OR
@@ -141,7 +143,10 @@ BEGIN
  END IF;
  SELECT p.source_key INTO pool FROM billing.assistant_allowance_periods p
  WHERE p.id=item.allowance_id AND p.user_id=item.user_id AND p.source_key LIKE 'package:%:questions:%';
+ -- A settled answer still belongs to the profile that used the family allowance.
  IF pool IS NULL OR billing.commercial_account_allowed(item.user_id) IS NOT TRUE
+    OR (split_part(pool,':',3)='child' AND
+        (item.area IS DISTINCT FROM 'kids' OR split_part(pool,':',4) IS DISTINCT FROM item.child_id::text))
  THEN RAISE EXCEPTION 'ASSISTANT_ACCESS_DENIED'; END IF;
  IF paid THEN
    IF item.area<>'general' AND billing.package_lesson_open(
@@ -208,7 +213,8 @@ BEGIN
  WHERE a.user_id=principal AND a.request_id=request_key AND a.fingerprint=billing.package_question_fingerprint(digest);
  IF NOT FOUND OR item.state<>'reserved' OR item.lease_until<=clock_timestamp() OR stage IS NULL
  THEN RAISE EXCEPTION 'ASSISTANT_REQUEST_UNAVAILABLE'; END IF;
- PERFORM pg_advisory_xact_lock(215,hashtext(coalesce(item.child_id,principal)::text));
+ PERFORM pg_advisory_xact_lock(215,hashtext(principal::text));
+ IF item.child_id IS NOT NULL THEN PERFORM pg_advisory_xact_lock(215,hashtext(item.child_id::text)); END IF;
  IF stage='started' THEN PERFORM billing.package_check_question(item,NULL); END IF;
  RETURN public.assistant_question_provider_attempt(principal,request_key,item.fingerprint,model_id,attempt,stage);
 END $attempt$;
@@ -230,7 +236,8 @@ BEGIN
  ON a.allowance_id=p.id AND p.user_id=a.user_id AND p.source_key LIKE 'package:%:questions:%'
  WHERE a.user_id=principal AND a.request_id=request_key AND a.fingerprint=billing.package_question_fingerprint(digest);
  IF NOT FOUND THEN RAISE EXCEPTION 'ASSISTANT_REQUEST_CONFLICT'; END IF;
- PERFORM pg_advisory_xact_lock(215,hashtext(coalesce(item.child_id,principal)::text));
+ PERFORM pg_advisory_xact_lock(215,hashtext(principal::text));
+ IF item.child_id IS NOT NULL THEN PERFORM pg_advisory_xact_lock(215,hashtext(item.child_id::text)); END IF;
  SELECT * INTO STRICT item FROM billing.assistant_requests a WHERE a.user_id=principal AND a.request_id=request_key FOR UPDATE;
  IF item.state='settled' THEN
    IF item.child_id IS NOT NULL THEN
@@ -272,7 +279,8 @@ BEGIN
  IF NOT FOUND OR item.state<>'settled' OR item.outcome IS DISTINCT FROM 'answered'
    OR item.response IS NULL OR item.settled_at<=clock_timestamp()-interval '24 hours'
  THEN RAISE EXCEPTION 'ASSISTANT_REQUEST_UNAVAILABLE'; END IF;
- PERFORM pg_advisory_xact_lock(215,hashtext(coalesce(item.child_id,principal)::text));
+ PERFORM pg_advisory_xact_lock(215,hashtext(principal::text));
+ IF item.child_id IS NOT NULL THEN PERFORM pg_advisory_xact_lock(215,hashtext(item.child_id::text)); END IF;
  PERFORM billing.package_check_question(item,item.response);
  RETURN item.response;
 END $deliver$;

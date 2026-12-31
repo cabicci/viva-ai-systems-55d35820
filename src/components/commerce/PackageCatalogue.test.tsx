@@ -9,7 +9,12 @@ import { getUiString } from "@/lib/locale/ui-strings";
 import { openDatabase } from "@/lib/commerce/connected-month-database";
 import { packagePrice, type PackageDraft } from "@/lib/commerce/catalog/package-editor";
 import type { PublishedOffers } from "@/lib/commerce/catalog/package-display";
-import { PackageCatalogue } from "./PackageCatalogue";
+import {
+  publishedOffers,
+  publicPriceCards,
+  PUBLIC_PACKAGES_ENABLED,
+} from "@/lib/commerce/catalog/package-public-prices";
+import { PackageCatalogue, PublicCatalogue } from "./PackageCatalogue";
 const settings = vi.hoisted(() => ({ locale: "en" as SupportedLocale }));
 vi.mock("@/lib/locale/locale-context", () => ({ useLocale: () => settings }));
 const active: PublishedOffers = {
@@ -40,7 +45,7 @@ it("renders the current database catalogue in four languages without a purchase 
   const admin = randomUUID();
   const db = await openDatabase(randomUUID(), admin, randomUUID());
   try {
-    for (const name of ["editor", "selection"])
+    for (const name of ["editor", "selection", "public_prices"])
       await db.exec(readFileSync("drizzle/proposed/package_" + name + ".sql", "utf8"));
     const label = (locale: SupportedLocale) => ({
       name: "Plan " + locale,
@@ -89,7 +94,18 @@ it("renders the current database catalogue in four languages without a purchase 
       );
     const read = async () =>
       (await db.query<{ v: unknown[] }>("SELECT billing.package_catalog('EG') v")).rows[0].v;
+    const prices = async () =>
+      (await db.query<{ v: unknown[] }>("SELECT public.package_public_prices() v")).rows[0].v;
+    expect(PUBLIC_PACKAGES_ENABLED).toBe(true);
+    expect(
+      (
+        await db.query(
+          "SELECT has_function_privilege(rolname,'public.package_public_prices()','execute') AS allowed FROM pg_roles WHERE rolname IN ('anon','authenticated','service_role')",
+        )
+      ).rows,
+    ).toEqual(Array(3).fill({ allowed: false }));
     await add(1, "save", null);
+    expect(await prices()).toEqual([]);
     expect(await read()).toEqual([]);
     await add(2, "schedule", new Date(active.nowMs - 86400000).toISOString());
     await add(1, "save", null, true);
@@ -105,6 +121,36 @@ it("renders the current database catalogue in four languages without a purchase 
         },
       ],
     };
+    const raw = await prices();
+    expect(raw).toHaveLength(2);
+    expect(raw).toEqual(
+      expect.arrayContaining([
+        JSON.parse(JSON.stringify(draft)),
+        JSON.parse(JSON.stringify(child)),
+      ]),
+    );
+    expect(publishedOffers([{ ...draft, packageId: id }])).toEqual([]);
+    expect(
+      publishedOffers([{ ...draft, prices: [{ ...draft.prices[0], currency: "USD" }] }]),
+    ).toEqual([]);
+    const offers = publishedOffers(raw);
+    expect(offers).toHaveLength(2);
+    for (const locale of SUPPORTED_LOCALES) {
+      settings.locale = locale;
+      const ui = render(<PublicCatalogue cards={publicPriceCards(offers, locale)} />);
+      const card = ui.getByText(label(locale).name).closest("article")!;
+      expect(card.querySelectorAll("dd")).toHaveLength(3);
+      expect(card.textContent).toContain("USD");
+      expect(card.textContent).toContain("EGP");
+      expect(card.textContent).toContain(getUiString(locale, "pricing.price.egypt"));
+      expect(card.textContent).toContain(getUiString(locale, "pricing.price.international"));
+      expect(ui.getByText("Kids").closest("article")?.textContent).not.toContain("USD");
+      expect(ui.container.querySelectorAll("article")).toHaveLength(2);
+      expect(ui.container.querySelector("form,button,a,main,time")).toBeNull();
+      expect(ui.container.innerHTML).not.toContain(id);
+      expect(ui.container.innerHTML).not.toContain(childId);
+      cleanup();
+    }
     for (const locale of SUPPORTED_LOCALES) {
       settings.locale = locale;
       const ui = render(<PackageCatalogue source={source} onRetry={vi.fn()} />);
@@ -120,6 +166,8 @@ it("renders the current database catalogue in four languages without a purchase 
       expect(ui.container.querySelectorAll("time")).toHaveLength(1);
       expect(ui.container.querySelectorAll("dd")).toHaveLength(3);
       expect(ui.getByText("Kids")).toBeTruthy();
+      const family = ui.getByText(getUiString(locale, "plans.catalogue.familyLabel"));
+      expect(family.closest("article")).toBe(ui.getByText("Kids").closest("article"));
       expect(ui.container.querySelectorAll("article")).toHaveLength(2);
       expect(ui.container.textContent).not.toMatch(/[٠-٩]/);
       expect(ui.container.textContent).toContain("23.50");
@@ -130,6 +178,10 @@ it("renders the current database catalogue in four languages without a purchase 
     }
     await add(3, "stop", new Date(active.nowMs - 1000).toISOString(), true);
     await add(3, "stop", new Date(active.nowMs - 1000).toISOString());
+    expect(await read()).toEqual([]);
+    await add(4, "schedule", new Date(active.nowMs + 86400000).toISOString());
+    expect(await prices()).toEqual([]);
+    await db.exec(readFileSync("drizzle/proposed/package_public_prices.rollback.sql", "utf8"));
     expect(await read()).toEqual([]);
   } finally {
     cleanup();

@@ -1,4 +1,4 @@
--- Install after package_access, package_renewals and package_questions.
+-- Install after package_renewals. The account reader does not require access or question adapters.
 -- Internal only. A reference identifies the reviewed action, never authorizes it.
 CREATE FUNCTION billing.package_membership_key(who uuid,target uuid,seq integer,verb text,seen jsonb)
 RETURNS text LANGUAGE sql STABLE SECURITY INVOKER SET search_path='' AS $key$
@@ -31,18 +31,30 @@ RETURNS SETOF jsonb LANGUAGE sql STABLE SECURITY INVOKER SET search_path='' SET 
    SELECT DISTINCT ON (d.source_line) d.source_line,d.cycle,d.questions,d.paused,d.starts_at,d.as_of
    FROM dates d WHERE d.questions>0 AND (d.ends_at IS NULL OR d.ends_at>d.as_of)
    ORDER BY d.source_line,d.cycle
+ ), eligible AS MATERIALIZED (
+   SELECT i.source_line,k.id,k.display_name
+   FROM items i JOIN public.kids_profiles k ON k.parent_id=who
+   WHERE billing.package_is_family(i.document) AND i.activated_at IS NOT NULL
+     AND curriculum_private.child_allowed(who,k.id) IS TRUE
+ ), claims AS (
+   SELECT q.*,NULL::uuid AS profile
+   FROM next_quota q JOIN items i USING(source_line)
+   WHERE NOT billing.package_is_family(i.document)
+   UNION ALL
+   SELECT q.*,e.id FROM next_quota q JOIN eligible e USING(source_line)
  ), balances AS (
-   SELECT q.source_line,jsonb_build_object(
+   SELECT q.source_line,q.profile,jsonb_build_object(
      'limit',q.questions,'used',spent.used,'reserved',spent.reserved,
      'remaining',greatest(0,q.questions-spent.used-spent.reserved),
      'status',CASE WHEN q.paused THEN 'paused'
                   WHEN q.starts_at IS NULL OR q.starts_at>q.as_of THEN 'queued' ELSE 'active' END
    ) AS balance
-   FROM next_quota q
+   FROM claims q
    CROSS JOIN LATERAL (
      SELECT coalesce(sum(u.used),0) AS used,coalesce(sum(u.reserved),0) AS reserved
      FROM billing.assistant_allowance_periods u
-     WHERE u.user_id=who AND u.source_key='package:'||q.source_line||':questions:'||q.cycle
+     WHERE u.user_id=who AND u.source_key='package:'||q.source_line
+        ||coalesce(':child:'||q.profile,'')||':questions:'||q.cycle
    ) spent
  ), renew AS MATERIALIZED (
    SELECT * FROM billing.package_renewals(who,recipient)
@@ -54,6 +66,11 @@ RETURNS SETOF jsonb LANGUAGE sql STABLE SECURITY INVOKER SET search_path='' SET 
    'path',CASE WHEN i.term='permanent' THEN i.label END,
    'asOf',statement_timestamp(),'activated',i.activated_at IS NOT NULL,
    'dates',coalesce(c.parts,'[]'::jsonb),'balance',b.balance,
+   'children',coalesce((
+       SELECT jsonb_agg(jsonb_build_object('name',e.display_name,'balance',cb.balance) ORDER BY e.id)
+       FROM eligible e LEFT JOIN balances cb ON cb.source_line=e.source_line AND cb.profile=e.id
+       WHERE e.source_line=i.source_line
+   ),'[]'::jsonb),
    'renewal',CASE WHEN r.source_line IS NOT NULL THEN jsonb_build_object(
       'source_line',r.source_line,'state',r.state,'offer',r.offer) END,
    'stop',CASE WHEN e.choice='accept' AND r.state<>'ended' THEN
@@ -62,7 +79,7 @@ RETURNS SETOF jsonb LANGUAGE sql STABLE SECURITY INVOKER SET search_path='' SET 
      billing.package_membership_key(who,i.source_line,r.version,'accept',r.offer) END
  )
  FROM items i LEFT JOIN calendars c USING(source_line)
- LEFT JOIN balances b USING(source_line) LEFT JOIN renew r USING(source_line)
+ LEFT JOIN (SELECT * FROM balances WHERE profile IS NULL) b USING(source_line) LEFT JOIN renew r USING(source_line)
  LEFT JOIN billing.package_renewal_events e ON e.source_line=i.source_line AND e.version=r.version AND e.buyer=who
  ORDER BY i.pinned_at DESC,i.source_line;
 $members$;

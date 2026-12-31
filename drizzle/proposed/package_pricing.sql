@@ -42,6 +42,24 @@ REVOKE ALL ON billing.package_activations FROM PUBLIC,anon,authenticated,service
 CREATE TRIGGER immutable_package_activations BEFORE UPDATE OR DELETE OR TRUNCATE ON billing.package_activations
  FOR EACH STATEMENT EXECUTE FUNCTION billing.package_editor_immutable();
 
+-- One contract for a whole Kids track. Individual courses still target a child.
+CREATE FUNCTION billing.package_is_family(doc jsonb)
+RETURNS boolean LANGUAGE sql IMMUTABLE STRICT SECURITY INVOKER SET search_path='' AS $family$
+ SELECT coalesce(doc->'lines'='["kids"]'::jsonb AND doc->'courses'='[]'::jsonb,false);
+$family$;
+REVOKE ALL ON FUNCTION billing.package_is_family(jsonb) FROM PUBLIC,anon,authenticated,service_role;
+
+CREATE FUNCTION billing.package_family_active(principal uuid)
+RETURNS boolean LANGUAGE sql STABLE STRICT SECURITY INVOKER SET search_path='' AS $existing$
+ SELECT EXISTS (SELECT FROM public.kids_family_entitlements
+                WHERE parent_id=$1 AND active_from<=statement_timestamp() AND active_until>statement_timestamp())
+     OR EXISTS (SELECT FROM billing.commerce_entitlements
+                WHERE user_id=$1 AND package='kids' AND revoked_at IS NULL
+                AND starts_at<=statement_timestamp() AND ends_at>statement_timestamp()
+                AND EXISTS (SELECT FROM billing.commerce_control WHERE access_enabled));
+$existing$;
+REVOKE ALL ON FUNCTION billing.package_family_active(uuid) FROM PUBLIC,anon,authenticated,service_role;
+
 CREATE FUNCTION billing.package_recipient_ok(principal uuid,recipient uuid,doc jsonb)
 RETURNS boolean LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $who$
 DECLARE
@@ -49,6 +67,7 @@ DECLARE
 BEGIN
  IF principal IS NULL OR recipient IS NULL OR doc IS NULL OR billing.commercial_account_allowed(principal) IS NOT TRUE
  THEN RETURN false; END IF;
+ IF billing.package_is_family(doc) THEN RETURN principal=recipient; END IF;
  audience:=billing.package_audience(doc);
  IF principal=recipient THEN RETURN audience IN ('self','either'); END IF;
  IF audience NOT IN ('child','either') THEN RETURN false; END IF;
@@ -115,9 +134,16 @@ BEGIN
  SELECT * INTO terms FROM billing.package_chosen_terms
    WHERE selection_id=NEW.selection_id AND source_line=NEW.source_line;
  IF NOT FOUND THEN RAISE EXCEPTION 'WRONG_SELECTION_LINE'; END IF;
- PERFORM pg_advisory_xact_lock(215,hashtext(terms.beneficiary::text));
+ -- Lock the household before an individual grant, as in the question path.
+ PERFORM pg_advisory_xact_lock(215,hashtext(owner_id::text));
+ IF terms.beneficiary<>owner_id THEN
+   PERFORM pg_advisory_xact_lock(215,hashtext(terms.beneficiary::text));
+ END IF;
  IF billing.package_recipient_ok(owner_id,terms.beneficiary,terms.document) IS NOT TRUE
  THEN RAISE EXCEPTION 'INVALID_BENEFICIARY'; END IF;
+ -- A family right may have started since the price was confirmed.
+ IF billing.package_is_family(terms.document) AND billing.package_family_active(owner_id)
+ THEN RAISE EXCEPTION 'ALREADY_OWNED'; END IF;
  IF terms.term='permanent' AND EXISTS (
    SELECT FROM jsonb_array_elements_text(terms.document->'courses') c
    WHERE billing.package_owned(owner_id,terms.beneficiary,c))
@@ -158,7 +184,7 @@ BEGIN
    AND (d.kind='bundle' OR d.code=upper(btrim(entered_code)))
    AND (d.max_uses IS NULL OR d.max_uses>(SELECT count(*) FROM billing.package_confirmed_prices z WHERE z.coupon_id=d.id));
  RETURN jsonb_build_object('nowMs',floor(extract(epoch FROM at_time)*1000),
-   'policy',jsonb_build_object('rules',rules,'windows',windows,'owned',owned));
+   'policy',jsonb_build_object('familyActive',billing.package_family_active(principal),'rules',rules,'windows',windows,'owned',owned));
 END $context$;
 REVOKE ALL ON FUNCTION billing.package_pricing_context(uuid,uuid[],text,jsonb,text)
  FROM PUBLIC,anon,authenticated,service_role;
@@ -213,6 +239,8 @@ BEGIN
       AND beneficiary=(line->>'beneficiaryId')::uuid AND package_id=(line->>'packageId')::uuid;
    IF billing.package_recipient_ok(principal,terms.beneficiary,terms.document) IS NOT TRUE
    THEN RAISE EXCEPTION 'INVALID_BENEFICIARY'; END IF;
+   IF billing.package_is_family(terms.document) AND billing.package_family_active(principal)
+   THEN RAISE EXCEPTION 'ALREADY_OWNED'; END IF;
    IF terms.term='permanent' AND EXISTS (
       SELECT FROM jsonb_array_elements_text(terms.document->'courses') c
       WHERE billing.package_owned(principal,terms.beneficiary,c))
@@ -225,7 +253,7 @@ BEGIN
    THEN RAISE EXCEPTION 'INVALID_ALLOCATION'; END IF;
    IF line#>>'{bundle,id}' IS NOT NULL THEN
      SELECT * INTO d FROM billing.package_active_deals(applied) WHERE id=(line#>>'{bundle,id}')::uuid;
-     IF NOT FOUND OR d.kind<>'bundle' OR d.revision IS DISTINCT FROM (line#>>'{bundle,revision}')::integer
+     IF NOT FOUND OR billing.package_is_family(terms.document) OR d.kind<>'bundle' OR d.revision IS DISTINCT FROM (line#>>'{bundle,revision}')::integer
        OR d.region<>region_code OR d.term<>terms.term OR NOT terms.package_id=ANY(d.package_ids)
        OR bundle_off NOT BETWEEN floor(base*d.bps/10000.0) AND ceil(base*d.bps/10000.0)
      THEN RAISE EXCEPTION 'BUNDLE_CHANGED'; END IF;
@@ -242,6 +270,7 @@ BEGIN
      THEN RAISE EXCEPTION 'COUPON_UNAVAILABLE'; END IF;
      this_scope:=CASE WHEN terms.term='permanent' THEN 'course'
        WHEN terms.document->'lines'='[]' AND terms.document->'courses'='[]' THEN 'assistant:'||terms.beneficiary::text
+       WHEN billing.package_is_family(terms.document) THEN 'family'
        ELSE 'track' END;
      IF scope IS NOT NULL AND this_scope<>scope THEN RAISE EXCEPTION 'ONE_COUPON'; END IF;
      scope:=this_scope;chosen_version:=d.revision;
@@ -274,4 +303,55 @@ BEGIN
  RETURN due;
 END $confirm$;
 REVOKE ALL ON FUNCTION billing.confirm_package_price(uuid,uuid,text,uuid[],jsonb)
+ FROM PUBLIC,anon,authenticated,service_role;
+
+-- An explicit review step saves a server-computed offer, never a redemption.
+-- The expiry controls re-quoting only. It cannot shorten a purchased right.
+CREATE TABLE billing.package_quotes (
+ id uuid PRIMARY KEY,
+ buyer uuid NOT NULL,
+ region text NOT NULL CHECK(region IN ('EG','INTL')),
+ allocation jsonb NOT NULL CHECK(jsonb_typeof(allocation)='array'
+    AND allocation<>'[]'::jsonb AND octet_length(allocation::text)<=524288),
+ shown_minor bigint NOT NULL CHECK(shown_minor BETWEEN 0 AND 9007199254740991),
+ created_at timestamptz NOT NULL DEFAULT statement_timestamp(),
+ expires_at timestamptz NOT NULL DEFAULT (statement_timestamp()+interval '15 minutes'),
+ CHECK(expires_at>created_at)
+);
+ALTER TABLE billing.package_quotes ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON billing.package_quotes FROM PUBLIC,anon,authenticated,service_role;
+CREATE INDEX package_quotes_expiry ON billing.package_quotes(expires_at);
+
+-- Called only on the private server connection. Never accept a document,
+-- market, amount or list of beneficiaries from a confirmation request.
+CREATE FUNCTION billing.accept_package_quote(qid uuid, principal uuid, market text, permitted uuid[])
+RETURNS bigint LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $accept$
+DECLARE
+ offer billing.package_quotes%ROWTYPE;
+ first_confirmation boolean;
+ amount bigint;
+BEGIN
+ PERFORM pg_advisory_xact_lock(213,hashtext(qid::text));
+ SELECT * INTO offer FROM billing.package_quotes
+   WHERE id=qid AND buyer=principal AND region=market FOR UPDATE;
+ IF NOT FOUND OR billing.commercial_account_allowed(principal) IS NOT TRUE
+ THEN RAISE EXCEPTION 'QUOTE_UNAVAILABLE'; END IF;
+ first_confirmation:=NOT EXISTS (SELECT FROM billing.package_confirmed_prices WHERE selection_id=qid);
+ IF first_confirmation AND offer.expires_at<=clock_timestamp()
+ THEN RAISE EXCEPTION 'QUOTE_EXPIRED'; END IF;
+ amount:=billing.confirm_package_price(qid,principal,offer.region,permitted,offer.allocation);
+ -- Selection time is recorded after waiting for the coupon and package locks.
+ IF first_confirmation AND EXISTS (SELECT FROM billing.package_selections
+    WHERE id=qid AND selected_at>=offer.expires_at)
+ THEN RAISE EXCEPTION 'QUOTE_EXPIRED'; END IF;
+ -- Recheck the selected recipients, including on a replay after a roster change.
+ IF EXISTS (SELECT FROM billing.package_chosen_terms t WHERE t.selection_id=qid
+   AND (billing.package_recipient_ok(principal,t.beneficiary,t.document) IS NOT TRUE
+        OR (t.beneficiary=ANY(permitted)) IS NOT TRUE))
+ THEN RAISE EXCEPTION 'INVALID_BENEFICIARY'; END IF;
+ -- A mismatch rolls back selection, price and coupon use in the same statement.
+ IF amount IS DISTINCT FROM offer.shown_minor THEN RAISE EXCEPTION 'PRICE_CHANGED'; END IF;
+ RETURN amount;
+END $accept$;
+REVOKE ALL ON FUNCTION billing.accept_package_quote(uuid,uuid,text,uuid[])
  FROM PUBLIC,anon,authenticated,service_role;

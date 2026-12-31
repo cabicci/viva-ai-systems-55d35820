@@ -11,6 +11,12 @@ import { Button } from "@/components/ui/button";
 import { StripeCheckoutButtons } from "@/components/billing/StripeCheckoutButtons";
 import { RenewalNotice } from "@/components/billing/PlanAllowance";
 import { packageBenefits } from "@/lib/billing/package-benefits";
+import { PublicCatalogue } from "@/components/commerce/PackageCatalogue";
+import {
+  publicPriceCards,
+  PUBLIC_PACKAGES_ENABLED,
+} from "@/lib/commerce/catalog/package-public-prices";
+import { readPublicPrices } from "@/lib/commerce/catalog/package-public-prices.functions";
 import { PlanPrices } from "@/components/site/PlanPrices";
 import { buildLocalizedPublicMeta } from "@/lib/locale/build-localized-public-meta";
 import { parseLocaleSearchParam } from "@/lib/locale/locale-search";
@@ -101,8 +107,23 @@ export const Route = createFileRoute("/pricing")({
     });
     return buildLocalizedPublicMeta(locale, "pricing");
   },
+  loader: async () => {
+    if (!PUBLIC_PACKAGES_ENABLED) return [];
+    try {
+      return await readPublicPrices();
+    } catch {
+      return [];
+    }
+  },
   component: PricingPage,
 });
+
+function AdditionalPlans() {
+  const { locale } = useLocale();
+  const offers = Route.useLoaderData() ?? [];
+  const cards = publicPriceCards(offers, locale);
+  return cards.length ? <PublicCatalogue cards={cards} /> : null;
+}
 
 function PricingPage() {
   const t = useUiString();
@@ -217,6 +238,7 @@ function PricingPage() {
             </article>
           </section>
 
+          {PUBLIC_PACKAGES_ENABLED && <AdditionalPlans />}
           <RenewalNotice />
           <CommercialPurchases area="ai" />
 
@@ -318,8 +340,12 @@ function PricingPage() {
               .
             </p>
             <div className="mt-2 flex justify-center gap-4 text-primary underline">
-              <Link to="/exchange-policy" search={localeSearch()}>{purchasePolicies(locale).exchange.title}</Link>
-              <Link to="/refund-policy" search={localeSearch()}>{purchasePolicies(locale).refund.title}</Link>
+              <Link to="/exchange-policy" search={localeSearch()}>
+                {purchasePolicies(locale).exchange.title}
+              </Link>
+              <Link to="/refund-policy" search={localeSearch()}>
+                {purchasePolicies(locale).refund.title}
+              </Link>
             </div>
           </section>
         </div>

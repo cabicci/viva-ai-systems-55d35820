@@ -62,6 +62,16 @@ vi.mock("@/lib/commerce/access-notice.functions", () => ({
   accessNoticeCommand: async ({ data }: { data: { action: string } }) =>
     data.action === "preferences" ? { opted_in: false } : transport.blocked(),
 }));
+// The page consumes a server projection. The public wire remains forbidden in this test.
+vi.mock("@/lib/commerce/catalog/package-public-prices.functions", () => ({
+  readPublicPrices: transport.blocked,
+}));
+vi.mock("@/lib/commerce/catalog/package-public-prices", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./catalog/package-public-prices")>()),
+  get PUBLIC_PACKAGES_ENABLED() {
+    return transport.firstRelease;
+  },
+}));
 vi.mock("@/lib/locale/resolve-route-head-locale", () => ({
   resolveRouteHeadLocale: () => "ar-EG",
 }));
@@ -102,7 +112,23 @@ vi.mock("@tanstack/react-start", () => ({
 
 type LinkProps = { children: ReactNode; to: string; search?: Record<string, string> };
 vi.mock("@tanstack/react-router", () => ({
-  createFileRoute: () => (options: object) => ({ options, useSearch: () => transport.search }),
+  createFileRoute: () => (options: object) => ({
+    options,
+    useSearch: () => transport.search,
+    useLoaderData: () =>
+      transport.firstRelease
+        ? [
+            {
+              name: "Family sample",
+              description: "Additional offer",
+              lines: ["kids"],
+              courses: [],
+              prices: [{ market: "EG", currency: "EGP", term: "month", amountMinor: 1900 }],
+              rights: { videos: true, reviews: false, monthlyQuestions: 0 },
+            },
+          ]
+        : [],
+  }),
   useRouterState: () => undefined,
   useNavigate: () => transport.blocked,
   redirect: transport.blocked,
@@ -216,6 +242,20 @@ async function journey(lab: MonthLab) {
   try {
     await verifyBefore(lab);
     const page = mount(Pricing, client);
+    expect(
+      page.getByRole("link", { name: getUiString(locale, "pricing.cta.startFree") }),
+    ).toBeVisible();
+    expect(
+      page.getByRole("heading", { name: getUiString(locale, "pricing.faq.title") }),
+    ).toBeVisible();
+    expect(
+      page.getByRole("heading", { name: getUiString(locale, "pricing.compare.title") }),
+    ).toBeVisible();
+    if (transport.firstRelease) {
+      const additional = page.getByRole("heading", { name: "Family sample" });
+      expect(additional.closest("article")?.querySelector("button,a,form")).toBeNull();
+      expect(page.getByText(getUiString(locale, "plans.catalogue.displayOnly"))).toBeVisible();
+    } else expect(page.queryByText("Family sample")).toBeNull();
     const pro = page.getByRole("heading", {
       name: getUiString(locale, "pricing.plan.pro.name"),
       level: 2,

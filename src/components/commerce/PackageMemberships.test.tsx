@@ -98,6 +98,51 @@ it.each(SUPPORTED_LOCALES)(
     expect(change).not.toHaveBeenCalled();
   },
 );
+it.each(SUPPORTED_LOCALES)(
+  "embeds one read-only group and waits for both lists before showing empty in %s",
+  async (locale) => {
+    settings.locale = locale;
+    const full = snapshot();
+    full.groups[0].items = full.groups[0].items.filter((i) => i.active);
+    const ui = render(
+      <PackageMemberships
+        accountId={user}
+        read={async () => full}
+        embedded={{ empty: "Empty account" }}
+      />,
+    );
+    await ui.findByRole("article", { name: "First plan" });
+    expect(ui.queryByRole("main")).toBeNull();
+    expect(ui.queryByRole("heading", { level: 1 })).toBeNull();
+    expect(ui.queryByRole("button")).toBeNull();
+    expect(ui.queryByText("Empty account")).toBeNull();
+    const empty = vi.fn(async () => ({ ...snapshot(other), groups: [] }));
+    ui.rerender(<PackageMemberships accountId={other} read={empty} embedded={{ empty: null }} />);
+    expect(ui.queryByText("First plan")).toBeNull();
+    await waitFor(() => expect(ui.container.textContent).toBe(""));
+    ui.rerender(
+      <PackageMemberships accountId={other} read={empty} embedded={{ empty: "Empty account" }} />,
+    );
+    expect(ui.getAllByText("Empty account")).toHaveLength(1);
+    expect(empty).toHaveBeenCalledTimes(1);
+  },
+);
+it("keeps the current account visible when package loading fails and retries only this reader", async () => {
+  const read = vi
+    .fn(async () => ({ ...snapshot(), groups: [] }))
+    .mockRejectedValueOnce(new Error("offline"));
+  const ui = render(
+    <>
+      <p>Existing access</p>
+      <PackageMemberships accountId={user} read={read} embedded={{ empty: null }} />
+    </>,
+  );
+  await ui.findByText(labels("myPackagesFailed"));
+  expect(ui.getByText("Existing access")).toBeTruthy();
+  fireEvent.click(ui.getByRole("button", { name: labels("retry") }));
+  await waitFor(() => expect(ui.container.textContent).toBe("Existing access"));
+  expect(read).toHaveBeenCalledTimes(2);
+});
 it("drops late household responses, rejects a mismatched snapshot and retries safely", async () => {
   let send!: (v: MembershipSnapshot) => void;
   const late = new Promise<MembershipSnapshot>((resolve) => {

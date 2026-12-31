@@ -1,4 +1,5 @@
-import type { ReactNode } from "react";
+import type { PriceCard } from "@/lib/commerce/catalog/package-public-prices";
+import { useId, type ReactNode } from "react";
 import { LineLogo } from "@/components/site/LearningLines";
 import { Button } from "@/components/ui/button";
 import { useLocale } from "@/lib/locale/locale-context";
@@ -44,11 +45,6 @@ export function PackageCatalogue({
         .filter((c) => c.kind === "course")
         .flatMap((c) => c.components.map((x) => x.target)),
     ).size > 1;
-  const date = new Intl.DateTimeFormat(locale === "en" ? "en-GB" : "ar-EG-u-nu-latn", {
-    timeZone: "Africa/Cairo",
-    dateStyle: "medium",
-    timeStyle: "short",
-  });
   return (
     <main
       id="main-content"
@@ -127,83 +123,9 @@ export function PackageCatalogue({
                   )}
                   <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">
                     {list.map((c) => (
-                      <article
-                        key={c.packageId}
-                        aria-labelledby={"offer-" + c.packageId}
-                        className="flex min-w-0 flex-col gap-4 rounded-3xl border border-border bg-card p-5 shadow-sm [overflow-wrap:anywhere] sm:p-6"
-                      >
-                        {c.lines.length > 0 && (
-                          <div aria-hidden="true" className="flex flex-wrap items-center gap-3">
-                            {c.lines.map((l) => (
-                              <div key={l} className="w-32 max-w-full">
-                                <LineLogo line={l} />
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                        <div>
-                          {c.original && (
-                            <span className="text-sm text-muted-foreground">{t("original")}</span>
-                          )}
-                          <h3
-                            tabIndex={-1}
-                            dir="auto"
-                            id={"offer-" + c.packageId}
-                            className="text-xl font-black"
-                          >
-                            {c.name}
-                          </h3>
-                          <p
-                            dir="auto"
-                            className="mt-2 whitespace-pre-line leading-relaxed text-muted-foreground"
-                          >
-                            {c.description}
-                          </p>
-                        </div>
-                        <dl className="space-y-2 rounded-2xl bg-primary/[0.06] p-4">
-                          {c.terms.map((p) => (
-                            <div
-                              key={p.term}
-                              className="flex flex-wrap items-baseline justify-between gap-2"
-                            >
-                              <dt className="font-medium">{t(p.term)}</dt>
-                              <dd className="text-xl font-black tabular-nums text-primary">
-                                <bdi>{p.amount}</bdi>
-                              </dd>
-                            </div>
-                          ))}
-                        </dl>
-                        {c.partial && <p className="font-semibold">{t("partial")}</p>}
-                        <ul className="list-disc space-y-2 ps-5 marker:text-primary">
-                          {c.components.map((x) => (
-                            <li key={x.target}>
-                              <bdi>{x.name}</bdi>
-                              {x.throughMs != null && (
-                                <span className="block text-sm font-medium">
-                                  {t("free")}{" "}
-                                  <time dateTime={new Date(x.throughMs).toISOString()}>
-                                    {date.format(x.throughMs)}
-                                  </time>{" "}
-                                  {t("clock")}
-                                </span>
-                              )}
-                            </li>
-                          ))}
-                          {c.rights.videos && <li>{t("videos")}</li>}
-                          {c.rights.reviews && <li>{t("reviews")}</li>}
-                          {c.rights.monthlyQuestions > 0 && (
-                            <li>
-                              {t("questions")}{" "}
-                              <strong>
-                                {c.rights.monthlyQuestions.toLocaleString(
-                                  locale === "en" ? "en" : "ar-EG-u-nu-latn",
-                                )}
-                              </strong>
-                            </li>
-                          )}
-                        </ul>
-                        {renderChoice && <div className="mt-auto">{renderChoice(c)}</div>}
-                      </article>
+                      <OfferCard key={c.packageId} card={c} id={"offer-" + c.packageId}>
+                        {renderChoice?.(c)}
+                      </OfferCard>
                     ))}
                   </div>
                 </section>
@@ -214,5 +136,139 @@ export function PackageCatalogue({
         )}
       </div>
     </main>
+  );
+}
+
+type CardProps = {
+  card: Omit<DisplayPackage, "terms" | "components" | "packageId" | "revision" | "audience"> & {
+    audience?: DisplayPackage["audience"];
+    terms: (DisplayPackage["terms"][number] & { market?: "EG" | "INTL" })[];
+    components: { name?: string; throughMs?: number }[];
+  };
+  id?: string;
+  children?: ReactNode;
+};
+function OfferCard({ card: c, id, children }: CardProps) {
+  const { locale } = useLocale();
+  const t = (key: CatalogueLabel) => getUiString(locale, `plans.catalogue.${key}`);
+  const local = useId();
+  const heading = id ?? local;
+  const Title = id ? "h3" : "h4";
+  const date = new Intl.DateTimeFormat(locale === "en" ? "en-GB" : "ar-EG-u-nu-latn", {
+    timeZone: "Africa/Cairo",
+    dateStyle: "medium",
+    timeStyle: "short",
+  });
+  return (
+    <article
+      aria-labelledby={heading}
+      className="flex min-w-0 flex-col gap-4 rounded-3xl border border-border bg-card p-5 shadow-sm [overflow-wrap:anywhere] sm:p-6"
+    >
+      {c.lines.length > 0 && (
+        <div aria-hidden="true" className="flex flex-wrap items-center gap-3">
+          {c.lines.map((l) => (
+            <div key={l} className="w-32 max-w-full">
+              <LineLogo line={l} />
+            </div>
+          ))}
+        </div>
+      )}
+      <div>
+        {c.original && <span className="text-sm text-muted-foreground">{t("original")}</span>}
+        <Title tabIndex={-1} dir="auto" id={heading} className="text-xl font-black">
+          {c.name}
+        </Title>
+        <p dir="auto" className="mt-2 whitespace-pre-line leading-relaxed text-muted-foreground">
+          {c.description}
+        </p>
+        {c.audience === "family" && <p className="mt-2 font-semibold">{t("familyLabel")}</p>}
+      </div>
+      <dl className="space-y-2 rounded-2xl bg-primary/[0.06] p-4">
+        {c.terms.map((p) => (
+          <div
+            key={(p.market ?? "") + p.term}
+            className="flex flex-wrap items-baseline justify-between gap-2"
+          >
+            <dt className="font-medium">
+              {p.market && (
+                <>
+                  {getUiString(
+                    locale,
+                    p.market === "EG" ? "pricing.price.egypt" : "pricing.price.international",
+                  )}{" "}
+                  ·{" "}
+                </>
+              )}
+              {t(p.term)}
+            </dt>
+            <dd className="text-xl font-black tabular-nums text-primary">
+              <bdi>{p.amount}</bdi>
+            </dd>
+          </div>
+        ))}
+      </dl>
+      {c.partial && <p className="font-semibold">{t("partial")}</p>}
+      <ul className="list-disc space-y-2 ps-5 marker:text-primary">
+        {c.components.map((x, i) => (
+          <li key={i}>
+            <bdi>{x.name}</bdi>
+            {x.throughMs != null && (
+              <span className="block text-sm font-medium">
+                {t("free")}{" "}
+                <time dateTime={new Date(x.throughMs).toISOString()}>
+                  {date.format(x.throughMs)}
+                </time>{" "}
+                {t("clock")}
+              </span>
+            )}
+          </li>
+        ))}
+        {c.rights.videos && <li>{t("videos")}</li>}
+        {c.rights.reviews && <li>{t("reviews")}</li>}
+        {c.rights.monthlyQuestions > 0 && (
+          <li>
+            {t("questions")}{" "}
+            <strong>
+              {c.rights.monthlyQuestions.toLocaleString(locale === "en" ? "en" : "ar-EG-u-nu-latn")}
+            </strong>
+          </li>
+        )}
+      </ul>
+      {children && <div className="mt-auto">{children}</div>}
+    </article>
+  );
+}
+
+export function PublicCatalogue({ cards }: { cards: PriceCard[] }) {
+  const { locale } = useLocale();
+  const t = (key: CatalogueLabel) => getUiString(locale, `plans.catalogue.${key}`);
+  return (
+    <div className="space-y-9">
+      <header className="mx-auto max-w-3xl space-y-4 text-center">
+        <h2 className="text-2xl font-black">{t("additional")}</h2>
+        <p className="text-muted-foreground">{getUiString(locale, "pricing.price.taxExclusive")}</p>
+        {PAID_PURCHASES_PAUSED && (
+          <p className="rounded-2xl border border-primary/30 bg-card px-4 py-3 text-sm font-medium">
+            {t("displayOnly")}
+          </p>
+        )}
+      </header>
+      {groups.map(([kind, key]) => {
+        const list = cards.filter((c) => c.kind === kind);
+        return list.length ? (
+          <section key={kind} aria-labelledby={"package-" + key} className="space-y-5">
+            <h3 className="text-xl font-black" id={"package-" + key}>
+              {t(key)}
+            </h3>
+            {kind === "assistant" && <p className="text-muted-foreground">{t("helperNote")}</p>}
+            <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">
+              {list.map((card, index) => (
+                <OfferCard card={card} key={index} />
+              ))}
+            </div>
+          </section>
+        ) : null;
+      })}
+    </div>
   );
 }

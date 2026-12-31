@@ -36,6 +36,8 @@ const free = z
   .strict();
 export const packagePolicy = z
   .object({
+    // The trusted reader checks the existing family entitlement again at confirmation.
+    familyActive: z.boolean().optional(),
     rules: z.array(rule),
     owned: z.array(z.object({ beneficiaryId: id, course: z.string().min(1) }).strict()),
     windows: z.array(free),

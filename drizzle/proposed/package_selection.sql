@@ -62,6 +62,8 @@ LANGUAGE sql STABLE SECURITY INVOKER SET search_path='' AS $overlap$
  SELECT EXISTS(SELECT FROM lines GROUP BY beneficiary,package_id HAVING count(*)>1)
    OR EXISTS(SELECT FROM tracks GROUP BY beneficiary,track HAVING count(*)>1)
    OR EXISTS(SELECT FROM courses GROUP BY beneficiary,course HAVING count(*)>1)
+   OR (EXISTS(SELECT FROM tracks WHERE track='kids')
+       AND EXISTS(SELECT FROM courses WHERE split_part(course,':',1)='kids'))
    OR EXISTS(SELECT FROM courses c JOIN tracks t USING(beneficiary) WHERE split_part(c.course,':',1)=t.track)
    OR EXISTS(SELECT FROM lines WHERE document->'lines'='[]' AND document->'courses'='[]'
              GROUP BY beneficiary HAVING count(*)>1);
