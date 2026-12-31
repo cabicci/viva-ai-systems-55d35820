@@ -14,6 +14,26 @@ REVOKE ALL ON billing.package_discount_events FROM PUBLIC,anon,authenticated,ser
 CREATE TRIGGER immutable_discount_events BEFORE UPDATE OR DELETE OR TRUNCATE
   ON billing.package_discount_events FOR EACH STATEMENT EXECUTE FUNCTION billing.package_editor_immutable();
 
+-- Reused at the student quote and confirmation boundaries. The issue event
+-- holds the original package edition. No edits to the installed pricing reader.
+CREATE FUNCTION billing.require_issued_package_card(allocation jsonb) RETURNS void
+LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path='' AS $edition$
+BEGIN
+  IF EXISTS (
+    SELECT FROM jsonb_array_elements(allocation) line
+    WHERE line#>>'{coupon,id}' IS NOT NULL AND NOT EXISTS (
+      SELECT FROM billing.package_discount_events e
+      WHERE e.deal_id=(line#>>'{coupon,id}')::uuid
+        AND e.revision=(line#>>'{coupon,revision}')::integer
+        AND e.command->>'action'='issue'
+        AND e.command->>'packageId'=line->>'packageId'
+        AND e.command->>'revision'=line->>'revision'
+    )
+  ) THEN RAISE EXCEPTION 'DISCOUNT_EDITION_CHANGED'; END IF;
+END $edition$;
+REVOKE ALL ON FUNCTION billing.require_issued_package_card(jsonb)
+  FROM PUBLIC,anon,authenticated,service_role;
+
 CREATE FUNCTION public.package_discount_command(cmd jsonb) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path='' SET timezone='UTC' AS $card$
 DECLARE
@@ -43,6 +63,10 @@ BEGIN
         'id',d.id,'revision',d.revision,'packageId',d.package_ids[1],
         'name',p.document->>'name','market',d.region,'term',d.term,
         'bps',d.bps,'code',d.code,'maxUses',d.max_uses,'endsAt',d.ends_at,
+        'editionChanged',p.revision IS DISTINCT FROM (
+          SELECT current_plan.revision FROM billing.package_editor_timeline current_plan
+           WHERE current_plan.package_id=p.package_id AND current_plan.effective_at<=statement_timestamp()
+           ORDER BY current_plan.revision DESC LIMIT 1),
         'enabled',d.enabled,'expired',d.ends_at<=statement_timestamp(),
         'used',(SELECT count(*) FROM billing.package_confirmed_prices q WHERE q.coupon_id=d.id)
       ) ORDER BY issuance.recorded_at DESC,d.id)

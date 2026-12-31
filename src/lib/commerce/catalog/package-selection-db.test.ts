@@ -270,6 +270,65 @@ describe("one private selection from the current catalogue", () => {
       }),
     20000,
   );
+  it.each(["price", "content"])(
+    "prevents moving a published card to a newer edition after a %s change",
+    async (change) => {
+      await isolated(async () => {
+        const row = await seed(["ai"]);
+        await db.exec(read("discounts"));
+        await cardCommand(issueInput(row));
+        const list = async () => cardList.parse(await cardCommand({ action: "list" }));
+        const [card] = await list();
+        expect(card.editionChanged).toBe(false);
+        const session = quotationsForSession(db, { buyer: user, market: "EG", recipients: [user] });
+        const offer = { code: card.code, group: "track/month/EG/" };
+        const first = await session.prepare([row], offer);
+        if (!first.quoteId) throw new Error("Missing original quote");
+        const redeem = async (id: string) => {
+          await db.query(
+            "SELECT set_config('request.jwt.claim.sub',$1,true),set_config('request.jwt.claim.role','authenticated',true),set_config('request.jwt.claim.aal','aal1',true)",
+            [user],
+          );
+          return (await db.query("SELECT public.package_discount_confirm($1) AS id", [id])).rows;
+        };
+        const update = () =>
+          db.query(
+            `INSERT INTO billing.package_editor_events(package_id,revision,action,document,effective_at,author_id,request_id)
+SELECT package_id,3,'schedule',CASE WHEN $2::text='price' THEN jsonb_set(document,'{prices,0,amountMinor}','30000') ELSE jsonb_set(document,'{lines}','["technical"]') END,clock_timestamp()-interval '1 hour',author_id,gen_random_uuid()
+FROM billing.package_editor_events WHERE package_id=$1 AND revision=2`,
+            [row.packageId, change],
+          );
+        const originalId = first.quoteId;
+        await isolated(async () => {
+          const receipt = await redeem(originalId);
+          expect(receipt).toEqual([{ id: originalId }]);
+          await update();
+          await cardCommand({
+            id: card.id,
+            revision: card.revision,
+            action: "stop",
+            requestId: randomUUID(),
+          });
+          expect(await redeem(originalId)).toEqual(receipt);
+          expect((await list())[0].used).toBe(1);
+          expect((await db.query("SELECT * FROM billing.package_activations")).rows).toHaveLength(
+            1,
+          );
+        });
+        await update();
+        expect((await list())[0]).toMatchObject({ editionChanged: true, used: 0 });
+        await expect(isolated(() => redeem(originalId))).rejects.toThrow("OFFER_CHANGED");
+        const newer = await session.prepare([{ ...row, revision: 3 }], offer);
+        if (!newer.quoteId) throw new Error("Missing private test quote");
+        const changedId = newer.quoteId;
+        await expect(isolated(() => redeem(changedId))).rejects.toThrow("DISCOUNT_EDITION_CHANGED");
+        expect((await list())[0].used).toBe(0);
+        expect((await db.query("SELECT * FROM billing.package_activations")).rows).toHaveLength(0);
+      });
+    },
+    20000,
+  );
+
   it(
     "requires a verified administrator and refuses altered, stale, expired or unsold card terms",
     () =>

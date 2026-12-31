@@ -113,7 +113,7 @@ beforeEach(() => {
   );
 });
 afterEach(() => vi.unstubAllGlobals());
-it.each(["create_offer", "import", "preview_import", "grant", "send_offer_invitations"])(
+it.each(["create_offer", "import", "preview_import", "grant", "queue", "send_offer_invitations"])(
   "rejects %s before any database call",
   async (action) => {
     await expect(async () => run({}, action)).rejects.toThrow("SUBSCRIPTION_OFFER_RETIRED");
@@ -163,6 +163,56 @@ it("rejects old subscriptions and preserves a one-time question credit discount"
   expect(state.rpc).toHaveBeenCalledWith("commerce_command", {
     p_action: "simple_offer",
     p_data: expect.objectContaining({ package: "question_topup", discount_duration: "once" }),
+  });
+});
+it("passes native MCP offer input through the same commerce validator before any database call", async () => {
+  vi.stubEnv("TSS_SERVER_FN_BASE", "/_server/");
+  const { fromJSON, toCrossJSONAsync } = await import("seroval");
+  const { callNative } = await import("../mcp/native-transport.server");
+  const common = {
+    key: "native-test",
+    audience: "individual",
+    emails: ["member@example.test"],
+    market: "EG",
+    percent: 20,
+    delivery: "coupon",
+    code: "SAVE20",
+    locale: "en",
+    limit_mode: "time",
+    valid_until: null,
+    max_redemptions: null,
+    expected_price_minor: 5000,
+  };
+  const dispatch = async (request: Request) => {
+    const input = fromJSON(await request.json()) as {
+      data: { action: string; data: Record<string, unknown> };
+    };
+    const result = await run(input.data.data, input.data.action);
+    return Response.json(await toCrossJSONAsync({ result, context: {} }, { refs: new Map() }), {
+      headers: { "x-tss-serialized": "true" },
+    });
+  };
+  const send = (data: Record<string, unknown>) =>
+    callNative(
+      { serverFnMeta: { id: "commerce-command" }, method: "POST" },
+      { action: "simple_offer", data: { ...common, ...data } },
+      "synthetic-token",
+      "https://masaarat.ai",
+      dispatch,
+    );
+  await expect(send({ package: "pro", billing_interval: "month" })).rejects.toThrow(
+    "SUBSCRIPTION_OFFER_RETIRED",
+  );
+  expect(state.rpc).not.toHaveBeenCalled();
+  await send({
+    product_scope: "question_topup",
+    package: "question_topup",
+    billing_interval: "one_time",
+  });
+  expect(state.rpc).toHaveBeenCalledTimes(1);
+  expect(state.rpc).toHaveBeenCalledWith("commerce_command", {
+    p_action: "simple_offer",
+    p_data: expect.objectContaining({ package: "question_topup" }),
   });
 });
 it.each(["once", "repeating", "forever"])(

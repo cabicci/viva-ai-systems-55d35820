@@ -106,6 +106,8 @@ export function AdminOffers({
   const price = catalogue.data?.find(
     (p) => p.market === "EG" && p.package === "question_topup" && p.billing_interval === "one_time",
   );
+  const validPercent =
+    Number.isInteger(Number(percent)) && Number(percent) >= 1 && Number(percent) <= 99;
   const final = price
     ? price.original_minor - Math.floor((price.original_minor * Number(percent)) / 100)
     : 0;
@@ -203,13 +205,11 @@ export function AdminOffers({
         <div>
           <dt>{s.after}</dt>
           <dd>
-            {p.percent === 100
-              ? s.free
-              : formatAmount(
-                  p.expected_price_minor - Math.floor((p.expected_price_minor * p.percent) / 100),
-                  p.market === "EG" ? "EGP" : "USD",
-                  locale,
-                )}
+            {formatAmount(
+              p.expected_price_minor - Math.floor((p.expected_price_minor * p.percent) / 100),
+              price?.currency ?? "EGP",
+              locale,
+            )}
           </dd>
         </div>
         <div>
@@ -353,39 +353,42 @@ export function AdminOffers({
               <legend className="font-semibold">{policy.topupScope}</legend>
               <div className="grid gap-3 sm:grid-cols-2">
                 <p>{price && formatAmount(price.original_minor, price.currency, locale)}</p>
-                <Field
-                  label={s.percent}
-                  type="number"
-                  value={percent}
-                  onChange={setPercent}
-                  required
-                />
+                <label className="grid gap-1 text-sm">
+                  {s.percent}
+                  <input
+                    type="number"
+                    min="1"
+                    max="99"
+                    step="1"
+                    value={percent}
+                    onChange={(event) => setPercent(event.target.value)}
+                    required
+                    className="min-h-11 w-full rounded-md border bg-background px-3"
+                  />
+                </label>
               </div>
               {catalogue.isPending && <p>{w.pending}</p>}
               {catalogue.error && <p role="alert">{w.error}</p>}
-              {price && (
+              {price && validPercent && (
                 <p className="rounded-lg bg-primary/5 p-3 text-lg">
-                  {s.after}:{" "}
-                  <strong>
-                    {Number(percent) === 100 ? s.free : formatAmount(final, price.currency, locale)}
-                  </strong>
+                  {s.after}: <strong>{formatAmount(final, price.currency, locale)}</strong>
                 </p>
               )}
-                <p className="text-sm text-muted-foreground">
-                  {locale === "en"
-                    ? "Top-up discounts must be between 1% and 99%."
-                    : "خصم رصيد الأسئلة من ١٪ إلى ٩٩٪."}
-                </p>
+              <p className="text-sm text-muted-foreground">
+                {locale === "en"
+                  ? "Top-up discounts must be between 1% and 99%."
+                  : "خصم رصيد الأسئلة من ١٪ إلى ٩٩٪."}
+              </p>
             </fieldset>
             <fieldset className="space-y-3">
               <legend className="font-semibold">{s.deliveryStep}</legend>
-                  <Field
-                    label={s.code}
-                    value={code}
-                    onChange={(v) => setCode(v.toUpperCase())}
-                    required
-                  />
-                  <p className="text-sm text-muted-foreground">{s.codeHint}</p>
+              <Field
+                label={s.code}
+                value={code}
+                onChange={(v) => setCode(v.toUpperCase())}
+                required
+              />
+              <p className="text-sm text-muted-foreground">{s.codeHint}</p>
               {audience === "public" ? (
                 <>
                   <Select
@@ -420,7 +423,7 @@ export function AdminOffers({
               )}
               <p className="text-sm text-muted-foreground">{s.once}</p>
             </fieldset>
-            <Button type="submit" disabled={busy || !price}>
+            <Button type="submit" disabled={busy || !price || !validPercent}>
               {s.review}
             </Button>
           </form>

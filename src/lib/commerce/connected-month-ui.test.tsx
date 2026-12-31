@@ -333,8 +333,15 @@ it.each(["ar-EG", "ar-MSA", "ar-Gulf", "en"] as const)(
         empty.getByRole("link", { name: getUiString(lang, "pricing.cta.startFree") }),
       ).toHaveAttribute("href", expect.stringMatching(/^\/signup/));
       empty.unmount();
-      transport.firstRelease = true;
       transport.user = "student";
+      const signedInEmpty = draw();
+      check(signedInEmpty);
+      expect(signedInEmpty.getByText(getUiString(lang, "plans.catalogue.empty"))).toBeVisible();
+      expect(
+        signedInEmpty.getByRole("link", { name: getUiString(lang, "cta.myDashboard") }),
+      ).toHaveAttribute("href", expect.stringMatching(/^\/dashboard/));
+      signedInEmpty.unmount();
+      transport.firstRelease = true;
       const active = draw();
       check(active);
       expect(

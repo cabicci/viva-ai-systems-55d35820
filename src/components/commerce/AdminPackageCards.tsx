@@ -273,22 +273,27 @@ export function DiscountPanel({
       </p>
       <ul className="grid gap-3">
         {query.data?.map((row) => {
-          const active = row.enabled && !row.expired && row.used < row.maxUses;
-          const state = !row.enabled
+          const active =
+            row.enabled && !row.editionChanged && !row.expired && row.used < row.maxUses;
+          const state = row.editionChanged
             ? en
-              ? "Stopped"
-              : "متوقفة"
-            : row.expired
+              ? "Plan changed. Issue a new card."
+              : "الباقة اتغيّرت. طلّع بطاقة جديدة."
+            : !row.enabled
               ? en
-                ? "Expired"
-                : "منتهية"
-              : row.used >= row.maxUses
+                ? "Stopped"
+                : "متوقفة"
+              : row.expired
                 ? en
-                  ? "Used up"
-                  : "مستنفدة"
-                : en
-                  ? "Active"
-                  : "سارية";
+                  ? "Expired"
+                  : "منتهية"
+                : row.used >= row.maxUses
+                  ? en
+                    ? "Used up"
+                    : "مستنفدة"
+                  : en
+                    ? "Active"
+                    : "سارية";
           return (
             <li key={row.id} className="space-y-2 rounded-xl border p-3">
               <p>

@@ -57,7 +57,7 @@ export function AdminGroups({
             </Button>
           </div>
           <p>
-            {data.groups.find((x) => x.id === group)?.send_state === "paused" ? w.paused : w.ready}{" "}
+            {data.groups.find((x) => x.id === group)?.send_state === "paused" ? w.paused : w.ready}
           </p>
           <div className="space-y-2">
             {invitations.map((i) => (

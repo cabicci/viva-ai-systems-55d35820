@@ -550,8 +550,10 @@ describe("simple administrator offers", () => {
     expect(screen.queryByLabelText("Coupon applies to")).toBeNull();
     fireEvent.change(screen.getByLabelText(s.emails), { target: { value: "member@example.test" } });
     fireEvent.change(screen.getByLabelText(s.percent), { target: { value: "100" } });
-    fireEvent.click(screen.getByRole("button", { name: s.review }));
-    expect(screen.getByRole("alert")).toHaveTextContent(s.validation);
+    expect(screen.getByRole("button", { name: s.review })).toBeDisabled();
+    expect(screen.getByLabelText(s.percent)).toHaveAttribute("max", "99");
+    expect(screen.queryByText(s.free)).toBeNull();
+    expect(screen.queryByText(s.after + ":")).toBeNull();
     expect(run).not.toHaveBeenCalled();
   });
   it("only sends a one-time top-up coupon", async () => {

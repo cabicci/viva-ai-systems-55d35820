@@ -36,6 +36,7 @@ export const cardList = z.array(
       name: z.string(),
       code: z.string().regex(/^[A-F0-9]{32}$/),
       enabled: z.boolean(),
+      editionChanged: z.boolean(),
       expired: z.boolean(),
       used: z.number().int().nonnegative(),
       endsAt: z.string().datetime({ offset: true }),

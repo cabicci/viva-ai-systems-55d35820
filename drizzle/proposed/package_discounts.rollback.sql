@@ -7,4 +7,5 @@ BEGIN
   END IF;
 END $guard$;
 DROP FUNCTION public.package_discount_command(jsonb);
+DROP FUNCTION billing.require_issued_package_card(jsonb);
 DROP TABLE billing.package_discount_events;

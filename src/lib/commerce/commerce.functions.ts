@@ -11,9 +11,14 @@ export const commerceCommand = createServerFn({ method: "POST" })
     // Decline retired subscription writers even for clients still sending old forms.
     const { action } = z.object({ action: z.string() }).parse(input);
     if (
-      ["create_offer", "import", "preview_import", "grant", "send_offer_invitations"].includes(
-        action,
-      )
+      [
+        "create_offer",
+        "import",
+        "preview_import",
+        "grant",
+        "queue",
+        "send_offer_invitations",
+      ].includes(action)
     )
       throw new Error("SUBSCRIPTION_OFFER_RETIRED");
     const command = parseCommand(input);

@@ -47,6 +47,7 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path='' SET timezone='UTC' AS $waiv
 DECLARE
   actor uuid:=auth.uid();
   claims jsonb:=auth.jwt();
+  proof jsonb;
   market text;
   shown bigint;
   permitted uuid[];
@@ -59,11 +60,17 @@ BEGIN
   THEN RAISE EXCEPTION 'PACKAGE_ACCOUNT_REQUIRED' USING ERRCODE='42501'; END IF;
 
   PERFORM pg_advisory_xact_lock(213,hashtext(quote_id::text));
-  SELECT q.region,q.shown_minor INTO market,shown
+  SELECT q.region,q.shown_minor,q.allocation INTO market,shown,proof
     FROM billing.package_quotes q WHERE q.id=quote_id AND q.buyer=actor FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'QUOTE_UNAVAILABLE'; END IF;
   -- Fail before recording a use, and roll back if the recomputed amount differs.
   IF shown IS DISTINCT FROM 0 THEN RAISE EXCEPTION 'PACKAGE_SALES_PAUSED'; END IF;
+  -- A confirmed right survives a later price or content change. For a new
+  -- claim the quote must match the issued edition. Checkout also pins it
+  -- against the active catalogue after locking the chosen packages.
+  IF NOT EXISTS (SELECT FROM billing.package_confirmed_prices WHERE selection_id=quote_id) THEN
+    PERFORM billing.require_issued_package_card(proof);
+  END IF;
   permitted:=array_prepend(actor,ARRAY(
     SELECT k.id FROM public.kids_profiles k WHERE k.parent_id=actor
       AND curriculum_private.child_allowed(actor,k.id) IS TRUE
