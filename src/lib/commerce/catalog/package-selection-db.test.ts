@@ -440,6 +440,53 @@ describe("one private selection from the current catalogue", () => {
     await db.exec(read("question_route.rollback"));
     expect(await usage()).toEqual([{ used: 1, reserved: 0, unit_limit: 20 }]);
   }
+  async function exercisePackageRelease() {
+    await db.exec(read("checkout.rollback"));
+    await db.query(
+      readFileSync("drizzle/migrations/0103_package_public_prices.sql", "utf8").replace(
+        /\r\n/g,
+        "\n",
+      ),
+    );
+    const original = await currentReaders();
+    const sql = read("commerce.install").replace(/\r\n/g, "\n");
+    const layers = [
+      "access",
+      "questions",
+      "curriculum",
+      "question_route",
+      "discounts",
+      "checkout",
+      "month_order",
+      "month_refunds",
+      "quote_route",
+      "stripe_risk",
+    ];
+    for (const layer of layers) {
+      expect(sql).toContain(read(layer).replace(/\r\n/g, "\n").trim());
+    }
+    // Install the same single statement as the platform. Its final checks reject
+    // any missing grant, excessive privilege or open paid order route.
+    await db.query(sql);
+    expect((await db.query("SELECT enabled FROM billing.package_order_control")).rows).toEqual([
+      { enabled: false },
+    ]);
+    await isolated(async () => {
+      await db.exec("SET LOCAL ROLE authenticated");
+      expect(cardList.parse(await cardCommand({ action: "list" }))).toEqual([]);
+    });
+    for (const layer of [...layers].reverse()) {
+      await db.exec(read(layer + ".rollback"));
+    }
+    expect(await currentReaders()).toEqual(original);
+    expect(
+      (
+        await db.query(
+          "SELECT to_regclass('billing.package_order_control') AS control, to_regprocedure('public.package_discount_command(jsonb)') AS cards",
+        )
+      ).rows,
+    ).toEqual([{ control: null, cards: null }]);
+  }
   async function exerciseCardInstall() {
     // Account-only installation is already in place. Remove the isolated
     // confirmation stub and apply the exact release SQL with no private helpers.
@@ -4337,6 +4384,7 @@ FROM billing.package_editor_events WHERE package_id=$1 AND revision=2`,
         const saved = await listDrafts();
         expect(saved).toMatchObject([{ drafts: [{ packageId: draft.packageId, action: "save" }] }]);
         await db.query(accountInstallation().install);
+        await isolated(exercisePackageRelease);
         await isolated(exerciseCardInstall);
         expect(await listDrafts()).toEqual(saved);
         expect(accountView(await sessionView(db, user), user, "en").groups).toEqual([]);
