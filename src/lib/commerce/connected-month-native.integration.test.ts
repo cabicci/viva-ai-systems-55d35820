@@ -930,9 +930,71 @@ async function methodRace(cardFirst: boolean) {
   });
 }
 
+// Rehearse the visitor read only inside the disposable database transaction.
+// Nothing in the install or the proposed reader grants this privilege.
+async function checkGuestPrices(doc: string) {
+  const pkg = randomUUID();
+  const state = async () => {
+    const [row] = await observer`SELECT
+    to_regprocedure('public.package_public_prices()') IS NULL AS absent,
+    NOT has_function_privilege('anon','public.package_account_read()', 'execute') AS private_blocked,
+    (SELECT count(*)::int FROM billing.package_editor_events
+      WHERE package_id=${pkg}) AS actions`;
+    return row;
+  };
+  const before = { absent: true, private_blocked: true, actions: 0 };
+  expect(await state()).toEqual(before);
+  await observer`BEGIN`;
+  try {
+    await observer
+      .unsafe(readFileSync("drizzle/proposed/package_public_prices.sql", "utf8"))
+      .simple();
+    await observer`INSERT INTO billing.package_editor_events(package_id,revision,action,document,effective_at,author_id,request_id)
+     VALUES (${pkg},1,'save',${doc}::text::jsonb,NULL,${admins[0]},gen_random_uuid())`;
+    await observer`SELECT set_config('request.jwt.claim.sub','',true),
+     set_config('request.jwt.claim.role','anon',true),set_config('request.jwt.claim.aal','',true)`;
+    const guest = async () => {
+      await observer`SET LOCAL ROLE anon`;
+      const [who] = await observer`SELECT current_user='anon' AND auth.uid() IS NULL
+       AND auth.role()='anon' AS guest`;
+      expect(who.guest).toBe(true);
+    };
+    const prices = async () => {
+      const [row] = await observer`SELECT public.package_public_prices() AS offers`;
+      return row.offers;
+    };
+    await guest();
+    await observer`SAVEPOINT no_guest_grant`;
+    await expect(prices()).rejects.toMatchObject({
+      code: "42501",
+      message: expect.stringContaining("package_public_prices"),
+    });
+    await observer`ROLLBACK TO SAVEPOINT no_guest_grant`;
+    await observer`SET LOCAL ROLE NONE`;
+    await observer`GRANT EXECUTE ON FUNCTION public.package_public_prices() TO anon`;
+    await guest();
+    expect(await prices()).toEqual([]);
+    await observer`SET LOCAL ROLE NONE`;
+    await observer`INSERT INTO billing.package_editor_events(package_id,revision,action,document,effective_at,author_id,request_id)
+     VALUES (${pkg},2,'schedule',${doc}::text::jsonb,now()-interval '1 day',${admins[0]},gen_random_uuid())`;
+    await guest();
+    expect(await prices()).toEqual([JSON.parse(doc)]);
+    await observer`SAVEPOINT no_private_read`;
+    await expect(observer`SELECT public.package_account_read()`).rejects.toMatchObject({
+      code: "42501",
+      message: expect.stringContaining("package_account_read"),
+    });
+    await observer`ROLLBACK TO SAVEPOINT no_private_read`;
+    expect(await prices()).toEqual([JSON.parse(doc)]);
+  } finally {
+    await observer`ROLLBACK`;
+  }
+  expect(await state()).toEqual(before);
+}
+
 // Use different physical connections for the install and every observation.
 // No BEGIN on the writer. In particular, a test rollback cannot mask partial DDL.
-async function installAccountReader() {
+async function installAccountReader(doc: string) {
   const { install, failAfterGrant } = accountInstallation();
   const path = (name: string) => readFileSync("drizzle/proposed/package_" + name + ".sql", "utf8");
   const names = Array.from(
@@ -996,6 +1058,9 @@ async function installAccountReader() {
   expect(await inventory()).toEqual(before);
   expect(await drafts()).toEqual(saved);
   await leader.unsafe(install).simple();
+  await checkGuestPrices(doc);
+  expect(await inventory()).toEqual(after);
+  expect(await drafts()).toEqual(saved);
 }
 
 const suite = url ? describe.sequential : describe.skip;
@@ -1124,7 +1189,7 @@ suite("Native monthly transfer serialization", () => {
         });
         await observer`INSERT INTO billing.package_editor_events(package_id,revision,action,document,effective_at,author_id,request_id) VALUES
     (${pkg},1,'save',${doc}::text::jsonb,NULL,${admins[0]},gen_random_uuid())`;
-        await installAccountReader();
+        await installAccountReader(doc);
         for (const proposal of ["access", "questions"]) {
           await observer
             .unsafe(readFileSync("drizzle/proposed/package_" + proposal + ".sql", "utf8"))
