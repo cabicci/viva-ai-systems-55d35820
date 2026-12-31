@@ -449,7 +449,10 @@ describe("one private selection from the current catalogue", () => {
       ),
     );
     const original = await currentReaders();
-    const sql = read("commerce.install").replace(/\r\n/g, "\n");
+    const sql = readFileSync("drizzle/migrations/0104_package_commerce.sql", "utf8").replace(
+      /\r\n/g,
+      "\n",
+    );
     const layers = [
       "access",
       "questions",

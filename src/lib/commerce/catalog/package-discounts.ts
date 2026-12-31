@@ -1,8 +1,8 @@
 import { z } from "zod";
 import { catalogAt, type PackageRevision } from "./package-editor";
 
-// Release only after the approved database migration and the student confirmation have both shipped.
-export const PACKAGE_CARDS_ENABLED = false;
+// Card issuance and redemption share the approved 0104 installation. Paid orders stay separate.
+export const PACKAGE_CARDS_ENABLED = true;
 const id = z.string().uuid();
 const positive = z.number().int().positive().max(2147483647);
 const scope = {
@@ -59,7 +59,7 @@ export function issueOptions(rows: PackageRevision[], now: number) {
   });
 }
 
-export const PACKAGE_REDEMPTION_ENABLED = false;
+export const PACKAGE_REDEMPTION_ENABLED = true;
 export const redemptionRequest = z
   .object({
     expectedAccountId: id,
