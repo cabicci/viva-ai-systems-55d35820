@@ -291,17 +291,17 @@ describe("site wiring", () => {
         expect(src).toContain("const message = uncertainCardCopy(locale).failed;");
       } else expect(src).toContain("BillingUnavailableError");
     });
-    it.each(["academic", "technical", "kids"])(
-      "keeps %s old pricing links as redirects without billing calls",
-      (line) => {
-        const page = readFileSync("src/routes/" + line + ".pricing.tsx", "utf8");
-        expect(page).toContain('to: "/pricing"');
-        expect(page).toContain("locale: search.locale");
-        expect(page).toContain("replace: true");
-        expect(page).not.toMatch(
-          /checkout|resolvePortalUrl|PlanPrices|PaymentMethods|CommercialPurchases|functions\.invoke/i,
-        );
-      },
-    );
   }
+  it.each(["academic", "technical"])(
+    "keeps %s old pricing links as redirects without billing calls",
+    (line) => {
+      const page = readFileSync("src/routes/" + line + ".pricing.tsx", "utf8");
+      expect(page).toContain('to: "/pricing"');
+      expect(page).toContain("locale: search.locale");
+      expect(page).toContain("replace: true");
+      expect(page).not.toMatch(
+        /checkout|resolvePortalUrl|PlanPrices|PaymentMethods|CommercialPurchases|functions\.invoke/i,
+      );
+    },
+  );
 });

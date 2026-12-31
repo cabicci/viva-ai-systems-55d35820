@@ -372,7 +372,7 @@ it("does not promise every course on Meta when no matching offer was published",
   expect(onlyLink(r.text)).toBe("https://masaarat.ai/pricing");
 });
 
-it.each(["Pro", "Pro+", "Pro Plus", "برو", "برو+", "برو بلس", "برو بلاس"])(
+it.each(["Pro", "Pro+", "Pro Plus", "برو", "برو+", "برو بلس", "برو بلاس", "والبرو بلس"])(
   "does not substitute an active price for a discontinued name: %s",
   async (name) => {
     const prices = vi.fn(testOffers);
@@ -381,7 +381,7 @@ it.each(["Pro", "Pro+", "Pro Plus", "برو", "برو+", "برو بلس", "بر�
     const options = { context, prices };
     await ask("AI monthly price in Egypt?", options, thread);
     prices.mockClear();
-    for (const question of ["سعر " + name + "؟", name + " price in Egypt?"]) {
+    for (const question of [name + " بكام؟", name + " price in Egypt?"]) {
       const response = await ask(question, options, thread);
       expect(onlyLink(response.text)).toBe("https://masaarat.ai/pricing");
       expect(response.text).not.toMatch(/EGP|USD|جنيه|Sunrise|Harbor|الشروق|المرفأ|[0-9?؟]/);

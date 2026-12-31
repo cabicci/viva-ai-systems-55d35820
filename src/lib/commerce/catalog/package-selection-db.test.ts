@@ -122,6 +122,8 @@ async function offerRule(
   code: string | null,
   bps: number,
   periods = 1,
+  limit: number | null = null,
+  recipient: string | null = null,
 ) {
   const ruleId = randomUUID();
   await db.query(
@@ -133,8 +135,8 @@ async function offerRule(
       choices[0].term,
       bps,
       code,
-      kind === "invitation" ? user : null,
-      kind === "invitation" ? 1 : null,
+      kind === "invitation" ? user : recipient,
+      kind === "invitation" ? 1 : limit,
       periods,
     ],
   );
@@ -177,6 +179,7 @@ describe("one private selection from the current catalogue", () => {
     await db.exec(read("questions"));
     await db.exec(read("memberships"));
     await db.exec(read("account"));
+    await db.exec(read("checkout"));
     expect(await currentReaders()).toEqual(previousReaders);
     await db.exec(`INSERT INTO curriculum_private.courses(area,id,active_version) VALUES
  ('academic','AC-FUTURE',repeat('a',64)),('technical','TECH-NEW',repeat('b',64));
@@ -446,7 +449,7 @@ describe("one private selection from the current catalogue", () => {
     () =>
       isolated(async () => {
         const row = await seed(["ai"]);
-        await offerRule("invitation", [row], "PRIVATE", 10000);
+        await offerRule("coupon", [row], "PRIVATE", 10000, 1, 1, user);
         const deal = { code: "PRIVATE", group: "track/month/EG/" };
         const session = (buyer = user, market: "EG" | "INTL" = "EG") =>
           quotationsForSession(db, { buyer, recipients: [buyer], market });
@@ -503,10 +506,10 @@ describe("one private selection from the current catalogue", () => {
         await expire(quoteId);
         await expect(isolated(() => session().confirm(quoteId))).rejects.toThrow("QUOTE_EXPIRED");
         const fresh = await session().prepare([row], deal);
-        if (!fresh.quoteId) throw new Error("Invitation was spent prematurely");
+        if (!fresh.quoteId) throw new Error("Discount was spent prematurely");
         const competing = await session().prepare([row], deal);
         const otherId = competing.quoteId;
-        if (!otherId) throw new Error("Holding a quote consumed an invitation");
+        if (!otherId) throw new Error("Holding a quote consumed a discount");
         const confirmed = await session().confirm(fresh.quoteId);
         await expect(isolated(() => session().confirm(otherId))).rejects.toThrow(
           "COUPON_UNAVAILABLE",
@@ -517,11 +520,70 @@ describe("one private selection from the current catalogue", () => {
         await expect(isolated(() => session(sibling).confirm(fresh.quoteId))).rejects.toThrow(
           "QUOTE_UNAVAILABLE",
         );
-        expect(await counts()).toEqual({ held: 3, chosen: 1, accepted: 1, activated: 0 });
+        expect(await counts()).toEqual({ held: 3, chosen: 1, accepted: 1, activated: 1 });
         expect((await session().review([row], deal)).view).toMatchObject({ ok: false });
       }),
     20000,
   );
+  it(
+    "activates all fully discounted lines once or rolls back every write including the discount",
+    () =>
+      isolated(async () => {
+        const choices = [await seed(["ai"]), await seed(["technical"])];
+        await offerRule("coupon", choices, "FULL", 10000, 1, 1);
+        const session = quotationsForSession(db, { buyer: user, market: "EG", recipients: [user] });
+        const { quoteId, view } = await session.prepare(choices, {
+          code: "FULL",
+          group: "track/month/EG/",
+        });
+        expect(view).toMatchObject({ ok: true, totalMinor: 0 });
+        if (!quoteId) throw new Error("Missing offer");
+        const counts = async () =>
+          (
+            await db.query(`SELECT
+        (SELECT count(*)::int FROM billing.package_confirmed_prices) AS used,
+        (SELECT count(*)::int FROM billing.package_activations) AS granted`)
+          ).rows[0];
+        await expect(
+          isolated(async () => {
+            await db.exec(`CREATE FUNCTION billing.test_stop_grant() RETURNS trigger
+        LANGUAGE plpgsql AS $$ BEGIN
+          IF EXISTS (SELECT FROM billing.package_activations WHERE selection_id=NEW.selection_id)
+          THEN RAISE EXCEPTION 'SECOND_LINE_FAILED'; END IF;
+          RETURN NEW;
+        END $$;
+        CREATE TRIGGER stop_grant BEFORE INSERT ON billing.package_activations
+        FOR EACH ROW EXECUTE FUNCTION billing.test_stop_grant();`);
+            await session.confirm(quoteId);
+          }),
+        ).rejects.toThrow("SECOND_LINE_FAILED");
+        expect(await counts()).toEqual({ used: 0, granted: 0 });
+        const once = await session.confirm(quoteId);
+        expect(once.totalMinor).toBe(0);
+        expect(await session.confirm(quoteId)).toEqual(once);
+        expect(await counts()).toEqual({ used: 1, granted: 2 });
+        await db.exec(read("checkout.rollback"));
+        expect(await counts()).toEqual({ used: 1, granted: 2 });
+      }),
+    20000,
+  );
+  it("keeps a partial discount pending payment and exposes no public activation", () =>
+    isolated(async () => {
+      const row = await seed(["technical"]);
+      await offerRule("coupon", [row], "HALF", 5000);
+      const session = quotationsForSession(db, { buyer: user, market: "EG", recipients: [user] });
+      const { quoteId } = await session.prepare([row], { code: "HALF", group: "track/month/EG/" });
+      if (!quoteId) throw new Error("Missing offer");
+      expect((await session.confirm(quoteId)).totalMinor).toBe(10000);
+      expect((await db.query("SELECT * FROM billing.package_activations")).rows).toEqual([]);
+      expect(
+        (
+          await db.query(
+            `SELECT r FROM unnest(ARRAY['anon','authenticated','service_role']) AS t(r) WHERE has_function_privilege(r,'billing.confirm_package_checkout(uuid,uuid,text,uuid[])','EXECUTE')`,
+          )
+        ).rows,
+      ).toEqual([]);
+    }));
   it("reading an invitation uses nothing; only one confirmed selection can use it", () =>
     isolated(async () => {
       const row = await seed(["ai"]);

@@ -101,7 +101,7 @@ export function quotationsForSession(db: Connection, session: Session) {
       const {
         rows: [row],
       } = await db.query<{ total: string }>(
-        "SELECT billing.accept_package_quote($1,$2,$3,$4::uuid[])::text AS total",
+        "SELECT billing.confirm_package_checkout($1,$2,$3,$4::uuid[])::text AS total",
         [id.data, buyer, market, allowed],
       );
       return { selectionId: id.data.toLowerCase(), totalMinor: Number(row.total) };

@@ -41,7 +41,7 @@ const TECH_RE =
 const AI_RE =
   /(ذكاء اصطناعي|الذكاء الاصطناعي|\bai\b|builder|creator|automator|analyst|chatgpt|prompt|برومبت)/;
 // Old names are only a stop signal. Never infer a track, offer or amount from them.
-const RETIRED_LABEL = /\bpro(?:plus)?\b|(?:^|\s)برو(?:\s?بلا?س)?(?:\s|$)/;
+const RETIRED_LABEL = /\bpro(?:plus)?\b|(?:^|\s)[وف]?(?:ال)?برو(?:\s?بلا?س)?(?:\s|$)/;
 const LIFETIME_RE = /(مدي الحياه|lifetime|for life|دفعه واحده)/;
 const TOPUP_RE = /(اسئله زياده|اسيله زياده|extra questions|top ?up|باقه اسئله|more questions)/;
 const PRICE_RE = /(سعر|اسعار|بكام|تكلفه|تكلف|بيتكلف|فلوس|ادفع|price|pricing|cost|how much|fee|subscri|اشتراك|اشترك|باقه|باقات|\bplan|خصم|discount)/;

@@ -21,8 +21,15 @@ describe("public commercial UI contract", () => {
     expect(pricing).not.toMatch(
       /PlanPrices|StripeCheckoutButtons|CommercialPurchases|pricing\.plan\.pro|pricing\.compare\./,
     );
-    expect(pricing).toContain('"/kids/pricing"');
-    expect(pricing).toContain('"#kids"');
+    expect(pricing).not.toMatch(/\/kids\/pricing|#kids/);
+    const family = source("src/routes/kids.pricing.tsx");
+    expect(family).toContain('createFileRoute("/kids/pricing")');
+    expect(family).toContain('to: "/pricing"');
+    expect(family).toContain("locale: search.locale");
+    expect(family).toContain("replace: true");
+    expect(family).not.toMatch(
+      /checkout|resolvePortalUrl|PlanPrices|PaymentMethods|CommercialPurchases|functions\.invoke/i,
+    );
   });
 
   it("keeps previously quoted amounts consistent for the original checkout components", () => {

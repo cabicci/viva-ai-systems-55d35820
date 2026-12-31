@@ -170,6 +170,8 @@ it("carries both scheduled editions through prices, access, independent question
         )
       ).rows,
     ).toEqual([]);
+    // The new private confirmation runs only after the unchanged baseline check above.
+    await db.exec(readFileSync("drizzle/proposed/package_checkout.sql", "utf8"));
     const { scheduled, start } = await scheduleEditions(db);
     const child = await setupChild(db, user);
     await db.exec(`INSERT INTO curriculum_private.courses(area,id,active_version) VALUES ('academic','AC-FUTURE',repeat('a',64)),('technical','TECH-NEW',repeat('b',64));
