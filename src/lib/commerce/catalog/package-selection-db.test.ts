@@ -271,6 +271,22 @@ describe("one private selection from the current catalogue", () => {
       expect(await readTerms(first.quoteId)).toEqual(await readTerms(reference.quoteId));
       await asBuyer();
       await db.query("SELECT public.package_discount_confirm($1)", [first.quoteId]);
+      // A second quote ID must not consume the remaining use.
+      expect(reference.quoteId).not.toBe(first.quoteId);
+      await expect(
+        isolated(() => db.query("SELECT public.package_discount_confirm($1)", [reference.quoteId])),
+      ).rejects.toThrow("COUPON_UNAVAILABLE");
+      expect(
+        (await db.query("SELECT public.package_discount_confirm($1) AS id", [first.quoteId])).rows,
+      ).toEqual([{ id: first.quoteId }]);
+      expect(
+        (
+          await db.query(
+            "SELECT selection_id FROM billing.package_activations WHERE selection_id IN ($1,$2)",
+            [first.quoteId, reference.quoteId],
+          )
+        ).rows,
+      ).toEqual([{ selection_id: first.quoteId }]);
       expect(await prepare(user)).toMatchObject({
         activated: true,
         quoteId: first.quoteId,

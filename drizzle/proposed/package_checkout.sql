@@ -70,6 +70,16 @@ BEGIN
   -- against the active catalogue after locking the chosen packages.
   IF NOT EXISTS (SELECT FROM billing.package_confirmed_prices WHERE selection_id=quote_id) THEN
     PERFORM billing.require_issued_package_card(proof);
+    -- Identity validation holds the buyer lock through commit. A second
+    -- quote for this card and beneficiary must not spend another use.
+    IF jsonb_array_length(proof)=1 AND EXISTS (
+      SELECT FROM billing.package_confirmed_prices p
+      JOIN billing.package_selections prior ON prior.id=p.selection_id
+      JOIN billing.package_activations a ON a.selection_id=prior.id AND a.evidence_id=a.source_line
+      JOIN billing.package_chosen_terms taken ON taken.selection_id=a.selection_id AND taken.source_line=a.source_line
+      WHERE p.coupon_id=(proof#>>'{0,coupon,id}')::uuid AND p.total_minor=0
+        AND prior.buyer=actor AND prior.id<>quote_id AND taken.beneficiary=(proof#>>'{0,beneficiaryId}')::uuid
+    ) THEN RAISE EXCEPTION 'COUPON_UNAVAILABLE'; END IF;
   END IF;
   permitted:=array_prepend(actor,ARRAY(
     SELECT k.id FROM public.kids_profiles k WHERE k.parent_id=actor

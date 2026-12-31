@@ -1927,10 +1927,20 @@ async function cardContention(pkg: string, begin: (sql: Sql) => Promise<number>)
         },
       );
       expect(await workerBlocked(first, second, 5000)).toBe(true);
-      const [observed] = await observer`SELECT EXISTS (SELECT FROM pg_locks
-        WHERE pid=${second} AND locktype='advisory' AND NOT granted AND objsubid=2
-          AND classid=${key}::int::oid AND objid=hashtext(${id}::text)::oid) AS waiting`;
-      expect(observed.waiting).toBe(true);
+      // For one account, commerce_assert_identity serializes the second
+      // request before it can reach the operation lock held by the first.
+      const [observed] = await observer`SELECT
+        coalesce(bool_or(pid=${first} AND granted),false) AS held,
+        coalesce(bool_or(pid=${second} AND NOT granted),false) AS waiting
+        FROM pg_locks WHERE locktype='advisory' AND mode='ExclusiveLock' AND objsubid=2
+          AND database=(SELECT oid FROM pg_database WHERE datname=current_database())
+          AND classid=${key}::int::oid AND objid=hashtext(${id}::text)::oid`;
+      expect(observed.held).toBe(true);
+      if (a.user === b.user) {
+        expect((await locks(a.user, first, second)).blocked).toBe(true);
+      } else {
+        expect(observed.waiting).toBe(true);
+      }
       if (rollback) await leader`ROLLBACK`;
       else await leader`COMMIT`;
       const secondResult = await pending;
