@@ -8,6 +8,7 @@ import { packagePrice, type PackageDraft } from "./package-editor";
 import type { PackagePolicy } from "./package-rates";
 import { confirmedTerms, selectPackages, type PackageChoice } from "./package-selection";
 import { packageReview } from "./package-review";
+import { quotationsForSession } from "./package-quotation.server";
 import { membershipsForSession } from "./package-memberships.server";
 import { isolatedMemberships } from "./package-memberships.fixture";
 import { packageTiming, type CalendarRow } from "./package-calendar";
@@ -433,6 +434,87 @@ describe("one private selection from the current catalogue", () => {
             db.query("SELECT billing.package_owned($1,$1,'ai:no-such-published-path')", [user]),
           ),
         ).rejects.toThrow("COURSE_UNAVAILABLE");
+      }),
+    20000,
+  );
+  it(
+    "prepares without spending, checks the displayed amount atomically and replays only for this owner",
+    () =>
+      isolated(async () => {
+        const row = await seed(["ai"]);
+        await offerRule("invitation", [row], "PRIVATE", 10000);
+        const deal = { code: "PRIVATE", group: "track/month/EG/" };
+        const session = (buyer = user, market: "EG" | "INTL" = "EG") =>
+          quotationsForSession(db, { buyer, recipients: [buyer], market });
+        const counts = async () =>
+          (
+            await db.query(`SELECT
+         (SELECT count(*)::int FROM billing.package_quotes) AS held,
+         (SELECT count(*)::int FROM billing.package_selections) AS chosen,
+         (SELECT count(*)::int FROM billing.package_confirmed_prices) AS accepted,
+         (SELECT count(*)::int FROM billing.package_activations) AS activated`)
+          ).rows[0];
+        const quoted = await session().review([row], deal);
+        expect(quoted.view).toMatchObject({ ok: true, totalMinor: 0 });
+        expect(await counts()).toEqual({ held: 0, chosen: 0, accepted: 0, activated: 0 });
+        const { quoteId, view } = await session().prepare([row], deal);
+        if (!quoteId || !view.ok) throw new Error("Missing final offer");
+        expect(view.totalMinor).toBe(0);
+        expect(await counts()).toEqual({ held: 1, chosen: 0, accepted: 0, activated: 0 });
+        await expect(isolated(() => session(sibling).confirm(quoteId))).rejects.toThrow(
+          "QUOTE_UNAVAILABLE",
+        );
+        await expect(isolated(() => session(user, "INTL").confirm(quoteId))).rejects.toThrow(
+          "QUOTE_UNAVAILABLE",
+        );
+        await expect(session().confirm({ quoteId, totalMinor: 0 })).rejects.toThrow(
+          "QUOTE_UNAVAILABLE",
+        );
+
+        // Simulate selection at the exact expiry boundary after a lock wait, without sleeping.
+        await expect(
+          isolated(async () => {
+            await db.exec(`CREATE FUNCTION pg_temp.pick_at_expiry() RETURNS trigger LANGUAGE plpgsql AS $$
+              BEGIN
+                NEW.selected_at := (SELECT expires_at FROM billing.package_quotes WHERE id=NEW.id);
+                RETURN NEW;
+              END $$;
+              CREATE TRIGGER pick_at_expiry BEFORE INSERT ON billing.package_selections
+              FOR EACH ROW EXECUTE FUNCTION pg_temp.pick_at_expiry();`);
+            return session().confirm(quoteId);
+          }),
+        ).rejects.toThrow("QUOTE_EXPIRED");
+        expect(await counts()).toEqual({ held: 1, chosen: 0, accepted: 0, activated: 0 });
+
+        // Deliberately corrupt only the test server's snapshot, then check every write rolled back.
+        await db.query("UPDATE billing.package_quotes SET shown_minor=1 WHERE id=$1", [quoteId]);
+        await expect(isolated(() => session().confirm(quoteId))).rejects.toThrow("PRICE_CHANGED");
+        expect(await counts()).toEqual({ held: 1, chosen: 0, accepted: 0, activated: 0 });
+        expect(await selected()).toHaveLength(0);
+        const expire = (id: string) =>
+          db.query(
+            "UPDATE billing.package_quotes SET created_at=clock_timestamp()-interval '20 minutes', expires_at=clock_timestamp()-interval '5 minutes' WHERE id=$1",
+            [id],
+          );
+        await expire(quoteId);
+        await expect(isolated(() => session().confirm(quoteId))).rejects.toThrow("QUOTE_EXPIRED");
+        const fresh = await session().prepare([row], deal);
+        if (!fresh.quoteId) throw new Error("Invitation was spent prematurely");
+        const competing = await session().prepare([row], deal);
+        const otherId = competing.quoteId;
+        if (!otherId) throw new Error("Holding a quote consumed an invitation");
+        const confirmed = await session().confirm(fresh.quoteId);
+        await expect(isolated(() => session().confirm(otherId))).rejects.toThrow(
+          "COUPON_UNAVAILABLE",
+        );
+        expect(confirmed).toEqual({ selectionId: fresh.quoteId, totalMinor: 0 });
+        await expire(fresh.quoteId);
+        expect(await session().confirm(fresh.quoteId)).toEqual(confirmed);
+        await expect(isolated(() => session(sibling).confirm(fresh.quoteId))).rejects.toThrow(
+          "QUOTE_UNAVAILABLE",
+        );
+        expect(await counts()).toEqual({ held: 3, chosen: 1, accepted: 1, activated: 0 });
+        expect((await session().review([row], deal)).view).toMatchObject({ ok: false });
       }),
     20000,
   );
@@ -1344,6 +1426,36 @@ describe("one private selection from the current catalogue", () => {
       );
       expect(await canRead()).toBe(false);
     }));
+  it(
+    "rechecks a child's authorization for pending and confirmed quotes without granting access",
+    () =>
+      isolated(async () => {
+        const child = await setupChild(db, user);
+        const choices = [{ ...(await seed(["kids"])), beneficiaryId: child }];
+        const forHousehold = (ids: string[]) =>
+          quotationsForSession(db, { buyer: user, recipients: ids, market: "EG" });
+        const stale = forHousehold([user, child]);
+        const old = await stale.prepare(choices);
+        const pending = await stale.prepare(choices);
+        if (!old.quoteId || !pending.quoteId) throw new Error("Missing child quote");
+        const accepted = await forHousehold([child]).confirm(old.quoteId);
+        expect(await forHousehold([child, user]).confirm(old.quoteId)).toEqual(accepted);
+        const before = await selected();
+        expect(before).toHaveLength(1);
+        await db.query("SELECT public.kids_parent_withdraw_consent($1)", [child]);
+        for (const id of [old.quoteId, pending.quoteId]) {
+          await expect(isolated(() => stale.confirm(id))).rejects.toThrow("INVALID_BENEFICIARY");
+        }
+        expect(await selected()).toEqual(before);
+        expect(
+          (await db.query("SELECT selection_id FROM billing.package_confirmed_prices")).rows,
+        ).toEqual([{ selection_id: accepted.selectionId }]);
+        expect(
+          (await db.query("SELECT selection_id FROM billing.package_activations")).rows,
+        ).toEqual([]);
+      }),
+    20000,
+  );
   const childPlan = async () => {
     const sid = randomUUID();
     const child = await setupChild(db, user);
@@ -2160,12 +2272,26 @@ describe("one private selection from the current catalogue", () => {
           )
         ).rows,
       ).toEqual([{ read: false, write: false, rename: false }]);
+      expect(
+        (
+          await db.query(
+            "SELECT r FROM unnest(ARRAY['anon','authenticated','service_role']) r WHERE has_table_privilege(r,'billing.package_quotes','SELECT,INSERT,UPDATE,DELETE') OR has_function_privilege(r,'billing.accept_package_quote(uuid,uuid,text,uuid[])','EXECUTE')",
+          )
+        ).rows,
+      ).toEqual([]);
       await db.exec(read("memberships.rollback"));
       await db.exec(read("questions.rollback"));
       await db.exec(read("access.rollback"));
       await db.exec(read("renewals.rollback"));
       await db.exec(read("balances.rollback"));
       await db.exec(read("pricing.rollback"));
+      expect(
+        (
+          await db.query(
+            "SELECT to_regclass('billing.package_quotes') AS quotes, to_regprocedure('billing.accept_package_quote(uuid,uuid,text,uuid[])') AS accept_quote",
+          )
+        ).rows,
+      ).toEqual([{ quotes: null, accept_quote: null }]);
       await db.exec(read("selection.rollback"));
       await db.exec(read("editor.rollback"));
       expect(await currentReaders()).toEqual(previousReaders);

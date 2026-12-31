@@ -174,11 +174,13 @@ it("carries both scheduled editions through prices, access, independent question
       { id: user, name: "Parent" },
       { id: child, name: "Child" },
     ];
-    const quotes = quotationsForSession(db, {
-      buyer: user,
-      recipients: [user, child],
-      market: "EG",
-    });
+    const sessionQuotes = () =>
+      quotationsForSession(db, {
+        buyer: user,
+        recipients: [user, child],
+        market: "EG",
+      });
+    const quotes = sessionQuotes();
     const status = membershipsForSession(isolatedMemberships(db), user, people, {});
     expect((await quotes.catalogue({})).rows).toEqual([]);
     await new Promise((resolve) => setTimeout(resolve, Math.max(0, start - Date.now()) + 100));
@@ -206,19 +208,15 @@ it("carries both scheduled editions through prices, access, independent question
       const question = (id: string) => hold(id, plan.area, plan.course, "first", recipient);
       const open = () => lesson(recipient, plan.area, plan.course);
       const review = vi.fn(quotes.review);
-      const confirmed = vi.fn(async () => {
-        const last = (await review.mock.results[0].value) as Awaited<
-          ReturnType<typeof quotes.review>
-        >;
-        if (!last.confirm) throw new Error("Missing confirmation");
-        return last.confirm();
-      });
-      const ui = render(
-        <PackagePicker
-          renderReviewed={({ choices }) => (
+      const prepared = vi.fn(quotes.prepare);
+      const confirmed = vi.fn((id: string) => sessionQuotes().confirm(id));
+      function Continue({ choices }: { choices: Parameters<typeof quotes.prepare>[0] }) {
+        const [offer, setOffer] = useState<Awaited<ReturnType<typeof quotes.prepare>>>();
+        if (!offer?.quoteId || !offer.view.ok) {
+          return (
             <button
               type="button"
-              onClick={() => {
+              onClick={async () => {
                 expect(choices).toEqual([
                   {
                     beneficiaryId: recipient,
@@ -227,12 +225,23 @@ it("carries both scheduled editions through prices, access, independent question
                     term: "month",
                   },
                 ]);
-                void confirmed();
+                setOffer(await prepared(choices));
               }}
             >
-              Confirm trial price
+              Review trial price
             </button>
-          )}
+          );
+        }
+        const { quoteId } = offer;
+        return (
+          <button type="button" onClick={() => void confirmed(quoteId)}>
+            Confirm trial price {offer.view.totalMinor}
+          </button>
+        );
+      }
+      const ui = render(
+        <PackagePicker
+          renderReviewed={({ choices }) => <Continue choices={choices} />}
           source={source}
           principal={user}
           recipients={people}
@@ -247,10 +256,10 @@ it("carries both scheduled editions through prices, access, independent question
       const cart = within(ui.getByRole("region", { name: "My choices" }));
       expect(cart.getAllByText(new RegExp("EGP\\s*" + plan.amount)).length).toBeGreaterThan(0);
       expect(review).toHaveBeenCalledTimes(1);
-      const { view, confirm } = (await review.mock.results[0].value) as Awaited<
+      const { view } = (await review.mock.results[0].value) as Awaited<
         ReturnType<typeof quotes.review>
       >;
-      if (!confirm || !view.ok) throw new Error("Missing confirmation");
+      if (!view.ok) throw new Error("Missing confirmation");
       expect(view.totalMinor).toBe(plan.amount * 100);
       const estimate = view.groups[0].lines[0].timing!;
       expect(estimate.rights).toHaveLength(2);
@@ -261,10 +270,20 @@ it("carries both scheduled editions through prices, access, independent question
         expect(displayed).toContain(right.starts);
         expect(displayed).toContain(right.ends);
       }
-      fireEvent.click(ui.getByRole("button", { name: "Confirm trial price" }));
+      expect(prepared).not.toHaveBeenCalled();
+      fireEvent.click(ui.getByRole("button", { name: "Review trial price" }));
+      const confirmButton = await ui.findByRole(
+        "button",
+        { name: "Confirm trial price " + view.totalMinor },
+        { timeout: 6000 },
+      );
+      // End the preparation transaction in this test's own in-memory database.
+      await db.exec("COMMIT; BEGIN");
+      fireEvent.click(confirmButton);
+      expect(prepared).toHaveBeenCalledTimes(1);
       expect(confirmed).toHaveBeenCalledTimes(1);
       const saved = await confirmed.mock.results[0].value;
-      expect(await confirm()).toEqual(saved);
+      expect(await sessionQuotes().confirm(saved.selectionId)).toEqual(saved);
       expect(saved.totalMinor).toBe(view.totalMinor);
       cleanup();
       const original = await db.query<{
