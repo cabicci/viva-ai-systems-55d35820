@@ -6,6 +6,7 @@ import type { PGlite } from "@electric-sql/pglite";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { openDatabase } from "./connected-month-database";
+import { accountInstallation, accountLayers } from "./catalog/package-memberships.fixture";
 import { parseCommand, type Order } from "./contracts";
 
 type Sql = ReturnType<typeof postgres>;
@@ -929,6 +930,74 @@ async function methodRace(cardFirst: boolean) {
   });
 }
 
+// Use different physical connections for the install and every observation.
+// No BEGIN on the writer. In particular, a test rollback cannot mask partial DDL.
+async function installAccountReader() {
+  const { install, failAfterGrant } = accountInstallation();
+  const path = (name: string) => readFileSync("drizzle/proposed/package_" + name + ".sql", "utf8");
+  const names = Array.from(
+    install.matchAll(/^CREATE (?:TABLE|VIEW|FUNCTION) ([a-z_]+\.[a-z_]+)/gm),
+    (m) => m[1],
+  );
+  expect(new Set(names).size).toBe(45);
+  const inventory = async () => {
+    const [summary] = await observer`WITH objects AS (
+      SELECT n.nspname||'.'||c.relname AS name, c.oid AS relation, NULL::oid AS routine, c.relrowsecurity AS restricted
+      FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+      UNION ALL
+      SELECT n.nspname||'.'||p.proname,NULL::oid,p.oid,false FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+    ), selected AS (SELECT * FROM objects WHERE name=ANY(${observer.array(names)}::text[]))
+    SELECT count(*)::int AS total,count(*) FILTER(WHERE restricted)::int AS protected,
+    (SELECT count(*)::int FROM selected CROSS JOIN unnest(ARRAY['anon','authenticated','service_role']) AS roles(role_name)
+     WHERE has_function_privilege(role_name,routine,'EXECUTE') OR
+       has_table_privilege(role_name,relation,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')) AS grants,
+    coalesce(has_function_privilege('authenticated',to_regprocedure('public.package_account_read()'),'EXECUTE'),false) AS reader
+    FROM selected`;
+    return summary;
+  };
+  const drafts = async () => {
+    await observer`BEGIN`;
+    try {
+      await actor(observer, admins[0]);
+      const [head] =
+        await observer`SELECT public.package_editor_command('{"action":"list"}'::jsonb) AS drafts`;
+      return head.drafts;
+    } finally {
+      await observer`ROLLBACK`;
+    }
+  };
+  const before = { total: 0, protected: 0, grants: 0, reader: false };
+  const after = { total: 45, protected: 10, grants: 1, reader: true };
+  const saved = await drafts();
+  expect(saved).toHaveLength(1);
+  expect(await inventory()).toEqual(before);
+  await expect(leader.unsafe(failAfterGrant).simple()).rejects.toMatchObject({
+    code: "P0001",
+    message: "SYNTHETIC_LATE_ERROR",
+  });
+  expect(await inventory()).toEqual(before);
+  expect(await drafts()).toEqual(saved);
+  await leader.unsafe(install).simple();
+  expect(await inventory()).toEqual(after);
+  expect(await drafts()).toEqual(saved);
+  await expect(leader.unsafe(install).simple()).rejects.toMatchObject({ code: "42P07" });
+  expect(await inventory()).toEqual(after);
+  expect(await drafts()).toEqual(saved);
+  await leader`BEGIN`;
+  try {
+    for (const layer of [...accountLayers].reverse())
+      await leader.unsafe(path(layer + ".rollback")).simple();
+    await leader.unsafe(path("editor.extension.rollback")).simple();
+    await leader`COMMIT`;
+  } catch (error) {
+    await leader`ROLLBACK`;
+    throw error;
+  }
+  expect(await inventory()).toEqual(before);
+  expect(await drafts()).toEqual(saved);
+  await leader.unsafe(install).simple();
+}
+
 const suite = url ? describe.sequential : describe.skip;
 suite("Native monthly transfer serialization", () => {
   beforeAll(() => checked("setup", setup), 90000);
@@ -1036,18 +1105,9 @@ suite("Native monthly transfer serialization", () => {
     () =>
       checked("package windows", async () => {
         // Existing disposable PostgreSQL 17 service only. All inputs are synthetic.
-        for (const proposal of [
-          "editor",
-          "selection",
-          "pricing",
-          "balances",
-          "access",
-          "questions",
-        ]) {
-          await observer
-            .unsafe(readFileSync("drizzle/proposed/package_" + proposal + ".sql", "utf8"))
-            .simple();
-        }
+        await observer
+          .unsafe(readFileSync("drizzle/migrations/0101_package_editor.sql", "utf8"))
+          .simple();
         const buyer = randomUUID(),
           pkg = randomUUID(),
           a = randomUUID(),
@@ -1063,7 +1123,14 @@ suite("Native monthly transfer serialization", () => {
           rights: { videos: true, reviews: false, monthlyQuestions: 0 },
         });
         await observer`INSERT INTO billing.package_editor_events(package_id,revision,action,document,effective_at,author_id,request_id) VALUES
-    (${pkg},1,'save',${doc}::text::jsonb,NULL,${admins[0]},gen_random_uuid()),
+    (${pkg},1,'save',${doc}::text::jsonb,NULL,${admins[0]},gen_random_uuid())`;
+        await installAccountReader();
+        for (const proposal of ["access", "questions"]) {
+          await observer
+            .unsafe(readFileSync("drizzle/proposed/package_" + proposal + ".sql", "utf8"))
+            .simple();
+        }
+        await observer`INSERT INTO billing.package_editor_events(package_id,revision,action,document,effective_at,author_id,request_id) VALUES
     (${pkg},2,'schedule',${doc}::text::jsonb,now()-interval '2 days',${admins[0]},gen_random_uuid())`;
         const proof = JSON.stringify([
           {

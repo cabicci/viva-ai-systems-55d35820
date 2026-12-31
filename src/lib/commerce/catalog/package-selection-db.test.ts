@@ -11,7 +11,12 @@ import { packageReview } from "./package-review";
 import { quotationsForSession } from "./package-quotation.server";
 import { membershipsForSession } from "./package-memberships.server";
 import { accountView } from "./package-account";
-import { isolatedMemberships, sessionView } from "./package-memberships.fixture";
+import {
+  accountInstallation,
+  accountLayers,
+  isolatedMemberships,
+  sessionView,
+} from "./package-memberships.fixture";
 import { packageTiming, type CalendarRow } from "./package-calendar";
 
 const user = randomUUID(),
@@ -2506,7 +2511,7 @@ describe("one private selection from the current catalogue", () => {
           await db.exec(read(layer + ".rollback"));
         }
         const adminSql = readFileSync("drizzle/migrations/0101_package_editor.sql", "utf8");
-        const [prefix, extension] = read("editor").split("-- END PACKAGE ADMINISTRATION");
+        const [prefix] = read("editor").split("-- END PACKAGE ADMINISTRATION");
         expect(prefix.trim()).toBe(adminSql.trim());
         await db.exec(adminSql);
         const draft = await seed(["ai"], [], "draft");
@@ -2525,9 +2530,8 @@ describe("one private selection from the current catalogue", () => {
           });
         const saved = await listDrafts();
         expect(saved).toMatchObject([{ drafts: [{ packageId: draft.packageId, action: "save" }] }]);
-        const chain = ["selection", "pricing", "balances", "renewals", "memberships", "account"];
-        await db.exec(extension);
-        for (const layer of chain) await db.exec(read(layer));
+        await db.query(accountInstallation().install);
+        expect(await listDrafts()).toEqual(saved);
         expect(accountView(await sessionView(db, user), user, "en").groups).toEqual([]);
         await isolated(async () => {
           const id = await confirm([await seed(["ai"])]);
@@ -2542,7 +2546,7 @@ describe("one private selection from the current catalogue", () => {
           await db.exec(read("account.rollback"));
           expect(await periods()).toEqual(granted);
         });
-        for (const layer of chain.reverse()) await db.exec(read(layer + ".rollback"));
+        for (const layer of [...accountLayers].reverse()) await db.exec(read(layer + ".rollback"));
         await db.exec(read("editor.extension.rollback"));
         expect(
           (
