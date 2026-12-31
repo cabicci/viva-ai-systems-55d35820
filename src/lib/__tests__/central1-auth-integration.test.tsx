@@ -41,7 +41,10 @@ vi.mock("@/integrations/supabase/client", () => ({
     auth: {
       getSession: mocks.getSession,
       getUser: mocks.getUser,
-      mfa: { getAuthenticatorAssuranceLevel: mocks.getAuthenticatorAssuranceLevel, challengeAndVerify: mocks.challengeAndVerify },
+      mfa: {
+        getAuthenticatorAssuranceLevel: mocks.getAuthenticatorAssuranceLevel,
+        challengeAndVerify: mocks.challengeAndVerify,
+      },
       onAuthStateChange: mocks.onAuthStateChange,
       signInWithPassword: mocks.signInWithPassword,
       signOut: mocks.signOut,
@@ -301,11 +304,24 @@ describe("central1 auth integration", () => {
   it("takes an enrolled admin from password to TOTP and opens administration only after verification", async () => {
     const router = await renderAt("/login?locale=en");
     const navigate = vi.spyOn(router, "navigate");
-    mocks.assertAdminAccess.mockResolvedValue({ userId: SESSION.user.id, isAdmin: false, needsVerification: true });
-    mocks.getUser.mockResolvedValue({ data: { user: { ...SESSION.user, factors: [
-      { id: "enrolled-factor", factor_type: "totp", status: "verified" },
-    ] } }, error: null });
-    mocks.getAuthenticatorAssuranceLevel.mockResolvedValue({ data: { currentLevel: "aal1" }, error: null });
+    mocks.assertAdminAccess.mockResolvedValue({
+      userId: SESSION.user.id,
+      isAdmin: false,
+      needsVerification: true,
+    });
+    mocks.getUser.mockResolvedValue({
+      data: {
+        user: {
+          ...SESSION.user,
+          factors: [{ id: "enrolled-factor", factor_type: "totp", status: "verified" }],
+        },
+      },
+      error: null,
+    });
+    mocks.getAuthenticatorAssuranceLevel.mockResolvedValue({
+      data: { currentLevel: "aal1" },
+      error: null,
+    });
     mocks.signInWithPassword.mockImplementation(async () => {
       mocks.authListener?.("SIGNED_IN", SESSION);
       return { data: { user: SESSION.user, session: SESSION }, error: null };
@@ -318,7 +334,10 @@ describe("central1 auth integration", () => {
     const adminNavigation = expect.objectContaining({ to: "/admin", reloadDocument: true });
     expect(navigate).not.toHaveBeenCalledWith(adminNavigation);
     mocks.challengeAndVerify.mockImplementation(async () => {
-      mocks.getAuthenticatorAssuranceLevel.mockResolvedValue({ data: { currentLevel: "aal2" }, error: null });
+      mocks.getAuthenticatorAssuranceLevel.mockResolvedValue({
+        data: { currentLevel: "aal2" },
+        error: null,
+      });
       return { error: null };
     });
     fireEvent.change(code, { target: { value: "123456" } });
@@ -628,10 +647,7 @@ describe("central1 auth integration", () => {
     await waitFor(() =>
       expect(
         screen.getByRole("link", { name: signedIn ? "cta.myDashboard" : "pricing.cta.startFree" }),
-      ).toHaveAttribute(
-        "href",
-        signedIn ? "/dashboard?locale=en" : "/signup?locale=en",
-      ),
+      ).toHaveAttribute("href", signedIn ? "/dashboard?locale=en" : "/signup?locale=en"),
     );
   });
 });
