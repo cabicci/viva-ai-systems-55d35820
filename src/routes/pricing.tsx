@@ -11,6 +11,12 @@ import { Button } from "@/components/ui/button";
 import { StripeCheckoutButtons } from "@/components/billing/StripeCheckoutButtons";
 import { RenewalNotice } from "@/components/billing/PlanAllowance";
 import { packageBenefits } from "@/lib/billing/package-benefits";
+import { PublicCatalogue } from "@/components/commerce/PackageCatalogue";
+import {
+  publicPriceCards,
+  PUBLIC_PACKAGES_ENABLED,
+} from "@/lib/commerce/catalog/package-public-prices";
+import { readPublicPrices } from "@/lib/commerce/catalog/package-public-prices.functions";
 import { PlanPrices } from "@/components/site/PlanPrices";
 import { buildLocalizedPublicMeta } from "@/lib/locale/build-localized-public-meta";
 import { parseLocaleSearchParam } from "@/lib/locale/locale-search";
@@ -101,6 +107,14 @@ export const Route = createFileRoute("/pricing")({
     });
     return buildLocalizedPublicMeta(locale, "pricing");
   },
+  loader: async () => {
+    if (!PUBLIC_PACKAGES_ENABLED) return [];
+    try {
+      return await readPublicPrices();
+    } catch {
+      return [];
+    }
+  },
   component: PricingPage,
 });
 
@@ -109,6 +123,8 @@ function PricingPage() {
   const { dir, locale } = useLocale();
   const localeSearch = useLocaleLinkSearch();
   const { user } = useAuth();
+  const offers = Route.useLoaderData();
+  const cards = PUBLIC_PACKAGES_ENABLED ? publicPriceCards(offers, locale) : [];
 
   // Fragments aren't sent with the initial HTTP request. Check once after
   // hydration for external links, including returns from a canceled checkout.
@@ -126,177 +142,189 @@ function PricingPage() {
       <Navbar />
       <main id="main-content" className="flex-1" style={{ background: "var(--gradient-hero)" }}>
         <div className="container mx-auto px-4 py-12 md:py-16 max-w-5xl space-y-14">
-          <header className="text-center space-y-4 max-w-2xl mx-auto">
-            <p className="text-xs font-mono uppercase tracking-widest text-accent">
-              {t("pricing.eyebrow")}
-            </p>
-            <h1 className="text-3xl md:text-4xl font-black">{t("pricing.hero.title")}</h1>
-            <p className="text-muted-foreground leading-relaxed text-sm md:text-base">
-              {t("pricing.hero.subtitle")}
-            </p>
-          </header>
-
-          <section className="grid min-w-0 lg:grid-cols-3 gap-5 items-stretch">
-            <article className="glass rounded-2xl border border-border/60 p-6 md:p-8 flex flex-col">
-              <div className="mb-6">
-                <h2 className="text-2xl font-black">{t("pricing.plan.free.name")}</h2>
-                <p className="text-sm text-muted-foreground mt-1">
-                  {t("pricing.plan.free.subtitle")}
+          {cards.length ? (
+            <PublicCatalogue cards={cards} />
+          ) : (
+            <>
+              <header className="text-center space-y-4 max-w-2xl mx-auto">
+                <p className="text-xs font-mono uppercase tracking-widest text-accent">
+                  {t("pricing.eyebrow")}
                 </p>
-              </div>
-              <ul className="space-y-3 text-sm flex-1 mb-8">
-                {FREE_FEATURE_KEYS.map((key) => (
-                  <li key={key} className="flex items-start gap-2.5">
-                    <Check className="h-4 w-4 text-primary shrink-0 mt-0.5" />
-                    <span>{t(key)}</span>
-                  </li>
-                ))}
-                <li className="flex items-start gap-2.5">
-                  <Check className="h-4 w-4 text-primary shrink-0 mt-0.5" />
-                  <span>{packageBenefits(locale).freeRenewal}</span>
-                </li>
-              </ul>
-              <p className="mb-5 text-3xl font-black">{t("pricing.price.free")}</p>
-              <Button asChild variant="hero" size="lg" className="w-full">
-                <Link to={user ? "/dashboard" : "/signup"} search={localeSearch()}>
-                  {t("pricing.cta.startFree")}
-                </Link>
-              </Button>
-            </article>
-
-            <article className="glass min-w-0 rounded-2xl border border-primary/30 bg-primary/[0.03] p-6 md:p-8 flex flex-col relative overflow-hidden">
-              <div className="mb-6">
-                <h2 className="text-2xl font-black">{t("pricing.plan.pro.name")}</h2>
-                <p className="text-sm text-muted-foreground mt-1">
-                  {t("pricing.plan.pro.subtitle")}
+                <h1 className="text-3xl md:text-4xl font-black">{t("pricing.hero.title")}</h1>
+                <p className="text-muted-foreground leading-relaxed text-sm md:text-base">
+                  {t("pricing.hero.subtitle")}
                 </p>
-              </div>
-              <ul className="space-y-3 text-sm flex-1 mb-8">
-                {PRO_FEATURE_KEYS.map((key) => (
-                  <li key={key} className="flex items-start gap-2.5">
-                    <Check className="h-4 w-4 text-primary shrink-0 mt-0.5" />
-                    <span>{t(key)}</span>
-                  </li>
-                ))}
-                {packageBenefits(locale).paid.map((line) => (
-                  <li key={line} className="flex items-start gap-2.5">
-                    <Check className="h-4 w-4 text-primary shrink-0 mt-0.5" />
-                    <span>{line}</span>
-                  </li>
-                ))}
-              </ul>
-              <IncludedAiCurricula />
-              <PlanPrices plan="pro" />
-              <StripeCheckoutButtons plan="pro" variant="violet" />
-            </article>
+              </header>
 
-            <article className="glass min-w-0 rounded-2xl border border-accent/40 bg-accent/[0.04] p-6 md:p-8 flex flex-col relative overflow-hidden">
-              <div className="mb-6">
-                <h2 className="text-2xl font-black">{t("pricing.plan.proPlus.name")}</h2>
-                <p className="text-sm text-muted-foreground mt-1">
-                  {t("pricing.plan.proPlus.subtitle")}
-                </p>
-              </div>
-              <ul className="space-y-3 text-sm flex-1 mb-8">
-                {PRO_PLUS_FEATURE_KEYS.map((key) => (
-                  <li key={key} className="flex items-start gap-2.5">
-                    <Check className="h-4 w-4 text-accent shrink-0 mt-0.5" />
-                    <span>{t(key)}</span>
-                  </li>
-                ))}
-                {packageBenefits(locale).paid.map((line) => (
-                  <li key={line} className="flex items-start gap-2.5">
-                    <Check className="h-4 w-4 text-accent shrink-0 mt-0.5" />
-                    <span>{line}</span>
-                  </li>
-                ))}
-              </ul>
-              <IncludedAiCurricula />
-              <PlanPrices plan="pro_plus" />
-              <StripeCheckoutButtons plan="pro_plus" variant="outline" />
-            </article>
-          </section>
+              <section className="grid min-w-0 lg:grid-cols-3 gap-5 items-stretch">
+                <article className="glass rounded-2xl border border-border/60 p-6 md:p-8 flex flex-col">
+                  <div className="mb-6">
+                    <h2 className="text-2xl font-black">{t("pricing.plan.free.name")}</h2>
+                    <p className="text-sm text-muted-foreground mt-1">
+                      {t("pricing.plan.free.subtitle")}
+                    </p>
+                  </div>
+                  <ul className="space-y-3 text-sm flex-1 mb-8">
+                    {FREE_FEATURE_KEYS.map((key) => (
+                      <li key={key} className="flex items-start gap-2.5">
+                        <Check className="h-4 w-4 text-primary shrink-0 mt-0.5" />
+                        <span>{t(key)}</span>
+                      </li>
+                    ))}
+                    <li className="flex items-start gap-2.5">
+                      <Check className="h-4 w-4 text-primary shrink-0 mt-0.5" />
+                      <span>{packageBenefits(locale).freeRenewal}</span>
+                    </li>
+                  </ul>
+                  <p className="mb-5 text-3xl font-black">{t("pricing.price.free")}</p>
+                  <Button asChild variant="hero" size="lg" className="w-full">
+                    <Link to={user ? "/dashboard" : "/signup"} search={localeSearch()}>
+                      {t("pricing.cta.startFree")}
+                    </Link>
+                  </Button>
+                </article>
 
+                <article className="glass min-w-0 rounded-2xl border border-primary/30 bg-primary/[0.03] p-6 md:p-8 flex flex-col relative overflow-hidden">
+                  <div className="mb-6">
+                    <h2 className="text-2xl font-black">{t("pricing.plan.pro.name")}</h2>
+                    <p className="text-sm text-muted-foreground mt-1">
+                      {t("pricing.plan.pro.subtitle")}
+                    </p>
+                  </div>
+                  <ul className="space-y-3 text-sm flex-1 mb-8">
+                    {PRO_FEATURE_KEYS.map((key) => (
+                      <li key={key} className="flex items-start gap-2.5">
+                        <Check className="h-4 w-4 text-primary shrink-0 mt-0.5" />
+                        <span>{t(key)}</span>
+                      </li>
+                    ))}
+                    {packageBenefits(locale).paid.map((line) => (
+                      <li key={line} className="flex items-start gap-2.5">
+                        <Check className="h-4 w-4 text-primary shrink-0 mt-0.5" />
+                        <span>{line}</span>
+                      </li>
+                    ))}
+                  </ul>
+                  <IncludedAiCurricula />
+                  <PlanPrices plan="pro" />
+                  <StripeCheckoutButtons plan="pro" variant="violet" />
+                </article>
+
+                <article className="glass min-w-0 rounded-2xl border border-accent/40 bg-accent/[0.04] p-6 md:p-8 flex flex-col relative overflow-hidden">
+                  <div className="mb-6">
+                    <h2 className="text-2xl font-black">{t("pricing.plan.proPlus.name")}</h2>
+                    <p className="text-sm text-muted-foreground mt-1">
+                      {t("pricing.plan.proPlus.subtitle")}
+                    </p>
+                  </div>
+                  <ul className="space-y-3 text-sm flex-1 mb-8">
+                    {PRO_PLUS_FEATURE_KEYS.map((key) => (
+                      <li key={key} className="flex items-start gap-2.5">
+                        <Check className="h-4 w-4 text-accent shrink-0 mt-0.5" />
+                        <span>{t(key)}</span>
+                      </li>
+                    ))}
+                    {packageBenefits(locale).paid.map((line) => (
+                      <li key={line} className="flex items-start gap-2.5">
+                        <Check className="h-4 w-4 text-accent shrink-0 mt-0.5" />
+                        <span>{line}</span>
+                      </li>
+                    ))}
+                  </ul>
+                  <IncludedAiCurricula />
+                  <PlanPrices plan="pro_plus" />
+                  <StripeCheckoutButtons plan="pro_plus" variant="outline" />
+                </article>
+              </section>
+            </>
+          )}
           <RenewalNotice />
           <CommercialPurchases area="ai" />
 
-          <section className="glass rounded-2xl border border-border/60 p-6 md:p-8">
-            <h2 className="text-lg font-bold mb-5">{t("pricing.compare.title")}</h2>
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm min-w-[320px]">
-                <thead>
-                  <tr className="border-b border-border/50 text-muted-foreground">
-                    <th className="text-start py-2 font-medium">
-                      {t("pricing.compare.colFeature")}
-                    </th>
-                    <th className="text-center py-2 font-medium w-24">
-                      {t("pricing.compare.colFree")}
-                    </th>
-                    <th className="text-center py-2 font-medium w-24">
-                      {t("pricing.compare.colPro")}
-                    </th>
-                    <th className="text-center py-2 font-medium w-28">
-                      {t("pricing.compare.colProPlus")}
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {COMPARISON_ROWS.map((row) => (
-                    <tr key={row.labelKey} className="border-b border-border/30 last:border-0">
-                      <td className="py-3 text-foreground/90">{t(row.labelKey)}</td>
-                      <td className="py-3 text-center">
-                        <ComparisonCell
-                          value={
-                            "freeKey" in row ? t(row.freeKey) : "free" in row ? row.free : false
-                          }
-                          availableLabel={t("pricing.compare.availableAria")}
-                        />
-                      </td>
-                      <td className="py-3 text-center">
-                        <ComparisonCell
-                          value={"proKey" in row ? t(row.proKey) : "pro" in row ? row.pro : true}
-                          availableLabel={t("pricing.compare.availableAria")}
-                        />
-                      </td>
-                      <td className="py-3 text-center">
-                        <ComparisonCell
-                          value={
-                            "proPlusKey" in row
-                              ? t(row.proPlusKey)
-                              : "proPlus" in row
-                                ? row.proPlus
-                                : true
-                          }
-                          availableLabel={t("pricing.compare.availableAria")}
-                        />
-                      </td>
-                    </tr>
+          {!cards.length && (
+            <>
+              <section className="glass rounded-2xl border border-border/60 p-6 md:p-8">
+                <h2 className="text-lg font-bold mb-5">{t("pricing.compare.title")}</h2>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-sm min-w-[320px]">
+                    <thead>
+                      <tr className="border-b border-border/50 text-muted-foreground">
+                        <th className="text-start py-2 font-medium">
+                          {t("pricing.compare.colFeature")}
+                        </th>
+                        <th className="text-center py-2 font-medium w-24">
+                          {t("pricing.compare.colFree")}
+                        </th>
+                        <th className="text-center py-2 font-medium w-24">
+                          {t("pricing.compare.colPro")}
+                        </th>
+                        <th className="text-center py-2 font-medium w-28">
+                          {t("pricing.compare.colProPlus")}
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {COMPARISON_ROWS.map((row) => (
+                        <tr key={row.labelKey} className="border-b border-border/30 last:border-0">
+                          <td className="py-3 text-foreground/90">{t(row.labelKey)}</td>
+                          <td className="py-3 text-center">
+                            <ComparisonCell
+                              value={
+                                "freeKey" in row ? t(row.freeKey) : "free" in row ? row.free : false
+                              }
+                              availableLabel={t("pricing.compare.availableAria")}
+                            />
+                          </td>
+                          <td className="py-3 text-center">
+                            <ComparisonCell
+                              value={
+                                "proKey" in row ? t(row.proKey) : "pro" in row ? row.pro : true
+                              }
+                              availableLabel={t("pricing.compare.availableAria")}
+                            />
+                          </td>
+                          <td className="py-3 text-center">
+                            <ComparisonCell
+                              value={
+                                "proPlusKey" in row
+                                  ? t(row.proPlusKey)
+                                  : "proPlus" in row
+                                    ? row.proPlus
+                                    : true
+                              }
+                              availableLabel={t("pricing.compare.availableAria")}
+                            />
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+
+              <section className="space-y-4">
+                <h2 className="text-lg font-bold">{t("pricing.faq.title")}</h2>
+                <div className="grid gap-3">
+                  {FAQ_KEYS.map((item) => (
+                    <details
+                      key={item.q}
+                      className="glass rounded-xl border border-border/50 p-4 group"
+                    >
+                      <summary className="cursor-pointer list-none font-semibold text-sm flex items-center justify-between gap-3">
+                        {t(item.q)}
+                        <span className="text-muted-foreground text-xs group-open:rotate-180 transition-transform">
+                          ▾
+                        </span>
+                      </summary>
+                      <p className="text-sm text-muted-foreground leading-relaxed mt-3">
+                        {t(item.a)}
+                      </p>
+                    </details>
                   ))}
-                </tbody>
-              </table>
-            </div>
-          </section>
-
-          <section className="space-y-4">
-            <h2 className="text-lg font-bold">{t("pricing.faq.title")}</h2>
-            <div className="grid gap-3">
-              {FAQ_KEYS.map((item) => (
-                <details
-                  key={item.q}
-                  className="glass rounded-xl border border-border/50 p-4 group"
-                >
-                  <summary className="cursor-pointer list-none font-semibold text-sm flex items-center justify-between gap-3">
-                    {t(item.q)}
-                    <span className="text-muted-foreground text-xs group-open:rotate-180 transition-transform">
-                      ▾
-                    </span>
-                  </summary>
-                  <p className="text-sm text-muted-foreground leading-relaxed mt-3">{t(item.a)}</p>
-                </details>
-              ))}
-            </div>
-          </section>
-
+                </div>
+              </section>
+            </>
+          )}
           <section className="text-center text-xs text-muted-foreground leading-relaxed border-t border-border/40 pt-8">
             <p>
               {t("pricing.legal.note")}{" "}
@@ -318,8 +346,12 @@ function PricingPage() {
               .
             </p>
             <div className="mt-2 flex justify-center gap-4 text-primary underline">
-              <Link to="/exchange-policy" search={localeSearch()}>{purchasePolicies(locale).exchange.title}</Link>
-              <Link to="/refund-policy" search={localeSearch()}>{purchasePolicies(locale).refund.title}</Link>
+              <Link to="/exchange-policy" search={localeSearch()}>
+                {purchasePolicies(locale).exchange.title}
+              </Link>
+              <Link to="/refund-policy" search={localeSearch()}>
+                {purchasePolicies(locale).refund.title}
+              </Link>
             </div>
           </section>
         </div>
