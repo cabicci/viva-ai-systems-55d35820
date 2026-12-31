@@ -53,6 +53,54 @@ CREATE TRIGGER package_month_order_guard BEFORE INSERT OR UPDATE OF package_sele
  recipient_email,original_minor,final_minor,currency,method ON billing.commerce_orders
  FOR EACH ROW EXECUTE FUNCTION billing.check_package_month_order();
 
+-- Alternative to monthly_receipt_review.sql for this disposable fixture.
+-- Never install both patches to the private confirmation command.
+CREATE FUNCTION billing.package_timely_proof(target uuid) RETURNS boolean
+LANGUAGE sql STABLE SECURITY INVOKER SET search_path='' AS $proof$
+ SELECT EXISTS (
+    SELECT FROM billing.commerce_orders o
+    JOIN billing.commerce_receipts r ON r.order_id=o.id AND r.user_id=o.user_id AND r.attached_by=o.user_id
+    JOIN storage.objects f ON f.bucket_id='commerce-receipts' AND f.name=r.storage_path
+    WHERE o.id=target AND o.package='catalogue' AND o.package_selection_id IS NOT NULL
+      AND o.billing_interval='month' AND o.method IN ('instapay','bank','wallet')
+      AND o.review_status IN ('pending','more_info','confirmed')
+      AND r.storage_path=o.id::text||'/'||r.id::text
+      AND r.created_at>=o.created_at AND r.created_at<o.expires_at
+      AND NOT EXISTS (SELECT FROM billing.commerce_receipts newer
+                       WHERE newer.order_id=o.id AND newer.created_at>r.created_at)
+ );
+$proof$;
+REVOKE ALL ON FUNCTION billing.package_timely_proof(uuid) FROM PUBLIC,anon,authenticated,service_role;
+DO $package_review$
+DECLARE
+ target regprocedure:='billing.commerce_previous_simple_command(text,jsonb)'::regprocedure;
+ original text:=$old$OR o.expires_at<=now() THEN RAISE EXCEPTION 'COMMERCE_ORDER_NOT_CONFIRMABLE';$old$;
+ candidate text:=$new$OR (o.expires_at<=now() AND NOT coalesce((
+        o.package_selection_id IS NOT NULL AND billing.package_timely_proof(o.id)
+        AND p_data->>'group_id' IS NULL AND jsonb_array_length(p_data->'allocations')=1
+        AND (p_data->>'amount_minor')::bigint=o.final_minor
+        AND (r.value->>'amount_minor')::bigint=o.final_minor
+        AND NOT EXISTS (SELECT FROM billing.commerce_allocations applied WHERE applied.order_id=o.id)
+      ),false)) THEN RAISE EXCEPTION 'COMMERCE_ORDER_NOT_CONFIRMABLE';$new$;
+ current_def text:=pg_get_functiondef(target);
+ base_def text:=current_def;
+ next_def text:=replace(base_def,original,candidate);
+ prior_owner oid;
+ prior_acl aclitem[];
+BEGIN
+ SELECT proowner,proacl INTO STRICT prior_owner,prior_acl FROM pg_proc WHERE oid=target AND prosecdef;
+ IF encode(sha256(convert_to(replace(base_def,chr(13)||chr(10),chr(10)),'UTF8')),'hex')
+      <>'8672a38ff13d8a590a41a3f552b3f088e3220ef8ff0cfaadb6e683485569cfe4'
+    OR length(base_def)-length(replace(base_def,original,''))<>length(original)
+    OR next_def=current_def
+    OR NOT has_table_privilege(prior_owner,'storage.objects','SELECT')
+ THEN RAISE EXCEPTION 'PACKAGE_REVIEW_BASELINE'; END IF;
+ EXECUTE next_def;
+ IF NOT EXISTS (SELECT FROM pg_proc WHERE oid=target AND prosecdef AND proowner=prior_owner
+    AND proacl IS NOT DISTINCT FROM prior_acl AND pg_get_functiondef(oid)=next_def)
+ THEN RAISE EXCEPTION 'PACKAGE_REVIEW_ACCESS'; END IF;
+END $package_review$;
+
 ALTER FUNCTION billing.commerce_activate(uuid) RENAME TO commerce_activate_previous;
 CREATE FUNCTION billing.commerce_activate(p_order uuid) RETURNS uuid
 LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $activate$
@@ -65,7 +113,11 @@ BEGIN
  IF o.review_status<>'confirmed' OR o.user_id IS NULL THEN RETURN NULL; END IF;
  PERFORM billing.commerce_assert_identity(o.user_id);
  PERFORM billing.commercial_lock(o.user_id);
- IF o.recipient_email='' OR o.confirmed_at IS NULL OR o.confirmed_at>=o.expires_at
+ IF o.recipient_email='' OR o.confirmed_at IS NULL OR (o.confirmed_at>=o.expires_at AND (
+       NOT billing.package_timely_proof(o.id) OR
+       (SELECT count(*) FROM billing.commerce_allocations s WHERE s.order_id=o.id)<>1 OR
+       NOT EXISTS (SELECT FROM billing.commerce_allocations s JOIN billing.commerce_payments p ON p.id=s.payment_id
+          WHERE s.order_id=o.id AND s.amount_minor=o.final_minor AND p.amount_minor=o.final_minor)))
     OR billing.commercial_account_allowed(o.user_id) IS NOT TRUE
     OR NOT EXISTS (SELECT FROM billing.package_confirmed_prices p
        JOIN billing.package_selections s ON s.id=p.selection_id
@@ -89,7 +141,7 @@ BEGIN
  IF paid=n THEN RETURN o.id; END IF;
  IF paid<>0 OR EXISTS (SELECT FROM billing.package_activations WHERE selection_id=o.package_selection_id)
  THEN RAISE EXCEPTION 'PACKAGE_ACTIVATION_CONFLICT'; END IF;
- IF clock_timestamp()>=o.expires_at THEN RAISE EXCEPTION 'PACKAGE_ORDER_EXPIRED'; END IF;
+ IF clock_timestamp()>=o.expires_at AND NOT billing.package_timely_proof(o.id) THEN RAISE EXCEPTION 'PACKAGE_ORDER_EXPIRED'; END IF;
  INSERT INTO billing.package_activations(selection_id,source_line,evidence_id)
  SELECT l.selection_id,l.source_line,
     left(encode(sha256(uuid_send(o.id)||uuid_send(l.source_line)),'hex'),32)::uuid

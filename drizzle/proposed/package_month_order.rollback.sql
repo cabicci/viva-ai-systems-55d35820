@@ -5,9 +5,40 @@ BEGIN
  IF EXISTS (SELECT FROM billing.commerce_orders WHERE package_selection_id IS NOT NULL)
  THEN RAISE EXCEPTION 'PACKAGE_ORDERS_PRESENT'; END IF;
 END $check$;
+DO $package_review$
+DECLARE
+ target regprocedure:='billing.commerce_previous_simple_command(text,jsonb)'::regprocedure;
+ original text:=$old$OR o.expires_at<=now() THEN RAISE EXCEPTION 'COMMERCE_ORDER_NOT_CONFIRMABLE';$old$;
+ candidate text:=$new$OR (o.expires_at<=now() AND NOT coalesce((
+        o.package_selection_id IS NOT NULL AND billing.package_timely_proof(o.id)
+        AND p_data->>'group_id' IS NULL AND jsonb_array_length(p_data->'allocations')=1
+        AND (p_data->>'amount_minor')::bigint=o.final_minor
+        AND (r.value->>'amount_minor')::bigint=o.final_minor
+        AND NOT EXISTS (SELECT FROM billing.commerce_allocations applied WHERE applied.order_id=o.id)
+      ),false)) THEN RAISE EXCEPTION 'COMMERCE_ORDER_NOT_CONFIRMABLE';$new$;
+ current_def text:=pg_get_functiondef(target);
+ base_def text:=replace(current_def,candidate,original);
+ next_def text:=base_def;
+ prior_owner oid;
+ prior_acl aclitem[];
+BEGIN
+ SELECT proowner,proacl INTO STRICT prior_owner,prior_acl FROM pg_proc WHERE oid=target AND prosecdef;
+ IF encode(sha256(convert_to(replace(base_def,chr(13)||chr(10),chr(10)),'UTF8')),'hex')
+      <>'8672a38ff13d8a590a41a3f552b3f088e3220ef8ff0cfaadb6e683485569cfe4'
+    OR length(base_def)-length(replace(base_def,original,''))<>length(original)
+    OR next_def=current_def
+    OR replace(base_def,original,candidate)<>current_def
+ THEN RAISE EXCEPTION 'PACKAGE_REVIEW_BASELINE'; END IF;
+ EXECUTE next_def;
+ IF NOT EXISTS (SELECT FROM pg_proc WHERE oid=target AND prosecdef AND proowner=prior_owner
+    AND proacl IS NOT DISTINCT FROM prior_acl AND pg_get_functiondef(oid)=next_def)
+ THEN RAISE EXCEPTION 'PACKAGE_REVIEW_ACCESS'; END IF;
+END $package_review$;
+
 DROP FUNCTION billing.prepare_package_month_order(uuid,text,uuid);
 DROP TABLE billing.package_order_control;
 DROP FUNCTION billing.commerce_activate(uuid);
+DROP FUNCTION billing.package_timely_proof(uuid);
 ALTER FUNCTION billing.commerce_activate_previous(uuid) RENAME TO commerce_activate;
 DROP TRIGGER package_month_order_guard ON billing.commerce_orders;
 DROP FUNCTION billing.check_package_month_order();

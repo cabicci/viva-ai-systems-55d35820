@@ -946,7 +946,8 @@ async function packageOrderTrial(buyer: string, doc: string, proof: string) {
     readFileSync("drizzle/proposed/package_month_order" + suffix + ".sql", "utf8");
   const signature = async () =>
     (
-      await sql`SELECT pg_get_functiondef('billing.commerce_activate(uuid)'::regprocedure) AS def`
+      await sql`SELECT pg_get_functiondef('billing.commerce_activate(uuid)'::regprocedure)
+        ||pg_get_functiondef('billing.commerce_previous_simple_command(text,jsonb)'::regprocedure) AS def`
     )[0].def;
   const invalid = async (run: () => Promise<unknown>, expected: string, message?: string) => {
     await sql`SAVEPOINT invalid_order`;
@@ -1112,7 +1113,8 @@ async function packageOrderTrial(buyer: string, doc: string, proof: string) {
     expect((await reviewState()).state).toBe("rejected");
     expect(await prepare("instapay", randomUUID())).toBe(id);
     expect(await status()).toEqual(empty);
-    await attach(randomUUID());
+    const replacement = randomUUID();
+    await attach(replacement);
     expect(await reviewState()).toEqual({ state: "pending", receipts: 2, queued: 2 });
     expect(await status()).toEqual(empty);
     await buyerContext(buyer);
@@ -1120,6 +1122,42 @@ async function packageOrderTrial(buyer: string, doc: string, proof: string) {
     await sql`UPDATE billing.commerce_orders SET expires_at=clock_timestamp() WHERE id=${id}`;
     expect(await prepare("instapay", randomUUID())).toBe(id);
     await sql`ROLLBACK TO SAVEPOINT proof_at_deadline`;
+    // Keep the original 48h window. Only move the synthetic order and its proofs.
+    await sql`SAVEPOINT delayed_confirmation`;
+    await sql`UPDATE billing.commerce_orders SET created_at=now()-interval '4 days',
+        expires_at=now()-interval '2 days' WHERE id=${id}`;
+    await sql`UPDATE billing.commerce_receipts SET created_at=now()-interval '3 days' WHERE order_id=${id}`;
+    const denied = async (payment = funds(18000)) =>
+      invalid(() => confirm(payment), "P0001", "COMMERCE_ORDER_NOT_CONFIRMABLE");
+    await denied();
+    await sql`INSERT INTO storage.objects(bucket_id,name)
+      SELECT 'commerce-receipts',storage_path FROM billing.commerce_receipts WHERE id=${replacement}`;
+    await sql`SAVEPOINT bad_time`;
+    await sql`UPDATE billing.commerce_receipts SET created_at=now()-interval '2 days' WHERE id=${replacement}`;
+    await denied();
+    await sql`UPDATE billing.commerce_receipts SET created_at=now()-interval '1 day' WHERE id=${replacement}`;
+    await denied();
+    await sql`ROLLBACK TO SAVEPOINT bad_time`;
+    await sql`SAVEPOINT no_longer_accepted`;
+    await actor(sql, admins[0]);
+    await command(sql, "review", { id, status: "rejected", reason: "Rejected during review" });
+    await sql`SET LOCAL ROLE NONE`;
+    await denied();
+    await sql`ROLLBACK TO SAVEPOINT no_longer_accepted`;
+    await denied(funds(17999));
+    await denied({ ...funds(18000), currency: "USD" });
+    await denied({ ...funds(18000), method: "bank" });
+    expect(await status()).toEqual(empty);
+    const full = funds(18000);
+    const accepted = await confirm(full);
+    expect(await confirm(full)).toBe(accepted);
+    expect(await status()).toEqual({ ...empty, lines: 2, allocations: 1 });
+    const [held] = await sql`SELECT o.expires_at=now()-interval '2 days' AND o.final_minor=18000
+        AND o.confirmed_at>o.expires_at AND (SELECT min(a.activated_at) FROM billing.package_activations a
+        WHERE a.selection_id=o.package_selection_id)>=o.confirmed_at AS ok
+        FROM billing.commerce_orders o WHERE id=${id}`;
+    expect(held.ok).toBe(true);
+    await sql`ROLLBACK TO SAVEPOINT delayed_confirmation`;
     await confirm(funds(7000));
     expect(await status()).toEqual({ ...empty, allocations: 1 });
     const [partial] =
