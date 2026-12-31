@@ -78,7 +78,127 @@ BEGIN
   IF auth.uid() IS NULL OR claims->>'role' IS DISTINCT FROM 'authenticated'
      OR coalesce(claims->>'is_anonymous','false')<>'false'
   THEN RAISE EXCEPTION 'PACKAGE_ACCOUNT_REQUIRED' USING ERRCODE='42501'; END IF;
+  IF rail IS NULL OR rail NOT IN ('instapay','wallet','bank')
+  THEN RAISE EXCEPTION 'COMMERCE_METHOD_UNAVAILABLE'; END IF;
   RETURN billing.prepare_package_month_order(quote_id,rail,request_id);
 END $transfer$;
 REVOKE ALL ON FUNCTION public.package_transfer_order(uuid,text,uuid)
   FROM PUBLIC,anon,authenticated,service_role;
+
+-- Only the signed-in purchaser may prepare the immutable amount. No sale privileges here.
+CREATE FUNCTION public.package_stripe_order(quote_id uuid, request_id uuid)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $card$
+DECLARE
+  buyer_id uuid:=auth.uid();
+  claims jsonb:=auth.jwt();
+  o billing.commerce_orders%ROWTYPE;
+  oid_ uuid;
+  bound text;
+BEGIN
+  IF buyer_id IS NULL OR claims->>'role' IS DISTINCT FROM 'authenticated'
+     OR coalesce(claims->>'is_anonymous','false')<>'false'
+  THEN RAISE EXCEPTION 'PACKAGE_ACCOUNT_REQUIRED' USING ERRCODE='42501'; END IF;
+  oid_:=billing.prepare_package_month_order(quote_id,'stripe',request_id);
+  SELECT * INTO STRICT o FROM billing.commerce_orders WHERE id=oid_ AND user_id=buyer_id
+    AND method='stripe' AND package_selection_id=quote_id FOR UPDATE;
+  IF o.review_status<>'pending' OR o.expires_at<=clock_timestamp()
+     OR NOT EXISTS(SELECT FROM billing.commerce_control a JOIN billing.package_order_control b USING(singleton)
+         WHERE a.singleton AND a.enabled AND b.enabled)
+     OR NOT EXISTS(SELECT FROM billing.commerce_methods m WHERE m.code='stripe' AND m.enabled AND o.currency=ANY(m.currencies))
+  THEN RAISE EXCEPTION 'PACKAGE_ORDER_UNAVAILABLE'; END IF;
+  SELECT reference INTO bound FROM billing.commerce_provider_references WHERE order_id=o.id AND provider='stripe';
+  RETURN jsonb_build_object('order',o.id,'amount',o.final_minor,'currency',o.currency,'expires',o.expires_at,'session',bound);
+END $card$;
+REVOKE ALL ON FUNCTION public.package_stripe_order(uuid,uuid) FROM PUBLIC,anon,authenticated,service_role;
+
+-- Called by the server after creating checkout and before returning its URL.
+CREATE FUNCTION public.package_bind_stripe(buyer uuid, target uuid, checkout text, amount bigint, denomination text)
+RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $bind_card$
+DECLARE o billing.commerce_orders%ROWTYPE;
+BEGIN
+  PERFORM billing.commercial_require_service();
+  IF num_nulls(buyer,target,checkout,amount,denomination)<>0 OR checkout !~ '^cs_live_[A-Za-z0-9]{1,180}$'
+  THEN RAISE EXCEPTION 'PACKAGE_SESSION_MISMATCH'; END IF;
+  PERFORM billing.commercial_lock(buyer);
+  SELECT * INTO o FROM billing.commerce_orders WHERE id=target AND method='stripe'
+    AND user_id=buyer AND package_selection_id IS NOT NULL FOR UPDATE;
+  IF NOT FOUND OR o.review_status<>'pending' OR o.expires_at<=clock_timestamp()
+     OR o.currency<>denomination OR o.final_minor<>amount OR o.recipient_email=''
+     OR billing.commercial_account_allowed(buyer) IS NOT TRUE
+  THEN RAISE EXCEPTION 'PACKAGE_SESSION_MISMATCH'; END IF;
+  PERFORM 1 FROM billing.commerce_control a JOIN billing.package_order_control b USING(singleton)
+    JOIN billing.commerce_methods m ON m.code='stripe'
+    WHERE a.singleton AND a.enabled AND b.enabled AND m.enabled AND o.currency=ANY(m.currencies)
+    FOR SHARE OF a,b,m;
+  IF NOT FOUND THEN RAISE EXCEPTION 'PACKAGE_SALES_PAUSED'; END IF;
+  INSERT INTO billing.commerce_provider_references(order_id,provider,reference,state)
+  VALUES(o.id,'stripe',checkout,'open') ON CONFLICT DO NOTHING;
+  IF NOT EXISTS (SELECT FROM billing.commerce_provider_references WHERE order_id=o.id AND provider='stripe'
+      AND reference=checkout AND state='open') THEN RAISE EXCEPTION 'PACKAGE_SESSION_MISMATCH'; END IF;
+  RETURN true;
+END $bind_card$;
+REVOKE ALL ON FUNCTION public.package_bind_stripe(uuid,uuid,text,bigint,text) FROM PUBLIC,anon,authenticated,service_role;
+
+-- The caller supplies a signed, retrieved live checkout/intent/charge, never browser input.
+-- Payment, allocation and access commit together. A repeated notification is read-only.
+CREATE FUNCTION public.package_stripe_paid(buyer uuid, target uuid, checkout text, notification text,
+ intent text, charge text, amount bigint, denomination text, paid_at timestamptz)
+RETURNS text LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $paid$
+DECLARE
+ o billing.commerce_orders%ROWTYPE;
+ receipt billing.commerce_provider_references%ROWTYPE;
+ funds uuid;
+ issue text;
+BEGIN
+ PERFORM billing.commercial_require_service();
+ IF num_nulls(buyer,target,checkout,notification,intent,charge,amount,denomination,paid_at)<>0
+    OR checkout !~ '^cs_live_[A-Za-z0-9]{1,180}$' OR notification !~ '^evt_[A-Za-z0-9]{1,180}$'
+    OR charge !~ '^ch_[A-Za-z0-9]{1,180}$' OR intent !~ '^pi_[A-Za-z0-9]{1,180}$'
+    OR amount<=0 OR denomination !~ '^[A-Z]{3}$' OR NOT isfinite(paid_at)
+ THEN RAISE EXCEPTION 'PACKAGE_PAYMENT_EVIDENCE'; END IF;
+ PERFORM billing.commercial_lock(buyer);
+ PERFORM pg_advisory_xact_lock(219,hashtext(notification));
+ PERFORM pg_advisory_xact_lock(220,hashtext(intent));
+ SELECT * INTO o FROM billing.commerce_orders WHERE id=target AND method='stripe'
+   AND package_selection_id IS NOT NULL FOR UPDATE;
+ IF NOT FOUND THEN RAISE EXCEPTION 'PACKAGE_ORDER_UNAVAILABLE'; END IF;
+ SELECT * INTO receipt FROM billing.commerce_provider_references WHERE provider='stripe' AND order_id=o.id FOR UPDATE;
+ IF receipt.id IS NULL THEN RAISE EXCEPTION 'PACKAGE_SESSION_UNBOUND'; END IF;
+ IF receipt.reference<>checkout OR o.user_id IS DISTINCT FROM buyer OR o.final_minor<>amount OR o.currency<>denomination
+ THEN issue:='mismatch';
+ ELSIF receipt.payment_id IS NOT NULL THEN
+    IF EXISTS(SELECT FROM billing.commerce_payments p WHERE p.id=receipt.payment_id AND p.method='stripe'
+       AND p.transaction_reference=intent AND p.parameters->>'charge'=charge
+       AND p.user_id=buyer AND p.amount_minor=amount AND p.currency=denomination AND p.received_at=paid_at)
+    THEN RETURN 'duplicate'; END IF;
+    issue:='different_payment';
+ ELSIF receipt.state<>'open' OR o.review_status NOT IN ('pending','expired')
+    OR o.recipient_email='' OR billing.commercial_account_allowed(buyer) IS NOT TRUE
+ THEN issue:='closed_order';
+ ELSIF paid_at<date_trunc('second',o.created_at) OR paid_at>=o.expires_at OR paid_at>clock_timestamp()
+ THEN issue:='payment_time';
+ ELSIF EXISTS(SELECT FROM billing.commerce_provider_references WHERE provider='stripe' AND event_id=notification)
+    OR EXISTS(SELECT FROM billing.commerce_payments WHERE method='stripe' AND transaction_reference=intent)
+    OR EXISTS(SELECT FROM billing.commerce_orders x WHERE x.package_selection_id=o.package_selection_id AND x.id<>o.id AND x.review_status<>'cancelled')
+ THEN issue:='reference_conflict';
+ END IF;
+ IF issue IS NOT NULL THEN
+    INSERT INTO billing.commerce_audit(action,target_id,user_id,details)
+    SELECT 'package_stripe_review',o.id,o.user_id,jsonb_build_object('event',notification,'reason',issue,
+       'amount',amount,'currency',denomination,'intent',intent,'charge',charge,'paid_at',paid_at)
+    WHERE NOT EXISTS (SELECT FROM billing.commerce_audit WHERE action='package_stripe_review'
+       AND target_id=o.id AND details->>'event'=notification);
+    RETURN 'review';
+ END IF;
+ INSERT INTO billing.commerce_payments(user_id,method,currency,amount_minor,transaction_reference,received_at,request_key,parameters)
+ VALUES(buyer,'stripe',o.currency,o.final_minor,intent,paid_at,'stripe:package:'||o.id::text,
+   jsonb_build_object('charge',charge,'session',checkout)) RETURNING id INTO funds;
+ INSERT INTO billing.commerce_allocations(payment_id,order_id,amount_minor) VALUES(funds,o.id,o.final_minor);
+ UPDATE billing.commerce_provider_references SET state='paid',event_id=notification,payment_id=funds,verified_at=clock_timestamp()
+ WHERE id=receipt.id;
+ UPDATE billing.commerce_orders SET review_status='confirmed',confirmed_at=clock_timestamp() WHERE id=o.id;
+ IF billing.commerce_activate(o.id) IS DISTINCT FROM o.id THEN RAISE EXCEPTION 'PACKAGE_ACTIVATION_FAILED'; END IF;
+ RETURN 'confirmed';
+END $paid$;
+REVOKE ALL ON FUNCTION public.package_stripe_paid(uuid,uuid,text,text,text,text,bigint,text,timestamptz)
+ FROM PUBLIC,anon,authenticated,service_role;

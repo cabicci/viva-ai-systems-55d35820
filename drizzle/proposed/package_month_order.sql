@@ -1,6 +1,8 @@
 -- Disposable PostgreSQL fixture only. No endpoint, price editing, or live sale.
 -- Install after the recorded account reader. The caller owns the transaction.
 ALTER TABLE billing.commerce_orders
+ DROP CONSTRAINT commerce_orders_method_check,
+ ADD CONSTRAINT commerce_orders_method_check CHECK(method<>'paymob' AND (method<>'stripe' OR package='catalogue')),
  DROP CONSTRAINT commerce_orders_package_check,
  ADD CONSTRAINT commerce_orders_package_check CHECK(package IN
  ('pro','pro_plus','kids','technical','academic','lifetime_course','question_topup','catalogue')),
@@ -10,10 +12,38 @@ ALTER TABLE billing.commerce_orders
  OR (package='catalogue' AND package_selection_id IS NOT NULL
      AND commercial_purchase_id IS NULL AND group_id IS NULL AND offer_id IS NULL
      AND billing_interval='month' AND duration_days IS NULL AND requested_start IS NULL
-     AND start_rule='confirmation' AND final_minor>0 AND method IN ('instapay','wallet','bank')));
+     AND start_rule='confirmation' AND final_minor>0 AND method IN ('instapay','wallet','bank','stripe')));
 
 CREATE UNIQUE INDEX package_active_order ON billing.commerce_orders(package_selection_id)
  WHERE package_selection_id IS NOT NULL AND review_status<>'cancelled';
+
+-- Payment sessions are unique on both sides of the binding. An event cannot fund two orders.
+CREATE UNIQUE INDEX package_stripe_session ON billing.commerce_provider_references(order_id)
+ WHERE provider='stripe' AND order_id IS NOT NULL;
+CREATE UNIQUE INDEX package_stripe_event ON billing.commerce_provider_references(event_id)
+ WHERE provider='stripe' AND event_id IS NOT NULL;
+
+-- Preserve the existing receipt procedure and its exact owner/ACL.
+DO $guard_receipt$
+DECLARE
+  target regprocedure:='public.commerce_receipt(uuid,text,jsonb)'::regprocedure;
+  marker text:=$anchor$IF p_action='read' THEN RETURN$anchor$;
+  guarded text:=$anchor$IF o.method='stripe' THEN RAISE EXCEPTION 'CARD_RECEIPT_FORBIDDEN' USING ERRCODE='42501'; END IF;
+ IF p_action='read' THEN RETURN$anchor$;
+  body text:=pg_get_functiondef(target);
+  changed text:=replace(body,marker,guarded);
+  owner_id oid;
+  permissions aclitem[];
+BEGIN
+  SELECT proowner,proacl INTO STRICT owner_id,permissions FROM pg_proc WHERE oid=target AND prosecdef;
+  IF length(body)-length(replace(body,marker,''))<>length(marker)
+     OR strpos(body,guarded)>0
+  THEN RAISE EXCEPTION 'PACKAGE_RECEIPT_BASELINE'; END IF;
+  EXECUTE changed;
+  IF NOT EXISTS(SELECT FROM pg_proc WHERE oid=target AND prosecdef AND proowner=owner_id
+        AND proacl IS NOT DISTINCT FROM permissions AND pg_get_functiondef(oid)=changed)
+  THEN RAISE EXCEPTION 'PACKAGE_RECEIPT_ACCESS'; END IF;
+END $guard_receipt$;
 
 -- A single selection fixes the buyer and the price. A customer cannot repoint
 -- a paid order or turn an older SKU into an order for these lines.
@@ -23,6 +53,8 @@ BEGIN
  IF TG_OP='UPDATE' AND NEW.package_selection_id IS DISTINCT FROM OLD.package_selection_id
  THEN RAISE EXCEPTION 'PACKAGE_SELECTION_IMMUTABLE'; END IF;
  IF NEW.package_selection_id IS NULL THEN RETURN NEW; END IF;
+ IF NEW.method='stripe' AND NEW.review_status NOT IN ('pending','expired','cancelled','confirmed','refunded')
+ THEN RAISE EXCEPTION 'CARD_REVIEW_FORBIDDEN'; END IF;
  IF TG_OP='UPDATE' THEN
    -- Account erasure clears contact and parameters together. It never
    -- changes the payer, the selection, the method or the amount.
@@ -49,7 +81,7 @@ BEGIN
  RETURN NEW;
 END $bind$;
 REVOKE ALL ON FUNCTION billing.check_package_month_order() FROM PUBLIC,anon,authenticated,service_role;
-CREATE TRIGGER package_month_order_guard BEFORE INSERT OR UPDATE OF package_selection_id,user_id,
+CREATE TRIGGER package_month_order_guard BEFORE INSERT OR UPDATE OF package_selection_id,user_id,review_status,
  recipient_email,original_minor,final_minor,currency,method ON billing.commerce_orders
  FOR EACH ROW EXECUTE FUNCTION billing.check_package_month_order();
 
@@ -122,8 +154,18 @@ BEGIN
     OR (SELECT coalesce(sum(amount_minor),0) FROM billing.commerce_allocations WHERE order_id=o.id)<>o.final_minor
     OR EXISTS (SELECT FROM billing.commerce_allocations a JOIN billing.commerce_payments f ON f.id=a.payment_id
        WHERE a.order_id=o.id AND (f.user_id IS DISTINCT FROM o.user_id OR f.group_id IS NOT NULL
-       OR f.currency<>o.currency OR f.method<>o.method OR f.confirmed_by IS NULL
+       OR f.currency<>o.currency OR f.method<>o.method OR (o.method<>'stripe' AND f.confirmed_by IS NULL)
        OR a.amount_minor>f.amount_minor))
+    OR (o.method='stripe' AND NOT EXISTS(
+       SELECT FROM billing.commerce_provider_references proof
+       JOIN billing.commerce_payments pay ON pay.id=proof.payment_id
+       JOIN billing.commerce_allocations a ON a.order_id=proof.order_id AND a.payment_id=pay.id
+       WHERE proof.provider='stripe' AND proof.order_id=o.id AND proof.state='paid'
+         AND proof.event_id IS NOT NULL AND proof.verified_at IS NOT NULL
+         AND pay.confirmed_by IS NULL AND pay.received_at>=date_trunc('second',o.created_at)
+         AND pay.received_at<o.expires_at AND pay.amount_minor=o.final_minor AND a.amount_minor=o.final_minor
+         AND NOT EXISTS (SELECT FROM billing.commerce_allocations x WHERE x.payment_id=pay.id AND x.order_id<>o.id)
+    ))
     OR EXISTS (SELECT FROM billing.commerce_refunds WHERE order_id=o.id)
  THEN RAISE EXCEPTION 'PACKAGE_PAYMENT_MISMATCH'; END IF;
 
@@ -138,7 +180,7 @@ BEGIN
  IF paid=n THEN RETURN o.id; END IF;
  IF paid<>0 OR EXISTS (SELECT FROM billing.package_activations WHERE selection_id=o.package_selection_id)
  THEN RAISE EXCEPTION 'PACKAGE_ACTIVATION_CONFLICT'; END IF;
- IF clock_timestamp()>=o.expires_at AND (
+ IF o.method<>'stripe' AND clock_timestamp()>=o.expires_at AND (
        NOT billing.package_timely_proof(o.id) OR
        (SELECT count(*) FROM billing.commerce_allocations s WHERE s.order_id=o.id)<>1 OR
        NOT EXISTS (SELECT FROM billing.commerce_allocations s JOIN billing.commerce_payments p ON p.id=s.payment_id
@@ -238,14 +280,16 @@ BEGIN
         OR (billing.package_is_family(t.document) AND billing.package_family_active(buyer_id))))
  THEN RAISE EXCEPTION 'PACKAGE_ORDER_UNAVAILABLE'; END IF;
  SELECT * INTO channel FROM billing.commerce_methods WHERE code=rail FOR SHARE;
- IF NOT FOUND OR channel.code NOT IN ('instapay','wallet','bank') OR NOT channel.enabled
-    OR nullif(btrim(channel.destination),'') IS NULL OR nullif(btrim(channel.instructions),'') IS NULL
+ IF NOT FOUND OR channel.code NOT IN ('instapay','wallet','bank','stripe') OR NOT channel.enabled
+    OR (rail<>'stripe' AND (nullif(btrim(channel.destination),'') IS NULL OR nullif(btrim(channel.instructions),'') IS NULL))
     OR (denomination=ANY(channel.currencies)) IS NOT TRUE
  THEN RAISE EXCEPTION 'COMMERCE_METHOD_UNAVAILABLE'; END IF;
  INSERT INTO billing.commerce_orders(user_id,recipient_email,package,billing_interval,
-    original_minor,final_minor,currency,method,instructions_snapshot,request_key,parameters,package_selection_id)
+    original_minor,final_minor,currency,method,instructions_snapshot,request_key,parameters,package_selection_id,review_status)
  VALUES(buyer_id,email_address,'catalogue','month',gross,due,denomination,channel.code,
-    to_jsonb(channel),key_text,jsonb_build_object('selection',choice,'method',channel.code),choice)
+    CASE WHEN rail='stripe' THEN '{}'::jsonb ELSE to_jsonb(channel) END,
+    key_text,jsonb_build_object('selection',choice,'method',channel.code),choice,
+    CASE WHEN rail='stripe' THEN 'pending' ELSE 'awaiting_receipt' END)
  RETURNING id INTO order_id;
  RETURN order_id;
 END $prepare$;

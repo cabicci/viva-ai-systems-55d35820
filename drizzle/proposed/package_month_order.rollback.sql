@@ -36,6 +36,30 @@ BEGIN
  THEN RAISE EXCEPTION 'PACKAGE_REVIEW_ACCESS'; END IF;
 END $package_review$;
 
+-- Preserve the existing receipt procedure and its exact owner/ACL.
+DO $guard_receipt$
+DECLARE
+  target regprocedure:='public.commerce_receipt(uuid,text,jsonb)'::regprocedure;
+  marker text:=$anchor$IF p_action='read' THEN RETURN$anchor$;
+  guarded text:=$anchor$IF o.method='stripe' THEN RAISE EXCEPTION 'CARD_RECEIPT_FORBIDDEN' USING ERRCODE='42501'; END IF;
+ IF p_action='read' THEN RETURN$anchor$;
+  body text:=pg_get_functiondef(target);
+  changed text:=replace(body,guarded,marker);
+  owner_id oid;
+  permissions aclitem[];
+BEGIN
+  SELECT proowner,proacl INTO STRICT owner_id,permissions FROM pg_proc WHERE oid=target AND prosecdef;
+  IF length(body)-length(replace(body,guarded,''))<>length(guarded)
+     OR replace(changed,marker,guarded)<>body
+  THEN RAISE EXCEPTION 'PACKAGE_RECEIPT_BASELINE'; END IF;
+  EXECUTE changed;
+  IF NOT EXISTS(SELECT FROM pg_proc WHERE oid=target AND prosecdef AND proowner=owner_id
+        AND proacl IS NOT DISTINCT FROM permissions AND pg_get_functiondef(oid)=changed)
+  THEN RAISE EXCEPTION 'PACKAGE_RECEIPT_ACCESS'; END IF;
+END $guard_receipt$;
+
+DROP INDEX billing.package_stripe_session;
+DROP INDEX billing.package_stripe_event;
 DROP FUNCTION billing.prepare_package_month_order(uuid,text,uuid);
 DROP TABLE billing.package_order_control;
 DROP FUNCTION billing.commerce_activate(uuid);
@@ -44,6 +68,8 @@ ALTER FUNCTION billing.commerce_activate_previous(uuid) RENAME TO commerce_activ
 DROP TRIGGER package_month_order_guard ON billing.commerce_orders;
 DROP FUNCTION billing.check_package_month_order();
 ALTER TABLE billing.commerce_orders
+ DROP CONSTRAINT commerce_orders_method_check,
+ ADD CONSTRAINT commerce_orders_method_check CHECK(method NOT IN ('stripe','paymob')),
  DROP CONSTRAINT catalogue_binding,
  DROP COLUMN package_selection_id,
  DROP CONSTRAINT commerce_orders_package_check,

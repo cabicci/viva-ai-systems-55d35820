@@ -1514,6 +1514,187 @@ FROM billing.package_editor_events WHERE package_id=$1 AND revision=2`,
       }),
     20000,
   );
+  it(
+    "settles a private monthly card order only once, without granting manual proof or trusting the browser",
+    () =>
+      isolated(async () => {
+        const receiptDef = async () =>
+          (
+            await db.query(
+              "SELECT pg_get_functiondef('public.commerce_receipt(uuid,text,jsonb)'::regprocedure) AS d",
+            )
+          ).rows;
+        const before = await receiptDef();
+        await db.exec(read("month_order"));
+        await db.exec(read("quote_route"));
+        const orderFn = "public.package_stripe_order(uuid,uuid)";
+        const bindingFn = "public.package_bind_stripe(uuid,uuid,text,bigint,text)";
+        const paidFn =
+          "public.package_stripe_paid(uuid,uuid,text,text,text,text,bigint,text,timestamptz)";
+        for (const signature of [orderFn, bindingFn, paidFn]) {
+          expect(
+            (
+              await db.query(
+                "SELECT role FROM unnest(ARRAY['anon','authenticated','service_role']) r(role) WHERE has_function_privilege(role,$1::text,'EXECUTE')",
+                [signature],
+              )
+            ).rows,
+          ).toEqual([]);
+        }
+        await db.exec(
+          "GRANT EXECUTE ON FUNCTION " +
+            orderFn +
+            ",public.package_transfer_order(uuid,text,uuid) TO authenticated",
+        );
+        await db.exec("GRANT EXECUTE ON FUNCTION " + bindingFn + "," + paidFn + " TO service_role");
+        const choice = await seed(["technical"]);
+        const session = quotationsForSession(db, { buyer: user, market: "EG", recipients: [user] });
+        const { quoteId } = await session.prepare([choice]);
+        if (!quoteId) throw new Error("Missing offer");
+        const key = randomUUID();
+        const buy = async (actor = user, transfer = "") => {
+          await db.query(
+            "SELECT set_config('request.jwt.claim.sub',$1,true),set_config('request.jwt.claim.role','authenticated',true),set_config('request.jwt.claim.aal','aal1',true)",
+            [actor],
+          );
+          await db.exec("SET LOCAL ROLE authenticated");
+          const data = await db.query<{
+            v: { order: string; amount: number; currency: string; session: string | null };
+          }>(
+            transfer
+              ? "SELECT public.package_transfer_order($1,$3,$2) AS v"
+              : "SELECT public.package_stripe_order($1,$2) AS v",
+            transfer ? [quoteId, key, transfer] : [quoteId, key],
+          );
+          await db.exec("RESET ROLE");
+          return data.rows[0].v;
+        };
+        await expect(isolated(() => buy())).rejects.toThrow("PACKAGE_SALES_PAUSED");
+        await db.exec("UPDATE billing.package_order_control SET enabled=true");
+        await expect(isolated(() => buy(sibling))).rejects.toThrow("PACKAGE_ORDER_UNAVAILABLE");
+        for (const method of ["stripe", "paymob"])
+          await expect(isolated(() => buy(user, method))).rejects.toThrow(
+            "COMMERCE_METHOD_UNAVAILABLE",
+          );
+        await isolated(async () => {
+          const first = await buy();
+          const id = first.order;
+          expect(first).toMatchObject({ amount: 20000, currency: "EGP", session: null });
+          expect(await buy()).toEqual(first);
+          const proof = async () =>
+            (
+              await db.query(
+                `SELECT
+          (SELECT count(*)::int FROM billing.package_activations WHERE selection_id=$1) AS active,
+          (SELECT count(*)::int FROM billing.commerce_allocations WHERE order_id=$2) AS allocated,
+          (SELECT count(*)::int FROM billing.commerce_payments WHERE method='stripe' AND transaction_reference='pi_package') AS paid`,
+                [quoteId, id],
+              )
+            ).rows;
+          const none = [{ active: 0, allocated: 0, paid: 0 }];
+          expect(await proof()).toEqual(none);
+          for (const action of ["authorize", "attach"]) {
+            await expect(
+              asService("SELECT public.commerce_receipt($1,$2,$3::jsonb) AS v", [
+                user,
+                action,
+                JSON.stringify({ order_id: id }),
+              ]),
+            ).rejects.toThrow("CARD_RECEIPT_FORBIDDEN");
+          }
+          const checkout = "cs_live_syntheticPackage";
+          const bind = (ref = checkout, sum = 20000) =>
+            asService("SELECT public.package_bind_stripe($1,$2,$3,$4,'EGP') AS v", [
+              user,
+              id,
+              ref,
+              sum,
+            ]);
+          const time = (
+            await db.query<{ paid: string }>(
+              "SELECT date_trunc('second',clock_timestamp())::text AS paid",
+            )
+          ).rows[0].paid;
+          const settle = (
+            event = "evt_paid",
+            ref = checkout,
+            amount = 20000,
+            currency = "EGP",
+            paidAt = time,
+            actor = user,
+          ) =>
+            asService(
+              "SELECT public.package_stripe_paid($1,$2,$3,$4,'pi_package','ch_package',$5,$6,$7) AS v",
+              [actor, id, ref, event, amount, currency, paidAt],
+            );
+          await expect(settle()).rejects.toThrow("PACKAGE_SESSION_UNBOUND");
+          await expect(bind(checkout, 19999)).rejects.toThrow("PACKAGE_SESSION_MISMATCH");
+          expect(await bind()).toBe(true);
+          expect(await bind()).toBe(true);
+          expect((await buy()).session).toBe(checkout);
+          await expect(bind("cs_live_other")).rejects.toThrow("PACKAGE_SESSION_MISMATCH");
+          expect(await settle("evt_wrong", "cs_live_other")).toBe("review");
+          expect(await settle("evt_price", checkout, 19999)).toBe("review");
+          expect(await settle("evt_price", checkout, 19999)).toBe("review");
+          expect(await settle("evt_currency", checkout, 20000, "USD")).toBe("review");
+          expect(await settle("evt_buyer", checkout, 20000, "EGP", time, sibling)).toBe("review");
+          expect(await settle("evt_time", checkout, 20000, "EGP", "2099-01-01 00:00:00+00")).toBe(
+            "review",
+          );
+          expect(
+            (
+              await db.query(
+                "SELECT count(*)::int AS n FROM billing.commerce_audit WHERE target_id=$1 AND action='package_stripe_review'",
+                [id],
+              )
+            ).rows,
+          ).toEqual([{ n: 5 }]);
+          await isolated(async () => {
+            await db.query(
+              "UPDATE billing.commerce_orders SET review_status='cancelled' WHERE id=$1",
+              [id],
+            );
+            expect(await settle()).toBe("review");
+            expect(await proof()).toEqual(none);
+          });
+          expect(await proof()).toEqual(none);
+          await db.exec("UPDATE billing.package_order_control SET enabled=false");
+          await isolated(async () => {
+            const timing = await db.query<{ in_time: string; late: string }>(
+              `UPDATE billing.commerce_orders SET created_at=now()-interval '49 hours',
+                expires_at=now()-interval '1 hour',review_status='expired' WHERE id=$1
+              RETURNING (expires_at-interval '1 second')::text AS in_time,expires_at::text AS late`,
+              [id],
+            );
+            expect(await settle("evt_atExpiry", checkout, 20000, "EGP", timing.rows[0].late)).toBe(
+              "review",
+            );
+            expect(await proof()).toEqual(none);
+            expect(
+              await settle("evt_delayed", checkout, 20000, "EGP", timing.rows[0].in_time),
+            ).toBe("confirmed");
+            expect(await proof()).toEqual([{ active: 1, allocated: 1, paid: 1 }]);
+          });
+          await expect(bind()).rejects.toThrow("PACKAGE_SALES_PAUSED");
+          expect(await settle()).toBe("confirmed");
+          expect(await settle()).toBe("duplicate");
+          expect(await settle("evt_retry")).toBe("duplicate");
+          expect(await proof()).toEqual([{ active: 1, allocated: 1, paid: 1 }]);
+          expect(
+            (
+              await db.query(
+                "SELECT review_status, instructions_snapshot FROM billing.commerce_orders WHERE id=$1",
+                [id],
+              )
+            ).rows,
+          ).toEqual([{ review_status: "confirmed", instructions_snapshot: {} }]);
+        });
+        await db.exec(read("quote_route.rollback"));
+        await db.exec(read("month_order.rollback"));
+        expect(await receiptDef()).toEqual(before);
+      }),
+    20000,
+  );
   it("keeps a partial discount pending payment and exposes no public activation", () =>
     isolated(async () => {
       const row = await seed(["technical"]);

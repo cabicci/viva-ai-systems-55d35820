@@ -54,7 +54,7 @@ vi.mock("@/lib/locale/use-ui-strings", () => ({
 }));
 vi.mock("@/components/dashboard/Sidebar", () => ({ Sidebar: () => null }));
 vi.mock("@/components/commerce/ReceiptUpload", () => ({
-  ReceiptUpload: () => null,
+  ReceiptUpload: () => <span>Transfer upload</span>,
   ReceiptView: () => null,
 }));
 import "@/routes/payments";
@@ -234,6 +234,16 @@ function freezeMidMonth() {
   vi.useFakeTimers();
   vi.setSystemTime(new Date("2027-01-15T12:00:00Z"));
 }
+
+it.each(["stripe", "bank"])("only requests a receipt for a pending transfer (%s)", (method) => {
+  confirmedOrder({ package: "catalogue", review_status: "pending", method });
+  setup();
+  expect(screen.getByText("SAMPLE-MONTH")).toBeInTheDocument();
+  expect(!!screen.queryByText(/Awaiting card payment confirmation/)).toBe(method === "stripe");
+  expect(!!screen.queryByText("Transfer upload")).toBe(method === "bank");
+  expect(!!screen.queryByText("Test instructions")).toBe(method === "bank");
+  expect(state.command).not.toHaveBeenCalled();
+});
 
 it("keeps active dates and pricing navigation during the sale pause without inviting payment", () => {
   freezeMidMonth();

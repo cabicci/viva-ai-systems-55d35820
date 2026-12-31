@@ -1,3 +1,4 @@
+import { isTransfer } from "@/lib/commerce/payment-catalog";
 import { packageOrderName } from "@/lib/commerce/package-order-label";
 import { PackageOrderSummary } from "@/components/commerce/PackageOrderSummary";
 import { guardPaymentLink, parsePaymentSearch } from "@/lib/commerce/payment-links";
@@ -274,7 +275,9 @@ function Payments() {
                 ? null
                 : o.method === "admin" && o.review_status === "confirmed"
                   ? w.complimentary
-                  : (w[o.review_status as "pending"] ?? o.review_status)}
+                  : o.method === "stripe" && o.review_status === "pending"
+                    ? w.cardPending
+                    : (w[o.review_status as "pending"] ?? o.review_status)}
             </p>
             <PackageOrderSummary order={o} locale={locale} />
             {o.entitlement && (
@@ -344,30 +347,34 @@ function Payments() {
                 Masaarat TECH
               </Link>
             )}
-            {["awaiting_receipt", "pending", "more_info", "rejected"].includes(o.review_status) && (
-              <>
-                <p className="whitespace-pre-wrap">
-                  {paymentInstructions(o.instructions_snapshot, locale)}
-                </p>
-                <TransferDestination value={o.instructions_snapshot.destination} />
-                {o.instructions_snapshot.qr_url && (
-                  <img
-                    src={o.instructions_snapshot.qr_url}
-                    alt={`${w.instapay} QR`}
-                    className="max-h-48"
-                  />
-                )}
-                <ReceiptUpload orderId={o.id} onUploaded={refresh} />
-                <Button
-                  variant="outline"
-                  disabled={busy}
-                  onClick={() => void run("cancel_order", { id: o.id })}
-                >
-                  {w.cancel}
-                </Button>
-              </>
-            )}
-            {targetOrderId ? <ReceiptList order={o} /> : <OrderReceipts id={o.id} />}
+            {isTransfer(o.method) &&
+              ["awaiting_receipt", "pending", "more_info", "rejected"].includes(
+                o.review_status,
+              ) && (
+                <>
+                  <p className="whitespace-pre-wrap">
+                    {paymentInstructions(o.instructions_snapshot, locale)}
+                  </p>
+                  <TransferDestination value={o.instructions_snapshot.destination} />
+                  {o.instructions_snapshot.qr_url && (
+                    <img
+                      src={o.instructions_snapshot.qr_url}
+                      alt={`${w.instapay} QR`}
+                      className="max-h-48"
+                    />
+                  )}
+                  <ReceiptUpload orderId={o.id} onUploaded={refresh} />
+                  <Button
+                    variant="outline"
+                    disabled={busy}
+                    onClick={() => void run("cancel_order", { id: o.id })}
+                  >
+                    {w.cancel}
+                  </Button>
+                </>
+              )}
+            {isTransfer(o.method) &&
+              (targetOrderId ? <ReceiptList order={o} /> : <OrderReceipts id={o.id} />)}
           </article>
         ))}
       </section>

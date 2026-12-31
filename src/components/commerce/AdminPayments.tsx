@@ -1,3 +1,4 @@
+import { isTransfer } from "@/lib/commerce/payment-catalog";
 import { packageOrderName } from "@/lib/commerce/package-order-label";
 import { PackageOrderSummary } from "@/components/commerce/PackageOrderSummary";
 import { useCommandKey } from "@/lib/commerce/use-command-key";
@@ -61,6 +62,7 @@ export function AdminPayments({
         orders.some(
           (o) =>
             o.id === initialOrderId &&
+            isTransfer(o.method) &&
             ["awaiting_receipt", "pending", "more_info"].includes(o.review_status) &&
             new Date(o.expires_at) > new Date(),
         )
@@ -78,10 +80,11 @@ export function AdminPayments({
     [confirmationError, setConfirmationError] = useState("");
   const pending = orders.filter(
     (o) =>
+      isTransfer(o.method) &&
       ["awaiting_receipt", "pending", "more_info"].includes(o.review_status) &&
       new Date(o.expires_at) > new Date(),
   );
-  const picked = data.orders.filter((o) => selected.includes(o.id));
+  const picked = data.orders.filter((o) => isTransfer(o.method) && selected.includes(o.id));
   const remaining = (order: Order) =>
     order.final_minor -
     data.allocations
@@ -208,7 +211,7 @@ export function AdminPayments({
         <section hidden={task !== "review"} aria-label={p.review}>
           <Panel title={p.review}>
             <p>{p.reviewHint}</p>
-            <p className="text-sm">{w.receiptNote}</p>
+            {orders.some((o) => isTransfer(o.method)) && <p className="text-sm">{w.receiptNote}</p>}
             {!orders.length && <p role="status">{p.noOrders}</p>}
             {orders.map((order) => (
               <OrderCard
@@ -330,7 +333,7 @@ export function AdminPayments({
                 options={[
                   ["", w.received],
                   ...data.payments
-                    .filter((p) => availableBalance(p.id) > 0)
+                    .filter((p) => isTransfer(p.method) && availableBalance(p.id) > 0)
                     .map(
                       (p) =>
                         [
@@ -484,9 +487,10 @@ function OrderCard({
     [reviewFeedback, setReviewFeedback] = useState(""),
     [reviewFailed, setReviewFailed] = useState(false),
     command = useServerFn(commerceCommand);
+  const transfer = isTransfer(o.method);
   const detail = useQuery({
     queryKey: ["commerce-admin-order", actorId, o.id, o.review_status],
-    enabled: showReceipts,
+    enabled: showReceipts && transfer,
     queryFn: async () =>
       (await command({ data: { action: "order", data: { id: o.id } } })) as unknown as Order,
   });
@@ -511,7 +515,9 @@ function OrderCard({
             ? null
             : o.method === "admin" && o.review_status === "confirmed"
               ? w.complimentary
-              : (w[o.review_status as "pending"] ?? o.review_status)}
+              : o.method === "stripe" && o.review_status === "pending"
+                ? w.cardPending
+                : (w[o.review_status as "pending"] ?? o.review_status)}
         </span>
       </div>
       <p>
@@ -522,8 +528,8 @@ function OrderCard({
       <p>
         {w.paymentExpiry}: {o.expires_at.slice(0, 16)} · {o.review_reason}
       </p>
-      {detail.isPending && <p role="status">{p.receiptLoading}</p>}
-      {detail.error && (
+      {transfer && detail.isPending && <p role="status">{p.receiptLoading}</p>}
+      {transfer && detail.error && (
         <div role="alert" className="space-y-2 text-destructive">
           <p>{p.receiptFailed}</p>
           <Button
@@ -536,11 +542,14 @@ function OrderCard({
           </Button>
         </div>
       )}
-      {!detail.isPending && !detail.error && detail.data && !detail.data.receipts?.length && (
-        <p className="text-sm">{p.receiptEmpty}</p>
-      )}
+      {transfer &&
+        !detail.isPending &&
+        !detail.error &&
+        detail.data &&
+        !detail.data.receipts?.length && <p className="text-sm">{p.receiptEmpty}</p>}
       <div className="flex flex-wrap gap-2">
-        {!detail.error &&
+        {transfer &&
+          !detail.error &&
           detail.data?.receipts?.map((r) => (
             <div key={r.id}>
               {r.suspected_reuse && (
@@ -577,10 +586,10 @@ function OrderCard({
           {mailNotice && <p role={mailNotice === w.error ? "alert" : "status"}>{mailNotice}</p>}
         </div>
       )}
-      {closed && ["confirmed", "refunded"].includes(o.review_status) && (
+      {transfer && closed && ["confirmed", "refunded"].includes(o.review_status) && (
         <ReceiptUpload orderId={o.id} onUploaded={() => void detail.refetch()} />
       )}
-      {!closed && (
+      {transfer && !closed && (
         <>
           <ReceiptUpload orderId={o.id} onUploaded={() => void detail.refetch()} />
           <Field label={w.reason} value={reason} onChange={setReason} />

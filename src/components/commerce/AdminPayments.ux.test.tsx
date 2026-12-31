@@ -218,6 +218,24 @@ it("uses the supplied filtered orders/access and preserves the initial order sel
   expect(s.section("access").getAllByRole("article")).toHaveLength(1);
   expect(s.run).not.toHaveBeenCalled();
 });
+it.each(["pending", "confirmed"])(
+  "keeps %s card payments out of manual receipt and allocation controls",
+  (review_status) => {
+    const card = order("online", { method: "stripe", package: "catalogue", review_status });
+    const s = setup({ ...empty(), orders: [card] }, { initial: card.id });
+    const review = s.section("review");
+    expect(review.getByText(card.reference)).toBeTruthy();
+    expect(!!review.queryByText(s.w.cardPending)).toBe(review_status === "pending");
+    expect(review.queryByText("Receipt upload boundary")).toBeNull();
+    expect(review.queryByText(s.p.receiptEmpty)).toBeNull();
+    expect(review.queryByText(s.w.reject)).toBeNull();
+    s.choose("record");
+    expect(s.section("record").getByText(s.p.noSelection)).toBeTruthy();
+    expect(s.section("record").getByText(s.p.noEligible)).toBeTruthy();
+    expect(s.run).not.toHaveBeenCalled();
+  },
+);
+
 it("shows pending/failed receipt reads separately and retries without a financial command", () => {
   h.pending = true;
   h.detail = undefined;
