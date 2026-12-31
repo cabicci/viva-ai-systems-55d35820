@@ -16,6 +16,7 @@ import { packagePrice, type PackageDraft } from "./package-editor";
 import type { PackagePolicy } from "./package-rates";
 import { confirmedTerms, selectPackages, type PackageChoice } from "./package-selection";
 import { packageReview } from "./package-review";
+import { accountQuotations } from "./package-quote-rpc.server";
 import { quotationsForSession } from "./package-quotation.server";
 import { membershipsForSession } from "./package-memberships.server";
 import { accountView } from "./package-account";
@@ -234,12 +235,12 @@ describe("one private selection from the current catalogue", () => {
     await db.exec("GRANT EXECUTE ON FUNCTION " + functions.join(",") + " TO service_role");
     expect(await rights()).toEqual([...functions].sort().map((f) => ({ r: "service_role", f })));
     const balance = (who: string) =>
-      asAssistant(
+      asService(
         "SELECT public.package_assistant_question_balance($1,'academic','AC-FUTURE','first','en',NULL) AS v",
         [who],
       );
     expect(await balance(sibling)).toEqual(
-      await asAssistant(
+      await asService(
         "SELECT public.assistant_question_balance($1,'academic','AC-FUTURE',NULL) AS v",
         [sibling],
       ),
@@ -253,7 +254,7 @@ describe("one private selection from the current catalogue", () => {
       let output: unknown;
       const ids = [a.p_user_id, a.p_request_id, a.p_fingerprint];
       if (name === "package_reserve_assistant_question") {
-        output = await asAssistant(
+        output = await asService(
           "SELECT public.package_reserve_assistant_question($1,$2,$3,$4,$5,$6,$7,$8) AS v",
           [
             a.p_user_id,
@@ -267,23 +268,23 @@ describe("one private selection from the current catalogue", () => {
           ],
         );
       } else if (name === "package_assistant_question_provider_attempt") {
-        output = await asAssistant(
+        output = await asService(
           "SELECT public.package_assistant_question_provider_attempt($1,$2,$3,$4,$5,$6) AS v",
           [...ids, a.p_model, a.p_attempt_id, a.p_status],
         );
       } else if (name === "package_settle_assistant_question") {
-        output = await asAssistant(
+        output = await asService(
           "SELECT public.package_settle_assistant_question($1,$2,$3,$4,$5::jsonb) AS v",
           [...ids, a.p_outcome, JSON.stringify(a.p_response)],
         );
       } else if (name === "kids_ai_consent_context") {
-        output = await asAssistant("SELECT public.kids_ai_consent_context($1,$2) AS v", [
+        output = await asService("SELECT public.kids_ai_consent_context($1,$2) AS v", [
           a.p_user,
           a.p_profile,
         ]);
       } else if (name === "package_assistant_question_delivery") {
         try {
-          output = await asAssistant(
+          output = await asService(
             "SELECT public.package_assistant_question_delivery($1,$2,$3) AS v",
             ids,
           );
@@ -1320,6 +1321,88 @@ FROM billing.package_editor_events WHERE package_id=$1 AND revision=2`,
         expect(await counts()).toEqual({ used: 1, granted: 2 });
         await db.exec(read("checkout.rollback"));
         expect(await counts()).toEqual({ used: 1, granted: 2 });
+      }),
+    20000,
+  );
+  it(
+    "returns the chosen account's discounted price and dates without spending or exposing private rules while paused",
+    () =>
+      isolated(async () => {
+        const row = await seed(["technical"]);
+        const rule = await offerRule("coupon", [row], "RESERVED", 5000, 1, 1, user);
+        const discount = { code: "RESERVED", group: "track/month/EG/" };
+        await db.exec(read("month_order"));
+        await db.exec(read("quote_route"));
+        const commands = [
+          "public.package_quote_dates(uuid,text,jsonb)",
+          "public.package_quote_save(uuid,text,uuid,jsonb,bigint)",
+          "public.package_quote_snapshot(uuid,text,jsonb,text)",
+        ];
+        const rights = async () =>
+          (
+            await db.query(
+              `SELECT r,f FROM unnest(ARRAY['anon','authenticated','service_role']) t(r)
+        CROSS JOIN unnest($1::text[]) s(f) WHERE has_function_privilege(r,f,'EXECUTE') ORDER BY f`,
+              [commands],
+            )
+          ).rows;
+        expect(await rights()).toEqual([]);
+        await db.exec("GRANT EXECUTE ON FUNCTION " + commands.join(",") + " TO service_role");
+        expect(await rights()).toEqual(commands.map((f) => ({ r: "service_role", f })));
+        let rejected: unknown;
+        const account = accountQuotations(
+          async (name, args) => {
+            const base = [args.principal, args.region_code, JSON.stringify(args.choices)];
+            try {
+              const data =
+                name === "package_quote_snapshot"
+                  ? await asService("SELECT public.package_quote_snapshot($1,$2,$3::jsonb,$4) AS v", [
+                      ...base,
+                      args.entered_code,
+                    ])
+                  : name === "package_quote_dates"
+                    ? await asService("SELECT public.package_quote_dates($1,$2,$3::jsonb) AS v", base)
+                    : (() => {
+                        throw new Error("Unexpected quote write");
+                      })();
+              return { data, error: null };
+            } catch (error) {
+              rejected = error;
+              return { data: null, error };
+            }
+          },
+          user,
+          "EG",
+        );
+        const visible = await account.review([row], discount);
+        expect(visible.view).toMatchObject({
+          ok: true,
+          totalMinor: 10000,
+          currency: "EGP",
+          groups: [{ applied: true, lines: [{ couponDiscountMinor: 10000, timing: expect.any(Object) }] }],
+        });
+        for (const hidden of [rule, discount.code, "policy", "recipients", "allocation", "maxUses"])
+          expect(JSON.stringify(visible)).not.toContain(hidden);
+        await expect(account.review([{ ...row, beneficiaryId: sibling }])).rejects.toThrow(
+          "PACKAGE_QUOTE_UNAVAILABLE",
+        );
+        expect(rejected).toMatchObject({ message: "INVALID_BENEFICIARY" });
+        await expect(account.prepare([row], discount)).rejects.toThrow("PACKAGE_SALES_PAUSED");
+        const allocation = confirmedTerms(await review([row], "RESERVED"));
+        const save = (terms: unknown) =>
+          asService("SELECT public.package_quote_save($1,'EG',$2,$3::jsonb,10000) AS v", [
+            user,
+            randomUUID(),
+            JSON.stringify(terms),
+          ]);
+        await expect(save(allocation)).rejects.toThrow("PACKAGE_SALES_PAUSED");
+        await expect(save([{ ...allocation[0], beneficiaryId: sibling }])).rejects.toThrow(
+          "INVALID_BENEFICIARY",
+        );
+        expect((await db.query("SELECT id FROM billing.package_quotes")).rows).toEqual([]);
+        expect(await selected()).toEqual([]);
+        await db.exec(read("quote_route.rollback"));
+        await db.exec(read("month_order.rollback"));
       }),
     20000,
   );
@@ -2735,7 +2818,7 @@ FROM billing.package_editor_events WHERE package_id=$1 AND revision=2`,
         ).toEqual([{ starts_at: source.anchor, ends_at: source.valid_until }]);
         await simulateAnswer(b);
         const legacyFinish = (request: string) =>
-          asAssistant(
+          asService(
             "SELECT public.settle_assistant_question($1,$2,repeat('b',64),'answered','{}'::jsonb) AS v",
             [user, request],
           );
@@ -2746,13 +2829,13 @@ FROM billing.package_editor_events WHERE package_id=$1 AND revision=2`,
         );
         await expect(legacyFinish(a)).rejects.toThrow("ASSISTANT_REQUEST_CONFLICT");
         await expect(
-          asAssistant("SELECT public.assistant_question_delivery($1,$2,repeat('b',64)) AS v", [
+          asService("SELECT public.assistant_question_delivery($1,$2,repeat('b',64)) AS v", [
             user,
             a,
           ]),
         ).rejects.toThrow("ASSISTANT_REQUEST_CONFLICT");
         await expect(
-          asAssistant(
+          asService(
             "SELECT public.reserve_assistant_question($1,'academic','AC-FUTURE','first','en',NULL,$2,repeat('b',64)) AS v",
             [user, a],
           ),
@@ -2860,7 +2943,7 @@ FROM billing.package_editor_events WHERE package_id=$1 AND revision=2`,
           [user, id],
         );
         await expect(receive(id)).rejects.toThrow("ASSISTANT_REQUEST_UNAVAILABLE");
-        await asAssistant("SELECT public.prune_assistant_response_cache(10) v", []);
+        await asService("SELECT public.prune_assistant_response_cache(10) v", []);
         expect(
           (
             await db.query(
@@ -2880,8 +2963,8 @@ FROM billing.package_editor_events WHERE package_id=$1 AND revision=2`,
   );
   // Exercise the installed reservation and settlement path in the disposable database.
   // A real campaign pays for these questions, never a second copy of the package quota.
-  const asAssistant = async (sql: string, args: unknown[]) => {
-    await db.exec("SAVEPOINT package_question_rpc");
+  const asService = async (sql: string, args: unknown[]) => {
+    await db.exec("SAVEPOINT package_service_rpc");
     try {
       await db.query(
         "SELECT set_config('request.jwt.claim.sub',$1,true),set_config('request.jwt.claim.role','service_role',true),set_config('request.jwt.claim.aal','aal1',true)",
@@ -2889,11 +2972,11 @@ FROM billing.package_editor_events WHERE package_id=$1 AND revision=2`,
       );
       await db.exec("SET LOCAL ROLE service_role");
       const { rows } = await db.query<{ v: unknown }>(sql, args);
-      await db.exec("RESET ROLE; RELEASE SAVEPOINT package_question_rpc");
+      await db.exec("RESET ROLE; RELEASE SAVEPOINT package_service_rpc");
       return rows[0].v;
     } catch (error) {
       await db.exec(
-        "ROLLBACK TO SAVEPOINT package_question_rpc; RELEASE SAVEPOINT package_question_rpc",
+        "ROLLBACK TO SAVEPOINT package_service_rpc; RELEASE SAVEPOINT package_service_rpc",
       );
       throw error;
     }
@@ -2915,12 +2998,12 @@ FROM billing.package_editor_events WHERE package_id=$1 AND revision=2`,
           { paused: true, questions: 20 },
         ]);
         const create = (request: string) =>
-          asAssistant(
+          asService(
             "SELECT public.reserve_assistant_question($1,'academic','AC-FUTURE','first','en',NULL,$2,repeat('b',64)) v",
             [user, request],
           );
         const finish = (request: string, outcome: string) =>
-          asAssistant(
+          asService(
             "SELECT public.settle_assistant_question($1,$2,repeat('b',64),$3,'{}'::jsonb) v",
             [user, request, outcome],
           );
@@ -2946,7 +3029,7 @@ FROM billing.package_editor_events WHERE package_id=$1 AND revision=2`,
         ]);
         for (const status of ["started", "succeeded"]) {
           expect(
-            await asAssistant(
+            await asService(
               "SELECT public.assistant_question_provider_attempt($1,$2,repeat('b',64),'synthetic',$3,$4) v",
               [user, answered, attempt, status],
             ),
