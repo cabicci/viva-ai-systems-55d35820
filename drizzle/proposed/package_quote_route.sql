@@ -86,7 +86,9 @@ REVOKE ALL ON FUNCTION public.package_quote_dates(uuid,text,jsonb)
 -- A saved quote is only an offer. The order rechecks eligibility, expiry,
 -- prices and discount evidence before committing any use of a coupon.
 CREATE FUNCTION public.package_quote_save(principal uuid, region_code text, quote_id uuid, terms jsonb, amount bigint)
-RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $save$
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $save$
+DECLARE
+  valid_until timestamptz;
 BEGIN
   PERFORM billing.commercial_require_service();
   PERFORM billing.commercial_lock(principal);
@@ -97,8 +99,8 @@ BEGIN
     WHERE a.singleton AND a.enabled AND b.enabled FOR SHARE OF a,b;
   IF NOT FOUND THEN RAISE EXCEPTION 'PACKAGE_SALES_PAUSED'; END IF;
   INSERT INTO billing.package_quotes(id,buyer,region,allocation,shown_minor)
-    VALUES(quote_id,principal,region_code,terms,amount);
-  RETURN quote_id;
+    VALUES(quote_id,principal,region_code,terms,amount) RETURNING expires_at INTO valid_until;
+  RETURN jsonb_build_object('quoteId',quote_id,'expiresAtMs',floor(extract(epoch FROM valid_until)*1000)::bigint);
 END $save$;
 REVOKE ALL ON FUNCTION public.package_quote_save(uuid,text,uuid,jsonb,bigint)
   FROM PUBLIC,anon,authenticated,service_role;

@@ -60,6 +60,7 @@ type QuoteCall = (
 export function accountQuotations(rpc: QuoteCall, buyer: string, market: DisplayMarket) {
   const identity = { principal: z.string().uuid().parse(buyer), region_code: market };
   const unavailable = () => new Error("PACKAGE_QUOTE_UNAVAILABLE");
+  class RecipientChanged extends Error {}
   const quotes = packageQuotations(
     { buyer, market },
     {
@@ -69,6 +70,13 @@ export function accountQuotations(rpc: QuoteCall, buyer: string, market: Display
           choices,
           entered_code: code,
         });
+        if (
+          error &&
+          typeof error === "object" &&
+          "message" in error &&
+          error.message === "INVALID_BENEFICIARY"
+        )
+          throw new RecipientChanged("PACKAGE_QUOTE_UNAVAILABLE");
         if (error) throw unavailable();
         const parsed = snapshot.safeParse(data);
         if (!parsed.success || !parsed.data.recipients.includes(buyer)) throw unavailable();
@@ -76,6 +84,13 @@ export function accountQuotations(rpc: QuoteCall, buyer: string, market: Display
       },
       async dates(choices) {
         const { data, error } = await rpc("package_quote_dates", { ...identity, choices });
+        if (
+          error &&
+          typeof error === "object" &&
+          "message" in error &&
+          error.message === "INVALID_BENEFICIARY"
+        )
+          throw new RecipientChanged("PACKAGE_QUOTE_UNAVAILABLE");
         if (error) throw unavailable();
         const parsed = timeline.safeParse(data);
         if (
@@ -99,12 +114,26 @@ export function accountQuotations(rpc: QuoteCall, buyer: string, market: Display
           terms,
           amount,
         });
-        if (error || data !== id) throw unavailable();
+        const saved = z
+          .object({ quoteId: z.literal(id), expiresAtMs: z.number().int().safe().positive() })
+          .strict()
+          .safeParse(data);
+        if (error || !saved.success) throw unavailable();
+        return saved.data.expiresAtMs;
       },
     },
   );
   return {
     ...quotes,
+    async reviewForPicker(input: unknown, discount?: unknown) {
+      try {
+        return (await quotes.review(input, discount)).view;
+      } catch (error) {
+        if (error instanceof RecipientChanged)
+          return { ok: false as const, reason: "invalid_beneficiary" as const };
+        throw error;
+      }
+    },
     async picker(cardReady = false) {
       const { data, error } = await rpc("package_quote_snapshot", {
         ...identity,

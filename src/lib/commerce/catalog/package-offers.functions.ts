@@ -34,8 +34,8 @@ export const reviewPackageOffers = createServerFn({ method: "POST" })
   .handler(async ({ context, data }) => {
     const { offersForAccount } = await import("./package-offers.server");
     const account = offersForAccount(getRequest(), context.userId, data.expectedAccountId);
-    if (!account) throw new Error("PACKAGE_MARKET_UNAVAILABLE");
-    return (await account.review(data.choices, data.discount)).view;
+    if (!account) return { ok: false as const, reason: "offer_changed" as const };
+    return account.reviewForPicker(data.choices, data.discount);
   });
 
 export const preparePackageOffers = createServerFn({ method: "POST" })

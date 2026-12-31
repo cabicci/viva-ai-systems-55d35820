@@ -303,10 +303,6 @@ function Basket({
           setAnswer({ request, items: choices, result });
         }
       } catch {
-        if (current && invalidated.current) {
-          invalidated.current();
-          return;
-        }
         if (current)
           setAnswer({ request, items: choices, result: { ok: false, reason: "offline" } });
       }

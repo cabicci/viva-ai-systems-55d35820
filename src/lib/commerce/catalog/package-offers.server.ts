@@ -1,4 +1,3 @@
-import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { accountQuotations } from "./package-quote-rpc.server";
 import { packageMarket } from "./package-market.server";
 
@@ -7,7 +6,11 @@ export function offersForAccount(request: Request, buyer: string, expected: stri
   const market = packageMarket(request);
   if (!market) return null;
   return accountQuotations(
-    (name, args) => supabaseAdmin.rpc(name as never, args as never),
+    async (name, args) => {
+      const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+      const { data, error } = await supabaseAdmin.rpc(name as never, args as never);
+      return { data, error };
+    },
     buyer,
     market,
   );

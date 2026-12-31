@@ -30,7 +30,7 @@ type Snapshot = {
 export type QuoteStore = {
   snapshot(input: PackageChoice[], code: string | null): Promise<Snapshot>;
   dates(choices: PackageChoice[]): Promise<CalendarRow[]>;
-  save(id: string, terms: ReturnType<typeof confirmedTerms>, total: number): Promise<void>;
+  save(id: string, terms: ReturnType<typeof confirmedTerms>, total: number): Promise<number>;
 };
 
 // Both the private SQL connection and the server's restricted RPCs use the
@@ -83,10 +83,10 @@ export function packageQuotations(
     // This is the final, freshly computed offer the buyer must see before confirming.
     async prepare(input: unknown, discount?: unknown) {
       const { view, allocation } = await calculate(input, discount);
-      if (!view.ok || !allocation) return { view, quoteId: null };
+      if (!view.ok || !allocation) return { view, quoteId: null, expiresAtMs: null };
       const quoteId = crypto.randomUUID();
-      await store.save(quoteId, allocation, view.totalMinor);
-      return { view, quoteId };
+      const expiresAtMs = await store.save(quoteId, allocation, view.totalMinor);
+      return { view, quoteId, expiresAtMs };
     },
   };
 }
@@ -116,10 +116,13 @@ export function quotationsForSession(db: Connection, session: Session) {
       return rows;
     },
     async save(quoteId, allocation, total) {
-      await db.query(
-        "INSERT INTO billing.package_quotes(id,buyer,region,allocation,shown_minor) VALUES ($1,$2,$3,$4::jsonb,$5)",
+      const {
+        rows: [row],
+      } = await db.query<{ expires_at: Date }>(
+        "INSERT INTO billing.package_quotes(id,buyer,region,allocation,shown_minor) VALUES ($1,$2,$3,$4::jsonb,$5) RETURNING expires_at",
         [quoteId, buyer, market, JSON.stringify(allocation), total],
       );
+      return row.expires_at.getTime();
     },
   });
   // Only the isolated SQL harness can exercise the separate waiver confirmation.

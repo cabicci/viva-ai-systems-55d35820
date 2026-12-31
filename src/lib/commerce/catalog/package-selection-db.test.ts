@@ -1476,6 +1476,10 @@ FROM billing.package_editor_events WHERE package_id=$1 AND revision=2`,
           "PACKAGE_QUOTE_UNAVAILABLE",
         );
         expect(rejected).toMatchObject({ message: "INVALID_BENEFICIARY" });
+        expect(await account.reviewForPicker([{ ...row, beneficiaryId: sibling }])).toEqual({
+          ok: false,
+          reason: "invalid_beneficiary",
+        });
         await expect(account.prepare([row], discount)).rejects.toThrow("PACKAGE_SALES_PAUSED");
         const allocation = confirmedTerms(await review([row], "RESERVED"));
         const save = (terms: unknown) =>
@@ -1526,13 +1530,18 @@ FROM billing.package_editor_events WHERE package_id=$1 AND revision=2`,
           await isolated(async () => {
             const quote = randomUUID(),
               key = randomUUID();
-            expect(
-              await asService("SELECT public.package_quote_save($1,'EG',$2,$3::jsonb,20000) AS v", [
-                user,
-                quote,
-                JSON.stringify(proof),
-              ]),
-            ).toBe(quote);
+            const saved = await asService(
+              "SELECT public.package_quote_save($1,'EG',$2,$3::jsonb,20000) AS v",
+              [user, quote, JSON.stringify(proof)],
+            );
+            const expiry = await db.query<{ expires_at: Date }>(
+              "SELECT expires_at FROM billing.package_quotes WHERE id=$1",
+              [quote],
+            );
+            expect(saved).toEqual({
+              quoteId: quote,
+              expiresAtMs: expiry.rows[0].expires_at.getTime(),
+            });
             const send = async (actor: string) => {
               await db.query(
                 "SELECT set_config('request.jwt.claim.sub',$1,true),set_config('request.jwt.claim.role','authenticated',true),set_config('request.jwt.claim.aal','aal1',true)",

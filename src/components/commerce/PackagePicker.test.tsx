@@ -391,9 +391,10 @@ it.each(["market", "consent"])(
     if (reason === "market")
       accountCalls.reviewPackageOffers.mockResolvedValueOnce({ ok: true, currency: "USD" });
     else
-      accountCalls.reviewPackageOffers.mockRejectedValueOnce(
-        new Error("PACKAGE_QUOTE_UNAVAILABLE"),
-      );
+      accountCalls.reviewPackageOffers.mockResolvedValueOnce({
+        ok: false,
+        reason: "invalid_beneficiary",
+      });
     const ui = render(<PersonalOffers buyer={user} fallback={<p>Public prices</p>} />);
     const card = await ui.findByRole("article", { name: "Junior" });
     fireEvent.click(
@@ -405,3 +406,29 @@ it.each(["market", "consent"])(
     expect(accountCalls.reviewPackageOffers).toHaveBeenCalledTimes(1);
   },
 );
+
+it("retains selections through a network interruption without keeping an old price", async () => {
+  accountCalls.readPackageOffers.mockResolvedValueOnce({
+    source,
+    principal: user,
+    recipients,
+    snapshot: "original",
+    methods: [],
+  });
+  accountCalls.reviewPackageOffers
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockImplementationOnce(async ({ data }) => read(data.choices));
+  const ui = render(<PersonalOffers buyer={user} fallback={<p>Public prices</p>} />);
+  const card = await ui.findByRole("article", { name: "Skills" });
+  fireEvent.click(within(card).getByRole("button", { name: "Add to my choices · Monthly" }));
+  const retry = await ui.findByRole("button", { name: "Try again" });
+  expect(ui.queryByText(ready)).toBeNull();
+  expect(ui.queryByText("Public prices")).toBeNull();
+  fireEvent.click(retry);
+  await ui.findByText(ready);
+  expect(accountCalls.readPackageOffers).toHaveBeenCalledTimes(1);
+  expect(accountCalls.reviewPackageOffers).toHaveBeenCalledTimes(2);
+  expect(accountCalls.reviewPackageOffers.mock.calls[1]).toEqual(
+    accountCalls.reviewPackageOffers.mock.calls[0],
+  );
+});
