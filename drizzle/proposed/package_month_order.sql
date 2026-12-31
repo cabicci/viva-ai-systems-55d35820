@@ -380,7 +380,8 @@ BEGIN
    -- empty attempt must not display a destination or extend the old quote.
    IF prior.review_status NOT IN ('cancelled','confirmed','refunded')
       AND (prior.review_status='expired' OR prior.expires_at<=clock_timestamp())
-      AND NOT EXISTS (SELECT FROM billing.commerce_receipts related WHERE related.order_id=prior.id)
+      AND (prior.review_status='rejected' OR
+           NOT EXISTS (SELECT FROM billing.commerce_receipts related WHERE related.order_id=prior.id))
       AND NOT EXISTS (SELECT FROM billing.commerce_allocations related WHERE related.order_id=prior.id)
    THEN RAISE EXCEPTION 'PACKAGE_ORDER_EXPIRED'; END IF;
    RETURN prior.id;
