@@ -122,8 +122,6 @@ export function accountView(
             item.dates,
             item.renewal,
           ),
-          videos: item.videos,
-          reviews: item.reviews,
           balance: item.balance,
           ...(item.children ? { children: item.children } : {}),
           accept: null,

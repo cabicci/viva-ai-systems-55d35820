@@ -11,7 +11,7 @@ const draft: PackageDraft = {
   lines: ["technical", "ai"],
   courses: [],
   prices: [packagePrice("EGP", "month", "12.5"), packagePrice("USD", "year", "82")],
-  rights: { videos: true, reviews: true, monthlyQuestions: 20 },
+  rights: { monthlyQuestions: 20 },
 };
 function view(changes: Partial<PublishedOffers> = {}, doc: PackageDraft = draft) {
   return visiblePackages(
@@ -60,7 +60,7 @@ it("keeps merged windows specific to each included component and never grants AI
     {
       ...draft,
       lines: [],
-      rights: { videos: false, reviews: false, monthlyQuestions: 3 },
+      rights: { monthlyQuestions: 3 },
       prices: draft.prices.slice(0, 1),
     },
   )?.cards[0];

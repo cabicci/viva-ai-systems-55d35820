@@ -5,6 +5,7 @@ import {
   packageText,
   canSchedule,
   editCommand,
+  editorStorageCommand,
   packageDraft,
   packagePrice,
 } from "./package-editor";
@@ -14,7 +15,7 @@ const first = {
   lines: [],
   courses: [],
   prices: [],
-  rights: { videos: false, reviews: false, monthlyQuestions: 0 },
+  rights: { monthlyQuestions: 0 },
 };
 const full = {
   ...first,
@@ -26,6 +27,41 @@ const full = {
   ],
 };
 describe("admin authoring", () => {
+  it("drops old lesson switches and only restores the database shape at the storage boundary", () => {
+    const current = packageDraft.parse(full);
+    expect(current.rights).toEqual({ monthlyQuestions: 0 });
+    for (const videos of [true, false]) {
+      for (const reviews of [true, false]) {
+        const rights = { videos, reviews, monthlyQuestions: 0 };
+        expect(packageDraft.parse({ ...full, rights })).toEqual(current);
+        const save = {
+          action: "save",
+          packageId: randomUUID(),
+          requestId: randomUUID(),
+          expected: 0,
+        };
+        const stored = editorStorageCommand(
+          editCommand.parse({ ...save, draft: { ...full, rights } }),
+        );
+        expect(stored).toMatchObject({
+          draft: { rights: { videos: true, reviews: true, monthlyQuestions: 0 } },
+        });
+        const extra = {
+          ...first,
+          rights: { ...rights, monthlyQuestions: 10 },
+          prices: [full.prices[0]],
+        };
+        expect(editorStorageCommand(editCommand.parse({ ...save, draft: extra }))).toMatchObject({
+          draft: { rights: { videos: false, reviews: false, monthlyQuestions: 10 } },
+        });
+      }
+    }
+    for (const unknown of [{ videos: false }, { videos: 1, reviews: true }, { bonus: 50 }]) {
+      expect(
+        packageDraft.safeParse({ ...full, rights: { ...current.rights, ...unknown } }).success,
+      ).toBe(false);
+    }
+  });
   it("saves just a name and description privately without publishing", () => {
     const saved = packageDraft.parse(first);
     expect(saved.name).toBe("باقة تجريبية");

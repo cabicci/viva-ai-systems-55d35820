@@ -60,7 +60,7 @@ export function publicPriceCards(offers: PublicOffer[], locale: SupportedLocale)
       original: !copy,
       lines: offer.lines,
       components,
-      rights: offer.rights,
+      rights: { monthlyQuestions: offer.rights.monthlyQuestions },
       kind: first.term === "permanent" ? "course" : components.length ? "track" : "assistant",
       audience: family ? "family" : undefined,
       partial: false,

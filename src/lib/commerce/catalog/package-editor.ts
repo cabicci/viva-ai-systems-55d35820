@@ -39,6 +39,9 @@ const translation = z
   })
   .strict()
   .optional();
+// Accept the deployed catalogue shape, but expose only the question allowance.
+const allowance = z.object({ monthlyQuestions: z.number().int().min(0).max(2147483647) }).strict();
+const storedAllowance = allowance.extend({ videos: z.boolean(), reviews: z.boolean() }).strict();
 const fields = z
   .object({
     name: z.string().trim().min(1).max(100),
@@ -60,12 +63,8 @@ const fields = z
       .max(4)
       .refine((ps) => unique(ps.map((p) => p.market + "/" + p.term))),
     rights: z
-      .object({
-        videos: z.boolean(),
-        reviews: z.boolean(),
-        monthlyQuestions: z.number().int().min(0).max(2147483647),
-      })
-      .strict(),
+      .union([allowance, storedAllowance])
+      .transform(({ monthlyQuestions }) => ({ monthlyQuestions })),
   })
   .strict();
 export const publicPackageFields = fields.omit({ courses: true });
@@ -110,13 +109,7 @@ export function canSchedule(d: PackageDraft) {
   if (packageAudience(d) === "mixed") return false;
   if (!d.prices.length) return false;
   const content = d.lines.length + d.courses.length > 0;
-  if (!content)
-    return (
-      !d.rights.videos &&
-      !d.rights.reviews &&
-      d.rights.monthlyQuestions > 0 &&
-      d.prices.every((p) => p.term === "month")
-    );
+  if (!content) return d.rights.monthlyQuestions > 0 && d.prices.every((p) => p.term === "month");
   if (d.prices.some((p) => p.term === "permanent"))
     return (
       d.lines.length === 0 &&
@@ -148,6 +141,23 @@ export const editCommand = z.discriminatedUnion("action", [
     .strict(),
 ]);
 export type EditCommand = z.infer<typeof editCommand>;
+// Migration 0101 requires these two keys on storage only. A caller cannot set them.
+export function editorStorageCommand(cmd: EditCommand) {
+  if (cmd.action !== "save") return cmd;
+  const { draft } = cmd;
+  const lessons = draft.lines.length > 0 || draft.courses.length > 0;
+  return {
+    ...cmd,
+    draft: {
+      ...draft,
+      rights: {
+        monthlyQuestions: draft.rights.monthlyQuestions,
+        videos: lessons,
+        reviews: lessons,
+      },
+    },
+  };
+}
 export const editHistory = z.array(
   z
     .object({

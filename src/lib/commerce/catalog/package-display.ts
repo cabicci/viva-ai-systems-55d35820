@@ -86,7 +86,7 @@ export function visiblePackages(data: PublishedOffers, locale: SupportedLocale) 
         description: copy.description,
         lines: draft.lines,
         components,
-        rights: draft.rights,
+        rights: { monthlyQuestions: draft.rights.monthlyQuestions },
         original: !translated,
         partial: !!coverage?.length && coverage.length < components.length,
       },

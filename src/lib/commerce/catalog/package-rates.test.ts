@@ -25,7 +25,7 @@ function offer(
     lines,
     courses,
     prices: [packagePrice("EGP", term, value)],
-    rights: { videos: true, reviews: true, monthlyQuestions: 0 },
+    rights: { monthlyQuestions: 0 },
   };
   return { packageId: randomUUID(), revision: 2, draft };
 }

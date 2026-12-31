@@ -27,6 +27,7 @@ import { PACKAGE_EDITOR_ENABLED } from "@/lib/commerce/admin-navigation";
 import { openDatabase } from "@/lib/commerce/connected-month-database";
 import {
   editCommand,
+  editorStorageCommand,
   editHistory,
   type PackageRevision,
 } from "@/lib/commerce/catalog/package-editor";
@@ -65,7 +66,7 @@ async function scheduleEditions(db: DB) {
   );
   await db.exec("SET LOCAL ROLE authenticated");
   const call = async (input: unknown) => {
-    const cmd = editCommand.parse(input);
+    const cmd = editorStorageCommand(editCommand.parse(input));
     return (
       await db.query<{ value: unknown }>(
         "SELECT public.package_editor_command($1::jsonb) AS value",

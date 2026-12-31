@@ -121,8 +121,6 @@ function present(
     components,
     balance: isFamilyPackage(draft) ? null : row.balance,
     ...(isFamilyPackage(draft) ? { children: row.children ?? [] } : {}),
-    videos: draft.rights.videos,
-    reviews: draft.rights.reviews,
     stop: row.stop,
     accept,
   };

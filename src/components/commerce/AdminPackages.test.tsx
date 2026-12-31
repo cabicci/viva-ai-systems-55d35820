@@ -11,6 +11,7 @@ import { PACKAGE_EDITOR_ENABLED } from "@/lib/commerce/admin-navigation";
 import { openDatabase } from "@/lib/commerce/connected-month-database";
 import {
   editCommand,
+  editorStorageCommand,
   editHistory,
   type PackageRevision,
 } from "@/lib/commerce/catalog/package-editor";
@@ -112,7 +113,7 @@ it("saves, reopens, schedules, revises and stops in a disposable database throug
     ).rows.map((r) => r.value);
     expect(targets).toEqual([expect.objectContaining({ id: courseId, published: true })]);
     const call = async (input: unknown) => {
-      const cmd = editCommand.parse(input);
+      const cmd = editorStorageCommand(editCommand.parse(input));
       return (
         await db.query<{ value: unknown }>(
           "SELECT public.package_editor_command($1::jsonb) AS value",
@@ -187,7 +188,14 @@ it("saves, reopens, schedules, revises and stops in a disposable database throug
     const rows = await read();
     expect(rows.map((r) => r.action)).toEqual(["stop", "save", "schedule"]);
     expect(rows[1].draft.name).toBe("Version two");
-    expect(rows[2].draft.rights).toEqual({ videos: true, reviews: true, monthlyQuestions: 25 });
+    expect(rows[2].draft.rights).toEqual({ monthlyQuestions: 25 });
+    expect(await call({ action: "list" })).toContainEqual(
+      expect.objectContaining({
+        draft: expect.objectContaining({
+          rights: { videos: true, reviews: true, monthlyQuestions: 25 },
+        }),
+      }),
+    );
     expect(ui.queryByText("Task reviews")).toBeNull();
     expect(rows[2].draft.translations?.["ar-EG"]?.name).toBe("أساسيات الذكاء");
     expect(rows[1].draft.translations).toEqual(rows[2].draft.translations);
@@ -218,7 +226,7 @@ it("saves, reopens, schedules, revises and stops in a disposable database throug
       lines: [],
       courses: [courseId],
       prices: [{ term: "permanent", currency: "USD", market: "INTL", amountMinor: 2950 }],
-      rights: { videos: true, reviews: true, monthlyQuestions: 0 },
+      rights: { monthlyQuestions: 0 },
     });
     expect(course?.action).toBe("save");
     tap("New package");
@@ -232,7 +240,7 @@ it("saves, reopens, schedules, revises and stops in a disposable database throug
     expect(extra?.draft).toMatchObject({
       lines: [],
       courses: [],
-      rights: { videos: false, reviews: false, monthlyQuestions: 10 },
+      rights: { monthlyQuestions: 10 },
     });
   } finally {
     cleanup();

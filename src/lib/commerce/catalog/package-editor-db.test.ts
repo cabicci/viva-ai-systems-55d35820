@@ -27,6 +27,7 @@ const draft = {
   prices: [packagePrice("EGP", "month", "160"), packagePrice("EGP", "year", "1720")],
   rights: { videos: true, reviews: true, monthlyQuestions: 50 },
 };
+const visibleDraft = { ...draft, rights: { monthlyQuestions: 50 } };
 const save = { action: "save", draft, packageId, requestId: randomUUID(), expected: 0 };
 const list = { action: "list" };
 const clock = (days: number) => new Date(Date.now() + days * 86400000).toISOString();
@@ -136,7 +137,8 @@ describe("private authoring in a disposable catalogue", () => {
         expect(await send(save)).toEqual({ revision: 1 });
         const saved = await heads();
         expect(saved).toHaveLength(1);
-        expect(saved[0].draft).toEqual(draft);
+        expect(await send(list)).toMatchObject([{ draft }]);
+        expect(saved[0].draft).toEqual(visibleDraft);
         await expect(isolated(() => db.exec(revert))).rejects.toThrow("PRESERVE_PACKAGE_HISTORY");
         expect(await heads()).toEqual(saved);
         expect(await snapshot()).toEqual(before);
@@ -249,7 +251,7 @@ describe("private authoring in a disposable catalogue", () => {
         "REQUEST_CHANGED",
       );
       await expect(send({ ...save, requestId: randomUUID() })).rejects.toThrow("STALE_PACKAGE");
-      expect((await heads())[0].draft).toEqual(draft);
+      expect((await heads())[0].draft).toEqual(visibleDraft);
       await expect(
         isolated(() => db.exec("TRUNCATE billing.package_editor_events")),
       ).rejects.toThrow(/foreign key|PACKAGE_HISTORY_IMMUTABLE/i);
@@ -318,8 +320,8 @@ describe("private authoring in a disposable catalogue", () => {
         const events = [first, second, (await heads())[0]];
         const active = (ms: number) => catalogAt(events, packageId, ms)?.draft;
         expect(active(Date.parse(start) - 1)).toBeUndefined();
-        expect(active(Date.parse(next) - 1)).toEqual(previous);
-        expect(active(Date.parse(next))).toEqual(draft);
+        expect(active(Date.parse(next) - 1)).toEqual({ ...previous, rights: visibleDraft.rights });
+        expect(active(Date.parse(next))).toEqual(visibleDraft);
         expect(active(Date.parse(end))).toBeUndefined();
         expect(first.draft.prices[0].amountMinor).toBe(12000);
         expect(
@@ -355,10 +357,10 @@ describe("private authoring in a disposable catalogue", () => {
       });
       const rows = await heads();
       expect(rows.map((r) => r.action)).toEqual(["stop", "save", "schedule"]);
-      expect(rows[1].draft).toEqual(editing);
+      expect(rows[1].draft).toEqual({ ...editing, rights: visibleDraft.rights });
       expect(rows[2].action).toBe("schedule");
       expect(await send(save)).toEqual({ revision: 1 });
-      expect(rows[0].draft).toEqual(draft);
+      expect(rows[0].draft).toEqual(visibleDraft);
     }));
   it("cancels only the last pending event, then reuses the original time without rewriting history", () =>
     isolated(async () => {

@@ -59,7 +59,7 @@ async function seed(
 ) {
   const packageId = randomUUID();
   const permanent = courses.length > 0 && (!amounts || amounts[0].term === "permanent");
-  const draft: PackageDraft = {
+  const draft = {
     name: "Selection",
     description: "Trial",
     lines,

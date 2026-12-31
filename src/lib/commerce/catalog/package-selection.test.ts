@@ -37,7 +37,7 @@ function offer(
       lines,
       courses,
       prices,
-      rights: { videos: lines.length + courses.length > 0, reviews: false, monthlyQuestions },
+      rights: { monthlyQuestions },
     },
   };
 }

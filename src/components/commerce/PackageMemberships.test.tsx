@@ -44,8 +44,6 @@ const snapshot = (accountId: string = user): MembershipSnapshot => ({
           ref: "b".repeat(64),
           balance: { limit: 20, used: 2, reserved: 1, remaining: 17, status: "paused" },
           components: ["First track"],
-          reviews: true,
-          videos: true,
           timing: {
             estimate: false,
             rights: [

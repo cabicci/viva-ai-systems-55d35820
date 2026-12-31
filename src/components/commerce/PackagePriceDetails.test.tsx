@@ -40,7 +40,7 @@ function offer(name: string, lines: PackageDraft["lines"], amount: string, annua
       description: "Practice",
       lines,
       courses: [],
-      rights: { videos: true, reviews: false, monthlyQuestions: 0 },
+      rights: { monthlyQuestions: 0 },
       prices: [packagePrice("EGP", annual ? "year" : "month", amount)],
     },
   };

@@ -72,7 +72,7 @@ it("issues a real isolated card from the admin form, retries a lost response, co
         lines: ["ai"],
         courses: [],
         prices: [packagePrice("EGP", "month", "200")],
-        rights: { videos: true, reviews: false, monthlyQuestions: 20 },
+        rights: { monthlyQuestions: 20 },
       },
     };
     for (const i of [1, 2]) {
@@ -82,7 +82,10 @@ it("issues a real isolated card from the admin form, retries a lost response, co
           packageId,
           i,
           i === 1 ? "save" : "schedule",
-          JSON.stringify(active.draft),
+          JSON.stringify({
+            ...active.draft,
+            rights: { ...active.draft.rights, videos: true, reviews: false },
+          }),
           i === 1 ? null : active.effectiveAt,
           admin,
           randomUUID(),

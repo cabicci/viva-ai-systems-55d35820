@@ -94,7 +94,7 @@ const empty: PackageDraft = {
   lines: [],
   courses: [],
   prices: [],
-  rights: { videos: false, reviews: false, monthlyQuestions: 0 },
+  rights: { monthlyQuestions: 0 },
 };
 const terms = ["month", "year", "permanent"] as const;
 const currencies = ["EGP", "USD"] as const;
@@ -187,7 +187,6 @@ export function PackageWorkspace({ locale, rows, targets, submit, reload }: Edit
             const v = prices[c + t]?.trim();
             if (v) amounts.push(packagePrice(c, t, v));
           }
-        const includesLessons = draft.lines.length > 0 || draft.courses.length > 0;
         const data = {
           action: "save" as const,
           packageId: editor.id,
@@ -195,12 +194,7 @@ export function PackageWorkspace({ locale, rows, targets, submit, reload }: Edit
           draft: packageDraft.parse({
             ...draft,
             prices: amounts,
-            rights: {
-              // The stored schema requires both flags. Lesson contents are never sold separately.
-              videos: includesLessons,
-              reviews: includesLessons,
-              monthlyQuestions: Number(quota),
-            },
+            rights: { monthlyQuestions: Number(quota) },
           }),
         };
         cmd = { ...data, requestId: key(data) };
