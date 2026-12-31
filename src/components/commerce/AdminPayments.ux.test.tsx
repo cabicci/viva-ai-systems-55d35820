@@ -166,6 +166,29 @@ it.each(["en", "ar-EG", "ar-MSA", "ar-Gulf"] as const)(
     expect(h.command).not.toHaveBeenCalled();
   },
 );
+it.each(["en", "ar-EG", "ar-MSA", "ar-Gulf"] as const)(
+  "keeps both access records and hides retired tiers in %s",
+  (locale) => {
+    h.locale = locale;
+    const rows: Entitlement[] = [
+      entitlement("access-a"),
+      { ...entitlement("access-b"), package: "pro_plus" },
+    ];
+    const s = setup({ ...empty(), entitlements: rows });
+    s.choose("access");
+    const records = s.section("access").getAllByRole("article");
+    expect(records).toHaveLength(2);
+    for (const row of records) {
+      expect(row.textContent).toContain(
+        locale === "en" ? "AI subscription" : "اشتراك الذكاء الاصطناعي",
+      );
+      expect(row.textContent).not.toMatch(/\bpro(?:_plus)?\b/i);
+      expect(row.textContent).toContain("2020-01-01 — 2099-01-01");
+      expect(within(row).getByRole("button", { name: s.w.revoke })).toBeTruthy();
+    }
+    expect(s.run).not.toHaveBeenCalled();
+  },
+);
 it("uses the supplied filtered orders/access and preserves the initial order selection in its summary", () => {
   const a = order(),
     b = order("hidden-order"),

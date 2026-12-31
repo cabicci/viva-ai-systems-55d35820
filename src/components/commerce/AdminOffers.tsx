@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { commerceCommand } from "@/lib/commerce/commerce.functions";
 import { useLocale } from "@/lib/locale/locale-context";
-import { commerceCopy, formatAmount } from "@/lib/commerce/copy";
+import { commerceCopy, commerceProductLabel, formatAmount } from "@/lib/commerce/copy";
 import { adminOfferCopy } from "@/lib/commerce/admin-offer-copy";
 import { simpleOfferSchema, type SimpleOfferInput } from "@/lib/commerce/offer-input";
 import { dayInput, instant } from "@/lib/commerce/admin-ui";
@@ -44,7 +44,8 @@ export function AdminOffers({
         ? "One payment"
         : "دفعة واحدة"
       : w[period as "month" | "year"];
-  const packageLabel = (key: string) => (key === "question_topup" ? policy.topup : key);
+  const packageLabel = (key: string) =>
+    key === "question_topup" ? policy.topup : commerceProductLabel(key, locale);
   const command = useServerFn(commerceCommand);
   const sendCoupon = useServerFn(accessNoticeCommand);
   const [audience, setAudience] = useState<SimpleOfferInput["audience"]>("individual");

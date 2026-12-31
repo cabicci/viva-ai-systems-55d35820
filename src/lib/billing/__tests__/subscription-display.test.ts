@@ -181,7 +181,11 @@ describe("subscription display contracts", () => {
     (locale) => {
       for (const value of Object.values(subscriptionCopy[locale]))
         expect(value.trim().length).toBeGreaterThan(0);
-      expect(sourceTitle(source, locale)).toBe("AI Pro");
+      for (const product of ["pro", "pro_plus"]) {
+        expect(sourceTitle({ ...source, product }, locale)).toBe(
+          locale === "en" ? "AI subscription" : "اشتراك الذكاء الاصطناعي",
+        );
+      }
       expect(paymentLabel({ ...source, paymentMethod: "bank" }, locale)).toBe(
         subscriptionCopy[locale].bank,
       );

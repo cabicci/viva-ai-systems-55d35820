@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import type { AdminData } from "@/lib/commerce/contracts";
-import { deliveryLabel, type CommerceCopy } from "@/lib/commerce/copy";
+import { commerceProductLabel, deliveryLabel, type CommerceCopy } from "@/lib/commerce/copy";
+import { useLocale } from "@/lib/locale/locale-context";
 import { previewCommerceInvitation } from "@/lib/commerce/commerce.functions";
 import { Button } from "@/components/ui/button";
 import { Field, Select, Panel, type RunCommand } from "./AdminShared";
@@ -18,6 +19,7 @@ export function AdminGroups({
   busy: boolean;
   onInvitations?: () => void;
 }) {
+  const { locale } = useLocale();
   const [group, setGroup] = useState(""),
     [localError, setError] = useState(""),
     [html, setHtml] = useState("");
@@ -64,8 +66,9 @@ export function AdminGroups({
               <article key={i.id} className="flex flex-wrap items-center gap-3 rounded border p-3">
                 <bdi>{i.email}</bdi>
                 <span>
-                  {i.package} · {i.revoked_at ? w.revoked : i.accepted_at ? w.accepted : w.pending}{" "}
-                  · {deliveryLabel(i.delivery, w)} · {w[i.send_status as "unknown"] ?? w.not_sent}
+                  {commerceProductLabel(i.package, locale)} ·{" "}
+                  {i.revoked_at ? w.revoked : i.accepted_at ? w.accepted : w.pending} ·{" "}
+                  {deliveryLabel(i.delivery, w)} · {w[i.send_status as "unknown"] ?? w.not_sent}
                 </span>
                 <Button
                   variant="outline"

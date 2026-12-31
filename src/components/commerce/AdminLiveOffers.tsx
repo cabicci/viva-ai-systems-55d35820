@@ -1,3 +1,4 @@
+import { commerceProductLabel } from "@/lib/commerce/copy";
 import { commercialCopy } from "@/lib/billing/commercial-copy";
 import { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -109,7 +110,7 @@ export function AdminLiveOffers() {
             <option value="">—</option>
             {list.data?.offers.map((o) => (
               <option key={o.id} value={o.id}>
-                {o.package} · {o.currency} · {o.id}
+                {commerceProductLabel(o.package, locale)} · {o.currency} · {o.id}
               </option>
             ))}
           </select>
@@ -199,7 +200,8 @@ export function AdminLiveOffers() {
         {list.data?.mappings.map((m) => (
           <article key={m.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
             <span className="break-all">
-              {m.package} · {m.market_code} · {m.billing_interval} · {m.duration} · v{m.version} ·{" "}
+              {commerceProductLabel(m.package, locale)} · {m.market_code} · {m.billing_interval} ·{" "}
+              {m.duration} · v{m.version} ·{" "}
               {m.enabled ? (en ? "Available" : "متاح") : en ? "Unavailable" : "غير متاح"}
             </span>
             <Button

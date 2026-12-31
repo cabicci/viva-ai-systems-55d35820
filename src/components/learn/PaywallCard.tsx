@@ -3,15 +3,8 @@ import { Link } from "@tanstack/react-router";
 import { Button } from "@/components/ui/button";
 import { useUiString } from "@/lib/locale/use-ui-strings";
 
-/* Inline paywall used inside the lesson page when a free user
- * tries to open a Pro-only lesson. */
-export function PaywallCard({
-  pathTitle,
-  pathId,
-}: {
-  pathTitle: string;
-  pathId: string;
-}) {
+/** A locked step links to the catalogue without assuming a particular subscription. */
+export function PaywallCard({ pathTitle, pathId }: { pathTitle: string; pathId: string }) {
   const t = useUiString();
 
   return (
@@ -20,9 +13,6 @@ export function PaywallCard({
         <Lock className="h-6 w-6 text-primary-foreground" />
       </div>
       <div className="space-y-2">
-        <span className="inline-flex items-center gap-1.5 rounded-full border border-primary/30 bg-primary/10 px-3 py-1 text-[11px] font-mono uppercase tracking-widest text-primary">
-          <BadgeCheck className="h-3 w-3" /> Pro
-        </span>
         <h2 className="text-2xl font-black">{t("learn.paywall.title")}</h2>
         <p className="text-sm text-muted-foreground max-w-md mx-auto">
           {t("learn.paywall.body").replace("{pathTitle}", pathTitle)}

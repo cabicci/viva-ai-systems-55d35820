@@ -177,8 +177,6 @@ const en = {
   invitation: "Invitation",
   temporary_grant: "Temporary access grant",
   free_window: "Free access period",
-  pro: "AI Pro",
-  pro_plus: "AI Pro Plus",
   comprehensive: "Comprehensive invitation",
   single_curriculum: "Single-curriculum invitation",
   stripe: "Stripe",
@@ -240,8 +238,6 @@ const msa: Copy = {
   invitation: "دعوة",
   temporary_grant: "منحة وصول مؤقتة",
   free_window: "فترة وصول مجاني",
-  pro: "AI Pro",
-  pro_plus: "AI Pro Plus",
   comprehensive: "دعوة شاملة",
   single_curriculum: "دعوة لمنهج واحد",
   stripe: "Stripe",
@@ -276,13 +272,8 @@ export const subscriptionCopy: Record<DisplayLocale, Copy> = {
 
 export function sourceTitle(s: SubscriptionSource, locale: DisplayLocale) {
   const c = subscriptionCopy[locale];
-  if (
-    s.product === "pro" ||
-    s.product === "pro_plus" ||
-    s.product === "comprehensive" ||
-    s.product === "single_curriculum"
-  )
-    return c[s.product];
+  if (s.product === "pro" || s.product === "pro_plus") return c.core_subscription;
+  if (s.product === "comprehensive" || s.product === "single_curriculum") return c[s.product];
   if (s.kind === "lifetime") return c.lifetime;
   if (s.kind === "topup") return c.topup;
   return c[s.kind];
