@@ -75,10 +75,171 @@ function check(ok: boolean): asserts ok {
   if (!ok) throw new Error("PACKAGE_PAYMENT_MISMATCH");
 }
 
+type Notice = {
+  id: string;
+  type: string;
+  created: number;
+  data: { object: Record<string, unknown> };
+};
+type Change = { id: string; amount: number; state: "refund" | "open" | "won" | "lost" };
+const linked = z.object({
+  charge: chargeId,
+  payment_intent: intentId,
+  currency,
+  amount,
+});
+const returned = linked.extend({
+  object: z.literal("refund"),
+  id: z.string().regex(/^re_[A-Za-z0-9]{1,180}$/),
+  // Refund objects can omit livemode. The signed envelope, session, intent and charge cannot.
+  livemode: z.literal(true).optional(),
+  status: z.enum(["pending", "requires_action", "succeeded", "failed", "canceled"]),
+});
+const disputed = linked.extend({
+  object: z.literal("dispute"),
+  id: z.string().regex(/^dp_[A-Za-z0-9]{1,180}$/),
+  livemode: z.literal(true),
+  status: z.enum([
+    "warning_needs_response",
+    "warning_under_review",
+    "warning_closed",
+    "needs_response",
+    "under_review",
+    "appeal_needs_response",
+    "appeal_under_review",
+    "lost",
+    "won",
+    "prevented",
+  ]),
+});
+const completeList = z.object({
+  object: z.literal("list"),
+  has_more: z.literal(false),
+  data: z.array(z.unknown()).max(100),
+});
+
+// The raw notification can be older than the refund or the outcome of the
+// dispute. Reconcile the complete charge snapshot, not the event amount.
+async function paymentChanges(
+  event: Notice,
+  paid: z.infer<typeof charge>,
+  stripe: LiveDeps["stripe"],
+): Promise<Change[]> {
+  const changes: Change[] = [];
+  const raw = event.data.object;
+  const fromRefund = event.type.startsWith("refund.");
+  const fromDispute = event.type.startsWith("charge.dispute.");
+  const seen = new Set<string>();
+  const match = (entry: z.infer<typeof linked> & { id: string }) => {
+    check(
+      !seen.has(entry.id) &&
+        entry.charge === paid.id &&
+        entry.payment_intent === paid.payment_intent &&
+        entry.currency === paid.currency &&
+        entry.amount <= paid.amount,
+    );
+    seen.add(entry.id);
+  };
+  if (
+    paid.refunded ||
+    paid.amount_refunded !== 0 ||
+    fromRefund ||
+    event.type === "charge.refunded"
+  ) {
+    const list = completeList.parse(
+      await stripe<unknown>("/refunds?charge=" + paid.id + "&limit=100"),
+    );
+    let total = 0;
+    for (const item of list.data) {
+      const row = returned.parse(item);
+      match(row);
+      if (row.status !== "succeeded") continue;
+      total += row.amount;
+      changes.push({ id: row.id, amount: row.amount, state: "refund" });
+    }
+    check(
+      total > 0 &&
+        total === paid.amount_refunded &&
+        total <= paid.amount &&
+        paid.refunded === (total === paid.amount),
+    );
+    if (fromRefund) check(changes.some((c) => c.id === raw.id && c.amount === raw.amount));
+  }
+  if (paid.disputed || fromDispute) {
+    const list = completeList.parse(
+      await stripe<unknown>("/disputes?charge=" + paid.id + "&limit=100"),
+    );
+    check(list.data.length > 0);
+    for (const item of list.data) {
+      const row = disputed.parse(item);
+      match(row);
+      const state =
+        row.status === "lost"
+          ? "lost"
+          : ["won", "prevented", "warning_closed"].includes(row.status)
+            ? "won"
+            : "open";
+      changes.push({ id: row.id, amount: row.amount, state });
+    }
+    if (fromDispute) check(changes.some((c) => c.id === raw.id && c.amount === raw.amount));
+  }
+  return changes;
+}
+
+export async function handlePackageRisk(
+  event: Notice,
+  candidate: unknown,
+  stripe: LiveDeps["stripe"],
+  rpc: LiveDeps["rpc"],
+): Promise<LiveResult> {
+  const intent = payment.parse(candidate);
+  const raw = event.data.object;
+  const fromRefund = event.type.startsWith("refund.");
+  if (fromRefund) {
+    const signed = returned.parse(raw);
+    check(
+      signed.payment_intent === intent.id &&
+        signed.charge === intent.latest_charge &&
+        signed.currency === intent.currency,
+    );
+  } else if (event.type === "charge.refunded") {
+    const signed = charge.parse(raw);
+    check(
+      signed.id === intent.latest_charge &&
+        signed.payment_intent === intent.id &&
+        signed.currency === intent.currency &&
+        signed.amount === intent.amount &&
+        signed.amount_refunded > 0,
+    );
+  } else {
+    check(event.type.startsWith("charge.dispute."));
+    const signed = disputed.parse(raw);
+    check(
+      signed.payment_intent === intent.id &&
+        signed.charge === intent.latest_charge &&
+        signed.currency === intent.currency,
+    );
+  }
+  const buyer = intent.metadata.masaarat_package_buyer;
+  if (await financialDeliveryExpired(buyer, rpc))
+    return { status: 200, body: { received: true, financial_erased: true } };
+  const list = completeList.parse(
+    await stripe<unknown>("/checkout/sessions?payment_intent=" + intent.id + "&limit=100"),
+  );
+  check(list.data.length === 1);
+  const current = session.parse(list.data[0]);
+  check(
+    current.status === "complete" &&
+      current.payment_status === "paid" &&
+      current.client_reference_id === intent.metadata.masaarat_package_order,
+  );
+  return settlePackage(event, current, intent, stripe, rpc);
+}
+
 // Called only after the shared webhook has authenticated the original, unmodified body.
 // The marker routes the event. Only the saved order and retrieved objects can fund it.
 export async function handlePackagePaymentEvent(
-  event: { id: string; type: string; created: number; data: { object: Record<string, unknown> } },
+  event: Notice,
   stripe: LiveDeps["stripe"],
   rpc: LiveDeps["rpc"],
 ): Promise<LiveResult | null> {
@@ -116,8 +277,20 @@ export async function handlePackagePaymentEvent(
       current.payment_intent === signed.payment_intent,
   );
   const intent = payment.parse(await stripe<unknown>("/payment_intents/" + current.payment_intent));
+  return settlePackage(event, current, intent, stripe, rpc);
+}
+
+async function settlePackage(
+  event: Notice,
+  current: z.infer<typeof session>,
+  intent: z.infer<typeof payment>,
+  stripe: LiveDeps["stripe"],
+  rpc: LiveDeps["rpc"],
+): Promise<LiveResult> {
+  const { masaarat_package_order: target, masaarat_package_buyer: buyer } = current.metadata;
   check(
-    intent.id === current.payment_intent &&
+    current.amount_subtotal === current.amount_total &&
+      intent.id === current.payment_intent &&
       intent.customer === current.customer &&
       intent.metadata.masaarat_package_buyer === buyer &&
       intent.metadata.masaarat_package_order === target &&
@@ -135,19 +308,26 @@ export async function handlePackagePaymentEvent(
       paid.currency === intent.currency &&
       paid.created <= event.created,
   );
-  if (paid.refunded || paid.disputed || paid.amount_refunded !== 0)
-    throw new Error("PACKAGE_PAYMENT_UNDER_REVIEW");
-  const status = await rpc<string>("package_stripe_paid", {
-    buyer,
-    target,
-    checkout: current.id,
-    notification: event.id,
-    intent: intent.id,
-    charge: paid.id,
-    amount: paid.amount,
-    denomination: paid.currency.toUpperCase(),
-    paid_at: new Date(paid.created * 1000).toISOString(),
-  });
-  check(["confirmed", "duplicate", "review"].includes(status));
+  const changes = await paymentChanges(event, paid, stripe);
+  const status = await rpc<string>(
+    changes.length ? "package_stripe_adjust" : "package_stripe_paid",
+    {
+      ...(changes.length ? { changes } : {}),
+      buyer,
+      target,
+      checkout: current.id,
+      notification: event.id,
+      intent: intent.id,
+      charge: paid.id,
+      amount: paid.amount,
+      denomination: paid.currency.toUpperCase(),
+      paid_at: new Date(paid.created * 1000).toISOString(),
+    },
+  );
+  check(
+    (changes.length ? ["recorded", "review"] : ["confirmed", "duplicate", "review"]).includes(
+      status,
+    ),
+  );
   return { status: 200, body: { received: true, status } };
 }

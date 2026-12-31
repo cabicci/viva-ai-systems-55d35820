@@ -56,9 +56,11 @@ function fixture(currency = "egp", result = "confirmed") {
     ["/payment_intents/" + intent.id, intent],
     ["/charges/" + charge.id, charge],
   ]);
+  const adjusted = vi.fn(async (_args: Record<string, unknown>) => "recorded");
   const settled = vi.fn(async (_args: Record<string, unknown>) => result);
   const rpc = vi.fn(async (name: string, body: Record<string, unknown>) => {
     if (name === "lc09_financial_expired") return false;
+    if (name === "package_stripe_adjust") return adjusted(body);
     if (name === "package_stripe_paid") return settled(body);
     throw new Error("Unexpected legacy call");
   });
@@ -87,14 +89,19 @@ function fixture(currency = "egp", result = "confirmed") {
       type: options.type ?? "checkout.session.completed",
       created: t,
       livemode: options.live ?? true,
-      data: { object: { ...checkout, ...options.data } },
+      data: {
+        object:
+          options.type && !options.type.startsWith("checkout.session.")
+            ? options.data
+            : { ...checkout, ...options.data },
+      },
     });
     const mac = createHmac("sha256", secret)
       .update(t + "." + raw)
       .digest("hex");
     return handleLiveWebhookEvent(raw, "t=" + t + ",v1=" + (options.invalid ? "0" : mac), deps);
   };
-  return { paidAt, checkout, intent, charge, settled, rpc, stripe, send };
+  return { paidAt, checkout, intent, charge, settled, rpc, stripe, send, adjusted, objects };
 }
 
 describe("signed package checkout settlement", () => {
@@ -181,5 +188,134 @@ describe("signed package checkout settlement", () => {
     expect((await f.send({ data })).status).toBe(500);
     expect(f.settled).not.toHaveBeenCalled();
     expect(f.rpc.mock.calls.every(([name]) => name === "lc09_financial_expired")).toBe(true);
+  });
+});
+
+function adjustment() {
+  const f = fixture();
+  const link = { amount: 2300, currency: "egp", payment_intent: f.intent.id, charge: f.charge.id };
+  const refund = { ...link, object: "refund", id: "re_partial", status: "succeeded" };
+  const dispute = {
+    ...link,
+    object: "dispute",
+    livemode: true,
+    id: "dp_example",
+    status: "needs_response",
+  };
+  const list = (...data: unknown[]) => ({ object: "list", has_more: false, data });
+  const refunds = list(refund),
+    disputes = list(dispute);
+  const sessions = list(f.checkout);
+  const invoiceQuery = new URLSearchParams({
+    "payment[type]": "payment_intent",
+    "payment[payment_intent]": f.intent.id,
+    status: "paid",
+    limit: "100",
+  });
+  f.objects.set("/invoice_payments?" + invoiceQuery, list());
+  f.objects.set("/checkout/sessions?payment_intent=pi_package&limit=100", sessions);
+  f.objects.set("/refunds/re_partial", refund);
+  f.objects.set("/refunds?charge=ch_package&limit=100", refunds);
+  f.objects.set("/disputes?charge=ch_package&limit=100", disputes);
+  f.charge.amount_refunded = refund.amount;
+  return { ...f, refund, dispute, refunds, disputes, sessions };
+}
+describe("signed package adjustments", () => {
+  it.each(["refund.created", "refund.updated", "charge.refunded", "checkout.session.completed"])(
+    "reconciles the same refund before or after payment for %s",
+    async (type) => {
+      const f = adjustment();
+      const data =
+        type === "charge.refunded" ? f.charge : type.startsWith("refund.") ? f.refund : undefined;
+      expect((await f.send({ type, data })).body.status).toBe("recorded");
+      expect(f.adjusted).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          buyer,
+          target,
+          checkout: f.checkout.id,
+          intent: f.intent.id,
+          charge: f.charge.id,
+          amount: 12345,
+          denomination: "EGP",
+          changes: [{ id: "re_partial", amount: 2300, state: "refund" }],
+        }),
+      );
+      expect(f.settled).not.toHaveBeenCalled();
+    },
+  );
+  it.each(["pending", "failed", "canceled"])(
+    "does not issue a credit for a %s refund",
+    async (status) => {
+      const f = adjustment();
+      f.refund.status = status;
+      expect((await f.send({ type: "refund.updated", data: f.refund })).body.ignored).toBe(true);
+      expect(f.rpc).not.toHaveBeenCalled();
+    },
+  );
+  it.each([
+    ["charge.dispute.created", "needs_response", "open"],
+    ["charge.dispute.updated", "under_review", "open"],
+    ["charge.dispute.closed", "lost", "lost"],
+    ["charge.dispute.closed", "warning_closed", "won"],
+    ["charge.dispute.created", "won", "won"],
+  ])("uses the current verdict on %s (%s)", async (type, status, state) => {
+    const f = adjustment();
+    f.charge.disputed = true;
+    f.dispute.status = status;
+    const data = { ...f.dispute, status: type.endsWith(".created") ? "needs_response" : status };
+    expect((await f.send({ type, data })).body.status).toEqual("recorded");
+    expect(f.adjusted).toHaveBeenCalledWith(
+      expect.objectContaining({
+        changes: [
+          { id: "re_partial", amount: 2300, state: "refund" },
+          { id: "dp_example", amount: 2300, state },
+        ],
+      }),
+    );
+    expect(f.settled).not.toHaveBeenCalled();
+  });
+  it.each([
+    "truncated",
+    "foreign",
+    "wrongCurrency",
+    "unknown",
+    "duplicate",
+    "total",
+    "session",
+    "missingBuyer",
+    "test",
+    "fake",
+  ])("rejects %s evidence before adjustment", async (reason) => {
+    const f = adjustment();
+    f.charge.disputed = true;
+    const data = { ...f.dispute };
+    if (reason === "truncated") f.refunds.has_more = true;
+    if (reason === "foreign") f.dispute.charge = "ch_other";
+    if (reason === "wrongCurrency") f.refund.currency = "usd";
+    if (reason === "unknown") f.dispute.status = "other";
+    if (reason === "duplicate") f.disputes.data.push(f.dispute);
+    if (reason === "total") f.charge.amount_refunded++;
+    if (reason === "session") f.checkout.client_reference_id = buyer;
+    if (reason === "missingBuyer")
+      Reflect.deleteProperty(f.intent.metadata, "masaarat_package_buyer");
+    if (reason === "test") f.dispute.livemode = false;
+    if (reason === "fake") data.id = "dp_different";
+    expect((await f.send({ type: "charge.dispute.created", data })).status).toBe(500);
+    expect(f.rpc.mock.calls.every(([name]) => name === "lc09_financial_expired")).toBe(true);
+  });
+  it("does not feed an unmarked dispute closure into the old hold", async () => {
+    const f = adjustment();
+    Object.assign(f.intent, { metadata: { product_scope: "question_topup" } });
+    expect(
+      (await f.send({ type: "charge.dispute.closed", data: { ...f.dispute, status: "won" } }))
+        .status,
+    ).toBe(200);
+    expect(f.rpc).not.toHaveBeenCalled();
+  });
+  it("won't acknowledge a failed adjustment", async () => {
+    const f = adjustment();
+    f.adjusted.mockRejectedValueOnce(new Error("write failed"));
+    expect((await f.send({ type: "refund.updated", data: f.refund })).status).toBe(500);
+    expect(f.settled).not.toHaveBeenCalled();
   });
 });

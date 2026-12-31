@@ -9,6 +9,7 @@ import {
 } from "./stripe-live";
 import { financialDeliveryExpired } from "../../../../supabase/functions/_shared/account-financial-gate";
 import { validateSignedRiskObject, validateSignedRiskRelationship } from "./payment-risk";
+import { handlePackageRisk, isPackagePayment } from "./package-payment";
 import { verifyOfferSession } from "./offer-operations";
 import type { OfferEvidence } from "./offer-discounts";
 
@@ -365,8 +366,10 @@ export async function handleCommercialRiskEvent(
   deps: LiveDeps,
 ): Promise<LiveResult | null> {
   const object = event.data.object;
+  const update = event.type === "charge.dispute.closed" || event.type === "charge.dispute.updated";
   const risks = ["charge.refunded", "charge.dispute.created", "radar.early_fraud_warning.created"];
   if (
+    !update &&
     !risks.includes(event.type) &&
     !["refund.created", "refund.updated", "refund.failed"].includes(event.type)
   )
@@ -380,17 +383,43 @@ export async function handleCommercialRiskEvent(
     const candidate = await stripe<any>(
       `/payment_intents/${encodeURIComponent(id(refund.payment_intent)!)}`,
     );
+    if (isPackagePayment(candidate?.metadata)) {
+      if (
+        marked(candidate) ||
+        refund.object !== "refund" ||
+        refund.id !== object.id ||
+        candidate.id !== id(refund.payment_intent) ||
+        id(refund.charge) !== candidate.latest_charge ||
+        refund.amount !== object.amount ||
+        refund.currency !== object.currency
+      )
+        fail();
+      return handlePackageRisk(event, candidate, stripe, deps.rpc);
+    }
     if (!marked(candidate)) return null;
   }
   if (refund && (refund.object !== "refund" || refund.id !== object.id || refund.livemode !== true))
     fail();
-  const chargeId = refund ? id(refund.charge) : validateSignedRiskObject(event.type, object);
+  const chargeId = refund
+    ? id(refund.charge)
+    : validateSignedRiskObject(update ? "charge.dispute.created" : event.type, object);
   if (!chargeId) fail();
   const charge = await stripe<any>(`/charges/${encodeURIComponent(chargeId)}`);
   const paymentId = id(charge.payment_intent);
   if (!paymentId) return null;
   const intent = await stripe<any>(`/payment_intents/${encodeURIComponent(paymentId)}`);
-  if (!marked(intent)) return null;
+  if (isPackagePayment(intent?.metadata)) {
+    if (
+      marked(intent) ||
+      intent.id !== paymentId ||
+      intent.latest_charge !== chargeId ||
+      charge.id !== chargeId
+    )
+      fail();
+    if (event.type === "radar.early_fraud_warning.created") return null;
+    return handlePackageRisk(event, intent, stripe, deps.rpc);
+  }
+  if (update || !marked(intent)) return null;
   if (!refund) validateSignedRiskRelationship(object, charge);
   if (refund && id(refund.payment_intent) !== paymentId) fail();
   const sessions = await stripe<any>(

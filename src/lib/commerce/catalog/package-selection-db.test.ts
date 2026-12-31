@@ -1759,14 +1759,42 @@ FROM billing.package_editor_events WHERE package_id=$1 AND revision=2`,
               await adjust("evt_over", [{ ...firstReturn, id: "re_big", amount: 18000 }]),
             ).toBe("review");
             expect(await state()).toMatchObject({ returned: 4000 });
-            const excess = { ...objection, id: "dp_excess", amount: 19000 };
-            expect(await adjust("evt_excess", [{ ...excess, state: "lost" }])).toBe("review");
-            expect(await adjust("evt_stale", [excess])).toBe("recorded");
-            expect(await state()).toMatchObject({
-              returned: 4000,
-              holds: 0,
-              lesson: true,
-              questions: true,
+            await isolated(async () => {
+              const excess = { ...objection, id: "dp_excess", amount: 19000 };
+              expect(await adjust("evt_excess", [{ ...excess, state: "lost" }])).toBe("review");
+              expect(await adjust("evt_stale", [excess])).toBe("recorded");
+              expect(await adjust("evt_repeatedLoss", [{ ...excess, state: "lost" }])).toBe(
+                "recorded",
+              );
+              expect(await state()).toEqual({
+                status: "refunded",
+                returned: 20000,
+                holds: 0,
+                lesson: false,
+                questions: false,
+              });
+              expect(
+                (
+                  await db.query(
+                    "SELECT details#>>'{conflicts,0,applied}' AS applied FROM billing.commerce_audit WHERE target_id=$1 AND details->>'event'='evt_excess'",
+                    [id],
+                  )
+                ).rows,
+              ).toEqual([{ applied: "16000" }]);
+            });
+            await isolated(async () => {
+              expect(
+                await adjust("evt_mixed", [
+                  { ...firstReturn, id: "re_big", amount: 18000 },
+                  { ...objection, id: "dp_active" },
+                ]),
+              ).toBe("review");
+              expect(await state()).toMatchObject({
+                returned: 4000,
+                holds: 1,
+                lesson: false,
+                questions: false,
+              });
             });
             const lost = { ...objection, id: "dp_second", state: "lost" };
             expect(await adjust("evt_lost", [firstReturn, lost])).toBe("recorded");

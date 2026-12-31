@@ -44,6 +44,7 @@ DECLARE
  total bigint;
  recipient uuid;
  reason_code text;
+ conflicts jsonb:='[]'::jsonb;
 BEGIN
  PERFORM billing.commercial_require_service();
  IF jsonb_typeof(changes) IS DISTINCT FROM 'array' OR jsonb_array_length(changes) NOT BETWEEN 1 AND 200
@@ -56,6 +57,7 @@ BEGIN
  SELECT payment_id INTO STRICT funds FROM billing.commerce_provider_references
    WHERE provider='stripe' AND reference=checkout AND order_id=target AND payment_id IS NOT NULL;
  PERFORM 1 FROM billing.commerce_payments WHERE id=funds FOR UPDATE;
+ PERFORM pg_advisory_xact_lock(215,hashtext(buyer::text));
  FOR recipient IN SELECT DISTINCT t.beneficiary FROM billing.package_chosen_terms t
    WHERE t.selection_id=o.package_selection_id ORDER BY t.beneficiary
  LOOP
@@ -79,12 +81,12 @@ BEGIN
      IF FOUND THEN
        IF (d.order_id,d.payment_id,d.amount_minor) IS DISTINCT FROM (o.id,funds,part)
           OR (d.state<>'open' AND outcome NOT IN ('open',d.state))
-       THEN reason_code:='dispute_mismatch'; EXIT; END IF;
+       THEN reason_code:='dispute_mismatch'; conflicts:=conflicts||jsonb_build_object('id',ref,'reason',reason_code); CONTINUE; END IF;
        -- Delayed notifications can never reopen a closed dispute.
        IF d.state='won' OR outcome='open' THEN CONTINUE; END IF;
      END IF;
      -- A closed case is never a new hold, even if the amount needs manual reconciliation.
-     IF outcome='open' AND part>o.final_minor THEN reason_code:='dispute_amount'; EXIT; END IF;
+     IF outcome='open' AND part>o.final_minor THEN reason_code:='dispute_amount'; conflicts:=conflicts||jsonb_build_object('id',ref,'reason',reason_code); CONTINUE; END IF;
      INSERT INTO billing.package_card_disputes(reference,order_id,payment_id,amount_minor,state,closed_at)
       VALUES(ref,o.id,funds,part,outcome,CASE WHEN outcome<>'open' THEN clock_timestamp() END)
       ON CONFLICT (reference) DO UPDATE SET state=excluded.state,closed_at=excluded.closed_at
@@ -93,17 +95,27 @@ BEGIN
    IF outcome IN ('lost','refund') THEN
      SELECT * INTO r FROM billing.commerce_refunds WHERE request_key='stripe:adjust:'||ref;
      IF FOUND THEN
-       IF (r.payment_id,r.order_id,r.amount_minor) IS DISTINCT FROM (funds,o.id,part)
-       THEN reason_code:='return_mismatch'; EXIT; END IF;
+       IF (r.payment_id,r.order_id) IS DISTINCT FROM (funds,o.id)
+          OR (r.amount_minor<>part AND NOT (outcome='lost' AND total=o.final_minor
+            AND r.amount_minor<part AND r.parameters->>'provider_amount'=part::text))
+       THEN reason_code:='return_mismatch'; conflicts:=conflicts||jsonb_build_object('id',ref,'reason',reason_code); CONTINUE; END IF;
      ELSE
+       -- A confirmed loss consumes only the remaining paid amount. Keep the
+       -- original provider amount in the dispute and the audit, never debit twice.
+       IF outcome='lost' AND part>o.final_minor-total THEN
+         reason_code:='loss_exceeds_balance';
+         conflicts:=conflicts||jsonb_build_object('id',ref,'reason',reason_code,'applied',o.final_minor-total);
+         part:=o.final_minor-total;
+         IF part=0 THEN CONTINUE; END IF;
+       END IF;
        IF part>o.final_minor-total OR EXISTS(
            SELECT FROM billing.commerce_refunds prior WHERE prior.order_id=o.id AND
             (lower(btrim(prior.reference))=lower(ref) OR prior.parameters ? 'package_return_line'))
-       THEN reason_code:='return_conflict'; EXIT; END IF;
+       THEN reason_code:='return_conflict'; conflicts:=conflicts||jsonb_build_object('id',ref,'reason',reason_code); CONTINUE; END IF;
        INSERT INTO billing.commerce_refunds(payment_id,order_id,amount_minor,reference,reason,
          revoke_access,request_key,parameters)
        VALUES(funds,o.id,part,ref,'stripe_'||outcome,part+total=o.final_minor,
-         'stripe:adjust:'||ref,jsonb_build_object('event',notification,'charge',charge));
+         'stripe:adjust:'||ref,jsonb_build_object('event',notification,'charge',charge,'provider_amount',item->'amount'));
        total:=total+part;
        IF total=o.final_minor THEN
          UPDATE billing.commerce_orders SET review_status='refunded' WHERE id=o.id;
@@ -113,7 +125,7 @@ BEGIN
  END LOOP;
  INSERT INTO billing.commerce_audit(action,target_id,user_id,details)
  SELECT CASE WHEN reason_code IS NULL THEN 'package_stripe_adjust' ELSE 'package_stripe_review' END,
-    o.id,o.user_id,jsonb_build_object('event',notification,'charge',charge,'changes',changes,'reason',reason_code)
+    o.id,o.user_id,jsonb_build_object('event',notification,'charge',charge,'changes',changes,'reason',reason_code,'conflicts',conflicts)
  WHERE NOT EXISTS(SELECT FROM billing.commerce_audit a WHERE a.target_id=o.id
    AND a.action IN ('package_stripe_adjust','package_stripe_review') AND a.details->>'event'=notification);
  RETURN CASE WHEN reason_code IS NULL THEN 'recorded' ELSE 'review' END;
