@@ -1184,7 +1184,7 @@ async function packageOrderTrial(buyer: string, doc: string, proof: string) {
     expect(replayed.id).toBe(id);
     expect(await status()).toEqual({ ...empty, lines: 2, allocations: 1 });
     await sql`ROLLBACK TO SAVEPOINT delayed_confirmation`;
-    await confirm(funds(7000));
+    const firstPayment = await confirm(funds(7000));
     expect(await status()).toEqual({ ...empty, allocations: 1 });
     const [partial] =
       await sql`SELECT review_status='pending' AS pending FROM billing.commerce_orders WHERE id=${id}`;
@@ -1221,6 +1221,133 @@ async function packageOrderTrial(buyer: string, doc: string, proof: string) {
     const [again] = await sql`SELECT billing.commerce_activate(${id}) AS id`;
     expect(again.id).toBe(id);
     expect(await status()).toEqual({ ...empty, lines: 2, allocations: 2 });
+    // Execute the real command and account reader in the same isolated PG17 trial.
+    await sql`SAVEPOINT before_returns`;
+    const proposal = (suffix = "") =>
+      sql
+        .unsafe(readFileSync("drizzle/proposed/package_month_refunds" + suffix + ".sql", "utf8"))
+        .simple();
+    const readers = async () =>
+      (
+        await sql`SELECT array_agg(pg_get_functiondef(oid) ORDER BY oid) AS defs
+      FROM pg_proc WHERE pronamespace='billing'::regnamespace AND proname IN
+      ('package_calendar','package_memberships','package_renewal_choice','package_membership_change')`
+      )[0].defs;
+    const priorReaders = await readers();
+    await proposal();
+    await proposal(".rollback");
+    expect((await readers()).length).toBe(4);
+    expect(await readers()).toEqual(priorReaders);
+    await proposal();
+    const returnFunds = async (data: Record<string, unknown>) => {
+      await actor(sql, admins[0]);
+      const result = await command<{ id: string }>(sql, "refund", data);
+      await sql`SET LOCAL ROLE NONE`;
+      return result.id;
+    };
+    const refund = (payment: string, amount: number, order = id) => ({
+      payment_id: payment,
+      order_id: order,
+      amount_minor: amount,
+      reference: randomUUID(),
+      reason: "Verified synthetic return",
+      revoke_access: false,
+      funds_verified: true,
+      key: randomUUID(),
+    });
+    const accountLines = async () => {
+      await actor(sql, buyer);
+      const [snapshot] = await sql`SELECT count(*)::int AS n
+       FROM jsonb_array_elements(public.package_account_read()->'groups') g
+       CROSS JOIN LATERAL jsonb_array_elements(g->'items') item`;
+      await sql`SET LOCAL ROLE NONE`;
+      return snapshot.n;
+    };
+    const periods = async () =>
+      await sql`SELECT source_line,scope_key,starts_at::text AS start,ends_at::text AS finish
+        FROM billing.package_usage_periods(${buyer},${buyer},'technical')
+        ORDER BY scope_key,starts_at,source_line`;
+    const stateOfReturn = async () =>
+      (
+        await sql`SELECT review_status AS state,
+      (SELECT count(*)::int FROM billing.package_returned_lines WHERE order_id=${id}) AS withdrawn,
+      (SELECT sum(amount_minor)::int FROM billing.commerce_refunds WHERE order_id=${id}) AS credited
+      FROM billing.commerce_orders WHERE id=${id}`
+      )[0];
+    const buyMonth = async () => {
+      const selection = randomUUID();
+      await buyerContext(buyer);
+      await sql`INSERT INTO billing.package_quotes(id,buyer,region,allocation,shown_minor)
+        VALUES(${selection},${buyer},'EG',${proof}::text::jsonb,9000)`;
+      await sql`SELECT billing.accept_package_quote(${selection},${buyer},'EG',ARRAY[${buyer}::uuid])`;
+      await sql`UPDATE billing.package_order_control SET enabled=true WHERE singleton`;
+      const order = await prepare("instapay", randomUUID(), selection);
+      const payment = await confirm({
+        ...funds(9000),
+        allocations: [{ order_id: order, amount_minor: 9000 }],
+      });
+      return { order, payment };
+    };
+    const paidParts = await periods();
+    expect(paidParts).toHaveLength(2);
+    expect(await accountLines()).toBe(2);
+    const [closed] = await sql`SELECT source_line AS target,
+      billing.package_membership_key(${buyer},source_line,0,'line',NULL) AS ref
+      FROM billing.package_activations WHERE selection_id=${sid} ORDER BY source_line LIMIT 1`;
+    const first = refund(paid, 4000);
+    const returned = await returnFunds(first);
+    expect(typeof returned).toBe("string");
+    expect(await returnFunds(first)).toBe(returned);
+    await invalid(
+      () => returnFunds({ ...first, key: randomUUID(), reference: first.reference.toUpperCase() }),
+      "P0001",
+      "PACKAGE_REFUND_REFERENCE",
+    );
+    await invalid(
+      () => returnFunds({ ...first, amount_minor: 4001 }),
+      "P0001",
+      "COMMERCE_RETRY_CONFLICT",
+    );
+    await invalid(() => returnFunds(refund(paid, 7001)), "P0001");
+    expect(await stateOfReturn()).toEqual({ state: "confirmed", withdrawn: 0, credited: 4000 });
+    expect(await periods()).toEqual(paidParts);
+    expect(await accountLines()).toBe(2);
+    const nextMonth = await buyMonth();
+    const [, , later] = await periods();
+    expect(later.scope_key).toBe("technical");
+    expect(later.start).toBe(paidParts[1].finish);
+    await returnFunds({ ...refund(paid, 7000), revoke_access: true });
+    expect(await stateOfReturn()).toEqual({ state: "confirmed", withdrawn: 0, credited: 11000 });
+    expect(await accountLines()).toBe(3);
+    const lastPart = refund(firstPayment, 7000);
+    const completion = await returnFunds(lastPart);
+    expect(await returnFunds(lastPart)).toBe(completion);
+    expect(await stateOfReturn()).toEqual({ state: "refunded", withdrawn: 2, credited: 18000 });
+    expect(await periods()).toEqual([later]);
+    expect(await accountLines()).toBe(1);
+    await invalid(
+      () =>
+        sql`SELECT billing.package_renewal_choice(${buyer},${closed.target},0,gen_random_uuid(),'stop',NULL)`,
+      "P0001",
+      "RENEWAL_UNAVAILABLE",
+    );
+    await invalid(
+      () =>
+        sql`SELECT billing.package_membership_change(${buyer},${closed.ref},'old','stop',gen_random_uuid())`,
+      "P0001",
+      "RENEWAL_UNAVAILABLE",
+    );
+    expect((await sql`SELECT billing.commerce_activate(${id}) AS id`)[0].id).toBeNull();
+    await returnFunds(refund(nextMonth.payment, 9000, nextMonth.order));
+    expect(await periods()).toHaveLength(0);
+    expect(await accountLines()).toBe(0);
+    await buyMonth();
+    const fresh = await periods();
+    expect(fresh).toHaveLength(1);
+    expect(Date.parse(fresh[0].start)).toBeLessThan(Date.parse(later.start));
+    expect(await accountLines()).toBe(1);
+    await invalid(() => proposal(".rollback"), "P0001", "PACKAGE_REFUNDS_PRESENT");
+    await sql`ROLLBACK TO SAVEPOINT before_returns`;
     // This test needs the paired erasure routine as well as the consent
     // tables loaded in openDatabase. Execute the exact installed DO block.
     const consent = readFileSync("drizzle/migrations/0043_kids_ai_purpose_consent.sql", "utf8");
