@@ -4,6 +4,8 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { Navbar } from "@/components/site/Navbar";
 import { Footer } from "@/components/site/Footer";
 import { Button } from "@/components/ui/button";
+import { PACKAGE_REDEMPTION_ENABLED } from "@/lib/commerce/catalog/package-discounts";
+import { PACKAGE_ACCOUNT_ENABLED } from "@/lib/commerce/catalog/package-account";
 import { PublicCatalogue } from "@/components/commerce/PackageCatalogue";
 import {
   publicPriceCards,
@@ -82,6 +84,17 @@ function PricingPage() {
               </Link>
             </Button>
           </section>
+          {PACKAGE_ACCOUNT_ENABLED && PACKAGE_REDEMPTION_ENABLED && (
+            <p className="text-center">
+              <Link
+                to="/account"
+                search={localeSearch()}
+                className="inline-flex min-h-11 items-center font-semibold text-primary underline underline-offset-4"
+              >
+                {t("plans.catalogue.cardEntry")}
+              </Link>
+            </p>
+          )}
           {unavailable ? (
             <div role="alert" className="space-y-3 text-center">
               <p>{t("plans.catalogue.failed")}</p>

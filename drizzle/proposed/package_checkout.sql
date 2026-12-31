@@ -92,11 +92,10 @@ END $waive$;
 REVOKE ALL ON FUNCTION public.package_discount_confirm(uuid)
   FROM PUBLIC,anon,authenticated,service_role;
 
--- Prepare one fully waived selection. The client supplies the choice, never the
+-- Prepare one fully waived selection. The client supplies a card code and optional recipient, never the
 -- price, region, purchaser, or number of redemptions. Nothing is reserved here.
 CREATE FUNCTION public.package_discount_prepare(
-  selected_package uuid, selected_revision integer, selected_term text,
-  recipient_id uuid, card_code text
+  card_code text, recipient_id uuid
 ) RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path='' SET timezone='UTC' AS $prepare$
 DECLARE
   actor uuid:=auth.uid();
@@ -110,6 +109,10 @@ DECLARE
   proof jsonb;
   at_time timestamptz;
   activated boolean;
+  selected_package uuid;
+  selected_revision integer;
+  audience text;
+  children jsonb;
 BEGIN
   IF actor IS NULL OR claims->>'role' IS DISTINCT FROM 'authenticated'
      OR coalesce(claims->>'is_anonymous','false')<>'false'
@@ -117,24 +120,48 @@ BEGIN
   PERFORM billing.commerce_assert_identity(actor);
   IF billing.commercial_account_allowed(actor) IS NOT TRUE
   THEN RAISE EXCEPTION 'PACKAGE_ACCOUNT_REQUIRED' USING ERRCODE='42501'; END IF;
-  IF recipient_id IS NULL OR selected_package IS NULL OR selected_revision IS NULL
-     OR (selected_term IN ('month','year','permanent')) IS NOT TRUE
-     OR card_code IS NULL OR octet_length(card_code)>80
+  IF card_code IS NULL OR octet_length(card_code)>80
   THEN RAISE EXCEPTION 'COUPON_UNAVAILABLE'; END IF;
   input_code:=upper(btrim(card_code));
   IF input_code !~ '^[A-F0-9]{32}$' THEN RAISE EXCEPTION 'COUPON_UNAVAILABLE'; END IF;
 
-  -- Only cards issued by this administrator workflow qualify. Use the recorded
-  -- edition even on a replay after retirement. Never substitute a new price.
+  -- Resolve the edition from the immutable issue event, never a client price or market.
   SELECT d.* INTO card FROM billing.package_deals d
     JOIN billing.package_discount_events e ON e.deal_id=d.id AND e.revision=d.revision
     WHERE d.code=input_code AND e.command->>'action'='issue' AND d.bps=10000 AND d.kind='coupon'
-      AND d.package_ids=ARRAY[selected_package] AND d.term=selected_term
-      AND (e.command->>'revision')::integer=selected_revision
-      AND (d.recipient IS NULL OR (d.recipient=actor AND actor=recipient_id));
+      AND d.package_ids=ARRAY[(e.command->>'packageId')::uuid]
+      AND d.term=e.command->>'term' AND d.region=e.command->>'market'
+      AND (d.recipient IS NULL OR (d.recipient=actor AND coalesce(recipient_id,actor)=actor));
   IF NOT FOUND THEN RAISE EXCEPTION 'COUPON_UNAVAILABLE'; END IF;
+  selected_package:=card.package_ids[1];
+  SELECT (e.command->>'revision')::integer INTO STRICT selected_revision
+    FROM billing.package_discount_events e WHERE e.deal_id=card.id AND e.revision=card.revision;
   SELECT * INTO STRICT edition FROM billing.package_editor_events
     WHERE package_id=selected_package AND revision=selected_revision;
+
+  IF recipient_id IS NULL THEN
+    audience:=CASE WHEN billing.package_is_family(edition.document) OR card.recipient IS NOT NULL
+      THEN 'self' ELSE billing.package_audience(edition.document) END;
+    IF audience IN ('child','either') THEN
+      -- A stopped card can still recover a completed activation for this account.
+      IF NOT EXISTS (SELECT FROM billing.package_active_deals(clock_timestamp()) d
+          WHERE d.id=card.id AND d.revision=card.revision
+          AND (d.max_uses IS NULL OR d.max_uses>(SELECT count(*) FROM billing.package_confirmed_prices p WHERE p.coupon_id=d.id)))
+         AND NOT EXISTS (SELECT FROM billing.package_confirmed_prices p
+           JOIN billing.package_selections s ON s.id=p.selection_id
+           JOIN billing.package_activations a ON a.selection_id=s.id AND a.evidence_id=a.source_line
+           WHERE p.coupon_id=card.id AND s.buyer=actor AND p.total_minor=0)
+      THEN RAISE EXCEPTION 'COUPON_UNAVAILABLE'; END IF;
+      SELECT coalesce(jsonb_agg(jsonb_build_object('id',k.id,'name',k.display_name)
+        ORDER BY k.display_name,k.id),'[]'::jsonb) INTO children
+        FROM public.kids_profiles k WHERE k.parent_id=actor
+          AND curriculum_private.child_allowed(actor,k.id) IS TRUE;
+      IF audience='child' OR children<>'[]'::jsonb THEN
+        RETURN jsonb_build_object('kind','choose','children',children,'allowSelf',audience='either');
+      END IF;
+    END IF;
+    recipient_id:=actor;
+  END IF;
   IF billing.package_recipient_ok(actor,recipient_id,edition.document) IS NOT TRUE
      OR (recipient_id<>actor AND NOT EXISTS(SELECT FROM public.kids_profiles
        WHERE id=recipient_id AND parent_id=actor))
@@ -186,11 +213,17 @@ BEGIN
         RETURNING * INTO offer;
     END IF;
   END IF;
-  RETURN jsonb_build_object('quoteId',offer.id,'activated',activated,
+  RETURN jsonb_build_object('kind',CASE WHEN activated THEN 'activated' ELSE 'preview' END,'quoteId',offer.id,'activated',activated,
     'name',edition.document->>'name','beneficiaryId',recipient_id,'term',card.term,
+    'family',billing.package_is_family(edition.document),
+    'recipientName',CASE WHEN recipient_id<>actor THEN (
+      SELECT k.display_name FROM public.kids_profiles k WHERE k.id=recipient_id AND k.parent_id=actor) END,
+    'names',coalesce((SELECT jsonb_object_agg(t.key,t.value->>'name') FROM jsonb_each(
+      coalesce(edition.document->'translations','{}'::jsonb)) t
+      WHERE t.key IN ('ar-EG','ar-MSA','ar-Gulf','en') AND btrim(t.value->>'name')<>''),'{}'::jsonb),
     'originalMinor',base,'discountMinor',base,'totalMinor',0,
     'currency',CASE WHEN card.region='EG' THEN 'EGP' ELSE 'USD' END,
     'expiresAt',CASE WHEN NOT activated THEN offer.expires_at END);
 END $prepare$;
-REVOKE ALL ON FUNCTION public.package_discount_prepare(uuid,integer,text,uuid,text)
+REVOKE ALL ON FUNCTION public.package_discount_prepare(text,uuid)
   FROM PUBLIC,anon,authenticated,service_role;

@@ -218,6 +218,61 @@ describe("one private selection from the current catalogue", () => {
       endsAt: new Date(Date.now() + 86400000).toISOString(),
     };
   }
+  it(
+    "resolves the issued plan and asks only for eligible beneficiaries before preparing a quote",
+    () =>
+      isolated(async () => {
+        await db.exec(read("discounts"));
+        const issue = async (row: PackageChoice) => {
+          const issued = cardReceipt.parse(await cardCommand(issueInput(row)));
+          return cardList
+            .parse(await cardCommand({ action: "list" }))
+            .find((x) => x.id === issued.id)!.code;
+        };
+        const prepare = async (code: string, who: string | null = null) => {
+          await db.query(
+            "SELECT set_config('request.jwt.claim.sub',$1,true),set_config('request.jwt.claim.role','authenticated',true),set_config('request.jwt.claim.aal','aal1',true)",
+            [user],
+          );
+          return (
+            await db.query<{ item: { quoteId: string } }>(
+              "SELECT public.package_discount_prepare($1,$2) AS item",
+              [code, who],
+            )
+          ).rows[0].item;
+        };
+        const assistant = await issue(await seed([]));
+        expect(await prepare(assistant)).toMatchObject({ beneficiaryId: user, family: false });
+        const child = await setupChild(db, user);
+        const family = await issue(await seed(["kids"]));
+        expect(await prepare(family)).toMatchObject({ beneficiaryId: user, family: true });
+        const course = await issue(await seed([], ["curriculum:kids:K-ONE"], "schedule", [price]));
+        const before = (await db.query("SELECT id FROM billing.package_quotes ORDER BY id")).rows;
+        const children = [{ id: child, name: "Synthetic" }];
+        expect(await prepare(course)).toEqual({ kind: "choose", allowSelf: false, children });
+        expect(await prepare(assistant)).toEqual({ kind: "choose", allowSelf: true, children });
+        expect((await db.query("SELECT id FROM billing.package_quotes ORDER BY id")).rows).toEqual(
+          before,
+        );
+        await expect(isolated(() => prepare(course, sibling))).rejects.toThrow(
+          "INVALID_BENEFICIARY",
+        );
+        const chosen = await prepare(course, child);
+        expect(chosen).toMatchObject({
+          beneficiaryId: child,
+          recipientName: "Synthetic",
+          totalMinor: 0,
+          family: false,
+        });
+        await db.query("SELECT public.kids_parent_withdraw_consent($1)", [child]);
+        await expect(
+          isolated(() => db.query("SELECT public.package_discount_confirm($1)", [chosen.quoteId])),
+        ).rejects.toThrow("INVALID_BENEFICIARY");
+        expect(await prepare(course)).toEqual({ kind: "choose", allowSelf: false, children: [] });
+        expect((await db.query("SELECT * FROM billing.package_confirmed_prices")).rows).toEqual([]);
+      }),
+    20000,
+  );
   it("prepares the published zero price without taking a use and recovers the same confirmation", () =>
     isolated(async () => {
       await db.exec(read("discounts"));
@@ -233,14 +288,14 @@ describe("one private selection from the current catalogue", () => {
       const prepare = async (recipient: string, code = card.code) => {
         await asBuyer();
         const result = await db.query<{ offer: { quoteId: string; activated: boolean } }>(
-          "SELECT public.package_discount_prepare($1,$2,$3,$4,$5) AS offer",
-          [row.packageId, row.revision, row.term, recipient, code],
+          "SELECT public.package_discount_prepare($1,$2) AS offer",
+          [code, recipient],
         );
         return result.rows[0].offer;
       };
       const privileges =
         await db.query(`SELECT r FROM unnest(ARRAY['anon','authenticated','service_role']) t(r)
-          WHERE has_function_privilege(r,'public.package_discount_prepare(uuid,integer,text,uuid,text)','EXECUTE')
+          WHERE has_function_privilege(r,'public.package_discount_prepare(text,uuid)','EXECUTE')
           OR has_function_privilege(r,'public.package_discount_confirm(uuid)','EXECUTE')`);
       expect(privileges.rows).toEqual([]);
       await expect(isolated(() => prepare(sibling))).rejects.toThrow("INVALID_BENEFICIARY");
@@ -399,13 +454,7 @@ FROM billing.package_editor_events WHERE package_id=$1 AND revision=2`,
         await expect(
           isolated(async () => {
             await db.query("SELECT set_config('request.jwt.claim.sub',$1,true)", [user]);
-            await db.query("SELECT public.package_discount_prepare($1,$2,$3,$4,$5)", [
-              row.packageId,
-              row.revision,
-              row.term,
-              user,
-              card.code,
-            ]);
+            await db.query("SELECT public.package_discount_prepare($1,$2)", [card.code, user]);
           }),
         ).rejects.toThrow("DISCOUNT_EDITION_CHANGED");
         await expect(isolated(() => redeem(originalId))).rejects.toThrow("OFFER_CHANGED");

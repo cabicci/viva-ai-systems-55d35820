@@ -2001,7 +2001,7 @@ async function cardContention(pkg: string, begin: (sql: Sql) => Promise<number>)
         (${user},${user + "@example.test"},now()-interval '30 days',now()-interval '29 days')`;
       const prepare = async (db: Sql) => {
         const [row] = await db`SELECT public.package_discount_prepare(
-          ${pkg}::uuid,2,'month',${user}::uuid,${String(card.code)}::text) AS quote`;
+          ${String(card.code)}::text,${user}::uuid) AS quote`;
         expect(row.quote).toMatchObject({
           originalMinor: 9000,
           discountMinor: 9000,

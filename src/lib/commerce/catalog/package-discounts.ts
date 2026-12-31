@@ -57,3 +57,56 @@ export function issueOptions(rows: PackageRevision[], now: number) {
     }));
   });
 }
+
+export const PACKAGE_REDEMPTION_ENABLED = false;
+export const redemptionRequest = z
+  .object({
+    expectedAccountId: id,
+    code: z
+      .string()
+      .trim()
+      .regex(/^[a-fA-F0-9]{32}$/),
+    recipient: id.nullable(),
+  })
+  .strict();
+export const redemptionConfirmation = z.object({ expectedAccountId: id, quoteId: id }).strict();
+const amount = z.number().int().safe().positive();
+const person = z.object({ id, name: z.string().trim().min(1) }).strict();
+const names = z
+  .object({
+    "ar-EG": z.string().optional(),
+    "ar-MSA": z.string().optional(),
+    "ar-Gulf": z.string().optional(),
+    en: z.string().optional(),
+  })
+  .strict();
+export const cardPreview = z.union([
+  z
+    .object({ kind: z.literal("choose"), children: z.array(person), allowSelf: z.boolean() })
+    .strict(),
+  z
+    .object({
+      kind: z.enum(["preview", "activated"]),
+      quoteId: id,
+      activated: z.boolean(),
+      name: z.string().trim().min(1),
+      names,
+      term: scope.term,
+      beneficiaryId: id,
+      recipientName: person.shape.name.nullable(),
+      family: z.boolean(),
+      originalMinor: amount,
+      discountMinor: amount,
+      totalMinor: z.literal(0),
+      currency: z.enum(["EGP", "USD"]),
+      expiresAt: z.string().datetime({ offset: true }).nullable(),
+    })
+    .strict()
+    .refine(
+      (x) =>
+        x.activated === (x.kind === "activated") &&
+        x.discountMinor === x.originalMinor &&
+        x.activated === (x.expiresAt === null),
+    ),
+]);
+export type CardPreview = z.infer<typeof cardPreview>;
