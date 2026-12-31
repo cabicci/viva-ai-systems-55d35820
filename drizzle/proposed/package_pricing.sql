@@ -141,6 +141,9 @@ BEGIN
  END IF;
  IF billing.package_recipient_ok(owner_id,terms.beneficiary,terms.document) IS NOT TRUE
  THEN RAISE EXCEPTION 'INVALID_BENEFICIARY'; END IF;
+ -- A family right may have started since the price was confirmed.
+ IF billing.package_is_family(terms.document) AND billing.package_family_active(owner_id)
+ THEN RAISE EXCEPTION 'ALREADY_OWNED'; END IF;
  IF terms.term='permanent' AND EXISTS (
    SELECT FROM jsonb_array_elements_text(terms.document->'courses') c
    WHERE billing.package_owned(owner_id,terms.beneficiary,c))

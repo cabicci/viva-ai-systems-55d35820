@@ -1,4 +1,4 @@
--- Install after package_access, package_renewals and package_questions.
+-- Install after package_renewals. The account reader does not require access or question adapters.
 -- Internal only. A reference identifies the reviewed action, never authorizes it.
 CREATE FUNCTION billing.package_membership_key(who uuid,target uuid,seq integer,verb text,seen jsonb)
 RETURNS text LANGUAGE sql STABLE SECURITY INVOKER SET search_path='' AS $key$

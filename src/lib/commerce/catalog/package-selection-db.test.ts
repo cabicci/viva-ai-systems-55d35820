@@ -1462,6 +1462,16 @@ describe("one private selection from the current catalogue", () => {
       }),
     20000,
   );
+  it("refuses activation if family access starts after confirmation", () =>
+    isolated(async () => {
+      const sid = await confirm([await seed(["kids"])]);
+      await db.query(
+        "INSERT INTO public.kids_family_entitlements(parent_id,active_from,active_until,entitlement_reference) VALUES ($1,now()-interval '1 day',now()+interval '2 days','synthetic-only')",
+        [user],
+      );
+      await expect(isolated(() => activate(sid))).rejects.toThrow("ALREADY_OWNED");
+      expect((await db.query("SELECT FROM billing.package_activations")).rows).toEqual([]);
+    }));
   it("blocks duplicate family purchases even if the earlier right appears after quoting", () =>
     isolated(async () => {
       const row = await seed(["kids"]);
@@ -2478,4 +2488,72 @@ describe("one private selection from the current catalogue", () => {
         (await db.query("SELECT to_regclass('billing.package_selections') AS selections")).rows,
       ).toEqual([{ selections: null }]);
     }));
+  it(
+    "extends 0101 with the account reader alone and reverses it without losing admin drafts",
+    () =>
+      isolated(async () => {
+        for (const layer of [
+          "account",
+          "memberships",
+          "questions",
+          "access",
+          "renewals",
+          "balances",
+          "pricing",
+          "selection",
+          "editor",
+        ]) {
+          await db.exec(read(layer + ".rollback"));
+        }
+        const adminSql = readFileSync("drizzle/migrations/0101_package_editor.sql", "utf8");
+        const [prefix, extension] = read("editor").split("-- END PACKAGE ADMINISTRATION");
+        expect(prefix.trim()).toBe(adminSql.trim());
+        await db.exec(adminSql);
+        const draft = await seed(["ai"], [], "draft");
+        const listDrafts = () =>
+          isolated(async () => {
+            await db.query(
+              "SELECT set_config('request.jwt.claim.sub',$1,true),set_config('request.jwt.claim.role','authenticated',true),set_config('request.jwt.claim.aal','aal2',true)",
+              [admin],
+            );
+            await db.exec("SET LOCAL ROLE authenticated");
+            return (
+              await db.query(
+                "SELECT public.package_editor_command(jsonb_build_object('action','list')) AS drafts",
+              )
+            ).rows;
+          });
+        const saved = await listDrafts();
+        expect(saved).toMatchObject([{ drafts: [{ packageId: draft.packageId, action: "save" }] }]);
+        const chain = ["selection", "pricing", "balances", "renewals", "memberships", "account"];
+        await db.exec(extension);
+        for (const layer of chain) await db.exec(read(layer));
+        expect(accountView(await sessionView(db, user), user, "en").groups).toEqual([]);
+        await isolated(async () => {
+          const id = await confirm([await seed(["ai"])]);
+          await activate(id);
+          expect(accountView(await sessionView(db, user), user, "en").groups).toHaveLength(1);
+          expect(accountView(await sessionView(db, sibling), sibling, "en").groups).toEqual([]);
+          await expect(isolated(() => db.exec(read("editor.extension.rollback")))).rejects.toThrow(
+            "PRESERVE_PACKAGE_TERMS",
+          );
+          const granted = await periods();
+          expect(granted).toHaveLength(2);
+          await db.exec(read("account.rollback"));
+          expect(await periods()).toEqual(granted);
+        });
+        for (const layer of chain.reverse()) await db.exec(read(layer + ".rollback"));
+        await db.exec(read("editor.extension.rollback"));
+        expect(
+          (
+            await db.query(
+              "SELECT to_regclass('billing.package_line_terms') AS terms, to_regprocedure('public.package_account_read()') AS reader",
+            )
+          ).rows,
+        ).toEqual([{ terms: null, reader: null }]);
+        expect(await listDrafts()).toEqual(saved);
+        expect(await currentReaders()).toEqual(previousReaders);
+      }),
+    20000,
+  );
 });

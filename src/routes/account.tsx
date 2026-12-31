@@ -283,10 +283,19 @@ function AccountContent() {
 
         <section className="glass min-w-0 max-w-full break-words rounded-2xl p-6 border border-border/50 flex flex-col">
           {admin && <p className="mb-3 text-sm text-primary">{t("account.subscription.adminAccessNotice")}</p>}
-          <SubscriptionSources data={subscriptions.data} accountId={userId} locale={locale}
-            loading={subscriptions.isLoading} error={subscriptions.isError}
-            readPackages={PACKAGE_ACCOUNT_ENABLED ? (language) => packages({ data: language }) : undefined}
-            retry={() => { void subscriptions.refetch(); }} />
+          <SubscriptionSources
+            data={subscriptions.data}
+            accountId={userId}
+            locale={locale}
+            loading={subscriptions.isLoading}
+            error={subscriptions.isError}
+            readPackages={
+              PACKAGE_ACCOUNT_ENABLED ? (language) => packages({ data: language }) : undefined
+            }
+            retry={() => {
+              void subscriptions.refetch();
+            }}
+          />
           <Button asChild variant="outline" className="mt-5">
             <Link to="/pricing">{subscriptionCopy[locale].browse}</Link>
           </Button>
@@ -425,7 +434,9 @@ export function SubscriptionSources({
           </Button>
         </div>
       ) : current.sources.length === 0 ? (
-        readPackages && accountId ? null : <p>{c.empty}</p>
+        readPackages && accountId ? null : (
+          <p>{c.empty}</p>
+        )
       ) : (
         <ul className="space-y-4">
           {current.sources.map((source) => (
