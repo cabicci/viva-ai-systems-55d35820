@@ -25,12 +25,47 @@ CREATE FUNCTION public.package_quote_snapshot(principal uuid, region_code text, 
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $snapshot$
 DECLARE
   permitted uuid[];
+  offers jsonb;
+  result jsonb;
 BEGIN
   permitted:=billing.package_quote_recipients(principal,choices);
-  RETURN jsonb_build_object(
-    'catalog',billing.package_catalog(region_code),
+  offers:=billing.package_catalog(region_code);
+  result:=jsonb_build_object(
+    'catalog',offers,
     'pricing',billing.package_pricing_context(principal,permitted,region_code,choices,entered_code),
     'recipients',permitted
+  );
+  IF choices<>'[]'::jsonb THEN RETURN result; END IF;
+  -- The picker uses the same eligible accounts and published editions as the quote.
+  RETURN result || jsonb_build_object(
+    'methods',ARRAY(
+      SELECT m.code FROM billing.commerce_methods m
+      WHERE billing.package_accepts_method(m,CASE region_code WHEN 'EG' THEN 'EGP' WHEN 'INTL' THEN 'USD' END)
+        AND EXISTS(SELECT FROM billing.commerce_control a JOIN billing.package_order_control b USING(singleton)
+                   WHERE a.singleton AND a.enabled AND b.enabled)
+      ORDER BY m.code
+    ),
+    'children',coalesce((
+      SELECT jsonb_agg(jsonb_build_object('id',k.id,'name',k.display_name) ORDER BY k.id)
+      FROM public.kids_profiles k WHERE k.parent_id=principal AND k.id=ANY(permitted)
+    ),'[]'::jsonb),
+    'courses',coalesce((
+      WITH offered AS (
+        SELECT DISTINCT jsonb_array_elements_text(o#>'{draft,courses}') AS code
+        FROM jsonb_array_elements(offers) o
+      )
+      SELECT jsonb_object_agg(code,labels) FROM offered
+      JOIN jsonb_array_elements(billing.free_access_targets()) t ON t->>'id'=code
+      CROSS JOIN LATERAL (
+        SELECT jsonb_object_agg(lang,coalesce(
+          CASE WHEN jsonb_typeof(t->'titles'->lang)='string' AND t->'titles'->>lang ~ '[^[:space:]]'
+            THEN t->'titles'->>lang END,
+          CASE WHEN jsonb_typeof(t->'title')='string' AND t->>'title' ~ '[^[:space:]]'
+            THEN t->>'title' END
+        )) AS labels FROM (VALUES ('ar-EG'),('ar-MSA'),('ar-Gulf'),('en')) l(lang)
+      ) names
+      WHERE t->'published'='true'::jsonb
+    ),'{}'::jsonb)
   );
 END $snapshot$;
 REVOKE ALL ON FUNCTION public.package_quote_snapshot(uuid,text,jsonb,text)
@@ -104,7 +139,7 @@ BEGIN
   IF o.review_status<>'pending' OR o.expires_at<=clock_timestamp()
      OR NOT EXISTS(SELECT FROM billing.commerce_control a JOIN billing.package_order_control b USING(singleton)
          WHERE a.singleton AND a.enabled AND b.enabled)
-     OR NOT EXISTS(SELECT FROM billing.commerce_methods m WHERE m.code='stripe' AND m.enabled AND o.currency=ANY(m.currencies))
+     OR NOT EXISTS(SELECT FROM billing.commerce_methods m WHERE m.code='stripe' AND billing.package_accepts_method(m,o.currency))
   THEN RAISE EXCEPTION 'PACKAGE_ORDER_UNAVAILABLE'; END IF;
   SELECT reference INTO bound FROM billing.commerce_provider_references WHERE order_id=o.id AND provider='stripe';
   RETURN jsonb_build_object('order',o.id,'amount',o.final_minor,'currency',o.currency,'expires',o.expires_at,'session',bound);
@@ -128,7 +163,7 @@ BEGIN
   THEN RAISE EXCEPTION 'PACKAGE_SESSION_MISMATCH'; END IF;
   PERFORM 1 FROM billing.commerce_control a JOIN billing.package_order_control b USING(singleton)
     JOIN billing.commerce_methods m ON m.code='stripe'
-    WHERE a.singleton AND a.enabled AND b.enabled AND m.enabled AND o.currency=ANY(m.currencies)
+    WHERE a.singleton AND a.enabled AND b.enabled AND billing.package_accepts_method(m,o.currency)
     FOR SHARE OF a,b,m;
   IF NOT FOUND THEN RAISE EXCEPTION 'PACKAGE_SALES_PAUSED'; END IF;
   INSERT INTO billing.commerce_provider_references(order_id,provider,reference,state)

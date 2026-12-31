@@ -1325,6 +1325,90 @@ FROM billing.package_editor_events WHERE package_id=$1 AND revision=2`,
     20000,
   );
   it(
+    "starts empty and shows only offered courses and permitted children to the current buyer",
+    () =>
+      isolated(async () => {
+        await db.exec(read("month_order"));
+        await db.exec(read("quote_route"));
+        await db.exec(
+          "GRANT EXECUTE ON FUNCTION public.package_quote_snapshot(uuid,text,jsonb,text) TO service_role",
+        );
+        const picker = (buyer: string) =>
+          accountQuotations(
+            async (name, args) => {
+              expect(name).toBe("package_quote_snapshot");
+              const data = await asService(
+                "SELECT public.package_quote_snapshot($1,$2,$3::jsonb,$4) AS v",
+                [args.principal, args.region_code, JSON.stringify(args.choices), args.entered_code],
+              );
+              return { data, error: null };
+            },
+            buyer,
+            "EG",
+          ).picker();
+        const empty = await picker(user);
+        expect(empty.source.rows).toEqual([]);
+        expect(empty.methods).toEqual([]);
+        await db.exec(
+          "UPDATE billing.package_order_control SET enabled=true; UPDATE billing.commerce_methods SET enabled=false; UPDATE billing.commerce_methods SET enabled=true,destination='synthetic-private',instructions='private-test' WHERE code='instapay'",
+        );
+        const channels = async (region: string) =>
+          await asService(
+            "SELECT public.package_quote_snapshot($1,$2,'[]'::jsonb,NULL)->'methods' AS v",
+            [user, region],
+          );
+        expect(await channels("EG")).toEqual(["instapay"]);
+        expect(await channels("INTL")).toEqual([]);
+        await db.exec("UPDATE billing.commerce_methods SET enabled=false WHERE code='instapay'");
+        expect(await channels("EG")).toEqual([]);
+        expect(empty.recipients).toEqual([{ id: user, name: "" }]);
+        expect((await picker(user)).snapshot).toBe(empty.snapshot);
+        const first = await setupChild(db, user);
+        const another = async (name: string) =>
+          (
+            await db.query<{ id: string }>(
+              "SELECT public.kids_parent_create_consented_profile($1,'level-1',id,true) AS id FROM public.kids_consent_policies WHERE country_code='EG' AND version='synthetic'",
+              [name],
+            )
+          ).rows[0].id;
+        const second = await another("Second");
+        const third = await another("Withdrawn");
+        await db.query("SELECT public.kids_parent_withdraw_consent($1)", [third]);
+        const row = await seed([], [car]);
+        await seed([], [tech], "draft");
+        const rule = await offerRule("coupon", [row], "RESERVED", 5000, 1, 1, user);
+        const result = await picker(user);
+        expect(result.snapshot).not.toBe(empty.snapshot);
+        expect(result.source.rows).toHaveLength(1);
+        expect(Object.keys(result.source.courses)).toEqual([car]);
+        expect(Object.keys(result.source.courses[car]).sort()).toEqual([
+          "ar-EG",
+          "ar-Gulf",
+          "ar-MSA",
+          "en",
+        ]);
+        expect(result.recipients).toHaveLength(3);
+        expect(result.recipients).toEqual(
+          expect.arrayContaining([
+            { id: first, name: "Synthetic" },
+            { id: second, name: "Second" },
+          ]),
+        );
+        for (const hidden of [rule, "RESERVED", "policy", "owned", third, "Withdrawn"])
+          expect(JSON.stringify(result)).not.toContain(hidden);
+        expect((await picker(sibling)).recipients).toEqual([{ id: sibling, name: "" }]);
+        await db.query("SELECT public.kids_parent_withdraw_consent($1)", [first]);
+        const after = await picker(user);
+        expect(after.snapshot).not.toBe(result.snapshot);
+        expect(after.recipients).toEqual([
+          { id: user, name: "" },
+          { id: second, name: "Second" },
+        ]);
+      }),
+    30000,
+  );
+
+  it(
     "returns the chosen account's discounted price and dates without spending or exposing private rules while paused",
     () =>
       isolated(async () => {

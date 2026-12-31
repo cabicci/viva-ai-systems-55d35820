@@ -219,6 +219,17 @@ ALTER TABLE billing.package_order_control ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON billing.package_order_control FROM PUBLIC,anon,authenticated,service_role;
 INSERT INTO billing.package_order_control(singleton) VALUES(true);
 
+-- Reuse exactly the same currency and configuration check on display and on purchase.
+CREATE FUNCTION billing.package_accepts_method(channel billing.commerce_methods, denomination text)
+RETURNS boolean LANGUAGE sql IMMUTABLE SECURITY INVOKER SET search_path='' AS $accept$
+ SELECT (channel).enabled AND (channel).code IN ('instapay','wallet','bank','stripe')
+   AND denomination=ANY((channel).currencies)
+   AND ((channel).code='stripe' OR
+     (nullif(btrim((channel).destination),'') IS NOT NULL AND nullif(btrim((channel).instructions),'') IS NOT NULL));
+$accept$;
+REVOKE ALL ON FUNCTION billing.package_accepts_method(billing.commerce_methods,text)
+ FROM PUBLIC,anon,authenticated,service_role;
+
 CREATE FUNCTION billing.prepare_package_month_order(choice uuid, rail text, request_id uuid, path_titles jsonb DEFAULT '[]'::jsonb)
 RETURNS uuid LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $prepare$
 DECLARE
@@ -315,9 +326,7 @@ BEGIN
         OR (billing.package_is_family(t.document) AND billing.package_family_active(buyer_id))))
  THEN RAISE EXCEPTION 'PACKAGE_ORDER_UNAVAILABLE'; END IF;
  SELECT * INTO channel FROM billing.commerce_methods WHERE code=rail FOR SHARE;
- IF NOT FOUND OR channel.code NOT IN ('instapay','wallet','bank','stripe') OR NOT channel.enabled
-    OR (rail<>'stripe' AND (nullif(btrim(channel.destination),'') IS NULL OR nullif(btrim(channel.instructions),'') IS NULL))
-    OR (denomination=ANY(channel.currencies)) IS NOT TRUE
+ IF NOT FOUND OR billing.package_accepts_method(channel,denomination) IS NOT TRUE
  THEN RAISE EXCEPTION 'COMMERCE_METHOD_UNAVAILABLE'; END IF;
  INSERT INTO billing.commerce_orders(user_id,recipient_email,package,billing_interval,
     original_minor,final_minor,currency,method,instructions_snapshot,request_key,parameters,package_selection_id,review_status)

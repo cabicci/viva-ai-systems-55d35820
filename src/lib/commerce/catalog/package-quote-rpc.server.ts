@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { packageQuotations } from "./package-quotation.server";
-import { packagePolicy } from "./package-rates";
+import { coverageTargets, packageCatalogue } from "./package-selection";
+import { currentCoverage, packagePolicy } from "./package-rates";
 import { PAID_PURCHASES_PAUSED } from "../purchase-policy";
 import type { DisplayMarket } from "./package-display";
 
@@ -8,6 +9,20 @@ const snapshot = z.object({
   catalog: z.unknown(),
   pricing: z.object({ nowMs: z.number().int().safe(), policy: packagePolicy }),
   recipients: z.array(z.string().uuid()),
+});
+const pickerData = snapshot.extend({
+  catalog: packageCatalogue,
+  methods: z.array(z.enum(["stripe", "instapay", "bank", "wallet"])),
+  children: z.array(z.object({ id: z.string().uuid(), name: z.string().trim().min(1) })),
+  courses: z.record(
+    z.string(),
+    z.object({
+      "ar-EG": z.string().min(1),
+      "ar-MSA": z.string().min(1),
+      "ar-Gulf": z.string().min(1),
+      en: z.string().min(1),
+    }),
+  ),
 });
 const date = z
   .string()
@@ -45,7 +60,7 @@ type QuoteCall = (
 export function accountQuotations(rpc: QuoteCall, buyer: string, market: DisplayMarket) {
   const identity = { principal: z.string().uuid().parse(buyer), region_code: market };
   const unavailable = () => new Error("PACKAGE_QUOTE_UNAVAILABLE");
-  return packageQuotations(
+  const quotes = packageQuotations(
     { buyer, market },
     {
       async snapshot(choices, code) {
@@ -88,4 +103,63 @@ export function accountQuotations(rpc: QuoteCall, buyer: string, market: Display
       },
     },
   );
+  return {
+    ...quotes,
+    async picker(cardReady = false) {
+      const { data, error } = await rpc("package_quote_snapshot", {
+        ...identity,
+        choices: [],
+        entered_code: null,
+      });
+      const parsed = pickerData.safeParse(data);
+      if (error || !parsed.success) throw unavailable();
+      const {
+        catalog: rows,
+        children,
+        recipients: allowed,
+        courses,
+        pricing: { policy, nowMs },
+      } = parsed.data;
+      const recipients = [{ id: buyer, name: "" }, ...children];
+      if (
+        allowed.length !== recipients.length ||
+        new Set(recipients.map((p) => p.id)).size !== recipients.length ||
+        recipients.some((p) => !allowed.includes(p.id))
+      )
+        throw unavailable();
+      const targets = [...new Set(rows.flatMap((r) => coverageTargets(r.draft)))];
+      const coverage = currentCoverage(policy.windows, targets, nowMs);
+      const windows = coverage.map((c) => ({
+        targets: [c.target],
+        startsAtMs: nowMs,
+        endsAtMs: c.throughMs,
+      }));
+      const labels = Object.fromEntries(
+        Object.entries(courses).filter(([key]) => targets.includes(key)),
+      );
+      // Only a change token crosses the boundary for ownership. Do not invalidate on every clock tick.
+      const signature = JSON.stringify([
+        market,
+        rows,
+        recipients,
+        labels,
+        coverage,
+        policy.owned,
+        policy.familyActive,
+      ]);
+      const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(signature));
+      const methods = PAID_PURCHASES_PAUSED
+        ? []
+        : parsed.data.methods.filter((method) => method !== "stripe" || cardReady);
+      return {
+        principal: buyer,
+        recipients,
+        methods,
+        source: { rows, market, nowMs, windows, courses: labels },
+        snapshot: Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join(
+          "",
+        ),
+      };
+    },
+  };
 }
