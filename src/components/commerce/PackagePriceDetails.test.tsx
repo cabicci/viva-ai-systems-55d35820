@@ -47,8 +47,9 @@ function offer(name: string, lines: PackageDraft["lines"], amount: string, annua
 }
 const first = offer("Essentials", ["ai"], "200"),
   second = offer("Study", ["academic"], "300"),
+  family = offer("Junior", ["kids"], "100"),
   third = offer("Engineering", ["technical"], "900", true);
-const rows = [first, second, third];
+const rows = [first, second, third, family];
 type Rule = PackagePolicy["rules"][number];
 const bundle: Rule = {
   id: randomUUID(),
@@ -62,7 +63,7 @@ const bundle: Rule = {
   payments: 1,
   kind: "bundle",
   bps: 2000,
-  packageIds: [first.packageId, second.packageId],
+  packageIds: [first.packageId, second.packageId, family.packageId],
 };
 const coupon: Rule = { ...bundle, kind: "coupon", id: randomUUID(), code: "WELCOME", bps: 1000 };
 const invitation: Rule = {
@@ -148,6 +149,31 @@ it("applies the coupon only to the chosen group; displays exact discounts, total
   await ui.findByText("Code applied.");
   expect(basket().getByText(/EGP\s*360$/)).toBeTruthy();
 }, 20000);
+it("distinguishes the family coupon target from the guardian's own monthly plan", async () => {
+  const review = vi.fn(async (s: PackageChoice[], d?: RequestedDiscount) => read(s, d));
+  const { ui, add, open, type, apply, basket } = mount(review);
+  add("Junior");
+  add("Essentials");
+  await open();
+  const select = basket().getByRole("combobox", { name: /Apply to/ });
+  const target = within(select).getByRole("option", {
+    name: getUiString("en", "plans.catalogue.familyLabel") + " · Monthly",
+  }) as HTMLOptionElement;
+  expect(target.value).toBe("track/month/EG/family");
+  expect(within(select).getByRole("option", { name: "Tracks and bundles · Monthly" })).toBeTruthy();
+  expect(basket().getByText(/EGP\s*300$/)).toBeTruthy();
+  fireEvent.change(select, { target: { value: target.value } });
+  type("WELCOME");
+  apply();
+  await ui.findByText("Code applied.");
+  expect(review.mock.calls.at(-1)?.[1]).toEqual({ group: target.value, code: "WELCOME" });
+  const row = (name: string) => within(basket().getByText(name).closest("li")!);
+  expect(row("Junior").getByText("Coupon discount")).toBeTruthy();
+  expect(row("Junior").getByText(/EGP\s*90$/)).toBeTruthy();
+  expect(row("Essentials").queryByText("Coupon discount")).toBeNull();
+  expect(basket().getByText(/EGP\s*290$/)).toBeTruthy();
+  expect(ui.getByTestId("reviewed")).toBeTruthy();
+});
 it("explains refusal without a silent price fallback and clears the code only on request", async () => {
   const { ui, add, open, type, apply, basket } = mount();
   add("Essentials");

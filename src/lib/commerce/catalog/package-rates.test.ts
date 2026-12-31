@@ -13,13 +13,18 @@ const ctx = {
   currency: "EGP",
   nowMs: 100,
 };
-function offer(lines: PackageDraft["lines"], courses: string[] = [], value = "200") {
+function offer(
+  lines: PackageDraft["lines"],
+  courses: string[] = [],
+  value = "200",
+  term: PackageChoice["term"] = courses.length ? "permanent" : "month",
+) {
   const draft: PackageDraft = {
     name: "مثال",
     description: "تجربة",
     lines,
     courses,
-    prices: [packagePrice("EGP", courses.length ? "permanent" : "month", value)],
+    prices: [packagePrice("EGP", term, value)],
     rights: { videos: true, reviews: true, monthlyQuestions: 0 },
   };
   return { packageId: randomUUID(), revision: 2, draft };
@@ -31,8 +36,9 @@ const a = offer(["ai"]),
 const first = offer([], ["curriculum:technical:P"]),
   second = offer([], ["curriculum:academic:Q"]);
 const all = offer([], ["curriculum:technical:P", "curriculum:academic:Q"]);
-const child = offer(["kids"]);
-const items = [child, a, b, c, first, second, joint, all];
+const child = offer([], ["curriculum:kids:K1"], "200", "month");
+const family = offer(["kids"]);
+const items = [child, family, a, b, c, first, second, joint, all];
 const line = (o: ReturnType<typeof offer>, beneficiaryId: string = user): PackageChoice => ({
   packageId: o.packageId,
   revision: o.revision,
@@ -195,4 +201,34 @@ it("never grants a bundle discount across parent and child even if both plans ar
   const result = selectPackages(items, [line(a), line(child, other)], ctx, policy);
   expect(result).toMatchObject({ ok: true, totalMinor: 40000 });
   if (result.ok) expect(result.groups[0].quote.bundleDiscountMinor).toBe(0);
+});
+
+it("keeps the guardian's own bundle separate and applies a family coupon exactly once", () => {
+  const packageIds = [a.packageId, b.packageId, family.packageId];
+  const rules = [
+    { ...bundle, packageIds },
+    { ...coupon, packageIds, payments: 2 },
+  ];
+  const result = selectPackages(
+    items,
+    [line(family), line(a), line(b)],
+    ctx,
+    { ...emptyPolicy, rules },
+    { group: group + "family", code: "TEN" },
+  );
+  if (!result.ok) throw new Error(result.reason);
+  expect(result.groups.map((g) => g.key)).toEqual([group, group + "family"]);
+  expect(confirmedTerms(result)).toMatchObject([
+    { ...line(a), bundleOff: 4000, couponOff: 0, final: 16000 },
+    { ...line(b), bundleOff: 6000, couponOff: 0, final: 24000 },
+    {
+      ...line(family),
+      bundleOff: 0,
+      couponOff: 2000,
+      final: 18000,
+      renewal: 18000,
+      afterCoupon: 20000,
+    },
+  ]);
+  expect(result.totalMinor).toBe(58000);
 });

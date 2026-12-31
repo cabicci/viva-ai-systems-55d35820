@@ -15,7 +15,7 @@ const ctx = {
   authorizedBeneficiaries: [person, a, b],
   nowMs: 20,
 };
-function offer(lines: PackageDraft["lines"], amount: string) {
+function offer(lines: PackageDraft["lines"], amount: string, courses: string[] = []) {
   return {
     packageId: randomUUID(),
     revision: 2,
@@ -23,7 +23,7 @@ function offer(lines: PackageDraft["lines"], amount: string) {
       name: "Hidden edition",
       description: "Internal",
       lines,
-      courses: [],
+      courses,
       prices: [packagePrice("EGP", "month", amount)],
       rights: { videos: true, reviews: false, monthlyQuestions: 0 },
     },
@@ -31,8 +31,8 @@ function offer(lines: PackageDraft["lines"], amount: string) {
 }
 const first = offer(["academic"], "200"),
   second = offer(["technical"], "300");
-const kidA = offer(["kids"], "120"),
-  kidB = offer(["kids"], "150");
+const kidA = offer([], "120", ["curriculum:kids:A"]),
+  kidB = offer([], "150", ["curriculum:kids:B"]);
 const offers = [first, second, kidA, kidB];
 const pick = (row: typeof first, beneficiaryId = person) => ({
   beneficiaryId,

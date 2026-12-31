@@ -40,8 +40,13 @@ export type PickerProps = {
 type Translate = (key: CatalogueLabel) => string;
 const field =
   "min-h-11 w-full min-w-0 rounded-xl border border-input bg-background px-3 py-2 text-sm text-foreground";
-function eligible(card: DisplayPackage, { principal, recipients }: PickerProps) {
-  return recipients.filter((p) => canReceivePackage(card.audience, principal, p.id));
+function eligible(card: DisplayPackage, { principal, recipients }: PickerProps, t: Translate) {
+  const { audience } = card;
+  if (audience === "family")
+    return recipients.some((p) => p.id === principal)
+      ? [{ id: principal, name: t("familyLabel") }]
+      : [];
+  return recipients.filter((p) => canReceivePackage(audience, principal, p.id));
 }
 const slot = (c: PackageChoice) => c.packageId + "/" + c.beneficiaryId;
 function message(reason: string): CatalogueLabel {
@@ -111,11 +116,11 @@ function OfferButtons({
             ))}
           </select>
         </label>
-      ) : (
+      ) : card.audience !== "family" ? (
         <p className="text-sm font-medium">
           <bdi>{who.name}</bdi>
         </p>
-      )}
+      ) : null}
       <div className="flex flex-wrap gap-2">
         {card.terms.map(({ term }) => {
           const picked = current?.term === term && current.revision === card.revision;
@@ -219,7 +224,7 @@ function Basket({
   const rows = choices.map((c, index) => {
     const card = cards.find((o) => o.packageId === c.packageId);
     const people = card
-      ? eligible(card, props).filter(
+      ? eligible(card, props, t).filter(
           (p) =>
             !choices.some(
               (other, i) =>
@@ -541,10 +546,12 @@ function Selection(props: PickerProps) {
       onRetry={props.onRetry}
       selectionCount={choices.length}
       renderChoice={(card) => {
-        const people = eligible(card, props);
+        const people = eligible(card, props, t);
+        const forChildren =
+          card.audience === "family" || people.some((p) => p.id !== props.principal);
         return (
           <>
-            {card.rights.monthlyQuestions > 0 && people.some((p) => p.id !== props.principal) && (
+            {card.rights.monthlyQuestions > 0 && forChildren && (
               <p className="mb-3 text-sm text-muted-foreground">{t("childHelp")}</p>
             )}
             <OfferButtons card={card} people={people} choices={choices} change={change} t={t} />

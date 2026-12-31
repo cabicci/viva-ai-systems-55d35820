@@ -75,6 +75,10 @@ export const packageDraft = z
     ),
   );
 export type PackageDraft = z.infer<typeof packageDraft>;
+
+export function isFamilyPackage(d: PackageDraft) {
+  return d.lines.length === 1 && d.lines[0] === "kids" && d.courses.length === 0;
+}
 // A legacy document has no declared language. It stays readable and pinnable.
 // Only scheduling a new edition requires all four versions of the text.
 export function packageText(d: PackageDraft, locale: SupportedLocale) {

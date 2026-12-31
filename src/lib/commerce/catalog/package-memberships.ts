@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { getLineCopy } from "@/lib/learning-lines";
 import type { SupportedLocale } from "@/lib/locale/types";
-import { packageDraft, packageText } from "./package-editor";
+import { isFamilyPackage, packageDraft, packageText } from "./package-editor";
 import { packageTiming } from "./package-calendar";
 import type { PublishedOffers } from "./package-display";
 
@@ -55,6 +55,10 @@ const member = z.object({
   activated: z.boolean(),
   dates: z.array(period),
   balance: balance.nullable(),
+  children: z
+    .array(z.object({ name: z.string().min(1), balance: balance.nullable() }))
+    .max(3)
+    .optional(),
   renewal: z
     .object({
       source_line: id,
@@ -114,7 +118,8 @@ function present(
     active: true as const,
     timing,
     components,
-    balance: row.balance,
+    balance: isFamilyPackage(draft) ? null : row.balance,
+    ...(isFamilyPackage(draft) ? { children: row.children ?? [] } : {}),
     videos: draft.rights.videos,
     reviews: draft.rights.reviews,
     stop: row.stop,

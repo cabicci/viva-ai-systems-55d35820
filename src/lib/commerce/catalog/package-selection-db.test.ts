@@ -43,14 +43,14 @@ async function seed(
   amounts?: PackageDraft["prices"],
 ) {
   const packageId = randomUUID();
-  const permanent = courses.length > 0;
+  const permanent = courses.length > 0 && (!amounts || amounts[0].term === "permanent");
   const draft: PackageDraft = {
     name: "Selection",
     description: "Trial",
     lines,
     courses,
     rights: {
-      videos: permanent || !!lines.length,
+      videos: courses.length > 0 || !!lines.length,
       reviews: false,
       monthlyQuestions: permanent ? 0 : 20,
     },
@@ -206,10 +206,7 @@ describe("one private selection from the current catalogue", () => {
         const sid = randomUUID();
         const choices = [
           await seed(["ai"]),
-          {
-            ...(await seed(["kids"], [], "schedule", [packagePrice("EGP", "year", "750")])),
-            beneficiaryId: sibling,
-          },
+          await seed(["kids"], [], "schedule", [packagePrice("EGP", "year", "750")]),
           await seed([]),
           await seed([], [car]),
           await seed([], [tech]),
@@ -1166,7 +1163,9 @@ describe("one private selection from the current catalogue", () => {
       expect(await readDates({ ...row, beneficiaryId: sibling })).toEqual([]);
       expect(await readDates(row, sibling, user)).toEqual([]);
       expect(await readDates(row, user, sibling)).toEqual([]);
-      expect(await readDates(await seed(["kids"]))).toEqual([]);
+      const kids = await seed(["kids"]);
+      expect(await readDates({ ...kids, beneficiaryId: sibling }, user, sibling)).toEqual([]);
+      expect(await readDates(kids)).toHaveLength(2);
       const periods = await readDates(row);
       expect(periods.length).toBe(2);
       const selection = await review([row]);
@@ -1431,7 +1430,12 @@ describe("one private selection from the current catalogue", () => {
     () =>
       isolated(async () => {
         const child = await setupChild(db, user);
-        const choices = [{ ...(await seed(["kids"])), beneficiaryId: child }];
+        const choices = [
+          {
+            ...(await seed([], ["curriculum:kids:K-ONE"], "schedule", [price])),
+            beneficiaryId: child,
+          },
+        ];
         const forHousehold = (ids: string[]) =>
           quotationsForSession(db, { buyer: user, recipients: ids, market: "EG" });
         const stale = forHousehold([user, child]);
@@ -1456,10 +1460,78 @@ describe("one private selection from the current catalogue", () => {
       }),
     20000,
   );
+  it(
+    "quotes the whole family once and isolates each child's lessons and question usage",
+    () =>
+      isolated(async () => {
+        const first = await setupChild(db, user);
+        const add = async (name: string) =>
+          (
+            await db.query<{ id: string }>(
+              "SELECT public.kids_parent_create_consented_profile($1,'level-1',id,true) AS id FROM public.kids_consent_policies WHERE country_code='EG' AND version='synthetic'",
+              [name],
+            )
+          ).rows[0].id;
+        const second = await add("Second");
+        const third = await add("Third");
+        const children = [first, second, third];
+        const row = await seed(["kids"]);
+        await offerRule("coupon", [row], "FAMILY", 1000);
+        const session = quotationsForSession(db, {
+          buyer: user,
+          recipients: [user, ...children],
+          market: "EG",
+        });
+        const { quoteId, view } = await session.prepare([row], {
+          code: "FAMILY",
+          group: "track/month/EG/family",
+        });
+        if (!quoteId || !view.ok) throw new Error("Missing family quote");
+        expect(view.totalMinor).toBe(18000);
+        const saved = await session.confirm(quoteId);
+        expect(await session.confirm(quoteId)).toEqual(saved);
+        expect(await selected()).toHaveLength(1);
+        await activate(saved.selectionId);
+        expect(await schedule(user, user)).toHaveLength(1);
+        const open = (id: string) => canRead(user, id, "kids", "K-ONE");
+        for (const id of children) {
+          expect(await open(id)).toBe(true);
+          expect(await schedule(user, id)).toEqual([]);
+        }
+        expect(await open(user)).toBe(false);
+        expect(await open(sibling)).toBe(false);
+        expect(await canRead(sibling, first, "kids", "K-ONE")).toBe(false);
+        const family = async () => {
+          const snapshot = await memberReader().read("en");
+          expect(snapshot.groups).toHaveLength(1);
+          expect(snapshot.groups[0].items).toHaveLength(1);
+          const plan = snapshot.groups[0].items[0];
+          if (!plan.active || !plan.children) throw new Error("Missing family");
+          expect(plan.balance).toBeNull();
+          for (const id of children) expect(JSON.stringify(plan)).not.toContain(id);
+          return Object.fromEntries(plan.children.map((c) => [c.name, c.balance?.remaining]));
+        };
+        expect(await family()).toEqual({ Synthetic: 20, Second: 20, Third: 20 });
+        await allowAssistant(db, first);
+        const id = randomUUID();
+        expect(await hold(id, "kids", "K-ONE", "first", first)).toMatchObject({ allowed: true });
+        await simulateAnswer(id);
+        expect(await settle(id)).toMatchObject({ charged_units: 1 });
+        expect(await questionSources(user, second, "kids", "K-ONE")).toEqual([]);
+        expect(await family()).toEqual({ Synthetic: 19, Second: 20, Third: 20 });
+        await db.query("SELECT public.kids_parent_withdraw_consent($1)", [second]);
+        expect(await open(second)).toBe(false);
+        expect(await open(first)).toBe(true);
+        expect(await open(third)).toBe(true);
+        expect(await family()).toEqual({ Synthetic: 19, Third: 20 });
+        expect(await schedule()).toHaveLength(1);
+      }),
+    20000,
+  );
   const childPlan = async () => {
     const sid = randomUUID();
     const child = await setupChild(db, user);
-    const row = await seed(["kids"]);
+    const row = await seed([], ["curriculum:kids:K-ONE"], "schedule", [price]);
     const result = selectPackages(await catalog(), [{ ...row, beneficiaryId: child }], {
       ...ctx,
       authorizedBeneficiaries: [child],

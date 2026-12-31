@@ -14,4 +14,6 @@ DROP FUNCTION billing.package_active_deals(timestamptz);
 DROP TABLE billing.package_activations;
 DROP FUNCTION billing.package_validate_activation();
 DROP FUNCTION billing.package_recipient_ok(uuid,uuid,jsonb);
+DROP FUNCTION billing.package_family_active(uuid);
+DROP FUNCTION billing.package_is_family(jsonb);
 DROP TABLE billing.package_confirmed_prices,billing.package_deals;

@@ -103,6 +103,7 @@ export function CouponControls({
 }: Controls) {
   const t = useLabels();
   const label = (g: CouponGroup) => {
+    if (g.key.endsWith("/family")) return [t("familyLabel"), t(g.term)].join(" · ");
     const category =
       g.kind === "assistant" ? t("assistant") : g.kind === "track" ? t("tracks") : t("courses");
     return [category, t(g.term), g.kind === "assistant" ? recipients[g.first] : null]

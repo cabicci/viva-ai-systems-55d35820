@@ -1,14 +1,21 @@
 import { randomUUID } from "node:crypto";
 import { describe, it, expect } from "vitest";
 import { packagePrice, type PackageDraft } from "./package-editor";
-import { personalTitle, selectPackages, type PackageChoice } from "./package-selection";
+import {
+  confirmedTerms,
+  personalTitle,
+  selectPackages,
+  type PackageChoice,
+} from "./package-selection";
+import { emptyPolicy } from "./package-rates";
 import { COURSE_AREAS } from "@/lib/course-system/contract";
 const who = randomUUID(),
   sibling = randomUUID(),
-  child2 = randomUUID();
+  child2 = randomUUID(),
+  child3 = randomUUID();
 const ctx = {
   person: who,
-  authorizedBeneficiaries: [who, sibling, child2],
+  authorizedBeneficiaries: [who, sibling, child2, child3],
   nowMs: 1234,
   market: "EG",
   currency: "EGP",
@@ -42,11 +49,12 @@ const second = offer([], ["curriculum:technical:TECH-NEW"], one, 0);
 const assistant = offer([], [], [packagePrice("EGP", "month", "10")], 30);
 const kids = tracks.find((t) => t.draft.lines[0] === "kids")!;
 const childCourse = offer([], ["curriculum:kids:K1"], one, 0);
-const catalog = [...tracks, childCourse, joint, ai, first, second, assistant];
+const annual = offer([], ["curriculum:academic:AC-BOOK"]);
+const catalog = [...tracks, childCourse, joint, ai, first, second, assistant, annual];
 function pick(
   o: ReturnType<typeof offer>,
   term: PackageChoice["term"] = "month",
-  beneficiaryId: string = o === kids ? sibling : who,
+  beneficiaryId: string = who,
 ): PackageChoice {
   return { packageId: o.packageId, revision: o.revision, term, beneficiaryId };
 }
@@ -76,12 +84,70 @@ describe("selection from active package editions", () => {
   });
   it("distinguishes one multi-track product from two individually priced tracks", () => {
     const a = success(pick(joint));
-    const b = success(pick(tracks[0]), pick(tracks[1]));
+    const b = success(pick(ai), pick(tracks.find((o) => o.draft.lines[0] === "technical")!));
     expect(a.totalMinor).toBe(20000);
     expect(a.groups[0].quote.lines).toHaveLength(1);
     expect(b.totalMinor).toBe(40000);
     expect(b.groups[0].quote.lines).toHaveLength(2);
-    expect(success(pick(kids), pick(kids, "month", child2)).totalMinor).toBe(40000);
+  });
+  it.each([
+    ["month", 20000],
+    ["year", 175000],
+  ] as const)("quotes and renews one %s family line for three children", (term, amount) => {
+    const choice = pick(kids, term);
+    const result = success(choice);
+    expect(result.groups.map((g) => g.key)).toEqual([`track/${term}/EG/family`]);
+    expect(result.totalMinor).toBe(amount);
+    expect(confirmedTerms(result)).toMatchObject([{ ...choice, final: amount, renewal: amount }]);
+    for (const child of [sibling, child2, child3]) {
+      expect(selectPackages(catalog, [pick(kids, term, child)], ctx)).toEqual({
+        ok: false,
+        reason: "invalid_beneficiary",
+        indices: [0],
+      });
+    }
+    expect(selectPackages(catalog, [choice, pick(kids)], ctx)).toEqual({
+      ok: false,
+      reason: "duplicate_product",
+      indices: [0, 1],
+    });
+  });
+  it("rejects a second family plan, mixed coverage and a current family entitlement", () => {
+    const another = offer(["kids"]);
+    const choices = [pick(kids), pick(another, "year")];
+    expect(selectPackages([...catalog, another], choices, ctx)).toEqual({
+      ok: false,
+      reason: "duplicate_product",
+      indices: [0, 1],
+    });
+    const perChild = [pick(kids, "month", sibling), pick(kids, "month", child2)];
+    expect(selectPackages(catalog, perChild, ctx)).toEqual({
+      ok: false,
+      reason: "invalid_beneficiary",
+      indices: [0],
+    });
+    for (const mixed of [
+      offer(["kids"], childCourse.draft.courses),
+      offer(["kids"], first.draft.courses),
+      offer(["kids", "ai"]),
+    ]) {
+      expect(selectPackages([mixed], [pick(mixed)], ctx).ok).toBe(false);
+    }
+    const policy = { ...emptyPolicy, familyActive: true };
+    expect(selectPackages(catalog, [pick(ai), pick(kids)], ctx, policy)).toEqual({
+      ok: false,
+      reason: "already_owned",
+      indices: [1],
+    });
+    expect(selectPackages(catalog, [pick(ai)], ctx, policy)).toMatchObject({ ok: true });
+  });
+  it("charges separately for an individual course or a standalone assistant for two children", () => {
+    const course = success(...[sibling, child2].map((id) => pick(childCourse, "permanent", id)));
+    expect(confirmedTerms(course).map((l) => l.beneficiaryId)).toEqual([sibling, child2]);
+    expect(course.totalMinor).toBe(12000);
+    const help = success(...[sibling, child2].map((id) => pick(assistant, "month", id)));
+    expect(help.groups).toHaveLength(2);
+    expect(help.totalMinor).toBe(2000);
   });
   it("keeps personal names out of prices, avoids charging for repeated courses, and groups per learner", () => {
     const single = success(pick(first, "permanent"), pick(first, "permanent"));
@@ -93,7 +159,7 @@ describe("selection from active package editions", () => {
       pick(second, "permanent"),
       pick(childCourse, "permanent", child2),
       pick(ai),
-      pick(kids, "year"),
+      pick(annual, "year"),
     );
     expect(cart.groups).toHaveLength(3);
     expect(cart.totalMinor).toBe(213000);
@@ -125,7 +191,7 @@ describe("selection from active package editions", () => {
 
 it("explains precisely which rows to change without sharing any other learner's records", () => {
   const check = (choices: PackageChoice[]) => selectPackages(catalog, choices, ctx);
-  expect(check([pick(ai), pick(kids, "month", who)])).toEqual({
+  expect(check([pick(ai), pick(kids, "month", child2)])).toEqual({
     ok: false,
     reason: "invalid_beneficiary",
     indices: [1],

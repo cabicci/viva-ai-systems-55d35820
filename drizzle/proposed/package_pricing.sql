@@ -42,6 +42,24 @@ REVOKE ALL ON billing.package_activations FROM PUBLIC,anon,authenticated,service
 CREATE TRIGGER immutable_package_activations BEFORE UPDATE OR DELETE OR TRUNCATE ON billing.package_activations
  FOR EACH STATEMENT EXECUTE FUNCTION billing.package_editor_immutable();
 
+-- One contract for a whole Kids track. Individual courses still target a child.
+CREATE FUNCTION billing.package_is_family(doc jsonb)
+RETURNS boolean LANGUAGE sql IMMUTABLE STRICT SECURITY INVOKER SET search_path='' AS $family$
+ SELECT coalesce(doc->'lines'='["kids"]'::jsonb AND doc->'courses'='[]'::jsonb,false);
+$family$;
+REVOKE ALL ON FUNCTION billing.package_is_family(jsonb) FROM PUBLIC,anon,authenticated,service_role;
+
+CREATE FUNCTION billing.package_family_active(principal uuid)
+RETURNS boolean LANGUAGE sql STABLE STRICT SECURITY INVOKER SET search_path='' AS $existing$
+ SELECT EXISTS (SELECT FROM public.kids_family_entitlements
+                WHERE parent_id=$1 AND active_from<=statement_timestamp() AND active_until>statement_timestamp())
+     OR EXISTS (SELECT FROM billing.commerce_entitlements
+                WHERE user_id=$1 AND package='kids' AND revoked_at IS NULL
+                AND starts_at<=statement_timestamp() AND ends_at>statement_timestamp()
+                AND EXISTS (SELECT FROM billing.commerce_control WHERE access_enabled));
+$existing$;
+REVOKE ALL ON FUNCTION billing.package_family_active(uuid) FROM PUBLIC,anon,authenticated,service_role;
+
 CREATE FUNCTION billing.package_recipient_ok(principal uuid,recipient uuid,doc jsonb)
 RETURNS boolean LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $who$
 DECLARE
@@ -49,6 +67,7 @@ DECLARE
 BEGIN
  IF principal IS NULL OR recipient IS NULL OR doc IS NULL OR billing.commercial_account_allowed(principal) IS NOT TRUE
  THEN RETURN false; END IF;
+ IF billing.package_is_family(doc) THEN RETURN principal=recipient; END IF;
  audience:=billing.package_audience(doc);
  IF principal=recipient THEN RETURN audience IN ('self','either'); END IF;
  IF audience NOT IN ('child','either') THEN RETURN false; END IF;
@@ -158,7 +177,7 @@ BEGIN
    AND (d.kind='bundle' OR d.code=upper(btrim(entered_code)))
    AND (d.max_uses IS NULL OR d.max_uses>(SELECT count(*) FROM billing.package_confirmed_prices z WHERE z.coupon_id=d.id));
  RETURN jsonb_build_object('nowMs',floor(extract(epoch FROM at_time)*1000),
-   'policy',jsonb_build_object('rules',rules,'windows',windows,'owned',owned));
+   'policy',jsonb_build_object('familyActive',billing.package_family_active(principal),'rules',rules,'windows',windows,'owned',owned));
 END $context$;
 REVOKE ALL ON FUNCTION billing.package_pricing_context(uuid,uuid[],text,jsonb,text)
  FROM PUBLIC,anon,authenticated,service_role;
@@ -213,6 +232,8 @@ BEGIN
       AND beneficiary=(line->>'beneficiaryId')::uuid AND package_id=(line->>'packageId')::uuid;
    IF billing.package_recipient_ok(principal,terms.beneficiary,terms.document) IS NOT TRUE
    THEN RAISE EXCEPTION 'INVALID_BENEFICIARY'; END IF;
+   IF billing.package_is_family(terms.document) AND billing.package_family_active(principal)
+   THEN RAISE EXCEPTION 'ALREADY_OWNED'; END IF;
    IF terms.term='permanent' AND EXISTS (
       SELECT FROM jsonb_array_elements_text(terms.document->'courses') c
       WHERE billing.package_owned(principal,terms.beneficiary,c))
@@ -225,7 +246,7 @@ BEGIN
    THEN RAISE EXCEPTION 'INVALID_ALLOCATION'; END IF;
    IF line#>>'{bundle,id}' IS NOT NULL THEN
      SELECT * INTO d FROM billing.package_active_deals(applied) WHERE id=(line#>>'{bundle,id}')::uuid;
-     IF NOT FOUND OR d.kind<>'bundle' OR d.revision IS DISTINCT FROM (line#>>'{bundle,revision}')::integer
+     IF NOT FOUND OR billing.package_is_family(terms.document) OR d.kind<>'bundle' OR d.revision IS DISTINCT FROM (line#>>'{bundle,revision}')::integer
        OR d.region<>region_code OR d.term<>terms.term OR NOT terms.package_id=ANY(d.package_ids)
        OR bundle_off NOT BETWEEN floor(base*d.bps/10000.0) AND ceil(base*d.bps/10000.0)
      THEN RAISE EXCEPTION 'BUNDLE_CHANGED'; END IF;
@@ -242,6 +263,7 @@ BEGIN
      THEN RAISE EXCEPTION 'COUPON_UNAVAILABLE'; END IF;
      this_scope:=CASE WHEN terms.term='permanent' THEN 'course'
        WHEN terms.document->'lines'='[]' AND terms.document->'courses'='[]' THEN 'assistant:'||terms.beneficiary::text
+       WHEN billing.package_is_family(terms.document) THEN 'family'
        ELSE 'track' END;
      IF scope IS NOT NULL AND this_scope<>scope THEN RAISE EXCEPTION 'ONE_COUPON'; END IF;
      scope:=this_scope;chosen_version:=d.revision;

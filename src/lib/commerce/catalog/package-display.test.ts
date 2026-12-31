@@ -45,6 +45,7 @@ it("keeps merged windows specific to each included component and never grants AI
     { targets: ["platform"], startsAtMs: 0, endsAtMs: 200 },
   ];
   const child = view({ windows }, { ...draft, lines: ["kids"] })?.cards[0];
+  expect(child?.audience).toBe("family");
   expect(child?.components.map((c) => c.throughMs)).toEqual([400]);
   const result = view({
     windows: windows.map((w) => ({
@@ -64,6 +65,7 @@ it("keeps merged windows specific to each included component and never grants AI
     },
   )?.cards[0];
   expect(assistant?.kind).toBe("assistant");
+  expect(assistant?.audience).toBe("either");
   expect(assistant?.components).toEqual([]);
 });
 it("does not quote a missing translation, unlabelled course or malformed offer", () => {
@@ -85,6 +87,19 @@ it("hides unfulfillable combinations but keeps adult and child offers separate",
     mixed,
   );
   expect(view({}, { ...draft, lines: ["kids"], courses: ["technical:TEC"] })).toEqual(mixed);
+  const course = "curriculum:kids:ONE";
+  expect(view({}, { ...draft, lines: ["kids"], courses: [course] })).toBeNull();
+  const individual = view(
+    { courses: { [course]: { en: "Crafts" } } },
+    {
+      ...draft,
+      lines: [],
+      courses: [course],
+      rights: { ...draft.rights, monthlyQuestions: 0 },
+      prices: [packagePrice("EGP", "permanent", "60")],
+    },
+  );
+  expect(individual?.cards[0]).toMatchObject({ audience: "child", kind: "course" });
   expect(
     view({}, { ...draft, lines: [], courses: ["kids:ONE", "curriculum:kids:TWO"] })?.incomplete,
   ).toBe(true);

@@ -141,7 +141,10 @@ BEGIN
  END IF;
  SELECT p.source_key INTO pool FROM billing.assistant_allowance_periods p
  WHERE p.id=item.allowance_id AND p.user_id=item.user_id AND p.source_key LIKE 'package:%:questions:%';
+ -- A settled answer still belongs to the profile that used the family allowance.
  IF pool IS NULL OR billing.commercial_account_allowed(item.user_id) IS NOT TRUE
+    OR (split_part(pool,':',3)='child' AND
+        (item.area IS DISTINCT FROM 'kids' OR split_part(pool,':',4) IS DISTINCT FROM item.child_id::text))
  THEN RAISE EXCEPTION 'ASSISTANT_ACCESS_DENIED'; END IF;
  IF paid THEN
    IF item.area<>'general' AND billing.package_lesson_open(

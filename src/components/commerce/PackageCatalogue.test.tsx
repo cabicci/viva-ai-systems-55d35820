@@ -120,6 +120,8 @@ it("renders the current database catalogue in four languages without a purchase 
       expect(ui.container.querySelectorAll("time")).toHaveLength(1);
       expect(ui.container.querySelectorAll("dd")).toHaveLength(3);
       expect(ui.getByText("Kids")).toBeTruthy();
+      const family = ui.getByText(getUiString(locale, "plans.catalogue.familyLabel"));
+      expect(family.closest("article")).toBe(ui.getByText("Kids").closest("article"));
       expect(ui.container.querySelectorAll("article")).toHaveLength(2);
       expect(ui.container.textContent).not.toMatch(/[٠-٩]/);
       expect(ui.container.textContent).toContain("23.50");

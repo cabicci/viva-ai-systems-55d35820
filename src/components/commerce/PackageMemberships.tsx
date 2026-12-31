@@ -334,6 +334,26 @@ function Account({ accountId, read, change }: Props) {
                           )}
                           <PackageDates timing={item.timing} components={item.components} />
                           {item.balance && <Balance balance={item.balance} />}
+                          {item.children && (
+                            <div className="mt-3">
+                              <p className="text-sm font-semibold">{t("familyLabel")}</p>
+                              {item.children.length > 0 && (
+                                <details>
+                                  <summary className="min-h-11 cursor-pointer py-3 font-semibold">
+                                    {t("familyChildren")}
+                                  </summary>
+                                  <ul className="space-y-3">
+                                    {item.children.map((child, index) => (
+                                      <li key={index}>
+                                        <bdi className="break-words">{child.name}</bdi>
+                                        {child.balance && <Balance balance={child.balance} />}
+                                      </li>
+                                    ))}
+                                  </ul>
+                                </details>
+                              )}
+                            </div>
+                          )}
                           <Controls
                             key={JSON.stringify([
                               item.ref,

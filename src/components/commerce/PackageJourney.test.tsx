@@ -219,7 +219,7 @@ it("carries both scheduled editions through prices, access, independent question
               onClick={async () => {
                 expect(choices).toEqual([
                   {
-                    beneficiaryId: recipient,
+                    beneficiaryId: user,
                     packageId: edition.packageId,
                     revision: edition.revision,
                     term: "month",
@@ -312,7 +312,7 @@ it("carries both scheduled editions through prices, access, independent question
         expect.objectContaining({
           package_id: edition.packageId,
           revision: edition.revision,
-          beneficiary: recipient,
+          beneficiary: user,
           minor: String(view.totalMinor),
         }),
       ]);
@@ -337,10 +337,16 @@ it("carries both scheduled editions through prices, access, independent question
         return item;
       };
       const started = await active();
-      expect(started.balance?.remaining).toBe(20);
+      const balanceFor = (item: typeof started) =>
+        recipient === child ? item.children?.[0]?.balance : item.balance;
+      if (recipient === child) {
+        expect(started.balance).toBeNull();
+        expect(started.children).toHaveLength(1);
+      }
+      expect(balanceFor(started)?.remaining).toBe(20);
       const times = await db.query<{ starts_at: Date; ends_at: Date }>(
         "SELECT starts_at,ends_at FROM billing.package_dates($1,$2,'EG',NULL) WHERE source_line=$3",
-        [user, recipient, original.rows[0].source_line],
+        [user, user, original.rows[0].source_line],
       );
       expect(times.rows).toHaveLength(2);
       for (const row of times.rows)
@@ -355,7 +361,7 @@ it("carries both scheduled editions through prices, access, independent question
       expect(await receive(id)).toEqual(validAnswer);
       expect(await settle(id)).toMatchObject({ charged_units: 1, replay: true });
       expect(await question(id)).toMatchObject({ allowed: false, replay: true });
-      expect((await active()).balance?.remaining).toBe(19);
+      expect(balanceFor(await active())?.remaining).toBe(19);
       const after = await units();
       expect(after).toHaveLength(recipient === user ? 1 : 2);
       for (const line of before) expect(after).toContainEqual(line);
@@ -372,6 +378,10 @@ it("carries both scheduled editions through prices, access, independent question
         fireEvent.click(
           await (await inPlan()).findByRole("button", { name: label(key) }, { timeout: 5000 }),
         );
+      if (recipient === child) {
+        fireEvent.click((await inPlan()).getByText(label("familyChildren")));
+        expect((await inPlan()).getByText("Synthetic")).toBeTruthy();
+      }
       expect((await inPlan()).getByText("19 / 20")).toBeTruthy();
       await tap("myReview");
       await tap("myConsent");
@@ -387,7 +397,11 @@ it("carries both scheduled editions through prices, access, independent question
       expect(await open()).toBe(true);
       cleanup();
     }
-    expect((await readPlans()).map((p) => p.active && p.balance?.remaining)).toEqual([19, 19]);
+    expect(
+      (await readPlans()).map(
+        (p) => p.active && (p.balance ?? p.children?.[0]?.balance)?.remaining,
+      ),
+    ).toEqual([19, 19]);
     expect(
       (await db.query("SELECT count(*)::int n FROM billing.package_confirmed_prices")).rows,
     ).toEqual([{ n: 2 }]);

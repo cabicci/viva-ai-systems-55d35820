@@ -159,6 +159,9 @@ export function PackageCatalogue({
                           >
                             {c.description}
                           </p>
+                          {c.audience === "family" && (
+                            <p className="mt-2 font-semibold">{t("familyLabel")}</p>
+                          )}
                         </div>
                         <dl className="space-y-2 rounded-2xl bg-primary/[0.06] p-4">
                           {c.terms.map((p) => (
