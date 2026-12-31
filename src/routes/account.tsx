@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { PackageMemberships } from "@/components/commerce/PackageMemberships";
 import { readPackageAccount } from "@/lib/commerce/catalog/package-account.functions";
+import { PACKAGE_ACCOUNT_ENABLED } from "@/lib/commerce/catalog/package-account";
 import type { MembershipSnapshot } from "@/lib/commerce/catalog/package-memberships";
 import type { SupportedLocale } from "@/lib/locale/types";
 import { getAccountSubscriptions } from "@/lib/billing/subscription-display.functions";
@@ -104,9 +105,6 @@ function AccountPage() {
     </div>
   );
 }
-
-// Keep the existing source list independent until the read-only command is installed.
-const PACKAGE_ACCOUNT_ENABLED = false;
 
 function AccountContent() {
   const t = useUiString();
