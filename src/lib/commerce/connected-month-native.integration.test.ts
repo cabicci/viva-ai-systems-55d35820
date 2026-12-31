@@ -930,6 +930,111 @@ async function methodRace(cardFirst: boolean) {
   });
 }
 
+// Exercise the real manual confirmation command in a rolled-back PostgreSQL
+// transaction. Only the privileged fixture inserts an order. No sale endpoint.
+async function packageOrderTrial(buyer: string, doc: string, proof: string) {
+  const sql = observer;
+  const sid = randomUUID(),
+    id = randomUUID(),
+    second = randomUUID();
+  const source = (suffix: string) =>
+    readFileSync("drizzle/proposed/package_month_order" + suffix + ".sql", "utf8");
+  const signature = async () =>
+    (
+      await sql`SELECT pg_get_functiondef('billing.commerce_activate(uuid)'::regprocedure) AS def`
+    )[0].def;
+  const invalid = async (run: () => Promise<unknown>, expected: string) => {
+    await sql`SAVEPOINT invalid_order`;
+    await expect(run()).rejects.toMatchObject({ code: expected });
+    await sql`ROLLBACK TO SAVEPOINT invalid_order`;
+    await sql`RELEASE SAVEPOINT invalid_order`;
+  };
+  await sql`BEGIN`;
+  try {
+    const original = await signature();
+    await sql.unsafe(source("")).simple();
+    await sql.unsafe(source(".rollback")).simple();
+    expect((await signature()) === original).toBe(true);
+    await sql.unsafe(source("")).simple();
+    const d = JSON.stringify({ ...JSON.parse(doc), name: "Second line", lines: ["academic"] });
+    await sql`INSERT INTO billing.package_editor_events(package_id,revision,action,document,effective_at,author_id,request_id)
+      VALUES (${second},1,'save',${d}::text::jsonb,NULL,${admins[0]},gen_random_uuid()),
+      (${second},2,'schedule',${d}::text::jsonb,now()-interval '1 day',${admins[0]},gen_random_uuid())`;
+    const [line] = JSON.parse(proof);
+    const allocation = JSON.stringify([line, { ...line, packageId: second }]);
+    await sql`INSERT INTO billing.package_quotes(id,buyer,region,allocation,shown_minor)
+      VALUES(${sid},${buyer},'EG',${allocation}::text::jsonb,18000)`;
+    const [amount] =
+      await sql`SELECT billing.accept_package_quote(${sid},${buyer},'EG',ARRAY[${buyer}::uuid])::int AS due`;
+    expect(amount.due).toBe(18000);
+    const bind = (
+      owner: string,
+      total: number,
+      orderId: string,
+    ) => sql`INSERT INTO billing.commerce_orders
+      (id,user_id,recipient_email,package,billing_interval,original_minor,final_minor,currency,method,request_key,parameters,package_selection_id)
+      SELECT ${orderId},id,lower(email),'catalogue','month',18000,${total},'EGP','instapay',
+      id::text||':'||${randomUUID()}::text,'{}',${sid} FROM auth.users WHERE id=${owner}`;
+    await invalid(() => bind(buyer, 17999, id), "P0001");
+    await invalid(() => bind(students[0], 18000, id), "P0001");
+    await bind(buyer, amount.due, id);
+    await invalid(() => bind(buyer, amount.due, randomUUID()), "23505");
+    await invalid(() => sql.unsafe(source(".rollback")).simple(), "P0001");
+    const status = async () =>
+      (
+        await sql`SELECT
+      (SELECT count(DISTINCT evidence_id)::int FROM billing.package_activations WHERE selection_id=${sid}) AS lines,
+      (SELECT count(*)::int FROM billing.commerce_allocations WHERE order_id=${id}) AS allocations,
+      (SELECT count(*)::int FROM billing.commerce_entitlements WHERE order_id=${id}) AS legacy,
+      (SELECT count(*)::int FROM billing.commerce_outbox WHERE order_id=${id}) AS messages`
+      )[0];
+    const funds = (n: number) => ({
+      key: randomUUID(),
+      transaction_reference: randomUUID(),
+      funds_verified: true,
+      method: "instapay",
+      amount_minor: n,
+      currency: "EGP",
+      received_at: new Date().toISOString(),
+      allocations: [{ order_id: id, amount_minor: n }],
+    });
+    const confirm = async (data: ReturnType<typeof funds>) => {
+      await actor(sql, admins[0]);
+      const result = await command<{ id: string }>(sql, "confirm", data);
+      await sql`SET LOCAL ROLE NONE`;
+      return result.id;
+    };
+    const empty = { lines: 0, allocations: 0, legacy: 0, messages: 0 };
+    expect(await status()).toEqual(empty);
+    await confirm(funds(7000));
+    expect(await status()).toEqual({ ...empty, allocations: 1 });
+    const rest = funds(11000);
+    await sql`SAVEPOINT late_failure`;
+    await sql
+      .unsafe(
+        `CREATE FUNCTION billing.reject_second_line() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN IF EXISTS (SELECT FROM billing.package_activations WHERE selection_id=NEW.selection_id)
+      THEN RAISE EXCEPTION 'SECOND_LINE'; END IF; RETURN NEW; END $$;
+      CREATE TRIGGER reject_second_line BEFORE INSERT ON billing.package_activations
+      FOR EACH ROW EXECUTE FUNCTION billing.reject_second_line();`,
+      )
+      .simple();
+    await sql`SAVEPOINT confirm_both`;
+    await expect(confirm(rest)).rejects.toMatchObject({ code: "P0001", message: "SECOND_LINE" });
+    await sql`ROLLBACK TO SAVEPOINT confirm_both`;
+    expect(await status()).toEqual({ ...empty, allocations: 1 });
+    await sql`ROLLBACK TO SAVEPOINT late_failure`;
+    const paid = await confirm(rest);
+    expect(typeof paid).toBe("string");
+    expect(await confirm(rest)).toBe(paid);
+    const [again] = await sql`SELECT billing.commerce_activate(${id}) AS id`;
+    expect(again.id).toBe(id);
+    expect(await status()).toEqual({ ...empty, lines: 2, allocations: 2 });
+  } finally {
+    await sql`ROLLBACK`;
+  }
+}
+
 // Rehearse the visitor read only inside the disposable database transaction.
 // Nothing in the install or the proposed reader grants this privilege.
 async function checkGuestPrices(doc: string) {
@@ -1260,6 +1365,7 @@ suite("Native monthly transfer serialization", () => {
             afterCoupon: 9000,
           },
         ]);
+        await checked("package order", () => packageOrderTrial(buyer, doc, proof));
         for (const sid of [a, b])
           await observer`SELECT billing.confirm_package_price(
      ${sid},${buyer},'EG',ARRAY[${buyer}::uuid],${proof}::text::jsonb)`;
