@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { LiveDeps } from "../../billing/live/stripe-live";
-import { packageMarket } from "./package-market.server";
+import { packageMarket, withPackageMarket } from "./package-market.server";
 import {
   expiredWithoutPayment,
   recordExpiredPackage,
@@ -106,6 +106,26 @@ describe("package checkout, with a simulated provider only", () => {
     ).toBe("EG");
   });
 
+  it("keeps each worker market when the framework reconstructs concurrent requests", async () => {
+    const downstream = new Request("https://masaarat.ai/pricing?locale=en", {
+      headers: { "cf-ipcountry": "EG", "x-country-code": "EG" },
+    });
+    const read = async () => {
+      await Promise.resolve();
+      return packageMarket(downstream);
+    };
+    const fromWorker = (country: string) =>
+      Object.assign(new Request(downstream), { cf: { country } });
+    expect(
+      await Promise.all([
+        withPackageMarket(fromWorker("EG"), read),
+        withPackageMarket(fromWorker("SA"), read),
+        withPackageMarket(downstream, read),
+        withPackageMarket(fromWorker("XX"), async () => packageMarket(fromWorker("EG"))),
+      ]),
+    ).toEqual(["EG", "INTL", null, null]);
+    expect(packageMarket(downstream)).toBeNull();
+  });
   it("only releases a verified expired unpaid card, including a declined or cancelled attempt", async () => {
     const f = fixture();
     const request = new Request("https://masaarat.ai/pricing", {

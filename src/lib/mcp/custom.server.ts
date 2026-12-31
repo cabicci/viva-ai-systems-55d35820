@@ -43,7 +43,7 @@ const custom: Record<string, Custom> = {
       const offers = await loadPublishedPrices();
       const cards = publicPriceCards(offers ?? [], language);
       const { getUiString } = await import("@/lib/locale/ui-strings");
-      const { PAID_PURCHASES_PAUSED } = await import("@/lib/commerce/purchase-policy");
+      const { PACKAGE_PURCHASES_PAUSED } = await import("@/lib/commerce/purchase-policy");
       return {
         status:
           !offers || offers.length !== cards.length
@@ -53,7 +53,7 @@ const custom: Record<string, Custom> = {
               : "empty",
         plans: cards.map(({ name, lines, terms }) => ({ name, lines, terms })),
         displayNotice:
-          PAID_PURCHASES_PAUSED && cards.length
+          PACKAGE_PURCHASES_PAUSED && cards.length
             ? getUiString(language, "plans.catalogue.displayOnly")
             : null,
         taxExclusive: true,

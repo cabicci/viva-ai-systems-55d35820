@@ -3,7 +3,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { transferCodes } from "../payment-catalog";
-import { PAID_PURCHASES_PAUSED } from "../purchase-policy";
+import { PACKAGE_PURCHASES_PAUSED } from "../purchase-policy";
 
 const transfer = z
   .object({
@@ -18,7 +18,8 @@ export const submitPackageTransfer = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input: unknown) => transfer.parse(input))
   .handler(async ({ data, context }) => {
-    if (PAID_PURCHASES_PAUSED) throw new Error("PACKAGE_SALES_PAUSED");
+    if (PACKAGE_PURCHASES_PAUSED || data.method !== "instapay")
+      throw new Error("PACKAGE_SALES_PAUSED");
     const { data: order, error } = await context.supabase.rpc(
       "package_transfer_order" as never,
       {

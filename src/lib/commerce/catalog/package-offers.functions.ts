@@ -2,7 +2,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { getRequest } from "@tanstack/react-start/server";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
-import { PAID_PURCHASES_PAUSED } from "../purchase-policy";
+import { PAID_PURCHASES_PAUSED, PACKAGE_PURCHASES_PAUSED } from "../purchase-policy";
 import { requestedDiscount } from "./package-rates";
 import { packageChoices } from "./package-selection";
 
@@ -20,7 +20,7 @@ export const readPackageOffers = createServerFn({ method: "POST" })
     const account = offersForAccount(request, context.userId, data.expectedAccountId);
     if (!account) return null;
     let cardReady = false;
-    if (!PAID_PURCHASES_PAUSED) {
+    if (!PACKAGE_PURCHASES_PAUSED && !PAID_PURCHASES_PAUSED) {
       const { packageCardAvailable } = await import("./package-checkout.server");
       const { liveRuntime } = await import("../../billing/live/runtime.server");
       cardReady = await packageCardAvailable(request, liveRuntime());
@@ -42,7 +42,7 @@ export const preparePackageOffers = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input: unknown) => selection.parse(input))
   .handler(async ({ context, data }) => {
-    if (PAID_PURCHASES_PAUSED) throw new Error("PACKAGE_SALES_PAUSED");
+    if (PACKAGE_PURCHASES_PAUSED) throw new Error("PACKAGE_SALES_PAUSED");
     const { offersForAccount } = await import("./package-offers.server");
     const account = offersForAccount(getRequest(), context.userId, data.expectedAccountId);
     if (!account) throw new Error("PACKAGE_MARKET_UNAVAILABLE");

@@ -4,6 +4,7 @@ import "./lib/error-capture";
 
 import { brandedErrorResponse } from "./lib/error-page";
 import { collectReport, monitorHtml, reportPath } from "./lib/content-security-monitor.server";
+import { withPackageMarket } from "./lib/commerce/catalog/package-market.server";
 import { withPageNonce } from "./lib/page-nonce.server";
 
 type ServerEntry = {
@@ -15,7 +16,7 @@ let serverEntryPromise: Promise<ServerEntry> | undefined;
 async function getServerEntry(): Promise<ServerEntry> {
   if (!serverEntryPromise) {
     serverEntryPromise = import("@tanstack/react-start/server-entry").then(
-      (m) => ((m as { default?: ServerEntry }).default ?? (m as unknown as ServerEntry)),
+      (m) => (m as { default?: ServerEntry }).default ?? (m as unknown as ServerEntry),
     );
   }
   return serverEntryPromise;
@@ -51,14 +52,19 @@ const SSR_ERROR_PROBE_TIMEOUT_MS = 100;
 const SSR_ERROR_PROBE_CHUNKS = 128;
 
 async function readSmallSsrError(response: Response): Promise<string | null> {
-  if (!response.body || response.bodyUsed || response.body.locked ||
-    Number(response.headers.get("content-length")) > SSR_ERROR_BODY_LIMIT) return null;
+  if (
+    !response.body ||
+    response.bodyUsed ||
+    response.body.locked ||
+    Number(response.headers.get("content-length")) > SSR_ERROR_BODY_LIMIT
+  )
+    return null;
 
   const reader = response.clone().body?.getReader();
   if (!reader) return null;
   const decoder = new TextDecoder();
   let timeout: ReturnType<typeof setTimeout> | undefined;
-  const deadline = new Promise<null>(resolve => {
+  const deadline = new Promise<null>((resolve) => {
     timeout = setTimeout(() => resolve(null), SSR_ERROR_PROBE_TIMEOUT_MS);
   });
   let bytes = 0;
@@ -159,7 +165,8 @@ export default {
         return serveOutlineSitemap(request, group);
       }
       if (pathname === "/management-programs-sitemap.xml") {
-        const { serveManagementSitemap } = await import("./lib/seo/management-program-sitemap.server");
+        const { serveManagementSitemap } =
+          await import("./lib/seo/management-program-sitemap.server");
         return serveManagementSitemap(request);
       }
       if (pathname === "/ai-programs-sitemap.xml") {
@@ -191,12 +198,13 @@ export default {
         return await handleSupportReconcileRequest(request);
       }
       if (url.pathname === "/api/public/assistant-indexing") {
-        const { handlePublicAutomaticIndexing } = await import("./lib/assistant-automation/public-endpoint.server");
+        const { handlePublicAutomaticIndexing } =
+          await import("./lib/assistant-automation/public-endpoint.server");
         return await handlePublicAutomaticIndexing(request);
       }
       const handler = await getServerEntry();
       return await withPageNonce(async (nonce) => {
-        const response = await handler.fetch(request, env, ctx);
+        const response = await withPackageMarket(request, () => handler.fetch(request, env, ctx));
         if (
           isRestrictedSearchPath(pathname) &&
           response.headers.get("content-type")?.includes("text/html")
@@ -213,4 +221,3 @@ export default {
     }
   },
 };
-

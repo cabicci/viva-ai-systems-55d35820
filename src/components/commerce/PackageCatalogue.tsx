@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { useLocale } from "@/lib/locale/locale-context";
 import { LOCALE_META } from "@/lib/locale/types";
 import { getUiString, type UiStringKey } from "@/lib/locale/ui-strings";
-import { PAID_PURCHASES_PAUSED } from "@/lib/commerce/purchase-policy";
+import { PACKAGE_PURCHASES_PAUSED } from "@/lib/commerce/purchase-policy";
 import {
   visiblePackages,
   type PublishedOffers,
@@ -79,7 +79,7 @@ export function PackageCatalogue({
           {view?.cards.length ? (
             <p className="text-lg leading-relaxed text-muted-foreground">{t("intro")}</p>
           ) : null}
-          {PAID_PURCHASES_PAUSED && (
+          {PACKAGE_PURCHASES_PAUSED && (
             <p className="rounded-2xl border border-primary/30 bg-card px-4 py-3 text-sm font-medium">
               {t("paused")}
             </p>
@@ -259,7 +259,7 @@ export function PublicCatalogue({ cards }: { cards: PriceCard[] }) {
       <header className="mx-auto max-w-3xl space-y-4 text-center">
         <h2 className="text-2xl font-black">{t("additional")}</h2>
         <p className="text-muted-foreground">{getUiString(locale, "pricing.price.taxExclusive")}</p>
-        {PAID_PURCHASES_PAUSED && (
+        {PACKAGE_PURCHASES_PAUSED && (
           <p className="rounded-2xl border border-primary/30 bg-card px-4 py-3 text-sm font-medium">
             {t("displayOnly")}
           </p>

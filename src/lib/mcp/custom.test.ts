@@ -4,6 +4,13 @@ import { customOperation } from "./custom.server";
 import { approvalPreview } from "./approval-preview";
 import type { Principal } from "./contracts";
 const readOffers = vi.hoisted(() => vi.fn());
+const sale = vi.hoisted(() => ({ paused: false }));
+vi.mock("@/lib/commerce/purchase-policy", async (original) => ({
+  ...(await original<typeof import("@/lib/commerce/purchase-policy")>()),
+  get PACKAGE_PURCHASES_PAUSED() {
+    return sale.paused;
+  },
+}));
 vi.mock("@/lib/commerce/catalog/package-public-prices.server", () => ({
   loadPublishedPrices: readOffers,
 }));
@@ -126,10 +133,11 @@ it("reports only public plans for the requested locale without a user session or
     ],
   };
   readOffers.mockResolvedValueOnce([plan]).mockResolvedValueOnce([]).mockResolvedValueOnce(null);
+  readOffers.mockResolvedValueOnce([plan]);
   const response = await query();
   expect(response).toMatchObject({
     status: "published",
-    displayNotice: expect.stringContaining("paused"),
+    displayNotice: null,
     plans: [
       {
         name: "Current",
@@ -144,6 +152,12 @@ it("reports only public plans for the requested locale without a user session or
   expect(response).not.toHaveProperty("coreSubscriptionPricesMinor");
   expect(await query()).toMatchObject({ status: "empty", plans: [] });
   expect(await query()).toMatchObject({ status: "unavailable", plans: [] });
-  expect(readOffers.mock.calls).toEqual([[], [], []]);
+  try {
+    sale.paused = true;
+    expect(await query()).toMatchObject({ displayNotice: expect.stringContaining("paused") });
+  } finally {
+    sale.paused = false;
+  }
+  expect(readOffers.mock.calls).toEqual([[], [], [], []]);
   expect(state.calls).toEqual([]);
 });

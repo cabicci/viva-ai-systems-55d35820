@@ -37,6 +37,7 @@ const transport = vi.hoisted(() => ({
 
 // This sale switch exists only in this isolated test module.
 vi.mock("@/lib/commerce/purchase-policy", () => ({
+  PACKAGE_PURCHASES_PAUSED: true,
   get PAID_PURCHASES_PAUSED() {
     return transport.paused || transport.firstRelease;
   },
