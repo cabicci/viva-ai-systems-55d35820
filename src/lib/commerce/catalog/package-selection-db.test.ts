@@ -336,6 +336,19 @@ describe("one private selection from the current catalogue", () => {
     await db.exec("RESET ROLE");
     expect(await hasLesson()).toBe(true);
     expect(await hasLesson(sibling)).toBe(false);
+    await isolated(async () => {
+      await db.exec(
+        "INSERT INTO curriculum_private.lessons VALUES('academic','AC-FUTURE',repeat('a',64),'__course__','en')",
+      );
+      expect(
+        (
+          await db.query(
+            "SELECT curriculum_private.access($1,'academic','AC-FUTURE','__course__','en',NULL) AS ok",
+            [user],
+          )
+        ).rows,
+      ).toEqual([{ ok: false }]);
+    });
     expect(await hasLesson(user, "ar-EG")).toBe(false);
     await isolated(async () => {
       await db.exec(

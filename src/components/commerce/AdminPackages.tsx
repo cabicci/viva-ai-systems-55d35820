@@ -194,7 +194,12 @@ export function PackageWorkspace({ locale, rows, targets, submit, reload }: Edit
           draft: packageDraft.parse({
             ...draft,
             prices: amounts,
-            rights: { ...draft.rights, monthlyQuestions: Number(quota) },
+            rights: {
+              // Keep the stored format. Video follows the lesson automatically.
+              videos: draft.lines.length + draft.courses.length > 0,
+              reviews: draft.rights.reviews,
+              monthlyQuestions: Number(quota),
+            },
           }),
         };
         cmd = { ...data, requestId: key(data) };
@@ -300,7 +305,6 @@ export function PackageWorkspace({ locale, rows, targets, submit, reload }: Edit
         </ul>
         <p>
           {[
-            d.rights.videos && (en ? "Videos" : "الفيديوهات"),
             d.rights.reviews && (en ? "Task reviews" : "مراجعة المهام"),
             (en ? "Monthly questions" : "الأسئلة الشهرية") + " " + d.rights.monthlyQuestions,
           ]
@@ -626,13 +630,6 @@ export function PackageWorkspace({ locale, rows, targets, submit, reload }: Edit
                 </fieldset>
                 <fieldset>
                   <legend className="font-semibold">{en ? "Access" : "الصلاحيات"}</legend>
-                  <Check
-                    label={en ? "Videos" : "الفيديوهات"}
-                    checked={draft.rights.videos}
-                    onChange={(videos) =>
-                      setDraft({ ...draft, rights: { ...draft.rights, videos } })
-                    }
-                  />
                   <Check
                     label={en ? "Task reviews" : "مراجعة المهام"}
                     checked={draft.rights.reviews}

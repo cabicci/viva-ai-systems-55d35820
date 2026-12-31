@@ -140,6 +140,7 @@ it("renders the current database catalogue in four languages without a purchase 
       const ui = render(<PublicCatalogue cards={publicPriceCards(offers, locale)} />);
       const card = ui.getByText(label(locale).name).closest("article")!;
       expect(card.querySelectorAll("dd")).toHaveLength(3);
+      expect(ui.queryByText(locale === "en" ? "Videos" : "فيديوهات")).toBeNull();
       expect(card.textContent).toContain("USD");
       expect(card.textContent).toContain("EGP");
       expect(card.textContent).toContain(getUiString(locale, "pricing.price.egypt"));

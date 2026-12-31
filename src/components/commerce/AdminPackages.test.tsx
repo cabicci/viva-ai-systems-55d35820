@@ -151,7 +151,7 @@ it("saves, reopens, schedules, revises and stops in a disposable database throug
     fireEvent.click(ui.getByLabelText("Artificial intelligence"));
     change("Monthly · EGP", "75");
     change("Annual · EGP", "600");
-    fireEvent.click(ui.getByLabelText("Videos"));
+    expect(ui.queryByLabelText("Videos")).toBeNull();
     change("Questions per month", "25");
     tap("Save draft");
     await saved();
@@ -186,7 +186,7 @@ it("saves, reopens, schedules, revises and stops in a disposable database throug
     const rows = await read();
     expect(rows.map((r) => r.action)).toEqual(["stop", "save", "schedule"]);
     expect(rows[1].draft.name).toBe("Version two");
-    expect(rows[2].draft.rights.monthlyQuestions).toBe(25);
+    expect(rows[2].draft.rights).toMatchObject({ videos: true, monthlyQuestions: 25 });
     expect(rows[2].draft.translations?.["ar-EG"]?.name).toBe("أساسيات الذكاء");
     expect(rows[1].draft.translations).toEqual(rows[2].draft.translations);
     tap("Cancel pending stop");
@@ -216,7 +216,7 @@ it("saves, reopens, schedules, revises and stops in a disposable database throug
       lines: [],
       courses: [courseId],
       prices: [{ term: "permanent", currency: "USD", market: "INTL", amountMinor: 2950 }],
-      rights: { monthlyQuestions: 0 },
+      rights: { videos: true, monthlyQuestions: 0 },
     });
     expect(course?.action).toBe("save");
   } finally {

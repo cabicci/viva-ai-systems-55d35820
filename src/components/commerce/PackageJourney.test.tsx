@@ -105,7 +105,7 @@ async function scheduleEditions(db: DB) {
     }
     fireEvent.click(ui.getByLabelText(getLineCopy("en")[p.area]));
     change("Monthly · EGP", String(p.amount));
-    fireEvent.click(ui.getByLabelText("Videos"));
+    expect(ui.queryByLabelText("Videos")).toBeNull();
     change("Questions per month", "20");
     fireEvent.click(ui.getByText("Save draft"));
     await ui.findByText("Saved in the private workspace.", {}, { timeout: 5000 });

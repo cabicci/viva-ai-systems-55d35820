@@ -89,9 +89,12 @@ REVOKE ALL ON FUNCTION billing.package_usage_periods(uuid,uuid,text)
 CREATE FUNCTION billing.package_target_active(
  principal uuid, recipient uuid, area_id text, target text
 ) RETURNS boolean LANGUAGE sql STRICT SECURITY INVOKER SET search_path='' AS $active$
- SELECT EXISTS(SELECT FROM billing.package_usage_periods($1,$2,$3) p
+ SELECT CASE WHEN EXISTS(
+   SELECT FROM billing.package_selections s JOIN billing.package_activations a ON a.selection_id=s.id
+   WHERE s.buyer=$1
+ ) THEN EXISTS(SELECT FROM billing.package_usage_periods($1,$2,$3) p
    WHERE p.scope_key IN ($3,$4) AND p.questions=0
-     AND billing.package_period_open(p.starts_at,p.ends_at,p.paused,p.permanent));
+     AND billing.package_period_open(p.starts_at,p.ends_at,p.paused,p.permanent)) ELSE false END;
 $active$;
 REVOKE ALL ON FUNCTION billing.package_target_active(uuid,uuid,text,text)
  FROM PUBLIC,anon,authenticated,service_role;
