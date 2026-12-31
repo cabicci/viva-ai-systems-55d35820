@@ -5,7 +5,7 @@ import { CommercialPurchases } from "@/components/billing/CommercialPurchases";
 import { StripeCheckoutButtons } from "@/components/billing/StripeCheckoutButtons";
 import { CardOutcomeProvider } from "@/components/commerce/CardOutcomeProvider";
 import { RedeemOffer } from "@/components/commerce/RedeemOffer";
-import { Route as TechnicalRoute } from "@/routes/technical.pricing";
+import { Technical } from "./__tests__/line-methods.fixture";
 import {
   resolveCheckoutUrl,
   resolvePortalUrl,
@@ -99,7 +99,6 @@ vi.mock("@/integrations/supabase/client", () => ({
   },
 }));
 
-const Technical = TechnicalRoute.options.component as React.ComponentType;
 const w = commercialCopy("en");
 const uncertain =
   "We couldn't confirm the payment outcome. Please check your order status before making another payment.";

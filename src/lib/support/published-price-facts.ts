@@ -4,12 +4,6 @@ import { publicPriceCards, type PublicOffer } from "@/lib/commerce/catalog/packa
 import type { TopicRef } from "./context";
 import type { SupportLang } from "./sources";
 
-function planName(label: string) {
-  const name = label.trim().toLowerCase();
-  if (/^(?:pro\s*(?:[+＋]|plus)|برو\s*(?:[+＋]|بلس))$/.test(name)) return "pro plus";
-  return name === "برو" ? "pro" : name;
-}
-
 // Show only an exact match. Never infer a product from the cheapest plan,
 // a bundle containing the track, or the price of a past order.
 export function publishedPriceFacts(
@@ -32,18 +26,16 @@ export function publishedPriceFacts(
         ? "الاشتراكات المعروضة شهرية أو سنوية بس."
         : "Displayed subscriptions are monthly or yearly only.",
     ];
-  if (topic.plan === "topup" || topic.plan === "lifetime") return noPrice;
+  if (topic.plan) return noPrice;
   const cards = publicPriceCards(offers, locale);
   if (cards.length !== offers.length) return [getUiString(locale, "plans.catalogue.failed")];
   const market = topic.market === "domestic" ? "EG" : "INTL";
-  const requested = topic.plan?.replaceAll("_", " ");
   const lines: string[] = [];
   const seen = new Set<string>();
   for (const [index, offer] of offers.entries()) {
     if (offer.lines.length !== 1 || offer.lines[0] !== topic.area || offer.courses.length) continue;
     const label = cards[index].name;
     if (!label || /[<>@\\\r\n]|https?:|www\./i.test(label)) continue;
-    if (requested && planName(offer.name) !== requested && planName(label) !== requested) continue;
     const terms: string[] = [];
     for (const p of offer.prices) {
       if (
@@ -61,7 +53,7 @@ export function publishedPriceFacts(
       );
     }
     if (!terms.length) continue;
-    const id = requested ?? planName(label);
+    const id = label.trim().toLowerCase();
     if (seen.has(id)) return noPrice;
     seen.add(id);
     lines.push(label + ": " + terms.join(ar ? " أو " : " or ") + ".");

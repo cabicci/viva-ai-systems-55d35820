@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { getLineCopy, learningLineForPath, lineMeta } from "./learning-lines";
+import { getLineCopy, learningLineForPath, lineMeta, LINE_PRICING } from "./learning-lines";
 import { parseAuthIntentSearch, kidsSignupRedirect, SAFE_LINE_RETURNS } from "./kids/auth-intent";
 import { SUPPORTED_LOCALES } from "./locale/types";
 describe("line identities and safe unified auth returns", () => {
@@ -12,15 +12,7 @@ describe("line identities and safe unified auth returns", () => {
         expect(value).not.toContain("\uFFFD");
       });
       if (locale === "en") expect(JSON.stringify(c)).not.toMatch(/[\u0600-\u06ff]/);
-      for (const kind of [
-        "platform",
-        "ai",
-        "kids",
-        "technical",
-        "about",
-        "kidsPricing",
-        "technicalPricing",
-      ] as const) {
+      for (const kind of ["platform", "ai", "kids", "technical", "about", "academic"] as const) {
         const h = lineMeta(locale, kind);
         const canonicals = h.links.filter((link) => link.rel === "canonical");
         expect(canonicals).toHaveLength(1);
@@ -33,9 +25,7 @@ describe("line identities and safe unified auth returns", () => {
         }
         expect(h.meta.find((x) => "title" in x)).toBeTruthy();
       }
-      expect(lineMeta(locale, "technicalPricing").links[0].href).toBe(
-        "https://masaarat.ai/technical/pricing?locale=" + locale,
-      );
+      expect(new Set(Object.values(LINE_PRICING))).toEqual(new Set(["/pricing"]));
     },
   );
   it("does not misclassify account/payments/admin as an educational subscription", () => {

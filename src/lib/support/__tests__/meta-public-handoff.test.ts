@@ -53,7 +53,18 @@ const igComment = (from: string, id: string) => ({
 });
 const dm = (from: string, mid: string) => ({
   object: "page",
-  entry: [{ id: FACEBOOK_PAGE_ID, messaging: [{ sender: { id: from }, recipient: { id: FACEBOOK_PAGE_ID }, message: { mid, text: "بكام Pro؟" } }] }],
+  entry: [
+    {
+      id: FACEBOOK_PAGE_ID,
+      messaging: [
+        {
+          sender: { id: from },
+          recipient: { id: FACEBOOK_PAGE_ID },
+          message: { mid, text: "بكام اشتراك الأكاديمي؟" },
+        },
+      ],
+    },
+  ],
 });
 
 describe("private takeover vs public comments", () => {

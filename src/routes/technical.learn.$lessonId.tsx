@@ -69,7 +69,7 @@ export function TechnicalLessonPage() {
         <main className="container py-10">
           <h1 className="text-2xl font-bold">{record.title[locale]}</h1>
           <p className="my-5">{c.locked}</p>
-          <a className="underline" href={`/technical/pricing?locale=${locale}`}>
+          <a className="underline" href={`/pricing?locale=${locale}`}>
             {c.plans}
           </a>
         </main>

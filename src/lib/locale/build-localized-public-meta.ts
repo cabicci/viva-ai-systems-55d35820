@@ -19,9 +19,7 @@ type LineMetaKind =
   | "ai"
   | "aiApplied"
   | "about"
-  | "kidsPricing"
   | "technical"
-  | "technicalPricing"
   | "kidsCurriculum"
   | "technicalCurriculum";
 
@@ -89,9 +87,7 @@ export function buildLocalizedPublicMeta(
     kind === "ai" ||
     kind === "aiApplied" ||
     kind === "about" ||
-    kind === "kidsPricing" ||
     kind === "technical" ||
-    kind === "technicalPricing" ||
     kind === "kidsCurriculum" ||
     kind === "technicalCurriculum"
   )

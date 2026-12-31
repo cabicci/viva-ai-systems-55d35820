@@ -22,8 +22,6 @@ export function normalize(text: string): string {
     .replace(/ة/g, "ه")
     .replace(/ؤ/g, "و")
     .replace(/ئ/g, "ي")
-    .replace(/\bpro\s*[+＋]/g, "pro plus ")
-    .replace(/برو\s*[+＋]/g, "برو بلس ")
     .replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)))
     .replace(/[^\p{L}\p{N}\s]/gu, " ")
     .replace(/\s+/g, " ")
@@ -41,9 +39,9 @@ const ACADEMIC_RE = /(اكاديمي|academic|اداره الاعمال|business
 const TECH_RE =
   /(تقني|technical|vocational|نجار|اثاث|موبيليا|furniture|carpentr|(?:^|\s)(?:و|ف|ب|لل)?(?:ال)?فني(?:ه)?(?:\s|$))/;
 const AI_RE =
-  /(ذكاء اصطناعي|الذكاء الاصطناعي|\bai\b|builder|creator|automator|analyst|chatgpt|prompt|برومبت|pro plus|\bpro\b|(?:^|\s)برو(?:\s|$)|برو ?بلس)/;
-const PRO_PLUS_RE = /(pro ?plus|برو ?بلس)/;
-const PRO_RE = /(\bpro\b|(?:^|\s)برو(?:\s|$))/;
+  /(ذكاء اصطناعي|الذكاء الاصطناعي|\bai\b|builder|creator|automator|analyst|chatgpt|prompt|برومبت)/;
+// Old names are only a stop signal. Never infer a track, offer or amount from them.
+const RETIRED_LABEL = /\bpro(?:plus)?\b|(?:^|\s)برو(?:\s?بلا?س)?(?:\s|$)/;
 const LIFETIME_RE = /(مدي الحياه|lifetime|for life|دفعه واحده)/;
 const TOPUP_RE = /(اسئله زياده|اسيله زياده|extra questions|top ?up|باقه اسئله|more questions)/;
 const PRICE_RE = /(سعر|اسعار|بكام|تكلفه|تكلف|بيتكلف|فلوس|ادفع|price|pricing|cost|how much|fee|subscri|اشتراك|اشترك|باقه|باقات|\bplan|خصم|discount)/;
@@ -116,13 +114,13 @@ export function detect(question: string): Detected {
       : has(MONTH_RE, n)
         ? "monthly"
         : undefined;
-  const plan = has(TOPUP_RE, n) ? "topup" : has(LIFETIME_RE, n) ? "lifetime" : has(PRO_PLUS_RE, n) ? "pro_plus" : has(PRO_RE, n) ? "pro" : undefined;
+  const plan = has(TOPUP_RE, n) ? "topup" : has(LIFETIME_RE, n) ? "lifetime" : undefined;
   return {
     area,
     market,
     term,
     plan,
-    pricing: has(PRICE_RE, n) || !!plan || (!!term && !has(LESSON_RE, n)),
+    pricing: has(PRICE_RE, n) || has(RETIRED_LABEL, n) || !!plan || (!!term && !has(LESSON_RE, n)),
     lessonWord: has(LESSON_RE, n),
     programWord: has(PROGRAM_RE, n),
     privateRequest: has(PRIVATE_RE, n),
@@ -245,8 +243,6 @@ export function decide(
   }
 
   // Teaching / pasted passage, or a non-price follow-up on a lesson topic: navigation only.
-  // "Explain the difference between Pro and Pro Plus" stays a public plan question; teaching
-  // about any lesson, assessment material and pasted passages are navigation-only.
   const lessonSignal = d.lessonWord || matches.length > 0 || !!priorLessonRef;
   const teachingBlocked = d.teaching && (lessonSignal || !(pricing || d.area || d.programWord));
   if (d.passage || d.assessment || teachingBlocked || (priorLessonRef && !matches.length && !pricing && !d.area)) {
@@ -303,6 +299,16 @@ export function decide(
   }
 
   if (pricing) {
+    if (has(RETIRED_LABEL, normalize(question)))
+      return {
+        kind: "navigate",
+        text:
+          lang === "ar"
+            ? "راجع صفحة الأسعار للباقات المتاحة حاليًا."
+            : "See the pricing page for current plans.",
+        link: url("/pricing"),
+        topic: { subject: "pricing" },
+      };
     const topic: TopicRef = { subject: "pricing", area, market, term, plan };
     if (!area || !market) {
       const parts: string[] = [];

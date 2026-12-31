@@ -106,7 +106,7 @@ it("finishes the other conversations and retries only the unsent message after a
 it("answers from public prices above quota without calling an AI provider", async () => {
   const fetchImpl = vi.fn<typeof fetch>();
   const result = await answerQuestion(
-    "What is the monthly price of Pro in Egypt?",
+    "What is the monthly price of the AI track in Egypt?",
     { publicComment: false, factsOnly: true },
     {
       openaiKey: "test-only",
@@ -116,7 +116,7 @@ it("answers from public prices above quota without calling an AI provider", asyn
       fetchImpl,
     },
   );
-  expect(result.text).toContain("169");
+  expect(result.text).toContain("173");
   expect(result.text).toContain("https://masaarat.ai/pricing");
   expect(fetchImpl).not.toHaveBeenCalled();
 });

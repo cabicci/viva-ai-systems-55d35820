@@ -320,14 +320,14 @@ export const ROUTE_CATALOG = [
     robotsPath: "/system-state",
   },
   { source: "about.tsx", pattern: "/about", visibility: "public", sitemap: true },
-  { source: "kids.pricing.tsx", pattern: "/kids/pricing", visibility: "public", sitemap: true },
+  { source: "kids.pricing.tsx", pattern: "/kids/pricing", visibility: "public", sitemap: false },
   { source: "technical.tsx", pattern: "/technical", visibility: "public", sitemap: false },
   { source: "technical.index.tsx", pattern: "/technical", visibility: "public", sitemap: true },
   {
     source: "technical.pricing.tsx",
     pattern: "/technical/pricing",
     visibility: "public",
-    sitemap: true,
+    sitemap: false,
   },
   {
     source: "my-learning.tsx",
@@ -377,7 +377,7 @@ export const ROUTE_CATALOG = [
     source: "academic.pricing.tsx",
     pattern: "/academic/pricing",
     visibility: "public",
-    sitemap: true,
+    sitemap: false,
   },
   {
     source: "academic.learn.$lessonId.tsx",

@@ -45,7 +45,7 @@ describe("adult checkout Kids notice", () => {
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByRole("link", { name: "View Kids prices" })).toHaveAttribute(
       "href",
-      "/kids/pricing?locale=en",
+      "/pricing?locale=en",
     );
     expect(
       within(dialog).getByText(

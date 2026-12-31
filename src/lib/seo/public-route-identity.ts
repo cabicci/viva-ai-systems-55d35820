@@ -13,9 +13,7 @@ export const PUBLIC_ROUTE_PATHS = {
   refund: "/refund-policy",
   terms: "/terms",
   about: "/about",
-  kidsPricing: "/kids/pricing",
   technical: "/technical",
-  technicalPricing: "/technical/pricing",
 } as const;
 
 /** Build identity only from the public path and the resolved edition. */

@@ -26,8 +26,8 @@ export const testOffers = async (): Promise<PublicOffer[]> => {
     };
   }
   return [
-    offer("ai", "Pro", "Pro", 16900, 699),
-    offer("ai", "Pro Plus", "Pro Plus", 30900, 1299),
+    offer("ai", "Sunrise", "الشروق", 17300, 723),
+    offer("ai", "Harbor", "المرفأ", 28100, 1371),
     offer("technical", "Technical subscription", "اشتراك تقني", 30900, 1299),
     offer("academic", "Academic subscription", "اشتراك أكاديمي", 30900, 1299),
     offer("kids", "Family", "باقة الأسرة", 14500, 799),

@@ -161,7 +161,7 @@ export function metaReply(
     /ما (?:هو|هي) (?!مسارات|المنصه|المسارات|اسعار)|اشرحلي|ما معني|عرفلي|define |teach me/.test(n);
   if (needsLesson && !join && !pricing && !isSchool && !navigation)
     return finish(lesson, decision.link, lang);
-  if (join && !area && !isSchool) {
+  if (join && !area && !isSchool && !pricing) {
     link = signup;
     body = signupHelp;
   } else if (isSchool) {
@@ -199,7 +199,7 @@ export function metaReply(
       OFFICIAL_LINKS.contact,
       lang,
     );
-  } else if (pricing && !navigation) {
+  } else if (pricing) {
     // A price question has one destination, even on first contact during a campaign.
     const copy = decision.kind === "facts" ? decision.draft : decision.text;
     const answer = finish(copy, decision.link, lang);

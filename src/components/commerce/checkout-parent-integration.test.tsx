@@ -5,8 +5,7 @@ import { StripeCheckoutButtons } from "@/components/billing/StripeCheckoutButton
 import { KidsCheckoutButtons } from "@/components/kids/KidsCheckoutButtons";
 import { CommercialPurchases } from "@/components/billing/CommercialPurchases";
 import { RedeemOffer } from "./RedeemOffer";
-import { Route as AcademicRoute } from "@/routes/academic.pricing";
-import { Route as TechnicalRoute } from "@/routes/technical.pricing";
+import { Academic, Technical } from "./__tests__/line-methods.fixture";
 import { BillingUnavailableError } from "@/lib/billing/checkout-client";
 import { commercialCopy } from "@/lib/billing/commercial-copy";
 import { adminOfferCopy } from "@/lib/commerce/admin-offer-copy";
@@ -108,8 +107,6 @@ vi.mock("@/lib/billing/checkout-client", async (importOriginal) => ({
     throw new Error("Unexpected service query");
   },
 }));
-const Academic = AcademicRoute.options.component as React.ComponentType;
-const Technical = TechnicalRoute.options.component as React.ComponentType;
 const w = commercialCopy("en");
 const uncertain =
   "We couldn't confirm the payment outcome. Please check your order status before making another payment.";
@@ -140,7 +137,7 @@ beforeEach(() => {
   });
 });
 afterEach(cleanup);
-describe("Actual checkout parent integration F2/F3", () => {
+describe("Checkout integration and shared method contracts F2/F3", () => {
   for (const plan of ["pro", "pro_plus"] as const)
     it(`shows ${plan} selected monthly price and its caught error inside the dialog`, async () => {
       render(<StripeCheckoutButtons plan={plan} variant="outline" />);
@@ -171,7 +168,7 @@ describe("Actual checkout parent integration F2/F3", () => {
       render(<Component />);
       fireEvent.click(screen.getByRole("button", { name: "Continue" }));
       const dialog = await screen.findByRole("dialog");
-      expect(dialog.textContent).toContain("309.00");
+      expect(dialog.textContent).toContain("421.00");
       expect(dialog.textContent).toContain(w.included);
       await submit();
       await expectVisibleError(dialog);
@@ -271,7 +268,7 @@ describe("Checkout error belongs to selected purchase", () => {
       fireEvent.click(screen.getByRole("button", { name: "Continue" }));
       dialog = await screen.findByRole("dialog");
       expect(within(dialog).queryByRole("alert")).toBeNull();
-      expect(dialog.textContent).toContain("3,090.00");
+      expect(dialog.textContent).toContain("4,210.00");
       expect(live.checkout).toHaveBeenCalledTimes(1);
     });
 });

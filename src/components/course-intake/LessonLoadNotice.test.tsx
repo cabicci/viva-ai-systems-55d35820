@@ -48,7 +48,7 @@ it("retains the family plans link after an access denial and waits during authen
     locale: "en" as const,
     error: error as Error,
     retry: vi.fn(),
-    plansUrl: "/kids/pricing?locale=en",
+    plansUrl: "/pricing?locale=en",
   };
   const { rerender } = render(<LessonLoadNotice {...props} loading />);
   expect(screen.getByRole("status")).toBeTruthy();

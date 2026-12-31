@@ -1,7 +1,6 @@
 import { purchasePolicies } from "@/lib/purchase-policies";
 import { useLocaleLinkSearch } from "@/lib/locale/use-locale-link-search";
-import { useEffect, useRef } from "react";
-import { createFileRoute, Link, redirect, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { Navbar } from "@/components/site/Navbar";
 import { Footer } from "@/components/site/Footer";
 import { Button } from "@/components/ui/button";
@@ -28,11 +27,6 @@ const FAQ_KEYS = [
 
 export const Route = createFileRoute("/pricing")({
   validateSearch: (raw: Record<string, unknown>) => parseLocaleSearchParam(raw),
-  beforeLoad: ({ location, search }) => {
-    if (location.hash.replace(/^#/, "") === "kids") {
-      throw redirect({ to: "/kids/pricing", search: { locale: search.locale }, replace: true });
-    }
-  },
   head: async ({ match }) => {
     const locale = await resolveRouteHeadLocale({
       searchLocale: match.search.locale,
@@ -60,16 +54,6 @@ function PricingPage() {
   const cards = publicPriceCards(offers ?? [], locale);
   const unavailable = offers == null || cards.length !== offers.length;
 
-  // Fragments aren't sent with the initial HTTP request. Check once after
-  // hydration for external links, including returns from a canceled checkout.
-  const navigate = useNavigate();
-  const checkedKidsHash = useRef(false);
-  useEffect(() => {
-    if (checkedKidsHash.current) return;
-    checkedKidsHash.current = true;
-    if (window.location.pathname !== "/pricing" || window.location.hash !== "#kids") return;
-    void navigate({ to: "/kids/pricing", search: { locale }, replace: true });
-  }, [locale, navigate]);
 
   return (
     <div className="min-h-dvh flex flex-col" dir={dir}>

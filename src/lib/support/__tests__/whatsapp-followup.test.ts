@@ -124,7 +124,11 @@ describe("WhatsApp follow-up across workers", () => {
     await send(worker(), "+201000000007", "عندكم إيه في التعليم الفني؟");
     const rows = (await db.query<{ topic: Record<string, string> }>("SELECT topic FROM support_private.topic_context")).rows;
     expect(rows).toHaveLength(1);
-    expect(Object.keys(rows[0].topic).every((k) => ["subject", "area", "program", "plan", "market", "term", "lesson"].includes(k))).toBe(true);
+    expect(
+      Object.keys(rows[0].topic).every((k) =>
+        ["subject", "area", "program", "market", "term", "lesson"].includes(k),
+      ),
+    ).toBe(true);
     expect(JSON.stringify(rows[0].topic)).not.toMatch(/[\u0600-\u06FF]|\+20/);
     await expect(db.query("SELECT public.support_set_topic($1,$2::jsonb)", ["a".repeat(64), JSON.stringify({ note: "hello" })])).rejects.toThrow();
     await db.exec("UPDATE support_private.topic_context SET expires_at = now() - interval '1 second'");

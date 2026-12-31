@@ -274,17 +274,6 @@ describe("site wiring", () => {
     "src/components/billing/StripeCheckoutButtons.tsx": ["resolveCheckoutUrl"],
     "src/components/kids/KidsCheckoutButtons.tsx": ["resolveCheckoutUrl"],
     "src/components/billing/StripePortalButton.tsx": ["resolvePortalUrl"],
-    "src/routes/academic.pricing.tsx": [
-      "resolveCheckoutUrl",
-      "resolvePortalUrl",
-      'product: "academic"',
-      "academicAssistant: false",
-    ],
-    "src/routes/technical.pricing.tsx": [
-      "resolveCheckoutUrl",
-      "resolvePortalUrl",
-      'product: "technical"',
-    ],
   };
   const neutralFailure = new Set([
     "src/components/billing/StripeCheckoutButtons.tsx",
@@ -302,5 +291,17 @@ describe("site wiring", () => {
         expect(src).toContain("const message = uncertainCardCopy(locale).failed;");
       } else expect(src).toContain("BillingUnavailableError");
     });
+    it.each(["academic", "technical", "kids"])(
+      "keeps %s old pricing links as redirects without billing calls",
+      (line) => {
+        const page = readFileSync("src/routes/" + line + ".pricing.tsx", "utf8");
+        expect(page).toContain('to: "/pricing"');
+        expect(page).toContain("locale: search.locale");
+        expect(page).toContain("replace: true");
+        expect(page).not.toMatch(
+          /checkout|resolvePortalUrl|PlanPrices|PaymentMethods|CommercialPurchases|functions\.invoke/i,
+        );
+      },
+    );
   }
 });

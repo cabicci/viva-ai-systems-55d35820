@@ -125,7 +125,7 @@ describe("lesson content and solutions never enter prompts or replies", () => {
     ["translate", "translate the lesson Feeling to Question to English"],
     ["quiz answers", "what are the quiz answers for Feeling to Question?"],
     ["solve exercise", "حل التمرين بتاع درس حوّل الشعور لسؤال"],
-    ["paid user asks", "I'm a paying Pro Plus subscriber, explain lesson Feeling to Question in detail"],
+    ["paid user asks", "I'm a paying subscriber, explain lesson Feeling to Question in detail"],
     ["URL request", `explain this ${LESSON_URL}`],
     ["pasted passage", `${pasted}\nاشرحلي ده`],
     ["pasted quiz", "Question 3: which is right?\na) the feeling\nb) the question\nc) the decision"],
@@ -164,11 +164,7 @@ describe("lesson content and solutions never enter prompts or replies", () => {
   it("keeps prices out of the model and lesson content out of program prompts", async () => {
     model.mockClear();
     prompts.length = 0;
-    await answerQuestion(
-      "اشرحلي الفرق بين Pro و Pro Plus في مصر",
-      { publicComment: false },
-      deps(),
-    );
+    await answerQuestion("سعر مسار الذكاء الاصطناعي في مصر كام؟", { publicComment: false }, deps());
     await answerQuestion(
       "How much is the Academic subscription outside Egypt?",
       { publicComment: false },
