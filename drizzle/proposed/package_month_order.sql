@@ -78,6 +78,10 @@ BEGIN
         AND l.term='month' AND l.price->>'currency'=NEW.currency)=jsonb_array_length(p.terms)
       AND jsonb_array_length(p.terms)>0
  ) THEN RAISE EXCEPTION 'PACKAGE_ORDER_MISMATCH'; END IF;
+ -- A card session and its order share one cutoff. Receipt-based rails keep the normal deadline.
+ IF NEW.method='stripe' THEN
+   NEW.expires_at:=date_trunc('second',least(NEW.expires_at,NEW.created_at+interval '23 hours'));
+ END IF;
  RETURN NEW;
 END $bind$;
 REVOKE ALL ON FUNCTION billing.check_package_month_order() FROM PUBLIC,anon,authenticated,service_role;

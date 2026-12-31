@@ -1580,6 +1580,14 @@ FROM billing.package_editor_events WHERE package_id=$1 AND revision=2`,
           const first = await buy();
           const id = first.order;
           expect(first).toMatchObject({ amount: 20000, currency: "EGP", session: null });
+          expect(
+            (
+              await db.query(
+                "SELECT expires_at=date_trunc('second',created_at+interval '23 hours') AS aligned FROM billing.commerce_orders WHERE id=$1",
+                [id],
+              )
+            ).rows,
+          ).toEqual([{ aligned: true }]);
           expect(await buy()).toEqual(first);
           const proof = async () =>
             (
