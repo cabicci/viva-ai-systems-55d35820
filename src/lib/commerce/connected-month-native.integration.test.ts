@@ -1439,9 +1439,9 @@ async function packageOrderTrial(buyer: string, doc: string, proof: string) {
     await sql`SET LOCAL ROLE NONE`;
     await sql`ROLLBACK TO SAVEPOINT manage_account`;
     await sql`RELEASE SAVEPOINT manage_account`;
-    const [restored] =
+    const [restoredAccountSetup] =
       await sql`SELECT to_regprocedure('public.package_account_manage(jsonb)') AS rpc`;
-    expect(restored.rpc).toBeNull();
+    expect(restoredAccountSetup.rpc).toBeNull();
     expect(await periods()).toEqual(paidParts);
     const first = refund(paid, 4000);
     const returned = await returnFunds(first);
