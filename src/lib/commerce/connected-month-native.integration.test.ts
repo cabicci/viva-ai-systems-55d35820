@@ -997,7 +997,7 @@ async function checkGuestPrices(doc: string) {
 async function installAccountReader(doc: string) {
   const { install, failAfterGrant } = accountInstallation();
   expect(
-    readFileSync("drizzle/proposed/package_account.install.sql", "utf8").replace(/\r\n/g, "\n"),
+    readFileSync("drizzle/migrations/0102_package_account.sql", "utf8").replace(/\r\n/g, "\n"),
   ).toBe(install);
   const path = (name: string) => readFileSync("drizzle/proposed/package_" + name + ".sql", "utf8");
   const names = Array.from(
