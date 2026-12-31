@@ -16,6 +16,7 @@ import type {
   MembershipCommand,
 } from "@/lib/commerce/catalog/package-memberships";
 import type { CatalogueLabel } from "./PackageCatalogue";
+import type { AccountCommand } from "@/lib/commerce/catalog/package-account";
 import { PackageMemberships } from "./PackageMemberships";
 
 const settings = vi.hoisted(() => ({ locale: "en" as SupportedLocale }));
@@ -383,6 +384,216 @@ it("shows only a buyer's withdrawal control after a family link ends", async () 
     ref: prior.ref,
     actionKey: prior.stop,
     decision: "stop",
+    requestId: expect.any(String),
+  });
+});
+
+function pathAccount(path: string | null): MembershipSnapshot {
+  const data = snapshot();
+  const item = data.groups[0].items[1];
+  if (!item.active) throw new Error("Missing path");
+  data.groups[0].items = [
+    {
+      ...item,
+      term: "permanent",
+      path,
+      rename: true,
+      stop: null,
+      balance: null,
+      components: ["First course", "Second course"],
+      timing: {
+        estimate: false,
+        renewal: { state: "none", due: null, amountMinor: null, currency: "EGP" },
+        rights: [0, 1].map((component) => ({
+          ...item.timing.rights[0],
+          component,
+          status: "permanent" as const,
+          freeDelay: false,
+          ends: null,
+        })),
+      },
+    },
+  ];
+  return data;
+}
+
+it.each(SUPPORTED_LOCALES)(
+  "names an eligible path from the account, then restores its default in %s",
+  async (locale) => {
+    settings.locale = locale;
+    let path: string | null = null;
+    const read = vi.fn(async () => pathAccount(path));
+    const manage = vi.fn(async (command: AccountCommand) => {
+      if (command.decision === "rename") path = command.title || null;
+      return true;
+    });
+    const ui = render(
+      <PackageMemberships
+        accountId={user}
+        read={read}
+        manage={manage}
+        embedded={{ empty: null }}
+      />,
+    );
+    const button = (k: CatalogueLabel) => ui.getByRole("button", { name: labels(k) });
+    await ui.findByText(labels("own"));
+    expect(ui.queryByRole("button", { name: labels("myReview") })).toBeNull();
+    fireEvent.click(button("myEditPath"));
+    const field = ui.getByRole("textbox", { name: labels("pathName") });
+    const name = "م".repeat(47) + "🌱";
+    fireEvent.change(field, { target: { value: name + "x" } });
+    expect(ui.getByText(labels("wrongTitle"))).toBeTruthy();
+    fireEvent.click(button("mySavePath"));
+    expect(manage).not.toHaveBeenCalled();
+    fireEvent.change(field, { target: { value: name } });
+    fireEvent.click(button("mySavePath"));
+    await ui.findByText(name);
+    expect(manage).toHaveBeenCalledWith({
+      ref: "b".repeat(64),
+      decision: "rename",
+      title: name,
+      expectedPath: null,
+    });
+    fireEvent.click(button("myEditPath"));
+    fireEvent.click(button("myDefaultPath"));
+    expect(manage).toHaveBeenCalledTimes(1);
+    fireEvent.click(button("mySavePath"));
+    await ui.findByText(labels("own"));
+    expect(manage).toHaveBeenLastCalledWith({
+      ref: "b".repeat(64),
+      decision: "rename",
+      title: "",
+      expectedPath: name,
+    });
+    expect(read).toHaveBeenCalledTimes(3);
+  },
+);
+
+it("retains a draft on refresh, refuses stale edits and discards it on account switch", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const manage = vi.fn();
+    const read = vi.fn(async () => pathAccount("Original"));
+    const ui = render(
+      <PackageMemberships
+        accountId={user}
+        read={read}
+        manage={manage}
+        embedded={{ empty: null }}
+      />,
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+    fireEvent.click(ui.getByRole("button", { name: labels("myEditPath") }));
+    const field = ui.getByRole("textbox");
+    fireEvent.change(field, { target: { value: "Private draft" } });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60000);
+    });
+    expect(ui.getByDisplayValue("Private draft")).toBe(field);
+    read.mockResolvedValueOnce(pathAccount("New name"));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60000);
+    });
+    expect(ui.getByText(labels("myPathChanged"))).toBeTruthy();
+    fireEvent.click(ui.getByRole("button", { name: labels("mySavePath") }));
+    const otherRead = async () => ({ ...snapshot(other), groups: [] });
+    ui.rerender(
+      <PackageMemberships
+        accountId={other}
+        read={otherRead}
+        manage={manage}
+        embedded={{ empty: null }}
+      />,
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(ui.queryByRole("textbox")).toBeNull();
+    expect(ui.queryByText("New name")).toBeNull();
+    expect(manage).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it.each(SUPPORTED_LOCALES)(
+  "reads the saved decision after losing the renewal response in the embedded account in %s",
+  async (locale) => {
+    settings.locale = locale;
+    const approved = snapshot();
+    const pending = snapshot();
+    const item = pending.groups[0].items[1];
+    if (!item.active || item.timing.renewal.due === null) throw new Error("Missing plan");
+    const key = "f".repeat(64);
+    item.stop = null;
+    item.timing.renewal.state = "needsConsent";
+    item.accept = { key, due: item.timing.renewal.due, currency: "EGP", amountMinor: 20000 };
+    const manage = vi.fn(async () => {
+      throw new Error("Lost response");
+    });
+    const read = vi.fn(async () => (manage.mock.calls.length ? approved : pending));
+    const ui = render(
+      <PackageMemberships
+        accountId={user}
+        read={read}
+        manage={manage}
+        embedded={{ empty: null }}
+      />,
+    );
+    fireEvent.click(await ui.findByRole("button", { name: labels("myReview") }));
+    expect(ui.getByText(labels("myDecisionOnly"))).toBeTruthy();
+    expect(manage).not.toHaveBeenCalled();
+    const approve = ui.getByRole("button", { name: labels("myConsent") });
+    act(() => {
+      approve.click();
+      approve.click();
+    });
+    await ui.findByText(labels("myStale"));
+    expect(ui.getByText(labels("datesAgreed"))).toBeTruthy();
+    expect(ui.getByRole("button", { name: labels("myStop") })).toBeTruthy();
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(manage).toHaveBeenCalledTimes(1);
+    expect(manage).toHaveBeenCalledWith({
+      ref: item.ref,
+      decision: "accept",
+      actionKey: key,
+      requestId: expect.any(String),
+    });
+  },
+);
+
+it("keeps withdrawal available in an otherwise empty account after a link ends", async () => {
+  const prior = { ref: "a".repeat(64), stop: "d".repeat(64), approvedAt: Date.now() };
+  const manage = vi.fn(async () => true);
+  const read = async () => ({
+    ...snapshot(),
+    groups: [],
+    previous: manage.mock.calls.length ? [] : [prior],
+  });
+  const ui = render(
+    <PackageMemberships
+      accountId={user}
+      read={read}
+      manage={manage}
+      embedded={{ empty: "Empty account" }}
+    />,
+  );
+  fireEvent.click(await ui.findByRole("button", { name: labels("myStop") }));
+  expect(ui.queryByText("Empty account")).toBeNull();
+  expect(ui.queryByText("Parent")).toBeNull();
+  expect(ui.queryByText(labels("myUsage"))).toBeNull();
+  expect(ui.queryByText(labels("myOffer"))).toBeNull();
+  expect(ui.container.textContent).not.toContain(prior.ref);
+  expect(ui.container.textContent).not.toContain(prior.stop);
+  fireEvent.click(ui.getByRole("button", { name: labels("myConfirmStop") }));
+  await ui.findByText("Empty account");
+  expect(ui.queryByText(labels("myEarlier"))).toBeNull();
+  expect(manage).toHaveBeenCalledWith({
+    ref: prior.ref,
+    decision: "stop",
+    actionKey: prior.stop,
     requestId: expect.any(String),
   });
 });

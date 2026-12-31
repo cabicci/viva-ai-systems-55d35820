@@ -4915,6 +4915,7 @@ export type Database = {
         }
         Returns: Json
       }
+      package_account_manage: { Args: { cmd: Json }; Returns: Json }
       package_account_read: { Args: Record<PropertyKey, never>; Returns: Json }
       package_assistant_question_balance: {
         Args: {

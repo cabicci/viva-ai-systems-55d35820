@@ -3,7 +3,12 @@ import { getLineCopy } from "@/lib/learning-lines";
 import type { SupportedLocale } from "@/lib/locale/types";
 import { getUiString } from "@/lib/locale/ui-strings";
 import { accountTiming } from "./package-calendar";
-import { membershipBalance, type MembershipSnapshot } from "./package-memberships";
+import {
+  membershipBalance,
+  membershipCommand,
+  previousApproval,
+  type MembershipSnapshot,
+} from "./package-memberships";
 
 // Release the account panel and its server read together, after the database check.
 export const PACKAGE_ACCOUNT_ENABLED = true;
@@ -57,14 +62,41 @@ const renewal = z
     offer: z.object({ dueAt: text, amountMinor: count, currency }).strict().nullable(),
   })
   .strict();
+const token = z.string().regex(/^[a-f0-9]{64}$/);
+const title = z
+  .string()
+  .trim()
+  .refine((value) => Array.from(value).length <= 48 && !/\p{Cc}/u.test(value));
+export const accountCommand = z.union([
+  membershipCommand,
+  z
+    .object({
+      decision: z.literal("rename"),
+      ref: token,
+      title,
+      expectedPath: title.nullable(),
+    })
+    .strict(),
+]);
+export type AccountCommand = z.infer<typeof accountCommand>;
+
+export function accountRequest(input: AccountCommand) {
+  const { decision, ...fields } = accountCommand.parse(input);
+  return { ...fields, action: decision };
+}
+
 const card = z
   .object({
-    ref: z.string().regex(/^[a-f0-9]{64}$/),
+    ref: token,
     term: z.enum(["month", "year", "permanent"]),
     currency,
     name: text,
     names: translations,
-    path: text.nullable(),
+    path: z
+      .string()
+      .trim()
+      .transform((value) => value || null)
+      .nullable(),
     components: z.array(component),
     videos: z.boolean(),
     reviews: z.boolean(),
@@ -85,12 +117,42 @@ const account = z
   })
   .strict();
 
-// The session supplies the actor. The database has already removed internal
-// identifiers, unpublished terms and action keys before returning these rows.
+const controls = z
+  .object({
+    ref: token,
+    rename: z.boolean(),
+    accept: token.nullable(),
+    stop: token.nullable(),
+  })
+  .strict();
+const managed = z
+  .object({
+    account: z.unknown(),
+    actions: z.array(controls),
+    previous: z.array(previousApproval.strict()),
+  })
+  .strict();
+
+// The grant-free account projection stays separate from action keys. The new
+// command returns both in one snapshot so the displayed offer matches its key.
+export function managedAccountView(raw: unknown, actorUserId: string, locale: SupportedLocale) {
+  const parsed = managed.safeParse(raw);
+  if (!parsed.success) throw new Error("SUBSCRIPTIONS_UNAVAILABLE");
+  const { account: rows, actions, previous } = parsed.data;
+  const keys = new Map(actions.map((entry) => [entry.ref, entry]));
+  if (keys.size !== actions.length) throw new Error("SUBSCRIPTIONS_UNAVAILABLE");
+  const result = accountView(rows, actorUserId, locale, keys);
+  const visible = new Set(result.groups.flatMap((g) => g.items.map((item) => item.ref)));
+  if (keys.size || previous.some(({ ref }) => visible.has(ref)))
+    throw new Error("SUBSCRIPTIONS_UNAVAILABLE");
+  return { ...result, previous };
+}
+
 export function accountView(
   raw: unknown,
   actorUserId: string,
   locale: SupportedLocale,
+  keys?: Map<string, z.infer<typeof controls>>,
 ): MembershipSnapshot {
   const result = account.safeParse(raw);
   if (!result.success || !z.string().uuid().safeParse(actorUserId).success)
@@ -112,6 +174,15 @@ export function accountView(
         )
           throw new Error("SUBSCRIPTIONS_UNAVAILABLE");
         seen.add(item.ref);
+        const action = keys?.get(item.ref);
+        keys?.delete(item.ref);
+        const offer = item.renewal?.offer;
+        const due = offer ? Date.parse(offer.dueAt) : NaN;
+        if (
+          (action?.rename && item.term !== "permanent") ||
+          (item.term === "permanent" && (action?.stop || action?.accept))
+        )
+          throw new Error("SUBSCRIPTIONS_UNAVAILABLE");
         return {
           ref: item.ref,
           name: item.names[locale] ?? item.name,
@@ -132,8 +203,22 @@ export function accountView(
           ),
           balance: item.balance,
           ...(item.children ? { children: item.children } : {}),
-          accept: null,
-          stop: null,
+          ...(action?.rename ? { rename: true } : {}),
+          accept:
+            action?.accept &&
+            offer &&
+            offer.currency === item.currency &&
+            offer.amountMinor > 0 &&
+            due > at.getTime() &&
+            (item.renewal?.state === "stopped" || item.renewal?.state === "needsConsent")
+              ? {
+                  key: action.accept,
+                  due,
+                  currency: offer.currency,
+                  amountMinor: offer.amountMinor,
+                }
+              : null,
+          stop: action?.stop ?? null,
         };
       }),
     })),

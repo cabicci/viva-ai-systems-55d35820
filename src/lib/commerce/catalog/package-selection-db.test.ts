@@ -19,7 +19,7 @@ import { packageReview } from "./package-review";
 import { accountQuotations } from "./package-quote-rpc.server";
 import { quotationsForSession } from "./package-quotation.server";
 import { membershipsForSession } from "./package-memberships.server";
-import { accountView } from "./package-account";
+import { accountRequest, accountView, managedAccountView } from "./package-account";
 import {
   accountInstallation,
   accountLayers,
@@ -440,6 +440,168 @@ describe("one private selection from the current catalogue", () => {
     await db.exec(read("question_route.rollback"));
     expect(await usage()).toEqual([{ used: 1, reserved: 0, unit_limit: 20 }]);
   }
+  async function exerciseAccountActions() {
+    const install = read("account_manage");
+    await db.query(install);
+    const manage = async (cmd: object) =>
+      (
+        await db.query<{ result: unknown }>(
+          "SELECT public.package_account_manage($1::jsonb) AS result",
+          [JSON.stringify(cmd)],
+        )
+      ).rows[0].result;
+    const account = async (id = user) => {
+      await db.query(
+        "SELECT set_config('request.jwt.claim.sub',$1,true),set_config('request.jwt.claim.role','authenticated',true),set_config('request.jwt.claim.aal','aal1',true)",
+        [id],
+      );
+      await db.exec("SET LOCAL ROLE authenticated");
+    };
+    const view = async () => managedAccountView(await manage({ action: "read" }), user, "ar-EG");
+    const current = async () => {
+      const item = (await view()).groups[0]?.items[0];
+      if (!item?.active) throw new Error("Expected an activated package");
+      return item;
+    };
+
+    await isolated(async () => {
+      await account();
+      expect((await view()).groups).toEqual([]);
+      await expect(isolated(() => manage({ action: "read", buyer: sibling }))).rejects.toThrow(
+        "PACKAGE_ACCOUNT_COMMAND",
+      );
+      await expect(
+        isolated(async () => {
+          await db.exec("SET LOCAL request.jwt.claim.is_anonymous = 'true'");
+          return manage({ action: "read" });
+        }),
+      ).rejects.toThrow("PACKAGE_ACCOUNT_REQUIRED");
+      await expect(
+        isolated(async () => {
+          await db.exec("SET LOCAL ROLE anon");
+          return manage({ action: "read" });
+        }),
+      ).rejects.toThrow(/permission denied/i);
+    });
+    // A waived multi-course path has an activation but never a paid order.
+    await isolated(async () => {
+      const plan = await seed([], [car, tech]);
+      const issued = cardReceipt.parse(await cardCommand(issueInput(plan)));
+      const ticket = cardList
+        .parse(await cardCommand({ action: "list" }))
+        .find((x) => x.id === issued.id)!;
+      await account();
+      const prepared = (
+        await db.query<{ id: string }>(
+          "SELECT public.package_discount_prepare($1,NULL)->>'quoteId' AS id",
+          [ticket.code],
+        )
+      ).rows[0];
+      expect((await view()).groups).toEqual([]);
+      await db.query("SELECT public.package_discount_confirm($1)", [prepared.id]);
+      const item = await current();
+      expect(item).toMatchObject({ path: null, rename: true, accept: null, stop: null });
+      const rename = accountRequest({
+        decision: "rename",
+        ref: item.ref,
+        title: "طريقي",
+        expectedPath: null,
+      });
+      await expect(
+        isolated(async () => {
+          await account(sibling);
+          return manage(rename);
+        }),
+      ).rejects.toThrow("PATH_UNAVAILABLE");
+      await expect(isolated(() => manage({ ...rename, title: "ا".repeat(49) }))).rejects.toThrow(
+        "PATH_UNAVAILABLE",
+      );
+      expect(await manage({ ...rename, title: "\u00a0طريقي\u3000" })).toBe(true);
+      expect(await current()).toEqual({ ...item, path: "طريقي" });
+      await expect(isolated(() => manage({ ...rename, title: "stale" }))).rejects.toThrow(
+        "PATH_CHANGED",
+      );
+      expect(await manage({ ...rename, expectedPath: "طريقي", title: "\u00a0\u3000" })).toBe(true);
+      expect(await current()).toEqual(item);
+    });
+
+    await isolated(async () => {
+      const selection = await confirm([await seed([], [car]), await seed([], [tech])]);
+      const ref = (
+        await db.query<{ id: string }>(
+          "SELECT billing.package_membership_key($1,source_line,0,'line',NULL) AS id FROM billing.package_chosen_terms WHERE selection_id=$2 ORDER BY source_line LIMIT 1",
+          [user, selection],
+        )
+      ).rows[0].id;
+      const rename = accountRequest({
+        decision: "rename",
+        ref,
+        title: "دراستي",
+        expectedPath: null,
+      });
+      await expect(
+        isolated(async () => {
+          await account();
+          return manage(rename);
+        }),
+      ).rejects.toThrow("PATH_UNAVAILABLE");
+      await activate(selection);
+      const prices = await selected();
+      await account();
+      expect(await manage(rename)).toBe(true);
+      expect((await view()).groups[0].items.map((it) => it.path)).toEqual(["دراستي", "دراستي"]);
+      await db.exec("RESET ROLE");
+      expect(await selected()).toEqual(prices);
+      await db.exec(read("account_manage.rollback"));
+      expect(accountView(await sessionView(db, user), user, "en").groups[0].items[0].path).toBe(
+        "دراستي",
+      );
+    });
+    await isolated(async () => {
+      const child = await childPlan();
+      await account();
+      const offered = await current();
+      expect(offered.accept).toBeTruthy();
+      const accept = accountRequest({
+        decision: "accept",
+        ref: offered.ref,
+        actionKey: offered.accept!.key,
+        requestId: randomUUID(),
+      });
+      expect(await manage(accept)).toBe(true);
+      expect(await manage(accept)).toBe(true);
+      const approved = await current();
+      expect(approved.stop).toBeTruthy();
+      expect(approved.timing.rights).toEqual(offered.timing.rights);
+      await db.exec("RESET ROLE");
+      await db.query("SELECT public.kids_parent_withdraw_consent($1)", [child]);
+      await account();
+      const prior = await view();
+      expect(prior.groups).toEqual([]);
+      expect(prior.previous).toHaveLength(1);
+      expect(JSON.stringify(prior)).not.toContain(child);
+      await expect(isolated(() => manage({ ...accept, requestId: randomUUID() }))).rejects.toThrow(
+        "RENEWAL_UNAVAILABLE",
+      );
+      const old = prior.previous![0];
+      expect(
+        await manage(
+          accountRequest({
+            decision: "stop",
+            ref: old.ref,
+            actionKey: old.stop,
+            requestId: randomUUID(),
+          }),
+        ),
+      ).toBe(true);
+      expect((await view()).previous).toEqual([]);
+    });
+    await db.exec(read("account_manage.rollback"));
+    expect(
+      (await db.query("SELECT to_regprocedure('public.package_account_manage(jsonb)') AS entry"))
+        .rows,
+    ).toEqual([{ entry: null }]);
+  }
   async function exercisePackageRelease() {
     await db.exec(read("checkout.rollback"));
     await db.query(
@@ -478,6 +640,7 @@ describe("one private selection from the current catalogue", () => {
       await db.exec("SET LOCAL ROLE authenticated");
       expect(cardList.parse(await cardCommand({ action: "list" }))).toEqual([]);
     });
+    await isolated(exerciseAccountActions);
     for (const layer of [...layers].reverse()) {
       await db.exec(read(layer + ".rollback"));
     }

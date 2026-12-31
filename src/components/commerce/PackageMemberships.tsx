@@ -1,10 +1,12 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { useLocale } from "@/lib/locale/locale-context";
 import { LOCALE_META, type SupportedLocale } from "@/lib/locale/types";
 import { getUiString } from "@/lib/locale/ui-strings";
 import { currentSubscriptionData } from "@/lib/billing/subscription-display";
 import { formatPackageAmount } from "@/lib/commerce/catalog/package-display";
+import { accountCommand, type AccountCommand } from "@/lib/commerce/catalog/package-account";
 import type {
   Membership,
   MembershipCommand,
@@ -18,6 +20,7 @@ type Props = {
   accountId: string;
   read: (locale: SupportedLocale) => Promise<MembershipSnapshot>;
   change?: (command: MembershipCommand) => Promise<unknown>;
+  manage?: (command: AccountCommand) => Promise<unknown>;
   embedded?: { empty: string | null };
 };
 type Active = Extract<Membership, { active: true }>;
@@ -55,6 +58,97 @@ function Balance({ balance: b }: { balance: NonNullable<Active["balance"]> }) {
         <p>{t("myLater")}</p>
       ) : null}
     </section>
+  );
+}
+function PathEditor({ item, submit }: { item: Active; submit: (command: AccountCommand) => void }) {
+  const t = useLabels();
+  const id = useId();
+  const [draft, edit] = useState<{ title: string; expectedPath: string | null } | null>(null);
+  const opener = useRef<HTMLButtonElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const wasEditing = useRef(false);
+  const editing = draft !== null;
+  useEffect(() => {
+    if (editing) input.current?.focus();
+    else if (wasEditing.current) opener.current?.focus();
+    wasEditing.current = editing;
+  }, [editing]);
+  if (!draft)
+    return (
+      <Button
+        type="button"
+        variant="outline"
+        className="mt-3 min-h-11"
+        ref={opener}
+        onClick={() => edit({ title: item.path ?? "", expectedPath: item.path })}
+      >
+        {t("myEditPath")}
+      </Button>
+    );
+  // A background refresh must neither discard the draft nor silently rebase it.
+  const stale = draft.expectedPath !== item.path;
+  // Count Unicode characters as on the server. HTML maxlength counts UTF-16 units.
+  const title = draft.title.trim();
+  const command = accountCommand.safeParse({
+    decision: "rename",
+    ref: item.ref,
+    title,
+    expectedPath: draft.expectedPath,
+  });
+  return (
+    <div className="mt-3 space-y-2">
+      <label htmlFor={id} className="font-semibold">
+        {t("pathName")}
+      </label>
+      <Input
+        ref={input}
+        id={id}
+        dir="auto"
+        autoComplete="off"
+        className="h-11"
+        value={draft.title}
+        placeholder={t("own")}
+        aria-describedby={id + "-hint"}
+        aria-invalid={!command.success}
+        onChange={(event) => edit({ ...draft, title: event.target.value })}
+      />
+      <p
+        id={id + "-hint"}
+        role={stale || !command.success ? "alert" : undefined}
+        className="text-sm"
+      >
+        {t(stale ? "myPathChanged" : command.success ? "myPathHint" : "wrongTitle")}
+      </p>
+      <div className="flex flex-wrap gap-2">
+        <Button
+          type="button"
+          className="min-h-11"
+          disabled={stale || !command.success || title === (item.path ?? "")}
+          onClick={() => {
+            if (command.success && !stale) submit(command.data);
+          }}
+        >
+          {t("mySavePath")}
+        </Button>
+        {item.path && (
+          <Button
+            type="button"
+            variant="outline"
+            className="min-h-11"
+            disabled={stale || draft.title === ""}
+            onClick={() => {
+              edit({ ...draft, title: "" });
+              input.current?.focus();
+            }}
+          >
+            {t("myDefaultPath")}
+          </Button>
+        )}
+        <Button type="button" className="min-h-11" variant="outline" onClick={() => edit(null)}>
+          {t("myCancel")}
+        </Button>
+      </div>
+    </div>
   );
 }
 function Controls({
@@ -138,6 +232,7 @@ function Controls({
           </div>
         )
       )}
+      {mode === "accept" && <p className="mt-2 text-sm">{t("myDecisionOnly")}</p>}
       <div className="mt-3 flex flex-wrap gap-2">
         <Button
           type="button"
@@ -168,7 +263,7 @@ function Controls({
     </fieldset>
   );
 }
-function Account({ accountId, read, change, embedded }: Props) {
+function Account({ accountId, read, change, manage, embedded }: Props) {
   const Container = embedded ? "div" : "main";
   const GroupTitle = embedded ? "h3" : "h2";
   const ItemTitle = embedded ? "h4" : "h3";
@@ -236,21 +331,23 @@ function Account({ accountId, read, change, embedded }: Props) {
     }, 60000);
     return () => clearTimeout(timer);
   }, [snapshot, busy, failed]);
-  const submit = async (command: MembershipCommand) => {
-    if (!change || lock.current) return;
+  const canChange = Boolean(manage || (!embedded && change));
+  const submit = async (command: AccountCommand) => {
+    if (!canChange || lock.current || (command.decision === "rename" && !manage)) return;
     intent.current += 1;
     lock.current = true;
     setBusy(true);
     setNotice(null);
     try {
-      await change(command);
+      if (manage) await manage(command);
+      else if (change && command.decision !== "rename") await change(command);
       refresh("myDone");
     } catch {
       refresh("myStale");
     }
   };
-  if (embedded && !busy && !failed && snapshot && !snapshot.groups.length)
-    return embedded.empty ? <p>{embedded.empty}</p> : null;
+  const previous = embedded && !manage ? undefined : snapshot?.previous;
+  const empty = embedded ? embedded.empty : t("myEmpty");
   return (
     <Container
       id={embedded ? undefined : "main-content"}
@@ -300,21 +397,20 @@ function Account({ accountId, read, change, embedded }: Props) {
         ) : (
           <>
             {notice && <p role={notice === "myStale" ? "alert" : "status"}>{t(notice)}</p>}
-            {!snapshot.groups.length && !snapshot.previous?.length && <p>{t("myEmpty")}</p>}
-            {!embedded &&
-              snapshot.previous?.map((row) => (
-                <section
-                  className="space-y-3 rounded-2xl border border-border bg-card p-4"
-                  key={row.stop}
-                >
-                  <h2 className="font-bold">{t("myEarlier")}</h2>
-                  <p>{t("myEarlierInfo")}</p>
-                  <p>
-                    {t("myEarlierDate")} <CairoInstant ms={row.approvedAt} /> · {t("clock")}
-                  </p>
-                  {change && <Controls item={row} busy={busy} submit={submit} />}
-                </section>
-              ))}
+            {!snapshot.groups.length && !previous?.length && empty && <p>{empty}</p>}
+            {previous?.map((row) => (
+              <section
+                className="space-y-3 rounded-2xl border border-border bg-card p-4"
+                key={row.stop}
+              >
+                <GroupTitle className="font-bold">{t("myEarlier")}</GroupTitle>
+                <p>{t("myEarlierInfo")}</p>
+                <p>
+                  {t("myEarlierDate")} <CairoInstant ms={row.approvedAt} /> · {t("clock")}
+                </p>
+                {canChange && <Controls item={row} busy={busy} submit={submit} />}
+              </section>
+            ))}
             {snapshot.groups.map((g, i) => (
               <section key={i} aria-labelledby={"subscriber-" + i} className="space-y-4">
                 <GroupTitle
@@ -342,9 +438,9 @@ function Account({ accountId, read, change, embedded }: Props) {
                         </ItemTitle>
                         <span className="text-sm">{t(item.term)}</span>
                       </header>
-                      {item.path && (
+                      {(item.path || (item.active && item.rename)) && (
                         <p>
-                          <bdi>{item.path}</bdi>
+                          <bdi>{item.path || t("own")}</bdi>
                         </p>
                       )}
                       {!item.active ? (
@@ -386,7 +482,10 @@ function Account({ accountId, read, change, embedded }: Props) {
                               )}
                             </>
                           )}
-                          {!embedded && change && (
+                          {manage && item.rename && item.term === "permanent" && (
+                            <PathEditor item={item} submit={submit} />
+                          )}
+                          {canChange && (
                             <Controls
                               key={JSON.stringify([
                                 item.ref,

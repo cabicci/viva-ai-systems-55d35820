@@ -125,8 +125,8 @@ function present(
     accept,
   };
 }
-export type Membership = ReturnType<typeof present>;
-const previousApproval = z.object({
+export type Membership = ReturnType<typeof present> & { rename?: boolean };
+export const previousApproval = z.object({
   ref: token,
   stop: token,
   approvedAt: time.transform((d) => d.getTime()),
