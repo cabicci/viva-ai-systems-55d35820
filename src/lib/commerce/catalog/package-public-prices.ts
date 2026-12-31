@@ -5,7 +5,7 @@ import { packageText, publicPackageFields } from "./package-editor";
 import { formatPackageAmount, type DisplayPackage, type DisplayMarket } from "./package-display";
 
 // Enable the page and server together only after the public read is approved.
-export const PUBLIC_PACKAGES_ENABLED = false;
+export const PUBLIC_PACKAGES_ENABLED = true;
 
 const title = z.string().trim().min(1);
 const course = z

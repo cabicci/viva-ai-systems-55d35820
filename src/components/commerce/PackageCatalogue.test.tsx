@@ -96,7 +96,7 @@ it("renders the current database catalogue in four languages without a purchase 
       (await db.query<{ v: unknown[] }>("SELECT billing.package_catalog('EG') v")).rows[0].v;
     const prices = async () =>
       (await db.query<{ v: unknown[] }>("SELECT public.package_public_prices() v")).rows[0].v;
-    expect(PUBLIC_PACKAGES_ENABLED).toBe(false);
+    expect(PUBLIC_PACKAGES_ENABLED).toBe(true);
     expect(
       (
         await db.query(

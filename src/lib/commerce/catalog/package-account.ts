@@ -6,7 +6,7 @@ import { accountTiming } from "./package-calendar";
 import { membershipBalance, type MembershipSnapshot } from "./package-memberships";
 
 // Release the account panel and its server read together, after the database check.
-export const PACKAGE_ACCOUNT_ENABLED = false;
+export const PACKAGE_ACCOUNT_ENABLED = true;
 
 const text = z.string().trim().min(1);
 const instant = z

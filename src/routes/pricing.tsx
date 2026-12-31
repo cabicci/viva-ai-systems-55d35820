@@ -120,7 +120,7 @@ export const Route = createFileRoute("/pricing")({
 
 function AdditionalPlans() {
   const { locale } = useLocale();
-  const offers = Route.useLoaderData();
+  const offers = Route.useLoaderData() ?? [];
   const cards = publicPriceCards(offers, locale);
   return cards.length ? <PublicCatalogue cards={cards} /> : null;
 }
