@@ -252,6 +252,7 @@ it("keeps free code redemption reachable from pricing without opening paid check
   const calls: string[] = [];
   transport.rpc.mockImplementation(async (rpc, { p_action, p_data }) => {
     if (rpc !== "commerce_command") return transport.blocked();
+    if (p_action === "my_mail_preferences") return { data: { marketing_opt_out: false } };
     calls.push(p_action);
     if (p_action === "my_list") return { data: { orders: [], entitlements: [] } };
     if (p_action === "quote") {
