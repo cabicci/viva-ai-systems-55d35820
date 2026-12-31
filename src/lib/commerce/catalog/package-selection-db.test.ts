@@ -1530,7 +1530,7 @@ FROM billing.package_editor_events WHERE package_id=$1 AND revision=2`,
           await isolated(async () => {
             const quote = randomUUID(),
               key = randomUUID();
-            const saved = await asService(
+            const savedQuote = await asService(
               "SELECT public.package_quote_save($1,'EG',$2,$3::jsonb,20000) AS v",
               [user, quote, JSON.stringify(proof)],
             );
@@ -1538,7 +1538,7 @@ FROM billing.package_editor_events WHERE package_id=$1 AND revision=2`,
               "SELECT expires_at FROM billing.package_quotes WHERE id=$1",
               [quote],
             );
-            expect(saved).toEqual({
+            expect(savedQuote).toEqual({
               quoteId: quote,
               expiresAtMs: expiry.rows[0].expires_at.getTime(),
             });
