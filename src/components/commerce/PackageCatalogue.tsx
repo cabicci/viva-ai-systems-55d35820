@@ -153,6 +153,7 @@ function OfferCard({ card: c, id, children }: CardProps) {
   const t = (key: CatalogueLabel) => getUiString(locale, `plans.catalogue.${key}`);
   const local = useId();
   const heading = id ?? local;
+  const Title = id ? "h3" : "h4";
   const date = new Intl.DateTimeFormat(locale === "en" ? "en-GB" : "ar-EG-u-nu-latn", {
     timeZone: "Africa/Cairo",
     dateStyle: "medium",
@@ -174,9 +175,9 @@ function OfferCard({ card: c, id, children }: CardProps) {
       )}
       <div>
         {c.original && <span className="text-sm text-muted-foreground">{t("original")}</span>}
-        <h3 tabIndex={-1} dir="auto" id={heading} className="text-xl font-black">
+        <Title tabIndex={-1} dir="auto" id={heading} className="text-xl font-black">
           {c.name}
-        </h3>
+        </Title>
         <p dir="auto" className="mt-2 whitespace-pre-line leading-relaxed text-muted-foreground">
           {c.description}
         </p>
@@ -244,13 +245,11 @@ export function PublicCatalogue({ cards }: { cards: PriceCard[] }) {
   return (
     <div className="space-y-9">
       <header className="mx-auto max-w-3xl space-y-4 text-center">
-        <h1 className="text-3xl font-black tracking-tight text-foreground sm:text-5xl">
-          {t("title")}
-        </h1>
+        <h2 className="text-2xl font-black">{t("additional")}</h2>
         <p className="text-muted-foreground">{getUiString(locale, "pricing.price.taxExclusive")}</p>
         {PAID_PURCHASES_PAUSED && (
           <p className="rounded-2xl border border-primary/30 bg-card px-4 py-3 text-sm font-medium">
-            {t("paused")}
+            {t("displayOnly")}
           </p>
         )}
       </header>
@@ -258,9 +257,9 @@ export function PublicCatalogue({ cards }: { cards: PriceCard[] }) {
         const list = cards.filter((c) => c.kind === kind);
         return list.length ? (
           <section key={kind} aria-labelledby={"package-" + key} className="space-y-5">
-            <h2 className="text-2xl font-black" id={"package-" + key}>
+            <h3 className="text-xl font-black" id={"package-" + key}>
               {t(key)}
-            </h2>
+            </h3>
             {kind === "assistant" && <p className="text-muted-foreground">{t("helperNote")}</p>}
             <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">
               {list.map((card, index) => (
