@@ -452,12 +452,7 @@ it("retains selections through a network interruption without keeping an old pri
   );
 });
 it("scopes an unresolved order to its buyer and never stores a label, price or coupon", () => {
-  const store = new Map<string, string>();
-  vi.stubGlobal("sessionStorage", {
-    getItem: (key: string) => store.get(key) ?? null,
-    setItem: (key: string, value: string) => store.set(key, value),
-    removeItem: (key: string) => store.delete(key),
-  });
+  sessionStorage.clear();
   try {
     const first = {
       buyer: user,
@@ -467,7 +462,8 @@ it("scopes an unresolved order to its buyer and never stores a label, price or c
     };
     expect(rememberAttempt({ ...first, label: "PRIVATE" } as typeof first)).toBe(false);
     expect(rememberAttempt(first)).toBe(true);
-    expect([...store.values()].map((s) => JSON.parse(s))).toEqual([first]);
+    expect(sessionStorage.length).toBe(1);
+    expect(JSON.parse(sessionStorage.getItem(sessionStorage.key(0)!)!)).toEqual(first);
     expect(readAttempt(other)).toBeNull();
     expect(rememberAttempt({ ...first, requestId: randomUUID() })).toBe(false);
     const secondBuyer = { ...first, buyer: other, requestId: randomUUID() };
@@ -481,9 +477,9 @@ it("scopes an unresolved order to its buyer and never stores a label, price or c
     expect(readAttempt(user)).toBeNull();
     expect(rememberAttempt({ ...first, method: "stripe" })).toBe(true);
     forgetAttempt(user);
-    expect(store.size).toBe(0);
+    expect(sessionStorage.length).toBe(0);
   } finally {
-    vi.unstubAllGlobals();
+    sessionStorage.clear();
   }
 });
 
@@ -602,12 +598,7 @@ it("preserves a linked card after expiry or a missing reply and only continues o
 });
 
 it("never prepares another quote while the original card response is uncertain", async () => {
-  const store = new Map<string, string>();
-  vi.stubGlobal("sessionStorage", {
-    getItem: (key: string) => store.get(key) ?? null,
-    setItem: (key: string, value: string) => store.set(key, value),
-    removeItem: (key: string) => store.delete(key),
-  });
+  sessionStorage.clear();
   try {
     const attempt = {
       buyer: user,
@@ -646,6 +637,6 @@ it("never prepares another quote while the original card response is uncertain",
     expect(readAttempt(user)).toBeNull();
     expect(accountCalls.preparePackageOffers).not.toHaveBeenCalled();
   } finally {
-    vi.unstubAllGlobals();
+    sessionStorage.clear();
   }
 });

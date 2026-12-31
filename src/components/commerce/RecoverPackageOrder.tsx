@@ -90,7 +90,11 @@ export function RecoverPackageOrder({
           {card ? commercialCopy(locale).buy : getUiString(locale, "plans.catalogue.retry")}
         </Button>
         <a
-          href={"/payments?locale=" + locale + (linked ? "&order=" + linked : "")}
+          href={
+            "/payments?locale=" +
+            encodeURIComponent(locale) +
+            (linked ? "&order=" + encodeURIComponent(linked) : "")
+          }
           className="underline"
         >
           {w.orders}

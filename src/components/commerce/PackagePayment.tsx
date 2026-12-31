@@ -249,7 +249,7 @@ export function PackagePayment({
         </>
       )}
       {attempted && error && (
-        <a className="underline" href={"/payments?locale=" + locale}>
+        <a className="underline" href={"/payments?locale=" + encodeURIComponent(locale)}>
           {w.orders}
         </a>
       )}

@@ -1431,6 +1431,9 @@ async function packageOrderTrial(buyer: string, doc: string, proof: string) {
     await returnFunds(refund(nextMonth.payment, 9000, nextMonth.order));
     expect(await periods()).toHaveLength(0);
     expect(await accountLines()).toBe(0);
+    // The earlier trial deliberately covers the platform for 13 days.
+    // End that synthetic pause here so one new service starts immediately.
+    await sql`UPDATE billing.free_access_windows SET enabled=false WHERE enabled AND starts_at<=clock_timestamp()`;
     await buyMonth();
     const fresh = await periods();
     expect(fresh).toHaveLength(1);
@@ -1562,6 +1565,29 @@ async function packageOrderTrial(buyer: string, doc: string, proof: string) {
       (await sql`SELECT billing.package_coupon_uses(${coupon})::int AS used`)[0].used;
     expect(await usesNow()).toBe(1);
     await sql`SAVEPOINT coupon_unpaid`;
+    const proofForCoupon = randomUUID();
+    await attach(proofForCoupon, pair);
+    await actor(sql, admins[0]);
+    await command(sql, "review", {
+      id: pair,
+      status: "rejected",
+      reason: "Unreadable synthetic receipt",
+    });
+    await buyerContext(buyer);
+    expect(await usesNow()).toBe(1);
+    await sql`UPDATE billing.commerce_orders SET expires_at=clock_timestamp() WHERE id=${pair}`;
+    expect(await usesNow()).toBe(0);
+    await invalid(purchase, "P0001", "PACKAGE_ORDER_EXPIRED");
+    await actor(sql, admins[0]);
+    await invalid(
+      () => command(sql, "review", { id: pair, status: "more_info", reason: "Late review" }),
+      "P0001",
+      "PACKAGE_ORDER_EXPIRED",
+    );
+    await buyerContext(buyer);
+    await invalid(() => attach(randomUUID(), pair), "P0001", "COMMERCE_RECEIPT_ORDER_CLOSED");
+    expect(await usesNow()).toBe(0);
+    await sql`ROLLBACK TO SAVEPOINT coupon_unpaid`;
     await sql`UPDATE billing.commerce_orders SET created_at=now()-interval '4 days',
       expires_at=now()-interval '2 days' WHERE id=${pair}`;
     expect(await usesNow()).toBe(0);
@@ -1599,6 +1625,11 @@ async function packageOrderTrial(buyer: string, doc: string, proof: string) {
     };
     const originalPair = await periods();
     expect(originalPair).toHaveLength(3);
+    const [started] = await sql`SELECT count(*)::int AS n
+      FROM billing.package_periods(${buyer},${buyer}) p
+      JOIN billing.package_chosen_terms t ON t.source_line=p.source_line
+      WHERE t.selection_id=${joint} AND p.starts_at<=clock_timestamp()`;
+    expect(started.n).toBe(1);
     expect(await accountLines()).toBe(3);
     const checkDisplayed = async (refunded: number, cancelled: string[]) => {
       const expected = {

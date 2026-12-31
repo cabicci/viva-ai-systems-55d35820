@@ -51,7 +51,7 @@ BEGIN
  -- Count each selection once. An order being reviewed or bound in another
  -- transaction stays reserved. Check its evidence again AFTER locking it.
  FOR candidate IN
-   SELECT o.id,o.package_selection_id AS sid
+   SELECT o.id,o.package_selection_id AS sid,o.review_status
    FROM billing.package_confirmed_prices p
    JOIN billing.commerce_orders o ON o.package_selection_id=p.selection_id
    JOIN billing.package_deals d ON d.id=p.coupon_id AND d.revision=p.coupon_revision
@@ -64,7 +64,8 @@ BEGIN
      AND NOT EXISTS (SELECT FROM billing.commerce_orders x WHERE x.package_selection_id=p.selection_id AND x.id<>o.id)
    ORDER BY o.id FOR UPDATE OF o SKIP LOCKED
  LOOP
-   IF NOT EXISTS (SELECT FROM billing.commerce_receipts r WHERE r.order_id=candidate.id)
+   IF (candidate.review_status='rejected' OR
+       NOT EXISTS (SELECT FROM billing.commerce_receipts r WHERE r.order_id=candidate.id))
       AND NOT EXISTS (SELECT FROM billing.commerce_allocations a WHERE a.order_id=candidate.id)
       AND NOT EXISTS (SELECT FROM billing.commerce_provider_references f WHERE f.order_id=candidate.id
         AND NOT (f.provider='stripe' AND f.state='expired_unpaid' AND f.verified_at IS NOT NULL
@@ -156,6 +157,13 @@ BEGIN
  IF NEW.method='stripe' AND NEW.review_status NOT IN ('pending','expired','cancelled','confirmed','refunded')
  THEN RAISE EXCEPTION 'CARD_REVIEW_FORBIDDEN'; END IF;
  IF TG_OP='UPDATE' THEN
+   -- Once a rejected transfer times out, its receipt cannot become payable
+   -- after another buyer has used the released discount.
+   IF OLD.method IN ('instapay','bank','wallet') AND OLD.review_status='rejected'
+      AND OLD.expires_at<=clock_timestamp()
+      AND NEW.review_status NOT IN ('rejected','expired','cancelled')
+      AND NOT EXISTS (SELECT FROM billing.commerce_allocations a WHERE a.order_id=OLD.id)
+   THEN RAISE EXCEPTION 'PACKAGE_ORDER_EXPIRED'; END IF;
    -- Account erasure clears contact and parameters together. It never
    -- changes the payer, the selection, the method or the amount.
    IF ROW(NEW.user_id,NEW.original_minor,NEW.final_minor,NEW.currency,NEW.method,NEW.billing_interval)
