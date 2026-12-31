@@ -1,7 +1,7 @@
 import { guardPaymentLink, parsePaymentSearch } from "@/lib/commerce/payment-links";
 import { download } from "@/lib/commerce/admin-ui";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useState, useRef } from "react";
+import { lazy, Suspense, useState, useRef } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { requireAdminBeforeLoad } from "@/lib/admin-route-guard";
@@ -21,11 +21,15 @@ import { AdminEmailAccess } from "@/components/commerce/AdminEmailAccess";
 import { AdminFreeAccess } from "@/components/commerce/AdminFreeAccess";
 import {
   commerceAdminNavigation,
+  PACKAGE_EDITOR_ENABLED,
   COMMERCE_PAYMENT_FILTERS,
   type CommerceAdminView,
 } from "@/lib/commerce/admin-navigation";
 import { Select } from "@/components/commerce/AdminShared";
 import { exportCommerce } from "@/lib/commerce/report";
+const AdminPackages = lazy(async () => ({
+  default: (await import("@/components/commerce/AdminPackages")).AdminPackages,
+}));
 export const Route = createFileRoute("/admin/commerce")({
   head: () => ({
     meta: [
@@ -45,7 +49,8 @@ export const Route = createFileRoute("/admin/commerce")({
     ],
   }),
   validateSearch: parsePaymentSearch,
-  beforeLoad: ({ search }) => guardPaymentLink(requireAdminBeforeLoad, search.order, "admin"),
+  beforeLoad: ({ search }) =>
+    guardPaymentLink(requireAdminBeforeLoad, search.order, "admin", search.locale),
   component: CommerceAdminRoute,
 });
 function CommerceAdminRoute() {
@@ -152,7 +157,11 @@ function CommerceAdmin({ actorId, targetOrderId }: { actorId: string; targetOrde
         {selectedView.area !== "payments" && (
           <nav aria-label={navigation.viewLabel} className="flex flex-wrap gap-2 border-b pb-4">
             {(Object.keys(navigation.views) as CommerceAdminView[])
-              .filter((view) => navigation.views[view].area === selectedView.area)
+              .filter(
+                (view) =>
+                  navigation.views[view].area === selectedView.area &&
+                  (view !== "packages" || PACKAGE_EDITOR_ENABLED),
+              )
               .map((view) => (
                 <Button
                   key={view}
@@ -176,7 +185,7 @@ function CommerceAdmin({ actorId, targetOrderId }: { actorId: string; targetOrde
             <h2 className="text-lg font-semibold">{selectedView.title}</h2>
             <p className="max-w-3xl text-sm text-muted-foreground">{selectedView.description}</p>
           </div>
-          {tab !== "email-access" && tab !== "free-access" && (
+          {tab !== "email-access" && tab !== "free-access" && tab !== "packages" && (
             <Button variant="outline" onClick={() => void result.refetch()}>
               {w.refresh}
             </Button>
@@ -221,17 +230,26 @@ function CommerceAdmin({ actorId, targetOrderId }: { actorId: string; targetOrde
             )}
           </div>
         )}
-        {tab !== "email-access" && tab !== "free-access" && (error || result.error) && (
-          <p role="alert" className="text-destructive">
-            {error || navigation.loadFailed}
-          </p>
-        )}
+        {tab !== "email-access" &&
+          tab !== "free-access" &&
+          tab !== "packages" &&
+          (error || result.error) && (
+            <p role="alert" className="text-destructive">
+              {error || navigation.loadFailed}
+            </p>
+          )}
         {notice && <p role="status">{notice}</p>}
-        {tab !== "email-access" && tab !== "free-access" && result.isPending && (
-          <p role="status">{navigation.loading}</p>
-        )}
+        {tab !== "email-access" &&
+          tab !== "free-access" &&
+          tab !== "packages" &&
+          result.isPending && <p role="status">{navigation.loading}</p>}
         {tab === "email-access" && <AdminEmailAccess />}
         {tab === "free-access" && <AdminFreeAccess />}
+        {PACKAGE_EDITOR_ENABLED && tab === "packages" && (
+          <Suspense fallback={<p role="status">{navigation.loading}</p>}>
+            <AdminPackages key={actorId} actorId={actorId} />
+          </Suspense>
+        )}
         {data && !result.error && tab === "payments" && (
           <div className="flex items-center gap-3">
             <Button variant="outline" disabled={page === 0} onClick={() => setPage(page - 1)}>

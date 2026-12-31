@@ -1,6 +1,9 @@
 import type { SupportedLocale } from "@/lib/locale/types";
 
+// The protected administration command is installed independently of the sales switch.
+export const PACKAGE_EDITOR_ENABLED: boolean = true;
 export type CommerceAdminView =
+  | "packages"
   | "payments"
   | "offers"
   | "card-offers"
@@ -58,6 +61,13 @@ export function commerceAdminNavigation(locale: SupportedLocale) {
       description: en
         ? "Inspect and manage the access grants supported by this section."
         : "راجع منح الوصول التي يدعمها هذا القسم وأدرها.",
+    },
+    packages: {
+      area: "administration",
+      title: en ? "Packages" : "الباقات",
+      description: en
+        ? "Prepare and review a package without changing student access."
+        : "جهّز الباقة وراجعها من غير تغيير اشتراكات الطلاب.",
     },
     settings: {
       area: "administration",

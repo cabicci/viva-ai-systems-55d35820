@@ -1,0 +1,218 @@
+import type { ReactNode } from "react";
+import { LineLogo } from "@/components/site/LearningLines";
+import { Button } from "@/components/ui/button";
+import { useLocale } from "@/lib/locale/locale-context";
+import { LOCALE_META } from "@/lib/locale/types";
+import { getUiString, type UiStringKey } from "@/lib/locale/ui-strings";
+import { PAID_PURCHASES_PAUSED } from "@/lib/commerce/purchase-policy";
+import {
+  visiblePackages,
+  type PublishedOffers,
+  type DisplayPackage,
+} from "@/lib/commerce/catalog/package-display";
+
+type Props = {
+  source: PublishedOffers | "loading" | "error";
+  onRetry: () => void;
+  renderChoice?: (card: DisplayPackage) => ReactNode;
+  renderSelection?: (cards: DisplayPackage[]) => ReactNode;
+  selectionCount?: number;
+};
+const groups = [
+  ["track", "tracks"],
+  ["course", "courses"],
+  ["assistant", "assistant"],
+] as const;
+export type CatalogueLabel = LabelSuffix<UiStringKey>;
+type LabelSuffix<K> = K extends `plans.catalogue.${infer L}` ? L : never;
+
+export function PackageCatalogue({
+  source,
+  onRetry,
+  renderChoice,
+  renderSelection,
+  selectionCount,
+}: Props) {
+  const { locale } = useLocale();
+  const t = (key: CatalogueLabel) => getUiString(locale, `plans.catalogue.${key}`);
+  const meta = LOCALE_META[locale];
+  const view = typeof source === "string" ? null : visiblePackages(source, locale);
+  const ownPath =
+    view &&
+    new Set(
+      view.cards
+        .filter((c) => c.kind === "course")
+        .flatMap((c) => c.components.map((x) => x.target)),
+    ).size > 1;
+  const date = new Intl.DateTimeFormat(locale === "en" ? "en-GB" : "ar-EG-u-nu-latn", {
+    timeZone: "Africa/Cairo",
+    dateStyle: "medium",
+    timeStyle: "short",
+  });
+  return (
+    <main
+      id="main-content"
+      className="flex-1"
+      lang={meta.lang}
+      dir={meta.dir}
+      style={{ background: "var(--gradient-hero)" }}
+    >
+      <div className="mx-auto w-full max-w-7xl space-y-9 px-4 py-10 sm:px-6 md:py-16">
+        <header className="mx-auto max-w-3xl space-y-4 text-center">
+          <h1
+            id="package-plans-title"
+            tabIndex={-1}
+            className="text-3xl font-black tracking-tight text-foreground sm:text-5xl"
+          >
+            {t("title")}
+          </h1>
+          {view?.cards.length ? (
+            <p className="text-lg leading-relaxed text-muted-foreground">{t("intro")}</p>
+          ) : null}
+          {PAID_PURCHASES_PAUSED && (
+            <p className="rounded-2xl border border-primary/30 bg-card px-4 py-3 text-sm font-medium">
+              {t("paused")}
+            </p>
+          )}
+        </header>
+        {source === "loading" ? (
+          <p role="status" className="text-center">
+            {t("loading")}
+          </p>
+        ) : !view ? (
+          <div className="space-y-4 text-center">
+            <p role="alert">{t("failed")}</p>
+            <Button type="button" onClick={onRetry}>
+              {t("retry")}
+            </Button>
+          </div>
+        ) : (
+          <>
+            {view.incomplete && (
+              <p role="status" className="text-center">
+                {t("incomplete")}
+              </p>
+            )}
+            {!view.cards.length && !view.incomplete && (
+              <p role="status" className="text-center">
+                {t("empty")}
+              </p>
+            )}
+            {!!selectionCount && renderSelection && (
+              <div className="sticky top-20 z-10 flex justify-end pointer-events-none">
+                <a
+                  className="pointer-events-auto rounded-full bg-primary px-5 py-3 text-sm font-bold text-primary-foreground shadow-md focus-visible:outline-2 focus-visible:outline-offset-4"
+                  href="#package-choices"
+                >
+                  {t("goToChoices")} ({selectionCount})
+                </a>
+              </div>
+            )}
+            {groups.map(([kind, key]) => {
+              const list = view.cards.filter((c) => c.kind === kind);
+              if (!list.length) return null;
+              return (
+                <section key={kind} aria-labelledby={"package-" + key} className="space-y-5">
+                  <h2 className="text-2xl font-black" id={"package-" + key}>
+                    {t(key)}
+                  </h2>
+                  {kind === "course" && ownPath && (
+                    <div className="glass rounded-2xl border border-primary/30 p-5">
+                      <p className="font-bold text-primary">{t("own")}</p>
+                      <p className="mt-1">{t("custom")}</p>
+                    </div>
+                  )}
+                  {kind === "assistant" && (
+                    <p className="text-muted-foreground">{t("helperNote")}</p>
+                  )}
+                  <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">
+                    {list.map((c) => (
+                      <article
+                        key={c.packageId}
+                        aria-labelledby={"offer-" + c.packageId}
+                        className="flex min-w-0 flex-col gap-4 rounded-3xl border border-border bg-card p-5 shadow-sm [overflow-wrap:anywhere] sm:p-6"
+                      >
+                        {c.lines.length > 0 && (
+                          <div aria-hidden="true" className="flex flex-wrap items-center gap-3">
+                            {c.lines.map((l) => (
+                              <div key={l} className="w-32 max-w-full">
+                                <LineLogo line={l} />
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                        <div>
+                          {c.original && (
+                            <span className="text-sm text-muted-foreground">{t("original")}</span>
+                          )}
+                          <h3
+                            tabIndex={-1}
+                            dir="auto"
+                            id={"offer-" + c.packageId}
+                            className="text-xl font-black"
+                          >
+                            {c.name}
+                          </h3>
+                          <p
+                            dir="auto"
+                            className="mt-2 whitespace-pre-line leading-relaxed text-muted-foreground"
+                          >
+                            {c.description}
+                          </p>
+                        </div>
+                        <dl className="space-y-2 rounded-2xl bg-primary/[0.06] p-4">
+                          {c.terms.map((p) => (
+                            <div
+                              key={p.term}
+                              className="flex flex-wrap items-baseline justify-between gap-2"
+                            >
+                              <dt className="font-medium">{t(p.term)}</dt>
+                              <dd className="text-xl font-black tabular-nums text-primary">
+                                <bdi>{p.amount}</bdi>
+                              </dd>
+                            </div>
+                          ))}
+                        </dl>
+                        {c.partial && <p className="font-semibold">{t("partial")}</p>}
+                        <ul className="list-disc space-y-2 ps-5 marker:text-primary">
+                          {c.components.map((x) => (
+                            <li key={x.target}>
+                              <bdi>{x.name}</bdi>
+                              {x.throughMs != null && (
+                                <span className="block text-sm font-medium">
+                                  {t("free")}{" "}
+                                  <time dateTime={new Date(x.throughMs).toISOString()}>
+                                    {date.format(x.throughMs)}
+                                  </time>{" "}
+                                  {t("clock")}
+                                </span>
+                              )}
+                            </li>
+                          ))}
+                          {c.rights.videos && <li>{t("videos")}</li>}
+                          {c.rights.reviews && <li>{t("reviews")}</li>}
+                          {c.rights.monthlyQuestions > 0 && (
+                            <li>
+                              {t("questions")}{" "}
+                              <strong>
+                                {c.rights.monthlyQuestions.toLocaleString(
+                                  locale === "en" ? "en" : "ar-EG-u-nu-latn",
+                                )}
+                              </strong>
+                            </li>
+                          )}
+                        </ul>
+                        {renderChoice && <div className="mt-auto">{renderChoice(c)}</div>}
+                      </article>
+                    ))}
+                  </div>
+                </section>
+              );
+            })}
+            {renderSelection?.(view.cards)}
+          </>
+        )}
+      </div>
+    </main>
+  );
+}

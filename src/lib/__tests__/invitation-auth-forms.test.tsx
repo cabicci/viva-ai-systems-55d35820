@@ -178,7 +178,7 @@ describe("direct invitation page", () => {
   it("keeps rejecting the old order=null URL instead of weakening the payment guard", () => {
     const previous = defaultStringifySearch({ locale: "ar-Gulf", order: null });
     expect(previous).toContain("order=null");
-    expect(paymentDestination(previous)).toEqual({ invalidOrder: true });
+    expect(paymentDestination(previous)).toEqual({ locale: "ar-Gulf", invalidOrder: true });
   });
 
   describe.each(["ar-Gulf", "en"])("accepted invitations in %s", (locale) => {
@@ -208,7 +208,7 @@ describe("direct invitation page", () => {
             ]
           : [["locale", locale]],
       );
-      expect(paymentDestination(url.search)).toEqual({ order: order ?? undefined });
+      expect(paymentDestination(url.search)).toEqual({ locale, order: order ?? undefined });
     });
   });
 

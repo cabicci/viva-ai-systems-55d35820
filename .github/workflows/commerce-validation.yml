@@ -7,6 +7,7 @@ on:
       - "src/routes/*commerce*"
       - "src/routes/payments.tsx"
       - "drizzle/proposed/monthly_paid_start.sql"
+      - "drizzle/proposed/package_*.sql"
       - "supabase/migrations/20261004*commerce*"
       - "scripts/email-access/**"
       - "scripts/free-access/**"
@@ -73,8 +74,11 @@ jobs:
           const cases = months.flatMap((f) => f.assertionResults);
           const complete = cases.filter((t) => t.status === "passed");
           console.log("Monthly transfer concurrency:", complete.length, "passed of", cases.length);
-          if (months.length !== 1 || cases.length !== 8 || new Set(complete.map((t) => t.title)).size !== 8) {
-            throw new Error("Expected competing card and transfer starts, both transfer orderings, rollback, both award races, 41 paid balances and both eligible operator orderings on disposable PostgreSQL 17.");
+          const packageRace = complete.filter((t) => t.title === "serializes package activations for one beneficiary across two real sessions");
+          const existing = complete.filter((t) => !packageRace.includes(t));
+          if (months.length !== 1 || cases.length !== 9 || complete.length !== 9 || packageRace.length !== 1 ||
+              new Set(existing.map((t) => t.title)).size !== 8) {
+            throw new Error("Expected competing card and transfer starts, both transfer orderings, rollback, both award races, 41 paid balances and both eligible operator orderings plus two competing package activations on disposable PostgreSQL 17.");
           }
           JS
         env:

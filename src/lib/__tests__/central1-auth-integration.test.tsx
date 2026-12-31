@@ -619,10 +619,16 @@ describe("central1 auth integration", () => {
       error: null,
     });
     await renderAt("/pricing");
+    for (const legal of ["privacy", "terms"]) {
+      expect(await screen.findByRole("link", { name: "pricing.legal." + legal })).toHaveAttribute(
+        "href",
+        "/" + legal + "?locale=en",
+      );
+    }
     await waitFor(() =>
       expect(screen.getByRole("link", { name: "pricing.cta.startFree" })).toHaveAttribute(
         "href",
-        signedIn ? "/dashboard" : "/signup",
+        signedIn ? "/dashboard?locale=en" : "/signup?locale=en",
       ),
     );
   });

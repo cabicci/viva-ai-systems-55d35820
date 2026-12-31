@@ -1,0 +1,283 @@
+// @vitest-environment node
+import "@/lib/commerce/connected-month-dom";
+import { randomUUID } from "node:crypto";
+import { StrictMode } from "react";
+import { render, cleanup, fireEvent, within, act, waitFor } from "@testing-library/react";
+import { afterEach, it, expect, vi } from "vitest";
+import { SUPPORTED_LOCALES, type SupportedLocale } from "@/lib/locale/types";
+import { getUiString } from "@/lib/locale/ui-strings";
+import { packagePrice, type PackageDraft } from "@/lib/commerce/catalog/package-editor";
+import { selectPackages, type PackageChoice } from "@/lib/commerce/catalog/package-selection";
+import { packageReview, type PackageReview } from "@/lib/commerce/catalog/package-review";
+import { emptyPolicy } from "@/lib/commerce/catalog/package-rates";
+import { PackagePicker, type PickerProps } from "./PackagePicker";
+const settings = vi.hoisted(() => ({ locale: "en" as SupportedLocale }));
+vi.mock("@/lib/locale/locale-context", () => ({ useLocale: () => settings }));
+afterEach(() => {
+  cleanup();
+  settings.locale = "en";
+});
+const user = randomUUID(),
+  child = randomUUID(),
+  other = randomUUID();
+const recipients = [
+  { id: user, name: "Account" },
+  { id: child, name: "Leila" },
+  { id: other, name: "Omar" },
+];
+const ctx = {
+  person: user,
+  market: "EG",
+  currency: "EGP",
+  authorizedBeneficiaries: [user, child, other],
+  nowMs: 100,
+};
+function offer(name: string, lines: PackageDraft["lines"], courses: string[] = []) {
+  const prices = courses.length
+    ? [packagePrice("EGP", "permanent", "80")]
+    : [packagePrice("EGP", "month", "10"), packagePrice("EGP", "year", "100")];
+  return {
+    packageId: randomUUID(),
+    revision: 1,
+    draft: {
+      name,
+      description: "Practice",
+      lines,
+      courses,
+      prices,
+      rights: { videos: true, reviews: false, monthlyQuestions: 0 },
+    },
+  };
+}
+const first = "curriculum:technical:A",
+  second = "curriculum:academic:B";
+const ai = offer("Skills", ["ai"]),
+  tech = offer("Tech", ["technical"]),
+  kids = offer("Junior", ["kids"]),
+  one = offer("Workshop", [], [first]),
+  two = offer("Foundation", [], [second]),
+  both = offer("Combined", [], [first, second]);
+const rows = [ai, tech, kids, one, two, both];
+const names = (name: string) => ({ en: name, "ar-MSA": name, "ar-Gulf": name, "ar-EG": name });
+const source = {
+  rows,
+  market: "EG" as const,
+  nowMs: 100,
+  windows: [],
+  courses: { [first]: names("Craft"), [second]: names("Study") },
+};
+const read = (choices: PackageChoice[]) => packageReview(selectPackages(rows, choices, ctx));
+const base: PickerProps = {
+  source,
+  principal: user,
+  recipients,
+  review: async (choices) => read(choices),
+  snapshot: "original",
+  onRetry: vi.fn(),
+};
+const ready = "Your choices work together.";
+function mount(props: PickerProps) {
+  const ui = render(
+    <StrictMode>
+      <PackagePicker {...props} />
+    </StrictMode>,
+  );
+  const card = (name: string) => within(ui.getByRole("article", { name }));
+  const add = (name: string, term = "Monthly") =>
+    fireEvent.click(card(name).getByRole("button", { name: "Add to my choices · " + term }));
+  const cart = () => within(ui.getByRole("region", { name: "My choices" }));
+  return {
+    ui,
+    card,
+    cart,
+    add,
+    refresh: (next: PickerProps) =>
+      ui.rerender(
+        <StrictMode>
+          <PackagePicker {...next} />
+        </StrictMode>,
+      ),
+  };
+}
+it("replaces the term, changes a child, keeps the other rows and removes exactly one choice", async () => {
+  const review = vi.fn(base.review);
+  const { ui, add, cart, card } = mount({ ...base, review });
+  add("Skills");
+  await ui.findByText(ready);
+  expect(review).toHaveBeenCalledTimes(1);
+  fireEvent.change(cart().getByRole("combobox", { name: "Period" }), { target: { value: "year" } });
+  await ui.findByText(ready);
+  expect(review).toHaveBeenLastCalledWith([
+    { packageId: ai.packageId, revision: 1, term: "year", beneficiaryId: user },
+  ]);
+  add("Tech");
+  await ui.findByText(ready);
+  add("Junior");
+  await ui.findByText(ready);
+  const childChoice = cart().getByRole("combobox", { name: "Who is this for?" });
+  expect(within(childChoice).queryByText("Myself")).toBeNull();
+  fireEvent.change(childChoice, { target: { value: other } });
+  await ui.findByText(ready);
+  expect(cart().getByRole("button", { name: "Remove Junior Omar" })).toBeTruthy();
+  const option = card("Junior").getByRole("combobox");
+  fireEvent.change(option, { target: { value: child } });
+  add("Junior");
+  await ui.findByText(ready);
+  expect(review.mock.calls.at(-1)?.[0].map((x) => x.beneficiaryId)).toEqual([
+    user,
+    user,
+    other,
+    child,
+  ]);
+  fireEvent.click(cart().getByRole("button", { name: "Remove Junior Leila" }));
+  await ui.findByText(ready);
+  expect(review.mock.calls.at(-1)?.[0].map((x) => x.beneficiaryId)).toEqual([user, user, other]);
+  expect(ui.container.querySelector("form")).toBeNull();
+});
+it("keeps a private title outside the quote and drops the path when a course is removed", async () => {
+  const review = vi.fn(base.review);
+  const { ui, add, cart } = mount({ ...base, review });
+  add("Workshop", "Permanent access");
+  await ui.findByText(ready);
+  expect(ui.queryByRole("textbox")).toBeNull();
+  add("Foundation", "Permanent access");
+  const field = await ui.findByRole("textbox", { name: "Name your path · Myself" });
+  expect(field.getAttribute("maxlength")).toBe("48");
+  field.focus();
+  expect(document.activeElement).toBe(field);
+  fireEvent.change(field, { target: { value: "My new path" } });
+  expect(cart().getByText("My new path")).toBeTruthy();
+  fireEvent.change(field, { target: { value: "  " } });
+  expect(cart().getByText("My own path")).toBeTruthy();
+  expect(review).toHaveBeenCalledTimes(2);
+  fireEvent.click(cart().getByRole("button", { name: "Remove Foundation Myself" }));
+  await ui.findByText(ready);
+  expect(ui.queryByRole("textbox")).toBeNull();
+  fireEvent.click(cart().getByRole("button", { name: "Remove Workshop Myself" }));
+  expect(ui.queryByRole("region", { name: "My choices" })).toBeNull();
+  expect(review).toHaveBeenCalledTimes(3);
+});
+it("marks only conflicts, rejects changed offers and forgets the old account", async () => {
+  const { ui, cart, add, refresh } = mount(base);
+  add("Skills");
+  add("Tech");
+  add("Workshop", "Permanent access");
+  const issue = "These choices overlap for the same person. Remove one.";
+  expect(await ui.findAllByText(issue)).toHaveLength(2);
+  const li = cart().getByRole("button", { name: "Remove Skills Myself" }).closest("li")!;
+  expect(within(li).queryByText(issue)).toBeNull();
+  fireEvent.click(cart().getByRole("button", { name: "Remove Tech Myself" }));
+  await ui.findByText(ready);
+  refresh({
+    ...base,
+    source: { ...source, rows: [{ ...ai, revision: 2 }, one] },
+    snapshot: "changed",
+  });
+  expect(ui.queryByText(ready)).toBeNull();
+  expect(ui.getByText(/This offer changed/)).toBeTruthy();
+  refresh({ ...base, principal: other });
+  expect(ui.queryByRole("region", { name: "My choices" })).toBeNull();
+});
+it("ignores late responses, permits retry and detects ownership from the service", async () => {
+  let release!: (r: PackageReview) => void;
+  const pending = new Promise<PackageReview>((resolve) => {
+    release = resolve;
+  });
+  const review = vi
+    .fn(base.review)
+    .mockReturnValueOnce(pending)
+    .mockRejectedValueOnce(new Error("offline"));
+  const { ui, add, refresh, cart } = mount({ ...base, review });
+  add("Workshop", "Permanent access");
+  await waitFor(() => expect(review).toHaveBeenCalledTimes(1));
+  add("Skills");
+  fireEvent.click(await ui.findByRole("button", { name: "Try again" }));
+  await ui.findByText(ready);
+  await act(async () => {
+    release({ ok: false, reason: "invalid_beneficiary", indices: [0] });
+    await pending;
+  });
+  expect(ui.getByText(ready)).toBeTruthy();
+  const next: PickerProps = {
+    ...base,
+    snapshot: "owned",
+    review: async (choices) =>
+      packageReview(
+        selectPackages(rows, choices, ctx, {
+          ...emptyPolicy,
+          owned: [{ beneficiaryId: user, course: first }],
+        }),
+      ),
+  };
+  refresh(next);
+  expect(ui.queryByText(ready)).toBeNull();
+  expect(await cart().findByText(/Already owned/)).toBeTruthy();
+  fireEvent.click(cart().getByRole("button", { name: "Remove Workshop Myself" }));
+  add("Combined", "Permanent access");
+  expect(await ui.findByText(/You already own part/)).toBeTruthy();
+  expect(ui.queryByText(ready)).toBeNull();
+});
+it.each(SUPPORTED_LOCALES)(
+  "shows only eligible choices and a localized path title in %s",
+  async (locale) => {
+    settings.locale = locale;
+    const { ui, card } = mount({ ...base, recipients: recipients.slice(0, 1) });
+    expect(card("Junior").queryByRole("button")).toBeNull();
+    const btn = card("Combined").getByRole("button");
+    btn.focus();
+    expect(document.activeElement).toBe(btn);
+    fireEvent.click(btn);
+    const input = await ui.findByRole("textbox");
+    expect(input.getAttribute("placeholder")).toBe(getUiString(locale, "plans.catalogue.own"));
+    expect(ui.getByText(getUiString(locale, "plans.catalogue.ready"))).toBeTruthy();
+  },
+);
+
+it("keeps a title only for the reviewed courses and restores keyboard focus after removal", async () => {
+  const third = "curriculum:academic:C";
+  const alternative = offer("Next", [], [third]);
+  const catalog = [...rows, alternative];
+  const review = vi.fn(async (choices: PackageChoice[]) =>
+    packageReview(selectPackages(catalog, choices, ctx)),
+  );
+  const { ui, add, cart } = mount({
+    ...base,
+    source: {
+      ...source,
+      rows: catalog,
+      courses: { ...source.courses, [third]: names("Next course") },
+    },
+    review,
+    renderReviewed: (value) => <output data-testid="parent">{JSON.stringify(value)}</output>,
+  });
+
+  const output = () => JSON.parse(ui.getByTestId("parent").textContent!);
+  add("Workshop", "Permanent access");
+  add("Foundation", "Permanent access");
+  const name = await ui.findByRole("textbox");
+  fireEvent.change(name, { target: { value: "  First path  " } });
+  expect(output().titles).toEqual([{ beneficiaryId: user, label: "First path" }]);
+  expect(JSON.stringify(review.mock.calls)).not.toContain("First path");
+  add("Skills");
+  await ui.findByText(ready);
+  expect(output().titles[0].label).toBe("First path");
+  const remove = (label: string) =>
+    fireEvent.click(cart().getByRole("button", { name: "Remove " + label + " Myself" }));
+  remove("Foundation");
+  expect(document.activeElement?.id).toBe("choices-title");
+  await ui.findByText(ready);
+  expect(output().titles).toEqual([]);
+  add("Next", "Permanent access");
+  expect(((await ui.findByRole("textbox")) as HTMLInputElement).value).toBe("");
+  expect(output().titles[0].label).toBeNull();
+  fireEvent.change(ui.getByRole("textbox"), { target: { value: "Second path" } });
+  remove("Skills");
+  remove("Next");
+  remove("Workshop");
+  expect(document.activeElement?.id).toBe("offer-" + one.packageId);
+  expect(ui.queryByTestId("parent")).toBeNull();
+  add("Workshop", "Permanent access");
+  add("Next", "Permanent access");
+  expect(((await ui.findByRole("textbox")) as HTMLInputElement).value).toBe("");
+  expect(output().titles[0].label).toBeNull();
+});

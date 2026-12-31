@@ -22,7 +22,7 @@ const state = vi.hoisted(() => ({
 vi.mock("@tanstack/react-router", () => ({
   createFileRoute: () => (options: { component: ComponentType }) => {
     state.Page = options.component;
-    return { ...options, useSearch: () => ({ order: state.order }) };
+    return { ...options, useSearch: () => ({ order: state.order, locale: state.locale }) };
   },
   useNavigate: () => state.navigate,
   Link: ({ children, to }: { children: ReactNode; to: string }) => <a href={to}>{children}</a>,
@@ -106,14 +106,40 @@ it("keeps focus on the same main landmark when authentication finishes", () => {
 });
 it("redirects a signed-out visitor without mounting protected orders", () => {
   state.user = null;
-  state.order = "synthetic-order";
+  state.order = "00000000-0000-4000-8000-000000000009";
   setup();
 
   expect(screen.getByRole("main")).toHaveAttribute("id", "main-content");
   expect(screen.queryByRole("heading", { name: "Orders" })).toBeNull();
   expect(state.navigate).toHaveBeenCalledWith({
     to: "/login",
-    search: { order: "synthetic-order", paymentView: "customer" },
+    search: {
+      order: "00000000-0000-4000-8000-000000000009",
+      paymentView: "customer",
+      locale: "en",
+    },
+    replace: true,
+  });
+  expect(state.command).not.toHaveBeenCalled();
+});
+it("does not carry a malformed order into sign-in after hydration", () => {
+  state.user = null;
+  state.order = "not-a-uuid";
+  setup();
+  expect(state.navigate).toHaveBeenCalledWith({
+    to: "/login",
+    search: { locale: "en" },
+    replace: true,
+  });
+  expect(state.command).not.toHaveBeenCalled();
+});
+it("keeps the language when a session expires without an order", () => {
+  state.user = null;
+  state.locale = "ar-Gulf";
+  setup();
+  expect(state.navigate).toHaveBeenCalledWith({
+    to: "/login",
+    search: { locale: "ar-Gulf" },
     replace: true,
   });
   expect(state.command).not.toHaveBeenCalled();

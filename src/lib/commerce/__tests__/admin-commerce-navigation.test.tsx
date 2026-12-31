@@ -33,7 +33,8 @@ vi.mock("@/lib/admin-route-guard", () => ({
 }));
 vi.mock("@/lib/commerce/payment-links", () => ({
   parsePaymentSearch: (x: unknown) => x,
-  guardPaymentLink: (guard: any, order: unknown, audience: unknown) => guard(order, audience),
+  guardPaymentLink: (guard: any, order: unknown, audience: unknown, locale?: string) =>
+    guard(order, audience, locale),
 }));
 vi.mock("@/lib/commerce/admin-ui", () => ({ download: vi.fn() }));
 vi.mock("@/lib/commerce/report", () => ({ exportCommerce: () => "synthetic-export" }));
@@ -91,6 +92,9 @@ vi.mock("@/components/commerce/AdminEmailAccess", () => ({
 vi.mock("@/components/commerce/AdminFreeAccess", () => ({
   AdminFreeAccess: () => <div data-testid="free-access">Access grants</div>,
 }));
+vi.mock("@/components/commerce/AdminPackages", () => ({
+  AdminPackages: ({ actorId }: { actorId: string }) => <div data-testid="packages">{actorId}</div>,
+}));
 vi.mock("@/components/commerce/AdminSettings", () => ({
   AdminSettings: () => <div data-testid="settings">Instructions</div>,
 }));
@@ -126,6 +130,16 @@ function show() {
   return render(<Page />);
 }
 const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+
+it("opens packages only when selected and passes the current administrator", async () => {
+  show();
+  click("Settings and history");
+  expect(screen.queryByTestId("packages")).toBeNull();
+  click("Packages");
+  expect((await screen.findByTestId("packages")).textContent).toBe("synthetic-admin");
+  click("Payment instructions");
+  expect(screen.queryByTestId("packages")).toBeNull();
+});
 
 it("presents four primary areas and mounts only the selected functional view", () => {
   show();
@@ -207,7 +221,9 @@ it("preserves target-order forwarding and the existing admin guard wiring", asyn
   show();
   expect(screen.getByTestId("payments").textContent).toContain("target:synthetic-order");
   await h.beforeLoad({ search: { order: "synthetic-order" } });
-  expect(h.guard).toHaveBeenCalledWith("synthetic-order", "admin");
+  expect(h.guard).toHaveBeenCalledWith("synthetic-order", "admin", undefined);
+  await h.beforeLoad({ search: { locale: "en" } });
+  expect(h.guard).toHaveBeenLastCalledWith(undefined, "admin", "en");
 });
 it("communicates loading rather than a successful empty response", () => {
   h.data = undefined;
