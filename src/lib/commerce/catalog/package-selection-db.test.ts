@@ -1,7 +1,14 @@
 // @vitest-environment node
+import {
+  recordedQuestionProvider,
+  questionRpcFailure,
+  runMeteredQuestion,
+} from "../../../../supabase/functions/assistant-runtime/question-metering";
+import { curriculumQuestionRpc } from "../../billing/curriculum-question-rpc";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { beforeAll, afterAll, describe, it, expect } from "vitest";
+import { cardInstallation, withdrawCardExecution } from "./package-cards.fixture";
 import { cardList, cardReceipt, discountAction } from "./package-discounts";
 import { openDatabase } from "../connected-month-database";
 import { setupChild, allowAssistant, questionFixture } from "./package-family.fixture";
@@ -9,6 +16,7 @@ import { packagePrice, type PackageDraft } from "./package-editor";
 import type { PackagePolicy } from "./package-rates";
 import { confirmedTerms, selectPackages, type PackageChoice } from "./package-selection";
 import { packageReview } from "./package-review";
+import { accountQuotations } from "./package-quote-rpc.server";
 import { quotationsForSession } from "./package-quotation.server";
 import { membershipsForSession } from "./package-memberships.server";
 import { accountView } from "./package-account";
@@ -51,7 +59,7 @@ async function seed(
 ) {
   const packageId = randomUUID();
   const permanent = courses.length > 0 && (!amounts || amounts[0].term === "permanent");
-  const draft: PackageDraft = {
+  const draft = {
     name: "Selection",
     description: "Trial",
     lines,
@@ -205,6 +213,461 @@ describe("one private selection from the current catalogue", () => {
     );
     return rows[0].v;
   }
+  // Use the real lesson runtime, service role and proposed routing, with a synthetic provider.
+  async function exerciseQuestionRoute() {
+    await db.exec(read("question_route"));
+    const functions = [
+      "public.package_assistant_question_balance(uuid,text,text,text,text,uuid)",
+      "public.package_reserve_assistant_question(uuid,text,text,text,text,uuid,uuid,text)",
+      "public.package_assistant_question_provider_attempt(uuid,uuid,text,text,uuid,text)",
+      "public.package_settle_assistant_question(uuid,uuid,text,text,jsonb)",
+      "public.package_assistant_question_delivery(uuid,uuid,text)",
+    ];
+    const rights = async () =>
+      (
+        await db.query(
+          `SELECT r, f FROM unnest(ARRAY['anon','authenticated','service_role']) t(r)
+        CROSS JOIN unnest($1::text[]) s(f) WHERE has_function_privilege(r,f,'EXECUTE') ORDER BY f`,
+          [functions],
+        )
+      ).rows;
+    expect(await rights()).toEqual([]);
+    await db.exec("GRANT EXECUTE ON FUNCTION " + functions.join(",") + " TO service_role");
+    expect(await rights()).toEqual([...functions].sort().map((f) => ({ r: "service_role", f })));
+    const balance = (who: string) =>
+      asService(
+        "SELECT public.package_assistant_question_balance($1,'academic','AC-FUTURE','first','en',NULL) AS v",
+        [who],
+      );
+    expect(await balance(sibling)).toEqual(
+      await asService(
+        "SELECT public.assistant_question_balance($1,'academic','AC-FUTURE',NULL) AS v",
+        [sibling],
+      ),
+    );
+    expect(await balance(user)).toMatchObject({
+      access_allowed: true,
+      monthly_remaining: 20,
+      package_source: true,
+    });
+    const call = curriculumQuestionRpc(async (name, a) => {
+      let output: unknown;
+      const ids = [a.p_user_id, a.p_request_id, a.p_fingerprint];
+      if (name === "package_reserve_assistant_question") {
+        output = await asService(
+          "SELECT public.package_reserve_assistant_question($1,$2,$3,$4,$5,$6,$7,$8) AS v",
+          [
+            a.p_user_id,
+            a.p_area,
+            a.p_course,
+            a.p_lesson,
+            a.p_locale,
+            a.p_child_id,
+            a.p_request_id,
+            a.p_fingerprint,
+          ],
+        );
+      } else if (name === "package_assistant_question_provider_attempt") {
+        output = await asService(
+          "SELECT public.package_assistant_question_provider_attempt($1,$2,$3,$4,$5,$6) AS v",
+          [...ids, a.p_model, a.p_attempt_id, a.p_status],
+        );
+      } else if (name === "package_settle_assistant_question") {
+        output = await asService(
+          "SELECT public.package_settle_assistant_question($1,$2,$3,$4,$5::jsonb) AS v",
+          [...ids, a.p_outcome, JSON.stringify(a.p_response)],
+        );
+      } else if (name === "kids_ai_consent_context") {
+        output = await asService("SELECT public.kids_ai_consent_context($1,$2) AS v", [
+          a.p_user,
+          a.p_profile,
+        ]);
+      } else if (name === "package_assistant_question_delivery") {
+        try {
+          output = await asService(
+            "SELECT public.package_assistant_question_delivery($1,$2,$3) AS v",
+            ids,
+          );
+        } catch (error) {
+          return questionRpcFailure(error);
+        }
+      } else throw new Error("Unexpected routing " + name);
+      return { ok: true, data: output as Record<string, unknown> };
+    });
+    const identity = {
+      userId: user,
+      area: "academic" as const,
+      course: "AC-FUTURE",
+      lesson: "first",
+      locale: "en",
+      childId: null,
+      query: "Example",
+      requestId: randomUUID(),
+    };
+    let runs = 0;
+    const ask = (
+      requestId: string,
+      fail = false,
+      childId: string | null = null,
+      beforeSettlement?: () => Promise<unknown>,
+    ) =>
+      runMeteredQuestion(
+        childId
+          ? { ...identity, requestId, childId, area: "kids", course: "K-ONE" }
+          : { ...identity, requestId },
+        call,
+        async (fingerprint) => {
+          runs++;
+          const answer = await recordedQuestionProvider(
+            call,
+            { userId: user, requestId, fingerprint },
+            "synthetic-only",
+            async () => {
+              if (fail) throw new Error("offline");
+              return "synthetic";
+            },
+          );
+          await beforeSettlement?.();
+          return {
+            status: 200,
+            body: { answer },
+            outcome: "answered",
+            proof: [{ lessonId: "first" }],
+          };
+        },
+        async (response) => response.body.answer === "synthetic",
+      );
+    const reply = await ask(identity.requestId);
+    expect(reply).toMatchObject({
+      status: 200,
+      body: { answer: "synthetic", chargedUnits: 1, balance: { monthly_remaining: 19 } },
+    });
+    expect(await ask(identity.requestId)).toMatchObject({
+      status: 200,
+      body: { answer: "synthetic", replay: true, balance: { monthly_remaining: 19 } },
+    });
+    expect(runs).toBe(1);
+    expect(await ask(randomUUID(), true)).toMatchObject({ status: 503, body: { chargedUnits: 0 } });
+    expect(await balance(user)).toMatchObject({ monthly_remaining: 19 });
+    expect(await usage()).toEqual([{ used: 1, reserved: 0, unit_limit: 20 }]);
+    // Reuse the credited academic question. A free window may not spend the other 19.
+    await isolated(async () => {
+      const beginFree = () =>
+        db.exec(`INSERT INTO billing.free_access_windows(title,targets,starts_at,ends_at,enabled,assistant_questions,created_at,updated_at)
+          VALUES ('Free questions',ARRAY['line:academic'],now()-interval '1 hour',now()+interval '1 day',true,2,now()-interval '1 hour',now()-interval '1 hour')`);
+      const interrupted = await ask(randomUUID(), false, null, beginFree);
+      expect(interrupted).toMatchObject({ status: 403, body: { chargedUnits: 0 } });
+      expect(interrupted.body).not.toHaveProperty("answer");
+      expect(await questionSources()).toMatchObject([{ origin: "campaign", remaining: 2 }]);
+      expect(await ask(identity.requestId)).toMatchObject({ status: 200, body: { replay: true } });
+      expect(await ask(randomUUID())).toMatchObject({ status: 200, body: { chargedUnits: 1 } });
+      expect(await questionSources()).toMatchObject([{ origin: "campaign", remaining: 1 }]);
+      expect(await usage()).toEqual([{ used: 1, reserved: 0, unit_limit: 20 }]);
+    });
+    await isolated(async () => {
+      const first = await setupChild(db, user);
+      const second = (
+        await db.query<{ id: string }>(
+          "SELECT public.kids_parent_create_consented_profile('Second','level-1',id,true) AS id FROM public.kids_consent_policies WHERE country_code='EG' AND version='synthetic'",
+        )
+      ).rows[0].id;
+      const issued = cardReceipt.parse(await cardCommand(issueInput(await seed(["kids"]))));
+      const card = cardList
+        .parse(await cardCommand({ action: "list" }))
+        .find((x) => x.id === issued.id)!;
+      const parent = () =>
+        db.query(
+          "SELECT set_config('request.jwt.claim.sub',$1,true),set_config('request.jwt.claim.role','authenticated',true),set_config('request.jwt.claim.aal','aal1',true)",
+          [user],
+        );
+      await parent();
+      const quote = (
+        await db.query<{ v: { quoteId: string; family: boolean; totalMinor: number } }>(
+          "SELECT public.package_discount_prepare($1,NULL) AS v",
+          [card.code],
+        )
+      ).rows[0].v;
+      expect(quote).toMatchObject({ family: true, totalMinor: 0 });
+      await db.query("SELECT public.package_discount_confirm($1)", [quote.quoteId]);
+      const { event, notice, rows } = await allowAssistant(db, first);
+      await db.query("SELECT public.kids_parent_accept_ai_consent($1,$2,'en',$3,$4,true)", [
+        second,
+        notice,
+        rows[0].hash,
+        randomUUID(),
+      ]);
+      const askChild = (requestId: string) => ask(requestId, false, first);
+      const id = randomUUID();
+      const before = runs;
+      expect(await askChild(id)).toMatchObject({
+        status: 200,
+        body: { answer: "synthetic", chargedUnits: 1 },
+      });
+      expect(await askChild(id)).toMatchObject({
+        status: 200,
+        body: { answer: "synthetic", replay: true },
+      });
+      expect(await questionSources(user, first, "kids", "K-ONE")).toMatchObject([
+        { remaining: 19 },
+      ]);
+      expect(await questionSources(user, second, "kids", "K-ONE")).toMatchObject([
+        { remaining: 20 },
+      ]);
+      const interrupted = await ask(randomUUID(), false, first, async () => {
+        await parent();
+        await db.query("SELECT public.kids_parent_withdraw_ai_consent($1,$2,$3)", [
+          first,
+          event,
+          randomUUID(),
+        ]);
+      });
+      expect(interrupted.status).toBe(403);
+      expect(interrupted.body).not.toHaveProperty("answer");
+      expect(await usage()).toEqual(Array(2).fill({ used: 1, reserved: 0, unit_limit: 20 }));
+      for (const request of [id, randomUUID()]) {
+        const denied = await askChild(request);
+        expect(denied.status).toBe(403);
+        expect(denied.body).not.toHaveProperty("answer");
+      }
+      expect(runs).toBe(before + 2);
+      expect(await canRead(user, first, "kids", "K-ONE")).toBe(true);
+      expect(await questionSources(user, first, "kids", "K-ONE")).toEqual([]);
+      expect(await questionSources(user, second, "kids", "K-ONE")).toMatchObject([
+        { remaining: 20 },
+      ]);
+      expect(await balance(user)).toMatchObject({ monthly_remaining: 19 });
+    });
+    await db.exec(read("question_route.rollback"));
+    expect(await usage()).toEqual([{ used: 1, reserved: 0, unit_limit: 20 }]);
+  }
+  async function exercisePackageRelease() {
+    await db.exec(read("checkout.rollback"));
+    await db.query(
+      readFileSync("drizzle/migrations/0103_package_public_prices.sql", "utf8").replace(
+        /\r\n/g,
+        "\n",
+      ),
+    );
+    const original = await currentReaders();
+    const sql = readFileSync("drizzle/migrations/0104_package_commerce.sql", "utf8").replace(
+      /\r\n/g,
+      "\n",
+    );
+    const layers = [
+      "access",
+      "questions",
+      "curriculum",
+      "question_route",
+      "discounts",
+      "checkout",
+      "month_order",
+      "month_refunds",
+      "quote_route",
+      "stripe_risk",
+    ];
+    for (const layer of layers) {
+      expect(sql).toContain(read(layer).replace(/\r\n/g, "\n").trim());
+    }
+    // Install the same single statement as the platform. Its final checks reject
+    // any missing grant, excessive privilege or open paid order route.
+    await db.query(sql);
+    expect((await db.query("SELECT enabled FROM billing.package_order_control")).rows).toEqual([
+      { enabled: false },
+    ]);
+    await isolated(async () => {
+      await db.exec("SET LOCAL ROLE authenticated");
+      expect(cardList.parse(await cardCommand({ action: "list" }))).toEqual([]);
+    });
+    for (const layer of [...layers].reverse()) {
+      await db.exec(read(layer + ".rollback"));
+    }
+    expect(await currentReaders()).toEqual(original);
+    expect(
+      (
+        await db.query(
+          "SELECT to_regclass('billing.package_order_control') AS control, to_regprocedure('public.package_discount_command(jsonb)') AS cards",
+        )
+      ).rows,
+    ).toEqual([{ control: null, cards: null }]);
+  }
+  async function exerciseCardInstall() {
+    // Account-only installation is already in place. Remove the isolated
+    // confirmation stub and apply the exact release SQL with no private helpers.
+    await db.exec(read("checkout.rollback"));
+    await db.query(
+      readFileSync("drizzle/migrations/0103_package_public_prices.sql", "utf8").replace(
+        /\r\n/g,
+        "\n",
+      ),
+    );
+    const sql = cardInstallation();
+    const rollback = withdrawCardExecution;
+    const enabled = [
+      "public.package_discount_command(jsonb)",
+      "public.package_discount_prepare(text,uuid)",
+      "public.package_discount_confirm(uuid)",
+    ];
+    const check = async (granted: boolean) => {
+      const grants = await db.query(`SELECT r.name AS role,f.name AS entry
+        FROM unnest(ARRAY['anon','authenticated','service_role']) AS r(name)
+        CROSS JOIN unnest(ARRAY['public.package_discount_command(jsonb)',
+          'public.package_discount_prepare(text,uuid)','public.package_discount_confirm(uuid)',
+          'billing.confirm_package_checkout(uuid,uuid,text,uuid[])',
+          'billing.require_issued_package_card(jsonb)']) AS f(name)
+        WHERE has_function_privilege(r.name,f.name,'EXECUTE') ORDER BY f.name`);
+      expect(grants.rows).toEqual(
+        granted ? [...enabled].sort().map((entry) => ({ role: "authenticated", entry })) : [],
+      );
+      expect(
+        (
+          await db.query(`SELECT r FROM unnest(ARRAY['anon','authenticated','service_role']) t(r)
+        WHERE has_table_privilege(r,'billing.package_discount_events','SELECT,INSERT,UPDATE,DELETE')`)
+        ).rows,
+      ).toEqual([]);
+    };
+    expect(sql).toContain(read("discounts").replace(/\r\n/g, "\n").trim());
+    expect(sql).toContain(read("checkout").replace(/\r\n/g, "\n").trim());
+    await isolated(async () => {
+      const late = sql.replace(
+        "\nEND;\n$install_package_cards_0104$",
+        "\nRAISE EXCEPTION 'INSTALL_INTERRUPTED';\nEND;\n$install_package_cards_0104$",
+      );
+      expect(late).not.toBe(sql);
+      await expect(isolated(() => db.query(late))).rejects.toThrow("INSTALL_INTERRUPTED");
+      expect(
+        (await db.query("SELECT to_regclass('billing.package_discount_events') AS events")).rows,
+      ).toEqual([{ events: null }]);
+    });
+    await db.query(sql);
+    await check(true);
+    await academicLesson();
+    const row = await seed(["academic"]);
+    const command = issueInput(row);
+    const anonymous = async (action: () => Promise<unknown>, failure: string) => {
+      await expect(
+        isolated(async () => {
+          await db.exec("SET LOCAL request.jwt.claim.is_anonymous = 'true'");
+          return action();
+        }),
+      ).rejects.toThrow(failure);
+    };
+    const permit = async (id: string) => {
+      await db.query(
+        "SELECT set_config('request.jwt.claim.sub',$1,true),set_config('request.jwt.claim.role','authenticated',true),set_config('request.jwt.claim.aal','aal1',true)",
+        [id],
+      );
+      await db.exec("SET LOCAL ROLE authenticated");
+    };
+    await permit(admin);
+    await anonymous(() => cardCommand(command), "ADMIN_REQUIRED");
+    await expect(isolated(() => cardCommand(command, admin, "aal1"))).rejects.toThrow(
+      "ADMIN_REQUIRED",
+    );
+    await expect(isolated(() => cardCommand(command, user))).rejects.toThrow("ADMIN_REQUIRED");
+    await expect(isolated(() => cardCommand({ ...command, bps: 5000 }))).rejects.toThrow(
+      "INVALID_COMMAND",
+    );
+    const issued = cardReceipt.parse(await cardCommand(command));
+    const [card] = cardList.parse(await cardCommand({ action: "list" }));
+    expect(card.id).toBe(issued.id);
+    await expect(
+      isolated(async () => {
+        await db.exec("SET LOCAL ROLE anon");
+        return db.query("SELECT public.package_discount_prepare($1,NULL)", [card.code]);
+      }),
+    ).rejects.toThrow("permission denied");
+    await permit(user);
+    await expect(
+      isolated(() => db.query("SELECT count(*) FROM billing.package_discount_events")),
+    ).rejects.toThrow("permission denied");
+    const prepare = () =>
+      db.query<{ v: { quoteId: string; activated: boolean } }>(
+        "SELECT public.package_discount_prepare($1,NULL) AS v",
+        [card.code],
+      );
+    await anonymous(prepare, "PACKAGE_ACCOUNT_REQUIRED");
+    const [{ v }] = (await prepare()).rows;
+    expect(v.activated).toBe(false);
+    const activate = () =>
+      db.query("SELECT public.package_discount_confirm($1) AS id", [v.quoteId]);
+    await expect(
+      isolated(async () => {
+        await permit(sibling);
+        return activate();
+      }),
+    ).rejects.toThrow("QUOTE_UNAVAILABLE");
+    await anonymous(activate, "PACKAGE_ACCOUNT_REQUIRED");
+    await db.exec("RESET ROLE");
+    const original = await currentReaders();
+    const hasLesson = async (who: string = user, lang = "en") =>
+      (
+        await db.query<{ ok: boolean }>(
+          "SELECT curriculum_private.access($1,'academic','AC-FUTURE','first',$2,NULL) AS ok",
+          [who, lang],
+        )
+      ).rows[0].ok;
+    expect(await hasLesson()).toBe(false);
+    await db.exec(read("access"));
+    await db.exec(read("questions"));
+    await db.exec(read("curriculum"));
+    expect(await hasLesson()).toBe(false);
+    await permit(user);
+    expect((await activate()).rows).toEqual([{ id: v.quoteId }]);
+    expect((await prepare()).rows[0].v).toMatchObject({ activated: true, quoteId: v.quoteId });
+    await permit(admin);
+    expect(cardList.parse(await cardCommand({ action: "list" }))[0].used).toBe(1);
+    await cardCommand({ action: "stop", requestId: randomUUID(), ...issued });
+    await db.exec("RESET ROLE");
+    expect(await hasLesson()).toBe(true);
+    expect(await hasLesson(sibling)).toBe(false);
+    await isolated(async () => {
+      await db.exec(
+        "INSERT INTO curriculum_private.lessons VALUES('academic','AC-FUTURE',repeat('a',64),'__course__','en')",
+      );
+      expect(
+        (
+          await db.query(
+            "SELECT curriculum_private.access($1,'academic','AC-FUTURE','__course__','en',NULL) AS ok",
+            [user],
+          )
+        ).rows,
+      ).toEqual([{ ok: false }]);
+    });
+    expect(await hasLesson(user, "ar-EG")).toBe(false);
+    await isolated(async () => {
+      await db.exec(
+        "INSERT INTO curriculum_private.password_locks(area,course) VALUES('academic','AC-FUTURE')",
+      );
+      expect(await hasLesson()).toBe(false);
+      expect(await questionSources()).toEqual([]);
+    });
+    expect(await questionSources()).toMatchObject([{ origin: "package", remaining: 20 }]);
+    await isolated(exerciseQuestionRoute);
+    const request = randomUUID();
+    expect(await hold(request)).toMatchObject({ allowed: true });
+    await simulateAnswer(request);
+    expect(await settle(request)).toMatchObject({ charged_units: 1 });
+    expect(await receive(request)).toEqual(validAnswer);
+    expect(await hold(request)).toMatchObject({ replay: true });
+    expect(await questionSources()).toMatchObject([{ origin: "package", remaining: 19 }]);
+    await db.exec(read("curriculum.rollback"));
+    expect(await currentReaders()).toEqual(original);
+    expect(await hasLesson()).toBe(false);
+    expect(await usage()).toEqual([{ used: 1, reserved: 0, unit_limit: 20 }]);
+    await db.exec(rollback);
+    await check(false);
+    await expect(
+      isolated(async () => {
+        await permit(user);
+        return activate();
+      }),
+    ).rejects.toThrow("permission denied");
+    expect(accountView(await sessionView(db, user), user, "en").groups).toHaveLength(1);
+    expect(accountView(await sessionView(db, sibling), sibling, "en").groups).toHaveLength(0);
+    expect(
+      (await db.query("SELECT count(*)::int AS n FROM billing.package_discount_events")).rows,
+    ).toEqual([{ n: 2 }]);
+  }
   function issueInput(row: PackageChoice) {
     return {
       action: "issue" as const,
@@ -218,6 +681,142 @@ describe("one private selection from the current catalogue", () => {
       endsAt: new Date(Date.now() + 86400000).toISOString(),
     };
   }
+  it(
+    "resolves the issued plan and asks only for eligible beneficiaries before preparing a quote",
+    () =>
+      isolated(async () => {
+        await db.exec(read("discounts"));
+        const issue = async (row: PackageChoice) => {
+          const issued = cardReceipt.parse(await cardCommand(issueInput(row)));
+          return cardList
+            .parse(await cardCommand({ action: "list" }))
+            .find((x) => x.id === issued.id)!.code;
+        };
+        const prepare = async (code: string, who: string | null = null) => {
+          await db.query(
+            "SELECT set_config('request.jwt.claim.sub',$1,true),set_config('request.jwt.claim.role','authenticated',true),set_config('request.jwt.claim.aal','aal1',true)",
+            [user],
+          );
+          return (
+            await db.query<{ item: { quoteId: string } }>(
+              "SELECT public.package_discount_prepare($1,$2) AS item",
+              [code, who],
+            )
+          ).rows[0].item;
+        };
+        const assistant = await issue(await seed([]));
+        expect(await prepare(assistant)).toMatchObject({ beneficiaryId: user, family: false });
+        const child = await setupChild(db, user);
+        const family = await issue(await seed(["kids"]));
+        expect(await prepare(family)).toMatchObject({ beneficiaryId: user, family: true });
+        const course = await issue(await seed([], ["curriculum:kids:K-ONE"], "schedule", [price]));
+        const before = (await db.query("SELECT id FROM billing.package_quotes ORDER BY id")).rows;
+        const children = [{ id: child, name: "Synthetic" }];
+        expect(await prepare(course)).toEqual({ kind: "choose", allowSelf: false, children });
+        expect(await prepare(assistant)).toEqual({ kind: "choose", allowSelf: true, children });
+        expect((await db.query("SELECT id FROM billing.package_quotes ORDER BY id")).rows).toEqual(
+          before,
+        );
+        await expect(isolated(() => prepare(course, sibling))).rejects.toThrow(
+          "INVALID_BENEFICIARY",
+        );
+        const chosen = await prepare(course, child);
+        expect(chosen).toMatchObject({
+          beneficiaryId: child,
+          recipientName: "Synthetic",
+          totalMinor: 0,
+          family: false,
+        });
+        await db.query("SELECT public.kids_parent_withdraw_consent($1)", [child]);
+        await expect(
+          isolated(() => db.query("SELECT public.package_discount_confirm($1)", [chosen.quoteId])),
+        ).rejects.toThrow("INVALID_SELECTION");
+        expect(await selected()).toHaveLength(0);
+        expect((await db.query("SELECT * FROM billing.package_activations")).rows).toHaveLength(0);
+        expect(await prepare(course)).toEqual({ kind: "choose", allowSelf: false, children: [] });
+        expect((await db.query("SELECT * FROM billing.package_confirmed_prices")).rows).toEqual([]);
+      }),
+    20000,
+  );
+  it("prepares the published zero price without taking a use and recovers the same confirmation", () =>
+    isolated(async () => {
+      await db.exec(read("discounts"));
+      const row = await seed(["ai"]);
+      await cardCommand(issueInput(row));
+      const list = async () => cardList.parse(await cardCommand({ action: "list" }));
+      const [card] = await list();
+      const asBuyer = () =>
+        db.query(
+          "SELECT set_config('request.jwt.claim.sub',$1,true),set_config('request.jwt.claim.role','authenticated',true),set_config('request.jwt.claim.aal','aal1',true)",
+          [user],
+        );
+      const prepare = async (recipient: string, code = card.code) => {
+        await asBuyer();
+        const result = await db.query<{ offer: { quoteId: string; activated: boolean } }>(
+          "SELECT public.package_discount_prepare($1,$2) AS offer",
+          [code, recipient],
+        );
+        return result.rows[0].offer;
+      };
+      const privileges =
+        await db.query(`SELECT r FROM unnest(ARRAY['anon','authenticated','service_role']) t(r)
+          WHERE has_function_privilege(r,'public.package_discount_prepare(text,uuid)','EXECUTE')
+          OR has_function_privilege(r,'public.package_discount_confirm(uuid)','EXECUTE')`);
+      expect(privileges.rows).toEqual([]);
+      await expect(isolated(() => prepare(sibling))).rejects.toThrow("INVALID_BENEFICIARY");
+      await expect(isolated(() => prepare(user, "bad-code"))).rejects.toThrow("COUPON_UNAVAILABLE");
+      const first = await prepare(user, card.code.toLowerCase());
+      expect(first).toMatchObject({
+        activated: false,
+        originalMinor: 20000,
+        discountMinor: 20000,
+        totalMinor: 0,
+        currency: "EGP",
+        name: "Selection",
+        beneficiaryId: user,
+        term: "month",
+      });
+      expect(await prepare(user)).toEqual(first);
+      expect((await list())[0].used).toBe(0);
+      const session = quotationsForSession(db, { buyer: user, market: "EG", recipients: [user] });
+      const reference = await session.prepare([row], { code: card.code, group: "track/month/EG/" });
+      if (!reference.quoteId) throw new Error("Missing reference quote");
+      const readTerms = async (id: string) =>
+        (
+          await db.query(
+            "SELECT buyer,region,allocation,shown_minor FROM billing.package_quotes WHERE id=$1",
+            [id],
+          )
+        ).rows;
+      expect(await readTerms(first.quoteId)).toEqual(await readTerms(reference.quoteId));
+      await asBuyer();
+      await db.query("SELECT public.package_discount_confirm($1)", [first.quoteId]);
+      // A second quote ID must not consume the remaining use.
+      expect(reference.quoteId).not.toBe(first.quoteId);
+      await expect(
+        isolated(() => db.query("SELECT public.package_discount_confirm($1)", [reference.quoteId])),
+      ).rejects.toThrow("COUPON_UNAVAILABLE");
+      expect(
+        (await db.query("SELECT public.package_discount_confirm($1) AS id", [first.quoteId])).rows,
+      ).toEqual([{ id: first.quoteId }]);
+      expect(
+        (
+          await db.query(
+            "SELECT selection_id FROM billing.package_activations WHERE selection_id IN ($1,$2)",
+            [first.quoteId, reference.quoteId],
+          )
+        ).rows,
+      ).toEqual([{ selection_id: first.quoteId }]);
+      expect(await prepare(user)).toMatchObject({
+        activated: true,
+        quoteId: first.quoteId,
+        expiresAt: null,
+      });
+      expect((await list())[0].used).toBe(1);
+      await cardCommand({ action: "stop", id: card.id, revision: 1, requestId: randomUUID() });
+      expect(await prepare(user)).toMatchObject({ activated: true, quoteId: first.quoteId });
+      expect((await list())[0].used).toBe(1);
+    }));
   it(
     "issues one card from an actual published edition, confirms access once and stops the card without revoking access",
     () =>
@@ -317,6 +916,12 @@ FROM billing.package_editor_events WHERE package_id=$1 AND revision=2`,
         });
         await update();
         expect((await list())[0]).toMatchObject({ editionChanged: true, used: 0 });
+        await expect(
+          isolated(async () => {
+            await db.query("SELECT set_config('request.jwt.claim.sub',$1,true)", [user]);
+            await db.query("SELECT public.package_discount_prepare($1,$2)", [card.code, user]);
+          }),
+        ).rejects.toThrow("DISCOUNT_EDITION_CHANGED");
         await expect(isolated(() => redeem(originalId))).rejects.toThrow("OFFER_CHANGED");
         const newer = await session.prepare([{ ...row, revision: 3 }], offer);
         if (!newer.quoteId) throw new Error("Missing private test quote");
@@ -351,6 +956,7 @@ FROM billing.package_editor_events WHERE package_id=$1 AND revision=2`,
           { code: "custom" },
           { maxUses: 0 },
           { bps: 10001 },
+          { bps: 5000 },
           { endsAt: "infinity" },
           { bps: 0 },
         ]) {
@@ -765,6 +1371,945 @@ FROM billing.package_editor_events WHERE package_id=$1 AND revision=2`,
         expect(await counts()).toEqual({ used: 1, granted: 2 });
         await db.exec(read("checkout.rollback"));
         expect(await counts()).toEqual({ used: 1, granted: 2 });
+      }),
+    20000,
+  );
+  it(
+    "starts empty and shows only offered courses and permitted children to the current buyer",
+    () =>
+      isolated(async () => {
+        await db.exec(read("month_order"));
+        await db.exec(read("quote_route"));
+        await db.exec(
+          "GRANT EXECUTE ON FUNCTION public.package_quote_snapshot(uuid,text,jsonb,text) TO service_role",
+        );
+        const picker = (buyer: string) =>
+          accountQuotations(
+            async (name, args) => {
+              expect(name).toBe("package_quote_snapshot");
+              const data = await asService(
+                "SELECT public.package_quote_snapshot($1,$2,$3::jsonb,$4) AS v",
+                [args.principal, args.region_code, JSON.stringify(args.choices), args.entered_code],
+              );
+              return { data, error: null };
+            },
+            buyer,
+            "EG",
+          ).picker();
+        const empty = await picker(user);
+        expect(empty.source.rows).toEqual([]);
+        expect(empty.methods).toEqual([]);
+        await db.exec(
+          "UPDATE billing.package_order_control SET enabled=true; UPDATE billing.commerce_methods SET enabled=false; UPDATE billing.commerce_methods SET enabled=true,destination='synthetic-private',instructions='private-test' WHERE code='instapay'",
+        );
+        const channels = async (region: string) =>
+          await asService(
+            "SELECT public.package_quote_snapshot($1,$2,'[]'::jsonb,NULL)->'methods' AS v",
+            [user, region],
+          );
+        expect(await channels("EG")).toEqual(["instapay"]);
+        expect(await channels("INTL")).toEqual([]);
+        await db.exec("UPDATE billing.commerce_methods SET enabled=false WHERE code='instapay'");
+        expect(await channels("EG")).toEqual([]);
+        expect(empty.recipients).toEqual([{ id: user, name: "" }]);
+        expect((await picker(user)).snapshot).toBe(empty.snapshot);
+        const first = await setupChild(db, user);
+        const another = async (name: string) =>
+          (
+            await db.query<{ id: string }>(
+              "SELECT public.kids_parent_create_consented_profile($1,'level-1',id,true) AS id FROM public.kids_consent_policies WHERE country_code='EG' AND version='synthetic'",
+              [name],
+            )
+          ).rows[0].id;
+        const second = await another("Second");
+        const third = await another("Withdrawn");
+        await db.query("SELECT public.kids_parent_withdraw_consent($1)", [third]);
+        const row = await seed([], [car]);
+        await seed([], [tech], "draft");
+        const rule = await offerRule("coupon", [row], "RESERVED", 5000, 1, 1, user);
+        const result = await picker(user);
+        expect(result.snapshot).not.toBe(empty.snapshot);
+        expect(result.source.rows).toHaveLength(1);
+        expect(Object.keys(result.source.courses)).toEqual([car]);
+        expect(Object.keys(result.source.courses[car]).sort()).toEqual([
+          "ar-EG",
+          "ar-Gulf",
+          "ar-MSA",
+          "en",
+        ]);
+        expect(result.recipients).toHaveLength(3);
+        expect(result.recipients).toEqual(
+          expect.arrayContaining([
+            { id: first, name: "Synthetic" },
+            { id: second, name: "Second" },
+          ]),
+        );
+        for (const hidden of [rule, "RESERVED", "policy", "owned", third, "Withdrawn"])
+          expect(JSON.stringify(result)).not.toContain(hidden);
+        expect((await picker(sibling)).recipients).toEqual([{ id: sibling, name: "" }]);
+        await db.query("SELECT public.kids_parent_withdraw_consent($1)", [first]);
+        const after = await picker(user);
+        expect(after.snapshot).not.toBe(result.snapshot);
+        expect(after.recipients).toEqual([
+          { id: user, name: "" },
+          { id: second, name: "Second" },
+        ]);
+      }),
+    30000,
+  );
+
+  it(
+    "returns the chosen account's discounted price and dates without spending or exposing private rules while paused",
+    () =>
+      isolated(async () => {
+        const row = await seed(["technical"]);
+        const rule = await offerRule("coupon", [row], "RESERVED", 5000, 1, 1, user);
+        const discount = { code: "RESERVED", group: "track/month/EG/" };
+        await db.exec(read("month_order"));
+        await db.exec(read("quote_route"));
+        const commands = [
+          "public.package_quote_dates(uuid,text,jsonb)",
+          "public.package_quote_save(uuid,text,uuid,jsonb,bigint)",
+          "public.package_quote_snapshot(uuid,text,jsonb,text)",
+        ];
+        const rights = async () =>
+          (
+            await db.query(
+              `SELECT r,f FROM unnest(ARRAY['anon','authenticated','service_role']) t(r)
+        CROSS JOIN unnest($1::text[]) s(f) WHERE has_function_privilege(r,f,'EXECUTE') ORDER BY f`,
+              [commands],
+            )
+          ).rows;
+        expect(await rights()).toEqual([]);
+        await db.exec("GRANT EXECUTE ON FUNCTION " + commands.join(",") + " TO service_role");
+        expect(await rights()).toEqual(commands.map((f) => ({ r: "service_role", f })));
+        let rejected: unknown;
+        const account = accountQuotations(
+          async (name, args) => {
+            const base = [args.principal, args.region_code, JSON.stringify(args.choices)];
+            try {
+              const data =
+                name === "package_quote_snapshot"
+                  ? await asService(
+                      "SELECT public.package_quote_snapshot($1,$2,$3::jsonb,$4) AS v",
+                      [...base, args.entered_code],
+                    )
+                  : name === "package_quote_dates"
+                    ? await asService(
+                        "SELECT public.package_quote_dates($1,$2,$3::jsonb) AS v",
+                        base,
+                      )
+                    : (() => {
+                        throw new Error("Unexpected quote write");
+                      })();
+              return { data, error: null };
+            } catch (error) {
+              rejected = error;
+              return { data: null, error };
+            }
+          },
+          user,
+          "EG",
+        );
+        const visible = await account.review([row], discount);
+        expect(visible.view).toMatchObject({
+          ok: true,
+          totalMinor: 10000,
+          currency: "EGP",
+          groups: [
+            { applied: true, lines: [{ couponDiscountMinor: 10000, timing: expect.any(Object) }] },
+          ],
+        });
+        for (const hidden of [rule, discount.code, "policy", "recipients", "allocation", "maxUses"])
+          expect(JSON.stringify(visible)).not.toContain(hidden);
+        await expect(account.review([{ ...row, beneficiaryId: sibling }])).rejects.toThrow(
+          "PACKAGE_QUOTE_UNAVAILABLE",
+        );
+        expect(rejected).toMatchObject({ message: "INVALID_BENEFICIARY" });
+        expect(await account.reviewForPicker([{ ...row, beneficiaryId: sibling }])).toEqual({
+          ok: false,
+          reason: "invalid_beneficiary",
+        });
+        await expect(account.prepare([row], discount)).rejects.toThrow("PACKAGE_SALES_PAUSED");
+        const allocation = confirmedTerms(await review([row], "RESERVED"));
+        const save = (terms: unknown) =>
+          asService("SELECT public.package_quote_save($1,'EG',$2,$3::jsonb,10000) AS v", [
+            user,
+            randomUUID(),
+            JSON.stringify(terms),
+          ]);
+        await expect(save(allocation)).rejects.toThrow("PACKAGE_SALES_PAUSED");
+        await expect(save([{ ...allocation[0], beneficiaryId: sibling }])).rejects.toThrow(
+          "INVALID_BENEFICIARY",
+        );
+        expect((await db.query("SELECT id FROM billing.package_quotes")).rows).toEqual([]);
+        expect(await selected()).toEqual([]);
+        await db.exec(read("quote_route.rollback"));
+        await db.exec(read("month_order.rollback"));
+      }),
+    20000,
+  );
+  it(
+    "binds each transfer to the signed-in owner of a private quote and waits for receipt review",
+    () =>
+      isolated(async () => {
+        await db.exec(read("month_order"));
+        await db.exec(read("quote_route"));
+        const signature = "public.package_transfer_order(uuid,text,uuid,jsonb)";
+        const roles = async () =>
+          (
+            await db.query(
+              `SELECT role FROM unnest(ARRAY['anon','authenticated','service_role']) x(role)
+        WHERE has_function_privilege(role,$1::text,'EXECUTE')`,
+              [signature],
+            )
+          ).rows;
+        expect(await roles()).toEqual([]);
+        await db.exec("GRANT EXECUTE ON FUNCTION " + signature + " TO authenticated");
+        await db.exec(
+          "GRANT EXECUTE ON FUNCTION public.package_quote_save(uuid,text,uuid,jsonb,bigint) TO service_role",
+        );
+        expect(await roles()).toEqual([{ role: "authenticated" }]);
+        await db.exec(
+          "UPDATE billing.commerce_methods SET enabled=true,destination='synthetic',instructions='fixture' WHERE code IN ('instapay','wallet','bank')",
+        );
+        await db.exec("UPDATE billing.package_order_control SET enabled=true WHERE singleton");
+        const choice = await seed(["technical"]);
+        const proof = confirmedTerms(await review([choice]));
+        for (const method of ["instapay", "wallet", "bank"] as const) {
+          await isolated(async () => {
+            const quote = randomUUID(),
+              key = randomUUID();
+            const savedQuote = await asService(
+              "SELECT public.package_quote_save($1,'EG',$2,$3::jsonb,20000) AS v",
+              [user, quote, JSON.stringify(proof)],
+            );
+            const expiry = await db.query<{ expires_at: Date }>(
+              "SELECT expires_at FROM billing.package_quotes WHERE id=$1",
+              [quote],
+            );
+            expect(savedQuote).toEqual({
+              quoteId: quote,
+              expiresAtMs: expiry.rows[0].expires_at.getTime(),
+            });
+            const send = async (actor: string) => {
+              await db.query(
+                "SELECT set_config('request.jwt.claim.sub',$1,true),set_config('request.jwt.claim.role','authenticated',true),set_config('request.jwt.claim.aal','aal1',true)",
+                [actor],
+              );
+              await db.exec("SET LOCAL ROLE authenticated");
+              const { rows } = await db.query<{ id: string }>(
+                "SELECT public.package_transfer_order($1,$2,$3) AS id",
+                [quote, method, key],
+              );
+              await db.exec("RESET ROLE");
+              return rows[0].id;
+            };
+            await expect(isolated(() => send(sibling))).rejects.toThrow(
+              "PACKAGE_ORDER_UNAVAILABLE",
+            );
+            await expect(
+              isolated(async () => {
+                await db.exec("SET LOCAL request.jwt.claim.is_anonymous = 'true'");
+                return send(user);
+              }),
+            ).rejects.toThrow("PACKAGE_ACCOUNT_REQUIRED");
+            await expect(
+              isolated(async () => {
+                await db.exec(
+                  "UPDATE billing.package_order_control SET enabled=false WHERE singleton",
+                );
+                return send(user);
+              }),
+            ).rejects.toThrow("PACKAGE_SALES_PAUSED");
+            expect(await selected()).toEqual([]);
+            const order = await send(user);
+            expect(await send(user)).toBe(order);
+            const saved = await db.query(
+              `SELECT id,user_id,method,review_status,final_minor::int AS amount
+             FROM billing.commerce_orders WHERE package_selection_id=$1`,
+              [quote],
+            );
+            expect(saved.rows).toEqual([
+              {
+                id: order,
+                user_id: user,
+                method,
+                review_status: "awaiting_receipt",
+                amount: 20000,
+              },
+            ]);
+            expect(
+              (
+                await db.query(
+                  "SELECT source_line FROM billing.package_activations WHERE selection_id=$1",
+                  [quote],
+                )
+              ).rows,
+            ).toEqual([]);
+          });
+        }
+        await db.exec(read("quote_route.rollback"));
+        expect(
+          (await db.query("SELECT to_regprocedure($1)::text AS op", [signature])).rows,
+        ).toEqual([{ op: null }]);
+        await db.exec(read("month_order.rollback"));
+      }),
+    20000,
+  );
+  it(
+    "names only the buyer's own multi-course path once, without changing the quote or receipt",
+    () =>
+      isolated(async () => {
+        await db.exec(read("month_order"));
+        await db.exec(read("quote_route"));
+        await db.exec(`GRANT EXECUTE ON FUNCTION
+        public.package_stripe_order(uuid,uuid,jsonb),
+        public.package_transfer_order(uuid,text,uuid,jsonb) TO authenticated;
+        GRANT EXECUTE ON FUNCTION public.package_bind_stripe(uuid,uuid,text,bigint,text),
+          public.package_stripe_unpaid(uuid,uuid,text,bigint,text,timestamptz),
+          public.package_stripe_paid(uuid,uuid,text,text,text,text,bigint,text,timestamptz) TO service_role;
+        UPDATE billing.package_order_control SET enabled=true;
+        UPDATE billing.commerce_methods SET enabled=true,destination='synthetic',instructions='fixture' WHERE code='bank'`);
+        expect(
+          (
+            await db.query(`SELECT p.proname FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+       WHERE (n.nspname='public' AND p.proname IN ('package_stripe_order','package_transfer_order'))
+           OR (n.nspname='billing' AND p.proname='prepare_package_month_order')`)
+          ).rows,
+        ).toHaveLength(3);
+        expect(
+          (
+            await db.query(
+              "SELECT r FROM unnest(ARRAY['anon','authenticated','service_role']) t(r) WHERE has_function_privilege(r,'public.package_stripe_unpaid(uuid,uuid,text,bigint,text,timestamptz)','EXECUTE')",
+            )
+          ).rows,
+        ).toEqual([{ r: "service_role" }]);
+        const session = quotationsForSession(db, { buyer: user, market: "EG", recipients: [user] });
+        const choices = [await seed([], [car]), await seed([], [tech])];
+        const { quoteId, view } = await session.prepare(choices);
+        if (!quoteId || !view.ok) throw new Error("Missing course quote");
+        expect(view.paths).toHaveLength(1);
+        expect(view.totalMinor).toBe(14000);
+        const key = randomUUID();
+        const title = { beneficiaryId: user, label: "تصميم وتنفيذ" };
+        const request = async (
+          entries: unknown,
+          transfer = false,
+          principal = user,
+          field = "order",
+        ) => {
+          await db.query(
+            "SELECT set_config('request.jwt.claim.sub',$1,true),set_config('request.jwt.claim.role','authenticated',true),set_config('request.jwt.claim.aal','aal1',true)",
+            [principal],
+          );
+          await db.exec("SET LOCAL ROLE authenticated");
+          const { rows } = await db.query<{ id: string }>(
+            transfer
+              ? "SELECT public.package_transfer_order($1,'bank',$2,$3::jsonb) AS id"
+              : field === "unresolved"
+                ? "SELECT public.package_stripe_order($1,$2,$3::jsonb)->>'unresolved' AS id"
+                : "SELECT public.package_stripe_order($1,$2,$3::jsonb)->>'order' AS id",
+            [quoteId, key, entries === null ? null : JSON.stringify(entries)],
+          );
+          await db.exec("RESET ROLE");
+          return rows[0].id;
+        };
+        await expect(isolated(() => request(null))).rejects.toThrow("PACKAGE_ATTEMPT_PENDING");
+        await expect(isolated(() => request(null, true))).rejects.toThrow(
+          "PACKAGE_ATTEMPT_PENDING",
+        );
+        await expect(isolated(() => request(null, false, sibling))).rejects.toThrow(
+          "PACKAGE_ATTEMPT_CLOSED",
+        );
+        await isolated(async () => {
+          await db.query(
+            "UPDATE billing.package_quotes SET created_at=clock_timestamp()-interval '20 minutes', expires_at=clock_timestamp()-interval '5 minutes' WHERE id=$1",
+            [quoteId],
+          );
+          await expect(isolated(() => request(null))).rejects.toThrow("PACKAGE_ATTEMPT_CLOSED");
+        });
+        await expect(isolated(() => request([title], false, sibling))).rejects.toThrow(
+          "PACKAGE_ORDER_UNAVAILABLE",
+        );
+        for (const entries of [
+          [{ ...title, beneficiaryId: sibling }],
+          [title, title],
+          [{ ...title, label: "x".repeat(49) }],
+          [{ ...title, amount: 0 }],
+        ]) {
+          await expect(isolated(() => request(entries))).rejects.toThrow("PATH_UNAVAILABLE");
+        }
+        expect(await selected()).toEqual([]);
+        const label = async () =>
+          (
+            await db.query("SELECT label FROM billing.package_path_labels WHERE selection_id=$1", [
+              quoteId,
+            ])
+          ).rows;
+        await isolated(async () => {
+          const transfer = await request([title], true);
+          expect(await request([{ ...title, label: "second" }], true)).toBe(transfer);
+          await db.exec("UPDATE billing.package_order_control SET enabled=false");
+          expect(await request(null, true)).toBe(transfer);
+          expect(await label()).toEqual([{ label: title.label }]);
+        });
+        const order = await request([title]);
+        expect(await request([{ ...title, label: "different" }])).toBe(order);
+        expect(await label()).toEqual([{ label: title.label }]);
+        expect(
+          (
+            await db.query(
+              "SELECT final_minor::int AS amount,parameters::text LIKE $2 AS exposed FROM billing.commerce_orders WHERE id=$1",
+              [order, "%" + title.label + "%"],
+            )
+          ).rows,
+        ).toEqual([{ amount: 14000, exposed: false }]);
+        expect(
+          await asService(
+            "SELECT public.package_bind_stripe($1,$2,'cs_live_path',14000,'EGP') AS v",
+            [user, order],
+          ),
+        ).toBe(true);
+        expect(await request(null)).toBe(order);
+        await isolated(async () => {
+          await db.exec("UPDATE billing.package_order_control SET enabled=false");
+          expect(await request(null, false, user, "unresolved")).toBe("true");
+          await db.query(
+            "UPDATE billing.commerce_orders SET created_at=now()-interval '49 hours', expires_at=now()-interval '1 hour',review_status='expired' WHERE id=$1",
+            [order],
+          );
+          expect(await request(null, false, user, "unresolved")).toBe("true");
+          expect(await request(null)).toBe(order);
+          const proofSql =
+            "SELECT public.package_stripe_unpaid($1,$2,$3,$4,'EGP',$5::timestamptz) AS v";
+          const time = (
+            await db.query<{ cutoff: string }>(
+              "SELECT expires_at::text AS cutoff FROM billing.commerce_orders WHERE id=$1",
+              [order],
+            )
+          ).rows[0].cutoff;
+          const expiredCard = [user, order, "cs_live_path", 14000, time];
+          expect(await asService(proofSql, [sibling, ...expiredCard.slice(1)])).toBe(false);
+          expect(await asService(proofSql, [user, order, "cs_live_wrong", 14000, time])).toBe(
+            false,
+          );
+          expect(await asService(proofSql, [user, order, "cs_live_path", 1, time])).toBe(false);
+          await isolated(async () => {
+            await db.query(
+              "INSERT INTO billing.commerce_audit(action,target_id,user_id) VALUES('package_stripe_review',$1,$2)",
+              [order, user],
+            );
+            expect(await asService(proofSql, expiredCard)).toBe(false);
+          });
+          expect(await asService(proofSql, expiredCard)).toBe(true);
+          expect(await asService(proofSql, expiredCard)).toBe(true);
+          expect(
+            (
+              await db.query(
+                "SELECT target_id FROM billing.commerce_audit WHERE target_id=$1 AND action='package_stripe_unpaid'",
+                [order],
+              )
+            ).rows,
+          ).toHaveLength(1);
+          expect(
+            await asService(
+              "SELECT public.package_stripe_paid($1,$2,'cs_live_path','evt_late','pi_late','ch_late',14000,'EGP',$3::timestamptz-interval '1 second') AS v",
+              [user, order, time],
+            ),
+          ).toBe("review");
+          expect(
+            (
+              await db.query(
+                "SELECT payment_id FROM billing.commerce_allocations WHERE order_id=$1",
+                [order],
+              )
+            ).rows,
+          ).toHaveLength(0);
+          expect(
+            (
+              await db.query(
+                "SELECT selection_id FROM billing.package_activations WHERE selection_id=$1",
+                [quoteId],
+              )
+            ).rows,
+          ).toHaveLength(0);
+        });
+        expect(
+          await asService(
+            "SELECT public.package_stripe_paid($1,$2,'cs_live_path','evt_path','pi_path','ch_path',14000,'EGP',date_trunc('second',clock_timestamp())) AS v",
+            [user, order],
+          ),
+        ).toBe("confirmed");
+        expect(await request(null)).toBe(order);
+        expect(await request(null, false, user, "unresolved")).toBeNull();
+        const account = accountView(await sessionView(db, user), user, "en");
+        expect(account.groups[0].items.map((i) => i.path)).toEqual([title.label, title.label]);
+        expect(accountView(await sessionView(db, sibling), sibling, "en").groups).toEqual([]);
+      }),
+    20000,
+  );
+  it(
+    "keeps each confirmed term on yearly, permanent and mixed orders through activation and a full return",
+    () =>
+      isolated(async () => {
+        await db.exec(read("month_order"));
+        await db.exec(read("quote_route"));
+        await db.exec(read("month_refunds"));
+        await db.exec(read("stripe_risk"));
+        await db.exec(`GRANT EXECUTE ON FUNCTION
+        public.package_bind_stripe(uuid,uuid,text,bigint,text),
+        public.package_stripe_paid(uuid,uuid,text,text,text,text,bigint,text,timestamptz),
+        public.package_stripe_adjust(uuid,uuid,text,text,text,text,bigint,text,timestamptz,jsonb)
+        TO service_role;
+        UPDATE billing.package_order_control SET enabled=true;
+        UPDATE billing.commerce_methods SET enabled=true,destination='synthetic',instructions='fixture' WHERE code='bank'`);
+        await academicLesson();
+        const month = await seed(["ai"]);
+        const year = await seed(["technical"], [], "schedule", [
+          packagePrice("EGP", "year", "900"),
+        ]);
+        const course = await seed([], [car]);
+        const session = quotationsForSession(db, { buyer: user, market: "EG", recipients: [user] });
+        for (const [choices, header, price, method] of [
+          [[year], "year", 90000, "bank"],
+          [[course], "custom", 7000, "bank"],
+          [[month, year], "custom", 110000, "bank"],
+          [[month, course], "custom", 27000, "bank"],
+          [[month, year, course], "custom", 117000, "stripe"],
+        ] as const) {
+          await isolated(async () => {
+            const { quoteId, view } = await session.prepare([...choices]);
+            if (!view.ok || !quoteId) throw new Error("Expected a priced basket");
+            expect(view.totalMinor).toBe(price);
+            await db.query(
+              "SELECT set_config('request.jwt.claim.sub',$1,true),set_config('request.jwt.claim.role','authenticated',true),set_config('request.jwt.claim.aal','aal1',true)",
+              [user],
+            );
+            const order = (
+              await db.query<{ id: string }>(
+                "SELECT billing.prepare_package_month_order($1,$2,$3) AS id",
+                [quoteId, method, randomUUID()],
+              )
+            ).rows[0].id;
+            const summary = await db.query<{
+              period: string;
+              items: { term: string }[];
+              minor: number;
+            }>(
+              `SELECT billing_interval AS period,final_minor::int AS minor,
+              billing.package_order_summary(id)->'package_summary'->'items' AS items
+              FROM billing.commerce_orders WHERE id=$1`,
+              [order],
+            );
+            const { period, minor, items } = summary.rows[0];
+            expect([period, minor]).toEqual([header, price]);
+            expect(items.map((i) => i.term).sort()).toEqual(choices.map((i) => i.term).sort());
+            await expect(
+              isolated(() =>
+                db.query(
+                  "UPDATE billing.commerce_orders SET billing_interval='month' WHERE id=$1",
+                  [order],
+                ),
+              ),
+            ).rejects.toThrow("PACKAGE_ORDER_MISMATCH");
+            expect(await periods()).toEqual([]);
+            if (method !== "stripe") return;
+            const settledAt = (
+              await db.query<{ t: string }>(
+                "SELECT date_trunc('second',clock_timestamp())::text AS t",
+              )
+            ).rows[0].t;
+            expect(
+              await asService(
+                "SELECT public.package_bind_stripe($1,$2,'cs_live_terms',$3,'EGP') AS v",
+                [user, order, price],
+              ),
+            ).toBe(true);
+            expect(
+              await asService(
+                "SELECT public.package_stripe_paid($1,$2,'cs_live_terms','evt_terms','pi_terms','ch_terms',$3,'EGP',$4) AS v",
+                [user, order, price, settledAt],
+              ),
+            ).toBe("confirmed");
+            const rights = await periods();
+            expect(rights.find((r) => r.scope_key === car)).toMatchObject({
+              permanent: true,
+              ends_at: null,
+            });
+            expect(
+              rights.find((r) => r.scope_key === "technical")?.local_seconds,
+            ).toBeGreaterThanOrEqual(365 * 86400);
+            expect(rights.find((r) => r.scope_key === "ai")?.local_seconds).toBeLessThanOrEqual(
+              31 * 86400,
+            );
+            expect(rights.filter((r) => r.questions > 0)).toHaveLength(13);
+            expect(await canRead()).toBe(true);
+            expect(
+              await asService(
+                "SELECT public.package_stripe_adjust($1,$2,'cs_live_terms','evt_termsReturn','pi_terms','ch_terms',$3,'EGP',$4,$5::jsonb) AS v",
+                [
+                  user,
+                  order,
+                  price,
+                  settledAt,
+                  JSON.stringify([{ id: "re_terms", state: "refund", amount: price }]),
+                ],
+              ),
+            ).toBe("recorded");
+            expect(await periods()).toEqual([]);
+            expect(await canRead()).toBe(false);
+          });
+        }
+      }),
+    20000,
+  );
+  it(
+    "settles a private monthly card order only once, without granting manual proof or trusting the browser",
+    () =>
+      isolated(async () => {
+        const receiptDef = async () =>
+          (
+            await db.query(
+              "SELECT pg_get_functiondef('public.commerce_receipt(uuid,text,jsonb)'::regprocedure) AS d",
+            )
+          ).rows;
+        const before = await receiptDef();
+        await db.exec(read("month_order"));
+        await db.exec(read("quote_route"));
+        await db.exec(read("month_refunds"));
+        await db.exec(read("stripe_risk"));
+        await db.exec(read("stripe_risk.rollback"));
+        await db.exec(read("stripe_risk"));
+        const adjustFn =
+          "public.package_stripe_adjust(uuid,uuid,text,text,text,text,bigint,text,timestamptz,jsonb)";
+        const orderFn = "public.package_stripe_order(uuid,uuid,jsonb)";
+        const bindingFn = "public.package_bind_stripe(uuid,uuid,text,bigint,text)";
+        const paidFn =
+          "public.package_stripe_paid(uuid,uuid,text,text,text,text,bigint,text,timestamptz)";
+        for (const signature of [orderFn, bindingFn, paidFn, adjustFn]) {
+          expect(
+            (
+              await db.query(
+                "SELECT role FROM unnest(ARRAY['anon','authenticated','service_role']) r(role) WHERE has_function_privilege(role,$1::text,'EXECUTE')",
+                [signature],
+              )
+            ).rows,
+          ).toEqual([]);
+        }
+        await db.exec(
+          "GRANT EXECUTE ON FUNCTION " +
+            orderFn +
+            ",public.package_transfer_order(uuid,text,uuid,jsonb) TO authenticated",
+        );
+        await db.exec(
+          "GRANT EXECUTE ON FUNCTION " +
+            bindingFn +
+            "," +
+            paidFn +
+            "," +
+            adjustFn +
+            " TO service_role",
+        );
+        const choice = await seed(["technical"]);
+        const session = quotationsForSession(db, { buyer: user, market: "EG", recipients: [user] });
+        const { quoteId } = await session.prepare([choice]);
+        if (!quoteId) throw new Error("Missing offer");
+        const key = randomUUID();
+        const buy = async (actor = user, transfer = "") => {
+          await db.query(
+            "SELECT set_config('request.jwt.claim.sub',$1,true),set_config('request.jwt.claim.role','authenticated',true),set_config('request.jwt.claim.aal','aal1',true)",
+            [actor],
+          );
+          await db.exec("SET LOCAL ROLE authenticated");
+          const data = await db.query<{
+            v: { order: string; amount: number; currency: string; session: string | null };
+          }>(
+            transfer
+              ? "SELECT public.package_transfer_order($1,$3,$2) AS v"
+              : "SELECT public.package_stripe_order($1,$2) AS v",
+            transfer ? [quoteId, key, transfer] : [quoteId, key],
+          );
+          await db.exec("RESET ROLE");
+          return data.rows[0].v;
+        };
+        await expect(isolated(() => buy())).rejects.toThrow("PACKAGE_SALES_PAUSED");
+        await db.exec("UPDATE billing.package_order_control SET enabled=true");
+        await expect(isolated(() => buy(sibling))).rejects.toThrow("PACKAGE_ORDER_UNAVAILABLE");
+        for (const method of ["stripe", "paymob"])
+          await expect(isolated(() => buy(user, method))).rejects.toThrow(
+            "COMMERCE_METHOD_UNAVAILABLE",
+          );
+        await isolated(async () => {
+          const first = await buy();
+          const id = first.order;
+          expect(first).toMatchObject({ amount: 20000, currency: "EGP", session: null });
+          expect(
+            (
+              await db.query(
+                "SELECT expires_at=date_trunc('second',created_at+interval '23 hours') AS aligned FROM billing.commerce_orders WHERE id=$1",
+                [id],
+              )
+            ).rows,
+          ).toEqual([{ aligned: true }]);
+          expect(await buy()).toEqual(first);
+          const proof = async () =>
+            (
+              await db.query(
+                `SELECT
+          (SELECT count(*)::int FROM billing.package_activations WHERE selection_id=$1) AS active,
+          (SELECT count(*)::int FROM billing.commerce_allocations WHERE order_id=$2) AS allocated,
+          (SELECT count(*)::int FROM billing.commerce_payments WHERE method='stripe' AND transaction_reference='pi_package') AS paid`,
+                [quoteId, id],
+              )
+            ).rows;
+          const none = [{ active: 0, allocated: 0, paid: 0 }];
+          expect(await proof()).toEqual(none);
+          for (const action of ["authorize", "attach"]) {
+            await expect(
+              asService("SELECT public.commerce_receipt($1,$2,$3::jsonb) AS v", [
+                user,
+                action,
+                JSON.stringify({ order_id: id }),
+              ]),
+            ).rejects.toThrow("CARD_RECEIPT_FORBIDDEN");
+          }
+          const checkout = "cs_live_syntheticPackage";
+          const bind = (ref = checkout, sum = 20000) =>
+            asService("SELECT public.package_bind_stripe($1,$2,$3,$4,'EGP') AS v", [
+              user,
+              id,
+              ref,
+              sum,
+            ]);
+          const time = (
+            await db.query<{ paid: string }>(
+              "SELECT date_trunc('second',clock_timestamp())::text AS paid",
+            )
+          ).rows[0].paid;
+          const settle = (
+            event = "evt_paid",
+            ref = checkout,
+            amount = 20000,
+            currency = "EGP",
+            paidAt = time,
+            actor = user,
+          ) =>
+            asService(
+              "SELECT public.package_stripe_paid($1,$2,$3,$4,'pi_package','ch_package',$5,$6,$7) AS v",
+              [actor, id, ref, event, amount, currency, paidAt],
+            );
+          await expect(settle()).rejects.toThrow("PACKAGE_SESSION_UNBOUND");
+          await expect(bind(checkout, 19999)).rejects.toThrow("PACKAGE_SESSION_MISMATCH");
+          expect(await bind()).toBe(true);
+          expect(await bind()).toBe(true);
+          expect((await buy()).session).toBe(checkout);
+          await expect(bind("cs_live_other")).rejects.toThrow("PACKAGE_SESSION_MISMATCH");
+          expect(await settle("evt_wrong", "cs_live_other")).toBe("review");
+          expect(await settle("evt_price", checkout, 19999)).toBe("review");
+          expect(await settle("evt_price", checkout, 19999)).toBe("review");
+          expect(await settle("evt_currency", checkout, 20000, "USD")).toBe("review");
+          expect(await settle("evt_buyer", checkout, 20000, "EGP", time, sibling)).toBe("review");
+          expect(await settle("evt_time", checkout, 20000, "EGP", "2099-01-01 00:00:00+00")).toBe(
+            "review",
+          );
+          expect(
+            (
+              await db.query(
+                "SELECT count(*)::int AS n FROM billing.commerce_audit WHERE target_id=$1 AND action='package_stripe_review'",
+                [id],
+              )
+            ).rows,
+          ).toEqual([{ n: 5 }]);
+          await isolated(async () => {
+            await db.query(
+              "UPDATE billing.commerce_orders SET review_status='cancelled' WHERE id=$1",
+              [id],
+            );
+            expect(await settle()).toBe("review");
+            expect(await proof()).toEqual(none);
+          });
+          expect(await proof()).toEqual(none);
+          await db.exec("UPDATE billing.package_order_control SET enabled=false");
+          await isolated(async () => {
+            const timing = await db.query<{ in_time: string; late: string }>(
+              `UPDATE billing.commerce_orders SET created_at=now()-interval '49 hours',
+                expires_at=now()-interval '1 hour',review_status='expired' WHERE id=$1
+              RETURNING (expires_at-interval '1 second')::text AS in_time,expires_at::text AS late`,
+              [id],
+            );
+            expect(await settle("evt_atExpiry", checkout, 20000, "EGP", timing.rows[0].late)).toBe(
+              "review",
+            );
+            expect(await proof()).toEqual(none);
+            expect(
+              await settle("evt_delayed", checkout, 20000, "EGP", timing.rows[0].in_time),
+            ).toBe("confirmed");
+            expect(await proof()).toEqual([{ active: 1, allocated: 1, paid: 1 }]);
+          });
+          await expect(bind()).rejects.toThrow("PACKAGE_SALES_PAUSED");
+          // Notification order must not affect access, even if the refund is seen first.
+          const adjust = (notification: string, changes: unknown[]) =>
+            asService(
+              "SELECT public.package_stripe_adjust($1,$2,$3,$4,'pi_package','ch_package',20000,'EGP',$5,$6::jsonb) AS v",
+              [user, id, checkout, notification, time, JSON.stringify(changes)],
+            );
+          const state = async () =>
+            (
+              await db.query(
+                `SELECT o.review_status AS status,
+             (SELECT coalesce(sum(amount_minor),0)::int FROM billing.commerce_refunds WHERE order_id=o.id) AS returned,
+             (SELECT count(*)::int FROM billing.package_card_disputes WHERE order_id=o.id AND state='open') AS holds,
+             EXISTS(SELECT FROM billing.package_usage_periods(o.user_id,o.user_id,'technical') p WHERE p.questions=0) AS lesson,
+             EXISTS(SELECT FROM billing.package_usage_periods(o.user_id,o.user_id,'technical') p WHERE p.questions>0) AS questions
+           FROM billing.commerce_orders o WHERE o.id=$1`,
+                [id],
+              )
+            ).rows[0];
+          const firstReturn = { id: "re_part", amount: 4000, state: "refund" };
+          const objection = { id: "dp_first", amount: 16000, state: "open" };
+          await isolated(async () => {
+            await expect(adjust("evt_bad", [{ ...firstReturn, amount: -1 }])).rejects.toThrow(
+              "PACKAGE_RISK_EVIDENCE",
+            );
+            expect(await proof()).toEqual(none);
+            expect(await adjust("evt_early", [firstReturn])).toBe("recorded");
+            expect(await settle()).toBe("duplicate");
+            expect(await adjust("evt_again", [firstReturn])).toBe("recorded");
+            expect(await state()).toEqual({
+              status: "confirmed",
+              returned: 4000,
+              holds: 0,
+              lesson: true,
+              questions: true,
+            });
+            expect(await adjust("evt_dispute", [objection])).toBe("recorded");
+            expect(await state()).toEqual({
+              status: "confirmed",
+              returned: 4000,
+              holds: 1,
+              lesson: false,
+              questions: false,
+            });
+            const terms = async () =>
+              (await db.query("SELECT state,offer FROM billing.package_renewals($1,$1)", [user]))
+                .rows;
+            expect(await terms()).toEqual([{ state: "disputed", offer: null }]);
+            expect(await adjust("evt_won", [{ ...objection, state: "won" }])).toBe("recorded");
+            expect(await adjust("evt_old", [objection])).toBe("recorded");
+            expect(await state()).toEqual({
+              status: "confirmed",
+              returned: 4000,
+              holds: 0,
+              lesson: true,
+              questions: true,
+            });
+            expect((await terms())[0]).toMatchObject({ state: "needsConsent" });
+            expect(
+              await adjust("evt_over", [{ ...firstReturn, id: "re_big", amount: 18000 }]),
+            ).toBe("review");
+            expect(await state()).toMatchObject({ returned: 4000 });
+            await isolated(async () => {
+              const excess = { ...objection, id: "dp_excess", amount: 19000 };
+              expect(await adjust("evt_excess", [{ ...excess, state: "lost" }])).toBe("review");
+              expect(await adjust("evt_stale", [excess])).toBe("recorded");
+              expect(await adjust("evt_repeatedLoss", [{ ...excess, state: "lost" }])).toBe(
+                "recorded",
+              );
+              expect(await state()).toEqual({
+                status: "refunded",
+                returned: 20000,
+                holds: 0,
+                lesson: false,
+                questions: false,
+              });
+              expect(
+                (
+                  await db.query(
+                    "SELECT details#>>'{conflicts,0,applied}' AS applied FROM billing.commerce_audit WHERE target_id=$1 AND details->>'event'='evt_excess'",
+                    [id],
+                  )
+                ).rows,
+              ).toEqual([{ applied: "16000" }]);
+            });
+            await isolated(async () => {
+              expect(
+                await adjust("evt_mixed", [
+                  { ...firstReturn, id: "re_big", amount: 18000 },
+                  { ...objection, id: "dp_active" },
+                ]),
+              ).toBe("review");
+              expect(await state()).toMatchObject({
+                returned: 4000,
+                holds: 1,
+                lesson: false,
+                questions: false,
+              });
+            });
+            const lost = { ...objection, id: "dp_second", state: "lost" };
+            expect(await adjust("evt_lost", [firstReturn, lost])).toBe("recorded");
+            expect(await adjust("evt_lostAgain", [lost])).toBe("recorded");
+            expect(await state()).toEqual({
+              status: "refunded",
+              returned: 20000,
+              holds: 0,
+              lesson: false,
+              questions: false,
+            });
+            await expect(isolated(() => db.exec(read("stripe_risk.rollback")))).rejects.toThrow(
+              "PACKAGE_ADJUSTMENTS_PRESENT",
+            );
+          });
+          await isolated(async () => {
+            expect(await settle()).toBe("confirmed");
+            expect(
+              await adjust("evt_two", [objection, { ...objection, id: "dp_other", amount: 4000 }]),
+            ).toBe("recorded");
+            expect(await adjust("evt_resolved", [{ ...objection, state: "won" }])).toBe("recorded");
+            expect(await state()).toMatchObject({ holds: 1, lesson: false, questions: false });
+            expect(
+              await adjust("evt_secondClosed", [{ id: "dp_other", amount: 4000, state: "lost" }]),
+            ).toBe("recorded");
+            expect(await state()).toMatchObject({
+              holds: 0,
+              returned: 4000,
+              lesson: true,
+              questions: true,
+            });
+          });
+          await isolated(async () => {
+            expect(
+              await adjust("evt_full", [{ id: "re_all", amount: 20000, state: "refund" }]),
+            ).toBe("recorded");
+            expect(await state()).toEqual({
+              status: "refunded",
+              returned: 20000,
+              holds: 0,
+              lesson: false,
+              questions: false,
+            });
+            expect(await settle()).toBe("duplicate");
+            expect(await state()).toMatchObject({ lesson: false, questions: false });
+          });
+
+          expect(await settle()).toBe("confirmed");
+          expect(await settle()).toBe("duplicate");
+          expect(await settle("evt_retry")).toBe("duplicate");
+          expect(await proof()).toEqual([{ active: 1, allocated: 1, paid: 1 }]);
+          expect(
+            (
+              await db.query(
+                "SELECT review_status, instructions_snapshot FROM billing.commerce_orders WHERE id=$1",
+                [id],
+              )
+            ).rows,
+          ).toEqual([{ review_status: "confirmed", instructions_snapshot: {} }]);
+        });
+        await db.exec(read("stripe_risk.rollback"));
+        await db.exec(read("month_refunds.rollback"));
+        await db.exec(read("quote_route.rollback"));
+        await db.exec(read("month_order.rollback"));
+        expect(await receiptDef()).toEqual(before);
       }),
     20000,
   );
@@ -2180,7 +3725,7 @@ FROM billing.package_editor_events WHERE package_id=$1 AND revision=2`,
         ).toEqual([{ starts_at: source.anchor, ends_at: source.valid_until }]);
         await simulateAnswer(b);
         const legacyFinish = (request: string) =>
-          asAssistant(
+          asService(
             "SELECT public.settle_assistant_question($1,$2,repeat('b',64),'answered','{}'::jsonb) AS v",
             [user, request],
           );
@@ -2191,13 +3736,13 @@ FROM billing.package_editor_events WHERE package_id=$1 AND revision=2`,
         );
         await expect(legacyFinish(a)).rejects.toThrow("ASSISTANT_REQUEST_CONFLICT");
         await expect(
-          asAssistant("SELECT public.assistant_question_delivery($1,$2,repeat('b',64)) AS v", [
+          asService("SELECT public.assistant_question_delivery($1,$2,repeat('b',64)) AS v", [
             user,
             a,
           ]),
         ).rejects.toThrow("ASSISTANT_REQUEST_CONFLICT");
         await expect(
-          asAssistant(
+          asService(
             "SELECT public.reserve_assistant_question($1,'academic','AC-FUTURE','first','en',NULL,$2,repeat('b',64)) AS v",
             [user, a],
           ),
@@ -2305,7 +3850,7 @@ FROM billing.package_editor_events WHERE package_id=$1 AND revision=2`,
           [user, id],
         );
         await expect(receive(id)).rejects.toThrow("ASSISTANT_REQUEST_UNAVAILABLE");
-        await asAssistant("SELECT public.prune_assistant_response_cache(10) v", []);
+        await asService("SELECT public.prune_assistant_response_cache(10) v", []);
         expect(
           (
             await db.query(
@@ -2325,8 +3870,8 @@ FROM billing.package_editor_events WHERE package_id=$1 AND revision=2`,
   );
   // Exercise the installed reservation and settlement path in the disposable database.
   // A real campaign pays for these questions, never a second copy of the package quota.
-  const asAssistant = async (sql: string, args: unknown[]) => {
-    await db.exec("SAVEPOINT package_question_rpc");
+  const asService = async (sql: string, args: unknown[]) => {
+    await db.exec("SAVEPOINT package_service_rpc");
     try {
       await db.query(
         "SELECT set_config('request.jwt.claim.sub',$1,true),set_config('request.jwt.claim.role','service_role',true),set_config('request.jwt.claim.aal','aal1',true)",
@@ -2334,11 +3879,11 @@ FROM billing.package_editor_events WHERE package_id=$1 AND revision=2`,
       );
       await db.exec("SET LOCAL ROLE service_role");
       const { rows } = await db.query<{ v: unknown }>(sql, args);
-      await db.exec("RESET ROLE; RELEASE SAVEPOINT package_question_rpc");
+      await db.exec("RESET ROLE; RELEASE SAVEPOINT package_service_rpc");
       return rows[0].v;
     } catch (error) {
       await db.exec(
-        "ROLLBACK TO SAVEPOINT package_question_rpc; RELEASE SAVEPOINT package_question_rpc",
+        "ROLLBACK TO SAVEPOINT package_service_rpc; RELEASE SAVEPOINT package_service_rpc",
       );
       throw error;
     }
@@ -2360,12 +3905,12 @@ FROM billing.package_editor_events WHERE package_id=$1 AND revision=2`,
           { paused: true, questions: 20 },
         ]);
         const create = (request: string) =>
-          asAssistant(
+          asService(
             "SELECT public.reserve_assistant_question($1,'academic','AC-FUTURE','first','en',NULL,$2,repeat('b',64)) v",
             [user, request],
           );
         const finish = (request: string, outcome: string) =>
-          asAssistant(
+          asService(
             "SELECT public.settle_assistant_question($1,$2,repeat('b',64),$3,'{}'::jsonb) v",
             [user, request, outcome],
           );
@@ -2391,7 +3936,7 @@ FROM billing.package_editor_events WHERE package_id=$1 AND revision=2`,
         ]);
         for (const status of ["started", "succeeded"]) {
           expect(
-            await asAssistant(
+            await asService(
               "SELECT public.assistant_question_provider_attempt($1,$2,repeat('b',64),'synthetic',$3,$4) v",
               [user, answered, attempt, status],
             ),
@@ -2842,6 +4387,8 @@ FROM billing.package_editor_events WHERE package_id=$1 AND revision=2`,
         const saved = await listDrafts();
         expect(saved).toMatchObject([{ drafts: [{ packageId: draft.packageId, action: "save" }] }]);
         await db.query(accountInstallation().install);
+        await isolated(exercisePackageRelease);
+        await isolated(exerciseCardInstall);
         expect(await listDrafts()).toEqual(saved);
         expect(accountView(await sessionView(db, user), user, "en").groups).toEqual([]);
         await isolated(async () => {

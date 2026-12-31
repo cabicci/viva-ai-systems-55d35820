@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import type { Session, User } from "@supabase/supabase-js";
 import { supabase } from "@/integrations/supabase/client";
+import { forgetAttempt } from "@/lib/commerce/catalog/package-attempt";
 import { syncAccessTokenCookie } from "@/lib/auth-access-token-cookie";
 import { captureError, captureWarn } from "@/lib/error-capture";
 import { requestAccountWelcome } from "@/lib/account-welcome.functions";
@@ -204,6 +205,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const captured = previousId !== nextId || !nextSessionValue || event === "SIGNED_IN" ? rotate() : generationRef.current;
       // Observe every principal break synchronously, including transitions React may coalesce.
       if (previousId !== nextId || !nextSessionValue) {
+        if (previousId && previousId !== nextId) forgetAttempt(previousId);
         breakContinuity();
         clearClaims();
       }
@@ -227,6 +229,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (!current(expected)) return Promise.resolve();
         const seen = ++observation.current;
         const captured = rotate();
+        forgetAttempt(currentSession.current?.user.id);
         currentSession.current = null;
         logoutIntent = captured;
         setAuthContinuity(breakContinuity());

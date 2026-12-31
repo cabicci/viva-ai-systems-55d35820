@@ -16,7 +16,7 @@ export const testOffers = async (): Promise<PublicOffer[]> => {
       translations: { "ar-EG": { name: arabic, description: arabic } },
       lines: [area],
       courses: [],
-      rights: { reviews: false, videos: true, monthlyQuestions: 0 },
+      rights: { monthlyQuestions: 0 },
       prices: [
         { market: "EG", currency: "EGP", term: "month", amountMinor: eg },
         { market: "EG", currency: "EGP", term: "year", amountMinor: eg * 10 },

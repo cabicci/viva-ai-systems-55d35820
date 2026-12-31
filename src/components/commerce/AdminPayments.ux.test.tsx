@@ -218,6 +218,24 @@ it("uses the supplied filtered orders/access and preserves the initial order sel
   expect(s.section("access").getAllByRole("article")).toHaveLength(1);
   expect(s.run).not.toHaveBeenCalled();
 });
+it.each(["pending", "confirmed"])(
+  "keeps %s card payments out of manual receipt and allocation controls",
+  (review_status) => {
+    const card = order("online", { method: "stripe", package: "catalogue", review_status });
+    const s = setup({ ...empty(), orders: [card] }, { initial: card.id });
+    const review = s.section("review");
+    expect(review.getByText(card.reference)).toBeTruthy();
+    expect(!!review.queryByText(s.w.cardPending)).toBe(review_status === "pending");
+    expect(review.queryByText("Receipt upload boundary")).toBeNull();
+    expect(review.queryByText(s.p.receiptEmpty)).toBeNull();
+    expect(review.queryByText(s.w.reject)).toBeNull();
+    s.choose("record");
+    expect(s.section("record").getByText(s.p.noSelection)).toBeTruthy();
+    expect(s.section("record").getByText(s.p.noEligible)).toBeTruthy();
+    expect(s.run).not.toHaveBeenCalled();
+  },
+);
+
 it("shows pending/failed receipt reads separately and retries without a financial command", () => {
   h.pending = true;
   h.detail = undefined;
@@ -495,8 +513,8 @@ it.each(["en", "ar-EG", "ar-MSA", "ar-Gulf"] as const)(
       final_minor: 36000,
       package_summary: {
         items: [
-          { name: "Sample A", names: { "ar-EG": "باقة الأعمال" }, cancelled: true },
-          { name: "Sample B", names: {}, cancelled: true },
+          { name: "Sample A", term: "year", names: { "ar-EG": "باقة الأعمال" }, cancelled: true },
+          { name: "Sample B", term: "permanent", names: {}, cancelled: true },
         ],
         paid_minor: 36000,
         refunded_minor: 36000,
@@ -508,7 +526,16 @@ it.each(["en", "ar-EG", "ar-MSA", "ar-Gulf"] as const)(
       .getByText(locale === "en" ? "Full refund" : "استرداد كامل")
       .closest("article");
     expect(card).toHaveTextContent(locale === "ar-EG" ? "باقة الأعمال" : "Sample A");
-    expect(card).toHaveTextContent("Sample B");
+    expect(card).toHaveTextContent(
+      locale === "en" ? "Sample B (Permanent access)" : "Sample B (وصول دائم)",
+    );
+    expect(card).toHaveTextContent(
+      locale === "en"
+        ? "Sample A (Annual)"
+        : locale === "ar-EG"
+          ? "باقة الأعمال (سنوي)"
+          : "Sample A (سنوي)",
+    );
     expect(card).not.toHaveTextContent("catalogue");
     expect(card).toHaveTextContent(locale === "en" ? "Cancelled packages" : "الباقات الملغاة");
     expect(card?.textContent).toContain(formatAmount(0, "EGP", locale));

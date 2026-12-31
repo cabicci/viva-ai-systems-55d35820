@@ -4916,8 +4916,149 @@ export type Database = {
         Returns: Json
       }
       package_account_read: { Args: Record<PropertyKey, never>; Returns: Json }
+      package_assistant_question_balance: {
+        Args: {
+          p_area: string
+          p_child_id: string
+          p_course: string
+          p_lesson: string
+          p_locale: string
+          p_user_id: string
+        }
+        Returns: Json
+      }
+      package_assistant_question_delivery: {
+        Args: { p_fingerprint: string; p_request_id: string; p_user_id: string }
+        Returns: Json
+      }
+      package_assistant_question_provider_attempt: {
+        Args: {
+          p_attempt_id: string
+          p_fingerprint: string
+          p_model: string
+          p_request_id: string
+          p_status: string
+          p_user_id: string
+        }
+        Returns: Json
+      }
+      package_bind_stripe: {
+        Args: {
+          amount: number
+          buyer: string
+          checkout: string
+          denomination: string
+          target: string
+        }
+        Returns: boolean
+      }
+      package_discount_command: { Args: { cmd: Json }; Returns: Json }
+      package_discount_confirm: { Args: { quote_id: string }; Returns: string }
+      package_discount_prepare: {
+        Args: { card_code: string; recipient_id: string }
+        Returns: Json
+      }
       package_editor_command: { Args: { cmd: Json }; Returns: Json }
       package_public_prices: { Args: Record<PropertyKey, never>; Returns: Json }
+      package_quote_dates: {
+        Args: { choices: Json; principal: string; region_code: string }
+        Returns: Json
+      }
+      package_quote_save: {
+        Args: {
+          amount: number
+          principal: string
+          quote_id: string
+          region_code: string
+          terms: Json
+        }
+        Returns: Json
+      }
+      package_quote_snapshot: {
+        Args: {
+          choices: Json
+          entered_code: string
+          principal: string
+          region_code: string
+        }
+        Returns: Json
+      }
+      package_reserve_assistant_question: {
+        Args: {
+          p_area: string
+          p_child_id: string
+          p_course: string
+          p_fingerprint: string
+          p_lesson: string
+          p_locale: string
+          p_request_id: string
+          p_user_id: string
+        }
+        Returns: Json
+      }
+      package_settle_assistant_question: {
+        Args: {
+          p_fingerprint: string
+          p_outcome: string
+          p_request_id: string
+          p_response: Json
+          p_user_id: string
+        }
+        Returns: Json
+      }
+      package_stripe_adjust: {
+        Args: {
+          amount: number
+          buyer: string
+          changes: Json
+          charge: string
+          checkout: string
+          denomination: string
+          intent: string
+          notification: string
+          paid_at: string
+          target: string
+        }
+        Returns: string
+      }
+      package_stripe_order: {
+        Args: { path_titles?: Json; quote_id: string; request_id: string }
+        Returns: Json
+      }
+      package_stripe_paid: {
+        Args: {
+          amount: number
+          buyer: string
+          charge: string
+          checkout: string
+          denomination: string
+          intent: string
+          notification: string
+          paid_at: string
+          target: string
+        }
+        Returns: string
+      }
+      package_stripe_unpaid: {
+        Args: {
+          amount: number
+          buyer: string
+          checkout: string
+          cutoff: string
+          denomination: string
+          target: string
+        }
+        Returns: boolean
+      }
+      package_transfer_order: {
+        Args: {
+          path_titles?: Json
+          quote_id: string
+          rail: string
+          request_id: string
+        }
+        Returns: string
+      }
       prepare_commercial_purchase: {
         Args: {
           p_area: string

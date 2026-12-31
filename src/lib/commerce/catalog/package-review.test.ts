@@ -25,7 +25,7 @@ function offer(lines: PackageDraft["lines"], amount: string, courses: string[] =
       lines,
       courses,
       prices: [packagePrice("EGP", "month", amount)],
-      rights: { videos: true, reviews: false, monthlyQuestions: 0 },
+      rights: { monthlyQuestions: 0 },
     },
   };
 }

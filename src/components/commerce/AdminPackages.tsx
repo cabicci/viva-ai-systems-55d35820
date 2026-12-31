@@ -94,7 +94,7 @@ const empty: PackageDraft = {
   lines: [],
   courses: [],
   prices: [],
-  rights: { videos: false, reviews: false, monthlyQuestions: 0 },
+  rights: { monthlyQuestions: 0 },
 };
 const terms = ["month", "year", "permanent"] as const;
 const currencies = ["EGP", "USD"] as const;
@@ -194,7 +194,7 @@ export function PackageWorkspace({ locale, rows, targets, submit, reload }: Edit
           draft: packageDraft.parse({
             ...draft,
             prices: amounts,
-            rights: { ...draft.rights, monthlyQuestions: Number(quota) },
+            rights: { monthlyQuestions: Number(quota) },
           }),
         };
         cmd = { ...data, requestId: key(data) };
@@ -299,13 +299,7 @@ export function PackageWorkspace({ locale, rows, targets, submit, reload }: Edit
           ))}
         </ul>
         <p>
-          {[
-            d.rights.videos && (en ? "Videos" : "الفيديوهات"),
-            d.rights.reviews && (en ? "Task reviews" : "مراجعة المهام"),
-            (en ? "Monthly questions" : "الأسئلة الشهرية") + " " + d.rights.monthlyQuestions,
-          ]
-            .filter(Boolean)
-            .join(" · ")}
+          {en ? "Monthly questions" : "الأسئلة الشهرية"} {d.rights.monthlyQuestions}
         </p>
       </div>
     );
@@ -624,31 +618,14 @@ export function PackageWorkspace({ locale, rows, targets, submit, reload }: Edit
                     </div>
                   ))}
                 </fieldset>
-                <fieldset>
-                  <legend className="font-semibold">{en ? "Access" : "الصلاحيات"}</legend>
-                  <Check
-                    label={en ? "Videos" : "الفيديوهات"}
-                    checked={draft.rights.videos}
-                    onChange={(videos) =>
-                      setDraft({ ...draft, rights: { ...draft.rights, videos } })
-                    }
-                  />
-                  <Check
-                    label={en ? "Task reviews" : "مراجعة المهام"}
-                    checked={draft.rights.reviews}
-                    onChange={(reviews) =>
-                      setDraft({ ...draft, rights: { ...draft.rights, reviews } })
-                    }
-                  />
-                  <Field
-                    label={en ? "Questions per month" : "عدد أسئلة المساعد في الشهر"}
-                    type="number"
-                    required
-                    step="1"
-                    value={quota}
-                    onChange={setQuota}
-                  />
-                </fieldset>
+                <Field
+                  label={en ? "Questions per month" : "عدد أسئلة المساعد في الشهر"}
+                  type="number"
+                  required
+                  step="1"
+                  value={quota}
+                  onChange={setQuota}
+                />
               </>
             )}
             {decision && (

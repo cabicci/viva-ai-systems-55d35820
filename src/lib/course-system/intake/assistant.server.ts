@@ -1,3 +1,4 @@
+import { curriculumQuestionRpc } from "../../billing/curriculum-question-rpc";
 import { z } from "zod";
 import { isManagementCourse } from "@/lib/seo/management-program";
 import {
@@ -54,12 +55,12 @@ const teachingDocumentSchema = z.object({
 type Chunk = z.infer<typeof chunkSchema>;
 export async function askCurriculum(identity: QuestionIdentity) {
   const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-  const rpc: QuestionRpc = async (name, args) => {
+  const rpc: QuestionRpc = curriculumQuestionRpc(async (name, args) => {
     const r = await supabaseAdmin.rpc(name as never, args as never);
     return r.error
       ? questionRpcFailure(r.error)
       : { ok: true, data: r.data as Record<string, unknown> };
-  };
+  });
   const sourceArgs = {
     p_user: identity.userId,
     p_area: identity.area,

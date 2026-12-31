@@ -351,41 +351,40 @@ function Account({ accountId, read, change, embedded }: Props) {
                         <p className="mt-4">{t("myPending")}</p>
                       ) : (
                         <>
-                          {(item.videos || item.reviews) && (
-                            <ul
-                              aria-label={t("myAllowances")}
-                              className="mt-3 flex flex-wrap gap-3 text-sm"
-                            >
-                              {item.videos && <li>{t("videos")}</li>}
-                              {item.reviews && <li>{t("reviews")}</li>}
-                            </ul>
-                          )}
-                          <PackageDates timing={item.timing} components={item.components} />
-                          {item.balance && <Balance balance={item.balance} />}
-                          {item.children && (
-                            <div className="mt-3">
-                              <p className="text-sm font-semibold">{t("familyLabel")}</p>
-                              {item.children.length > 0 && (
-                                <details>
-                                  <summary className="min-h-11 cursor-pointer py-3 font-semibold">
-                                    {t("familyChildren")}
-                                  </summary>
-                                  {item.children.some((c) => c.balance) && (
-                                    <p className="mb-3 text-sm text-muted-foreground">
-                                      {t("childHelp")}
-                                    </p>
+                          {item.timing.renewal.state === "disputed" ? (
+                            <p className="mt-4 rounded-xl bg-muted p-3" role="status">
+                              {t("paymentDisputed")}
+                            </p>
+                          ) : (
+                            <>
+                              <PackageDates timing={item.timing} components={item.components} />
+                              {item.balance && <Balance balance={item.balance} />}
+                              {item.children && (
+                                <div className="mt-3">
+                                  <p className="text-sm font-semibold">{t("familyLabel")}</p>
+                                  {item.children.length > 0 && (
+                                    <details>
+                                      <summary className="min-h-11 cursor-pointer py-3 font-semibold">
+                                        {t("familyChildren")}
+                                      </summary>
+                                      {item.children.some((c) => c.balance) && (
+                                        <p className="mb-3 text-sm text-muted-foreground">
+                                          {t("childHelp")}
+                                        </p>
+                                      )}
+                                      <ul className="space-y-3">
+                                        {item.children.map((child, index) => (
+                                          <li key={index}>
+                                            <bdi className="break-words">{child.name}</bdi>
+                                            {child.balance && <Balance balance={child.balance} />}
+                                          </li>
+                                        ))}
+                                      </ul>
+                                    </details>
                                   )}
-                                  <ul className="space-y-3">
-                                    {item.children.map((child, index) => (
-                                      <li key={index}>
-                                        <bdi className="break-words">{child.name}</bdi>
-                                        {child.balance && <Balance balance={child.balance} />}
-                                      </li>
-                                    ))}
-                                  </ul>
-                                </details>
+                                </div>
                               )}
-                            </div>
+                            </>
                           )}
                           {!embedded && change && (
                             <Controls

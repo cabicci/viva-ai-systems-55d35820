@@ -11,11 +11,38 @@ import { selectPackages, type PackageChoice } from "@/lib/commerce/catalog/packa
 import { packageReview, type PackageReview } from "@/lib/commerce/catalog/package-review";
 import { emptyPolicy } from "@/lib/commerce/catalog/package-rates";
 import { PackagePicker, type PickerProps } from "./PackagePicker";
+import {
+  forgetAttempt,
+  rememberAttempt,
+  readAttempt,
+} from "@/lib/commerce/catalog/package-attempt";
+import { recoverAttempt } from "@/lib/commerce/catalog/package-recovery.server";
+import PersonalOffers from "./PersonalOffers";
+const accountCalls = vi.hoisted(() => ({
+  preparePackageOffers: vi.fn(),
+  recoverPackageOrder: vi.fn(),
+  readPackageOffers: vi.fn(),
+  reviewPackageOffers: vi.fn(),
+}));
+vi.mock("@/lib/commerce/catalog/package-offers.functions", () => accountCalls);
+vi.mock("@/lib/commerce/catalog/package-recovery.functions", () => ({
+  recoverPackageOrder: accountCalls.recoverPackageOrder,
+}));
+vi.mock("@/lib/commerce/catalog/package-transfer.functions", () => ({
+  submitPackageTransfer: vi.fn(),
+}));
+vi.mock("@/lib/commerce/catalog/package-checkout.functions", () => ({
+  submitPackageCardPayment: vi.fn(),
+}));
 const settings = vi.hoisted(() => ({ locale: "en" as SupportedLocale }));
 vi.mock("@/lib/locale/locale-context", () => ({ useLocale: () => settings }));
 afterEach(() => {
   cleanup();
   settings.locale = "en";
+  accountCalls.readPackageOffers.mockReset();
+  accountCalls.reviewPackageOffers.mockReset();
+  accountCalls.preparePackageOffers.mockReset();
+  accountCalls.recoverPackageOrder.mockReset();
 });
 const user = randomUUID(),
   child = randomUUID(),
@@ -45,7 +72,7 @@ function offer(name: string, lines: PackageDraft["lines"], courses: string[] = [
       lines,
       courses,
       prices,
-      rights: { videos: true, reviews: false, monthlyQuestions: 0 },
+      rights: { monthlyQuestions: 0 },
     },
   };
 }
@@ -310,4 +337,306 @@ it("keeps a title only for the reviewed courses and restores keyboard focus afte
   add("Next", "Permanent access");
   expect(((await ui.findByRole("textbox")) as HTMLInputElement).value).toBe("");
   expect(output().titles[0].label).toBeNull();
+});
+
+it("keeps the public view for an absent market, no offers or a failed account read", async () => {
+  const readOffers = accountCalls.readPackageOffers;
+  readOffers
+    .mockResolvedValueOnce(null)
+    .mockResolvedValueOnce({ principal: user, source: { rows: [] } })
+    .mockRejectedValueOnce(new Error("offline"));
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    const ui = render(<PersonalOffers buyer={user} fallback={<p>Public prices</p>} />);
+    await waitFor(() => expect(readOffers).toHaveBeenCalledTimes(attempt));
+    expect(ui.getByText("Public prices")).toBeTruthy();
+    expect(ui.queryByRole("article")).toBeNull();
+    ui.unmount();
+  }
+  expect(accountCalls.reviewPackageOffers).not.toHaveBeenCalled();
+});
+it("embeds the authenticated choices without a second main and discards late results on account change", async () => {
+  const data = { source, principal: user, recipients, snapshot: "first", methods: [] };
+  let deliver!: (value: typeof data) => void;
+  const pending = new Promise<typeof data>((resolve) => {
+    deliver = resolve;
+  });
+  accountCalls.readPackageOffers
+    .mockResolvedValueOnce(data)
+    .mockImplementationOnce(() => pending)
+    .mockResolvedValueOnce(null);
+  accountCalls.reviewPackageOffers.mockImplementation(async ({ data }) => read(data.choices));
+  const page = (buyer: string) => (
+    <main>
+      <h1>Prices</h1>
+      <PersonalOffers key={buyer} buyer={buyer} fallback={<p>Public prices</p>} />
+    </main>
+  );
+  const ui = render(page(user));
+  const card = await ui.findByRole("article", { name: "Skills" });
+  expect(ui.getAllByRole("main")).toHaveLength(1);
+  expect(ui.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+  fireEvent.click(within(card).getByRole("button", { name: "Add to my choices · Monthly" }));
+  await ui.findByText(ready);
+  expect(accountCalls.reviewPackageOffers).toHaveBeenCalledWith({
+    data: {
+      expectedAccountId: user,
+      choices: [{ beneficiaryId: user, packageId: ai.packageId, revision: 1, term: "month" }],
+    },
+  });
+  ui.rerender(page(other));
+  expect(ui.queryByRole("article")).toBeNull();
+  await waitFor(() => expect(accountCalls.readPackageOffers).toHaveBeenCalledTimes(2));
+  ui.rerender(page(child));
+  await act(async () => {
+    deliver({ ...data, principal: other });
+    await pending;
+  });
+  expect(ui.getByText("Public prices")).toBeTruthy();
+  expect(ui.queryByRole("article")).toBeNull();
+});
+
+it.each(["market", "consent"])(
+  "drops the old selection when a review loses its %s",
+  async (reason) => {
+    accountCalls.readPackageOffers
+      .mockResolvedValueOnce({
+        source,
+        principal: user,
+        recipients,
+        snapshot: "original",
+        methods: [],
+      })
+      .mockResolvedValueOnce(null);
+    if (reason === "market")
+      accountCalls.reviewPackageOffers.mockResolvedValueOnce({ ok: true, currency: "USD" });
+    else
+      accountCalls.reviewPackageOffers.mockResolvedValueOnce({
+        ok: false,
+        reason: "invalid_beneficiary",
+      });
+    const ui = render(<PersonalOffers buyer={user} fallback={<p>Public prices</p>} />);
+    const card = await ui.findByRole("article", { name: "Junior" });
+    fireEvent.click(
+      within(card).getByRole("button", { name: "Add to my choices · Permanent access" }),
+    );
+    await waitFor(() => expect(accountCalls.readPackageOffers).toHaveBeenCalledTimes(2));
+    expect(ui.queryByRole("article")).toBeNull();
+    expect(ui.queryByText(ready)).toBeNull();
+    expect(accountCalls.reviewPackageOffers).toHaveBeenCalledTimes(1);
+  },
+);
+
+it("retains selections through a network interruption without keeping an old price", async () => {
+  accountCalls.readPackageOffers.mockResolvedValueOnce({
+    source,
+    principal: user,
+    recipients,
+    snapshot: "original",
+    methods: [],
+  });
+  accountCalls.reviewPackageOffers
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockImplementationOnce(async ({ data }) => read(data.choices));
+  const ui = render(<PersonalOffers buyer={user} fallback={<p>Public prices</p>} />);
+  const card = await ui.findByRole("article", { name: "Skills" });
+  fireEvent.click(within(card).getByRole("button", { name: "Add to my choices · Monthly" }));
+  const retry = await ui.findByRole("button", { name: "Try again" });
+  expect(ui.queryByText(ready)).toBeNull();
+  expect(ui.queryByText("Public prices")).toBeNull();
+  fireEvent.click(retry);
+  await ui.findByText(ready);
+  expect(accountCalls.readPackageOffers).toHaveBeenCalledTimes(1);
+  expect(accountCalls.reviewPackageOffers).toHaveBeenCalledTimes(2);
+  expect(accountCalls.reviewPackageOffers.mock.calls[1]).toEqual(
+    accountCalls.reviewPackageOffers.mock.calls[0],
+  );
+});
+it("scopes an unresolved order to its buyer and never stores a label, price or coupon", () => {
+  sessionStorage.clear();
+  try {
+    const first = {
+      buyer: user,
+      quoteId: randomUUID(),
+      requestId: randomUUID(),
+      method: "bank" as const,
+    };
+    expect(rememberAttempt({ ...first, label: "PRIVATE" } as typeof first)).toBe(false);
+    expect(rememberAttempt(first)).toBe(true);
+    expect(sessionStorage.length).toBe(1);
+    expect(JSON.parse(sessionStorage.getItem(sessionStorage.key(0)!)!)).toEqual(first);
+    expect(readAttempt(other)).toBeNull();
+    expect(rememberAttempt({ ...first, requestId: randomUUID() })).toBe(false);
+    const secondBuyer = { ...first, buyer: other, requestId: randomUUID() };
+    expect(rememberAttempt(secondBuyer)).toBe(true);
+    expect(readAttempt(user)).toEqual(first);
+    forgetAttempt(other);
+    expect(readAttempt(other)).toBeNull();
+    forgetAttempt(user, randomUUID());
+    expect(readAttempt(user)).toEqual(first);
+    forgetAttempt(user, first.requestId);
+    expect(readAttempt(user)).toBeNull();
+    expect(rememberAttempt({ ...first, method: "stripe" })).toBe(true);
+    forgetAttempt(user);
+    expect(sessionStorage.length).toBe(0);
+  } finally {
+    sessionStorage.clear();
+  }
+});
+
+it("looks up the exact transfer even when sales are paused and never substitutes empty titles", async () => {
+  const attempt = {
+    buyer: user,
+    method: "bank" as const,
+    quoteId: randomUUID(),
+    requestId: randomUUID(),
+  };
+  const order = randomUUID();
+  const rpc = vi.fn(async () => ({ data: order, error: null }));
+  expect(await recoverAttempt(other, attempt, rpc, true)).toMatchObject({ status: "unknown" });
+  expect(rpc).not.toHaveBeenCalled();
+  expect(await recoverAttempt(user, attempt, rpc, false)).toEqual({
+    status: "order",
+    order,
+    url: null,
+  });
+  expect(rpc).toHaveBeenCalledWith("package_transfer_order", {
+    rail: "bank",
+    quote_id: attempt.quoteId,
+    request_id: attempt.requestId,
+    path_titles: null,
+  });
+  const failed = (message: string, details?: string) =>
+    recoverAttempt(user, attempt, async () => ({ data: null, error: { message, details } }), false);
+  expect(await failed("PACKAGE_ATTEMPT_PENDING", "1800000000000")).toMatchObject({
+    status: "unknown",
+    until: 1800000000000,
+  });
+  expect(await failed("PACKAGE_ATTEMPT_PENDING", "bad")).toMatchObject({
+    status: "unknown",
+    until: null,
+  });
+  expect(await failed("COMMERCE_RETRY_CONFLICT")).toMatchObject({ status: "unknown" });
+  expect(await failed("PACKAGE_ATTEMPT_CLOSED")).toEqual({ status: "closed" });
+  expect(await failed("PACKAGE_ORDER_EXPIRED")).toEqual({ status: "closed" });
+});
+it("preserves a linked card after expiry or a missing reply and only continues on consent", async () => {
+  const attempt = {
+    buyer: user,
+    method: "stripe" as const,
+    quoteId: randomUUID(),
+    requestId: randomUUID(),
+  };
+  const order = randomUUID();
+  const redirect = vi.fn(async () => "https://checkout.stripe.com/c/pay/example");
+  const row = { order, amount: 14000 };
+  const lookup = vi.fn(async () => ({ data: row, error: null }));
+  expect(await recoverAttempt(user, attempt, lookup, true)).toEqual({ status: "card", order });
+  expect(lookup).toHaveBeenCalledWith("package_stripe_order", {
+    quote_id: attempt.quoteId,
+    request_id: attempt.requestId,
+    path_titles: null,
+  });
+  expect(await recoverAttempt(user, attempt, lookup, false, redirect)).toMatchObject({
+    status: "unknown",
+    order,
+  });
+  expect(
+    await recoverAttempt(
+      user,
+      attempt,
+      async () => ({ data: { order, unresolved: true }, error: null }),
+      true,
+      redirect,
+    ),
+  ).toMatchObject({ status: "unknown", order });
+  expect(
+    await recoverAttempt(
+      user,
+      attempt,
+      async () => ({ data: { order }, error: null }),
+      true,
+      redirect,
+    ),
+  ).toEqual({ status: "order", order, url: null });
+  const pending = async () => ({ data: { order, unresolved: true, amount: 14000 }, error: null });
+  const expired = vi.fn(async () => true);
+  expect(await recoverAttempt(other, attempt, pending, false, redirect, expired)).toMatchObject({
+    status: "unknown",
+  });
+  expect(
+    await recoverAttempt(
+      user,
+      attempt,
+      async () => ({ data: { order }, error: null }),
+      false,
+      redirect,
+      expired,
+    ),
+  ).toMatchObject({ status: "order" });
+  expect(expired).not.toHaveBeenCalled();
+  expect(await recoverAttempt(user, attempt, pending, false, redirect, expired)).toEqual({
+    status: "closed",
+  });
+  expect(expired).toHaveBeenCalledTimes(1);
+  expect(
+    await recoverAttempt(user, attempt, pending, false, redirect, async () => {
+      throw new Error("offline");
+    }),
+  ).toMatchObject({ status: "unknown", order });
+  expect(redirect).not.toHaveBeenCalled();
+  expect(
+    await recoverAttempt(user, attempt, lookup, true, async () => {
+      throw new Error("lost");
+    }),
+  ).toMatchObject({ status: "unknown", order });
+  expect(await recoverAttempt(user, attempt, lookup, true, redirect)).toMatchObject({
+    status: "order",
+    order,
+    url: "https://checkout.stripe.com/c/pay/example",
+  });
+  expect(redirect).toHaveBeenCalledWith(row);
+});
+
+it("never prepares another quote while the original card response is uncertain", async () => {
+  sessionStorage.clear();
+  try {
+    const attempt = {
+      buyer: user,
+      quoteId: randomUUID(),
+      requestId: randomUUID(),
+      method: "stripe" as const,
+    };
+    const order = randomUUID();
+    expect(rememberAttempt(attempt)).toBe(true);
+    accountCalls.recoverPackageOrder
+      .mockResolvedValueOnce({ status: "unknown", order, until: null })
+      .mockResolvedValueOnce({ status: "card", order })
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce({ status: "closed" });
+    accountCalls.readPackageOffers.mockResolvedValueOnce(null);
+    const ui = render(<PersonalOffers key={user} buyer={user} fallback={<p>Public prices</p>} />);
+    expect(accountCalls.recoverPackageOrder).not.toHaveBeenCalled();
+    fireEvent.click(ui.getByRole("button"));
+    await ui.findByRole("alert");
+    expect(ui.getByRole("link").getAttribute("href")).toBe("/payments?locale=en&order=" + order);
+    expect(readAttempt(user)).toEqual(attempt);
+    fireEvent.click(ui.getByRole("button"));
+    await waitFor(() => expect(ui.getByRole("button").hasAttribute("disabled")).toBe(false));
+    expect(ui.queryByRole("alert")).toBeNull();
+    fireEvent.click(ui.getByRole("button"));
+    await ui.findByRole("alert");
+    expect(accountCalls.recoverPackageOrder.mock.calls.map(([arg]) => arg.data)).toEqual([
+      { attempt, continueCard: false },
+      { attempt, continueCard: false },
+      { attempt, continueCard: true },
+    ]);
+    expect(accountCalls.readPackageOffers).not.toHaveBeenCalled();
+    expect(readAttempt(user)).toEqual(attempt);
+    fireEvent.click(ui.getByRole("button"));
+    await waitFor(() => expect(accountCalls.readPackageOffers).toHaveBeenCalledTimes(1));
+    expect(readAttempt(user)).toBeNull();
+    expect(accountCalls.preparePackageOffers).not.toHaveBeenCalled();
+  } finally {
+    sessionStorage.clear();
+  }
 });

@@ -25,6 +25,7 @@ export type ReviewedChoices = {
   titles: { beneficiaryId: string; label: string | null }[];
 };
 export type PickerProps = {
+  embedded?: boolean;
   source: PublishedOffers;
   // The server supplies the allowed recipients and changes snapshot whenever
   // offers, ownership or eligible access changes. No child profile is inferred.
@@ -33,9 +34,10 @@ export type PickerProps = {
   snapshot: string;
   review: (choices: PackageChoice[], discount?: RequestedDiscount) => Promise<PackageReview>;
   onRetry: () => void;
+  onInvalidated?: () => void;
   // This outlet is only available for the exact reviewed choices. Path titles
   // go to the parent separately, never into the price request.
-  renderReviewed?: (value: ReviewedChoices) => ReactNode;
+  renderReviewed?: (value: ReviewedChoices, totalMinor: number) => ReactNode;
 };
 type Translate = (key: CatalogueLabel) => string;
 const field =
@@ -252,10 +254,13 @@ function Basket({
   const request = JSON.stringify([snapshot, choices, invalid, attempt, discount, editing]);
   const result =
     answer?.request === request && answer.items === choices ? answer.result : undefined;
+  const invalidated = useRef(props.onInvalidated);
+  const currency = props.source.market === "EG" ? "EGP" : "USD";
   const latest = useRef(review);
   useEffect(() => {
     latest.current = review;
-  }, [review]);
+    invalidated.current = props.onInvalidated;
+  }, [review, props.onInvalidated]);
   useEffect(() => {
     if (invalid || editing || !choices.length) return;
     let current = true;
@@ -267,6 +272,18 @@ function Basket({
         const result = discount
           ? await latest.current(choices, discount)
           : await latest.current(choices);
+        if (!current) return;
+        if (
+          (result.ok && result.currency !== currency) ||
+          (!result.ok && result.reason === "invalid_beneficiary")
+        ) {
+          if (invalidated.current) {
+            invalidated.current();
+            return;
+          }
+          setAnswer({ request, items: choices, result: { ok: false, reason: "offer_changed" } });
+          return;
+        }
         if (
           result.ok &&
           discount &&
@@ -294,7 +311,7 @@ function Basket({
     return () => {
       current = false;
     };
-  }, [choices, invalid, request, discount, editing]);
+  }, [choices, invalid, request, discount, editing, currency]);
   if (!rows.length) return null;
 
   const groups: CouponGroup[] = result?.ok ? result.groups : (active?.groups ?? []);
@@ -501,14 +518,17 @@ function Basket({
             <PriceTotal result={result} />
             {(!code || applied) &&
               result.paths.every((p) => pathTitle.safeParse(names[titleKey(p)] ?? "").success) &&
-              props.renderReviewed?.({
-                ...(discount ? { discount } : {}),
-                choices: choices.filter((c) => !owned.has(slot(c))),
-                titles: result.paths.map((p) => ({
-                  beneficiaryId: p.beneficiaryId,
-                  label: names[titleKey(p)]?.trim() || null,
-                })),
-              })}
+              props.renderReviewed?.(
+                {
+                  ...(discount ? { discount } : {}),
+                  choices: choices.filter((c) => !owned.has(slot(c))),
+                  titles: result.paths.map((p) => ({
+                    beneficiaryId: p.beneficiaryId,
+                    label: names[titleKey(p)]?.trim() || null,
+                  })),
+                },
+                result.totalMinor,
+              )}
           </>
         ) : (
           <div className="space-y-2">
@@ -540,6 +560,7 @@ function Selection(props: PickerProps) {
     );
   return (
     <PackageCatalogue
+      embedded={props.embedded}
       source={props.source}
       onRetry={props.onRetry}
       selectionCount={choices.length}

@@ -38,8 +38,12 @@ it("reads only the public projection with no stored session, owner token or pric
     .mockResolvedValueOnce({ data: [plan] })
     .mockResolvedValueOnce({ data: [changed] })
     .mockResolvedValueOnce({ data: [] });
-  expect(await loadPublishedPrices(noNetwork)).toEqual([plan]);
-  expect(await loadPublishedPrices(noNetwork)).toEqual([changed]);
+  expect(await loadPublishedPrices(noNetwork)).toEqual([
+    { ...plan, rights: { monthlyQuestions: 0 } },
+  ]);
+  expect(await loadPublishedPrices(noNetwork)).toEqual([
+    { ...changed, rights: { monthlyQuestions: 0 } },
+  ]);
   expect(await loadPublishedPrices(noNetwork)).toEqual([]);
   expect(reader.create.mock.calls).toEqual(
     Array(3).fill([

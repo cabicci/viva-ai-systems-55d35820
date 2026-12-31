@@ -44,8 +44,6 @@ const snapshot = (accountId: string = user): MembershipSnapshot => ({
           ref: "b".repeat(64),
           balance: { limit: 20, used: 2, reserved: 1, remaining: 17, status: "paused" },
           components: ["First track"],
-          reviews: true,
-          videos: true,
           timing: {
             estimate: false,
             rights: [
@@ -75,6 +73,43 @@ const snapshot = (accountId: string = user): MembershipSnapshot => ({
   ],
 });
 it.each(SUPPORTED_LOCALES)(
+  "shows a disputed payment without offering use or blocking a renewal stop in %s",
+  async (locale) => {
+    settings.locale = locale;
+    const data = snapshot();
+    const card = data.groups[0].items[1];
+    if (!card.active) throw new Error("Missing subscription");
+    const account = {
+      ...data,
+      groups: [
+        {
+          ...data.groups[0],
+          items: [
+            {
+              ...card,
+              timing: {
+                ...card.timing,
+                renewal: {
+                  ...card.timing.renewal,
+                  state: "disputed" as const,
+                  due: null,
+                  amountMinor: null,
+                },
+              },
+            },
+          ],
+        },
+      ],
+    };
+    const ui = render(
+      <PackageMemberships accountId={user} read={async () => account} change={vi.fn()} />,
+    );
+    await ui.findByText(labels("paymentDisputed"));
+    expect(ui.queryByText("17 / 20")).toBeNull();
+    expect(ui.getByRole("button", { name: labels("myStop") })).toBeTruthy();
+  },
+);
+it.each(SUPPORTED_LOCALES)(
   "separates inactive choices and preserved credit in %s",
   async (locale) => {
     settings.locale = locale;
@@ -88,6 +123,8 @@ it.each(SUPPORTED_LOCALES)(
     expect(pending.queryByText(labels("myUsage"))).toBeNull();
     expect(pending.queryByText(labels("datesActual"))).toBeNull();
     expect(ui.getByText("17 / 20")).toBeTruthy();
+    expect(ui.queryByText(locale === "en" ? "Videos" : "فيديوهات")).toBeNull();
+    expect(ui.queryByText(locale === "en" ? "Task reviews" : "مراجعة المهام")).toBeNull();
     expect(ui.getByText(labels("mySaved"))).toBeTruthy();
     const click = (k: CatalogueLabel) =>
       fireEvent.click(ui.getByRole("button", { name: labels(k) }));

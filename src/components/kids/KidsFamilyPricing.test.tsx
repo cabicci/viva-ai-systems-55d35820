@@ -21,7 +21,7 @@ describe("Family prices in the single public catalogue", () => {
         translations: {},
         lines: ["kids"],
         courses: [],
-        rights: { reviews: false, videos: true, monthlyQuestions: 0 },
+        rights: { monthlyQuestions: 0 },
         prices: [
           { market: "INTL", term: "month", currency: "USD", amountMinor: 1051 },
           { market: "EG", term: "year", currency: "EGP", amountMinor: 172200 },

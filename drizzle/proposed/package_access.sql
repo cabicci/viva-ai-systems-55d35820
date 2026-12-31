@@ -85,6 +85,20 @@ $usage$;
 REVOKE ALL ON FUNCTION billing.package_usage_periods(uuid,uuid,text)
  FROM PUBLIC,anon,authenticated,service_role;
 
+-- Only called with a published, eligible target. Never call a lesson reader here.
+CREATE FUNCTION billing.package_target_active(
+ principal uuid, recipient uuid, area_id text, target text
+) RETURNS boolean LANGUAGE sql STRICT SECURITY INVOKER SET search_path='' AS $active$
+ SELECT CASE WHEN EXISTS(
+   SELECT FROM billing.package_selections s JOIN billing.package_activations a ON a.selection_id=s.id
+   WHERE s.buyer=$1
+ ) THEN EXISTS(SELECT FROM billing.package_usage_periods($1,$2,$3) p
+   WHERE p.scope_key IN ($3,$4) AND p.questions=0
+     AND billing.package_period_open(p.starts_at,p.ends_at,p.paused,p.permanent)) ELSE false END;
+$active$;
+REVOKE ALL ON FUNCTION billing.package_target_active(uuid,uuid,text,text)
+ FROM PUBLIC,anon,authenticated,service_role;
+
 CREATE FUNCTION billing.package_lesson_open(
  principal uuid, recipient uuid, area_id text, course_id text, lesson_id text, language_id text
 ) RETURNS boolean LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $lesson$
@@ -101,9 +115,7 @@ BEGIN
    THEN RETURN true; END IF;
  ELSIF billing.assistant_content_allowed(principal,area_id,course_id,lesson_id,language_id,child) IS TRUE
  THEN RETURN true; END IF;
- RETURN EXISTS(SELECT FROM billing.package_usage_periods(principal,recipient,area_id) p
-   WHERE p.scope_key IN (area_id,target) AND p.questions=0
-     AND billing.package_period_open(p.starts_at,p.ends_at,p.paused,p.permanent));
+ RETURN billing.package_target_active(principal,recipient,area_id,target);
 END $lesson$;
 REVOKE ALL ON FUNCTION billing.package_lesson_open(uuid,uuid,text,text,text,text)
  FROM PUBLIC,anon,authenticated,service_role;

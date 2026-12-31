@@ -45,7 +45,15 @@ const date = z
   .strict();
 const renewal = z
   .object({
-    state: z.enum(["confirmed", "needsConsent", "stopped", "covered", "ended", "separateDates"]),
+    state: z.enum([
+      "confirmed",
+      "needsConsent",
+      "stopped",
+      "covered",
+      "ended",
+      "separateDates",
+      "disputed",
+    ]),
     offer: z.object({ dueAt: text, amountMinor: count, currency }).strict().nullable(),
   })
   .strict();
@@ -122,8 +130,6 @@ export function accountView(
             item.dates,
             item.renewal,
           ),
-          videos: item.videos,
-          reviews: item.reviews,
           balance: item.balance,
           ...(item.children ? { children: item.children } : {}),
           accept: null,

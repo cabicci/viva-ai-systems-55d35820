@@ -11,6 +11,7 @@ import { PACKAGE_EDITOR_ENABLED } from "@/lib/commerce/admin-navigation";
 import { openDatabase } from "@/lib/commerce/connected-month-database";
 import {
   editCommand,
+  editorStorageCommand,
   editHistory,
   type PackageRevision,
 } from "@/lib/commerce/catalog/package-editor";
@@ -57,6 +58,7 @@ it("lets an admin prepare packages without enabling purchases in all locales", a
         ),
       ).toBeTruthy();
       fireEvent.click(ui.getByText(en ? "New package" : "باقة جديدة"));
+      expect(ui.queryByLabelText(en ? "Task reviews" : "مراجعة المهام")).toBeNull();
       for (const label of en ? ["Package name", "Description"] : ["اسم الباقة", "وصف الباقة"]) {
         expect(ui.getByLabelText(label).dir).toBe(en ? "ltr" : "rtl");
       }
@@ -111,7 +113,7 @@ it("saves, reopens, schedules, revises and stops in a disposable database throug
     ).rows.map((r) => r.value);
     expect(targets).toEqual([expect.objectContaining({ id: courseId, published: true })]);
     const call = async (input: unknown) => {
-      const cmd = editCommand.parse(input);
+      const cmd = editorStorageCommand(editCommand.parse(input));
       return (
         await db.query<{ value: unknown }>(
           "SELECT public.package_editor_command($1::jsonb) AS value",
@@ -151,7 +153,7 @@ it("saves, reopens, schedules, revises and stops in a disposable database throug
     fireEvent.click(ui.getByLabelText("Artificial intelligence"));
     change("Monthly · EGP", "75");
     change("Annual · EGP", "600");
-    fireEvent.click(ui.getByLabelText("Videos"));
+    expect(ui.queryByLabelText("Videos")).toBeNull();
     change("Questions per month", "25");
     tap("Save draft");
     await saved();
@@ -186,7 +188,15 @@ it("saves, reopens, schedules, revises and stops in a disposable database throug
     const rows = await read();
     expect(rows.map((r) => r.action)).toEqual(["stop", "save", "schedule"]);
     expect(rows[1].draft.name).toBe("Version two");
-    expect(rows[2].draft.rights.monthlyQuestions).toBe(25);
+    expect(rows[2].draft.rights).toEqual({ monthlyQuestions: 25 });
+    expect(await call({ action: "list" })).toContainEqual(
+      expect.objectContaining({
+        draft: expect.objectContaining({
+          rights: { videos: true, reviews: true, monthlyQuestions: 25 },
+        }),
+      }),
+    );
+    expect(ui.queryByText("Task reviews")).toBeNull();
     expect(rows[2].draft.translations?.["ar-EG"]?.name).toBe("أساسيات الذكاء");
     expect(rows[1].draft.translations).toEqual(rows[2].draft.translations);
     tap("Cancel pending stop");
@@ -219,6 +229,19 @@ it("saves, reopens, schedules, revises and stops in a disposable database throug
       rights: { monthlyQuestions: 0 },
     });
     expect(course?.action).toBe("save");
+    tap("New package");
+    change("Package name", "More questions");
+    change("Description", "Additional questions");
+    change("Monthly · EGP", "50");
+    change("Questions per month", "10");
+    tap("Save draft");
+    await saved();
+    const extra = (await read()).find((row) => row.draft.name === "More questions");
+    expect(extra?.draft).toMatchObject({
+      lines: [],
+      courses: [],
+      rights: { monthlyQuestions: 10 },
+    });
   } finally {
     cleanup();
     try {

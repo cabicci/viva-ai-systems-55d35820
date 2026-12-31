@@ -47,6 +47,7 @@ type RenewalState =
   | "stopped"
   | "covered"
   | "ended"
+  | "disputed"
   | "separateDates"
   | "none"
   | "estimate";
@@ -265,7 +266,13 @@ function timing(
   const entry = source.renewal;
   if (!entry) return result(unavailable("none"));
   const { state, offer } = entry;
-  if (state === "stopped" || state === "ended" || state === "covered" || state === "separateDates")
+  if (
+    state === "disputed" ||
+    state === "stopped" ||
+    state === "ended" ||
+    state === "covered" ||
+    state === "separateDates"
+  )
     return result(unavailable(state));
   requireTiming(
     (state === "confirmed" || state === "needsConsent") &&

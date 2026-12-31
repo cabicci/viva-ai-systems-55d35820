@@ -4,6 +4,7 @@ import { packagePrice, type PackageDraft } from "./package-editor";
 import {
   confirmedTerms,
   personalTitle,
+  orderPathTitles,
   selectPackages,
   type PackageChoice,
 } from "./package-selection";
@@ -37,7 +38,7 @@ function offer(
       lines,
       courses,
       prices,
-      rights: { videos: lines.length + courses.length > 0, reviews: false, monthlyQuestions },
+      rights: { monthlyQuestions },
     },
   };
 }
@@ -168,6 +169,14 @@ describe("selection from active package editions", () => {
     ]);
     expect(personalTitle("   ", "ar-EG")).toBe("مساري الخاص");
     expect(personalTitle("  خطتي  ", "ar-EG")).toBe("خطتي");
+    const title = { beneficiaryId: who, label: "  خطتي  " };
+    expect(orderPathTitles.parse(undefined)).toEqual([]);
+    expect(orderPathTitles.parse([title])).toEqual([{ ...title, label: "خطتي" }]);
+    expect(
+      orderPathTitles.safeParse([title, { ...title, beneficiaryId: who.toUpperCase() }]).success,
+    ).toBe(false);
+    expect(orderPathTitles.safeParse([{ ...title, amount: 0 }]).success).toBe(false);
+    expect(orderPathTitles.safeParse([{ ...title, label: "x".repeat(49) }]).success).toBe(false);
     expect(() => personalTitle("z".repeat(49), "en")).toThrow();
   });
   it("rejects stale prices, tampering, unauthorized recipients, duplicates and overlapping packages", () => {

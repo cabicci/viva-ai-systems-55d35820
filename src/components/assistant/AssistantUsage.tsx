@@ -24,6 +24,8 @@ const COPY = {
     denied: "Assistant access is not currently available for your account in this curriculum.",
     unlimited: "Administrator: unlimited questions across all curricula.",
     admin: "Administrator questions have no allowance limit and do not use learner credit.",
+    packageCharging:
+      "One question is used for each successful answer. Replaying the same response does not use another question.",
     charging:
       "A grounded answer, including an answered follow-up, uses one question. System failures and insufficient course information use none. The first two out-of-course attempts each Cairo calendar day are free; later attempts use one question, even when refused.",
     periods:
@@ -52,6 +54,7 @@ const COPY = {
     denied: "المساعد مش متاح لحسابك في المنهج ده دلوقتي.",
     unlimited: "الأدمن: أسئلة من غير حد في كل المناهج.",
     admin: "أسئلة الأدمن مالهاش حد، ومش بتستهلك أي رصيد من الطلاب.",
+    packageCharging: "الإجابة الناجحة بتتحسب سؤال واحد. لو نفس الرد ظهر تاني، مش بيتخصم سؤال كمان.",
     charging:
       "كل إجابة من محتوى المنهج، حتى سؤال المتابعة، بتتحسب بسؤال واحد. أعطال النظام أو عدم وجود معلومة كافية مش بتسحب رصيد. أول محاولتين خارج المنهج كل يوم بتوقيت القاهرة مجانًا؛ وبعدهم المحاولة بتتحسب بسؤال حتى لو اترفضت.",
     periods:
@@ -79,6 +82,8 @@ const COPY = {
     denied: "المساعد غير متاح لحسابك في هذا المنهج حاليًا.",
     unlimited: "الأدمن: أسئلة غير محدودة في جميع المناهج.",
     admin: "أسئلة الأدمن غير محدودة، ولا تستهلك أي رصيد من الطلاب.",
+    packageCharging:
+      "تُحتسب الإجابة الناجحة سؤالًا واحدًا، ولا يُخصم سؤال آخر عند إعادة عرض الإجابة نفسها.",
     charging:
       "تستهلك كل إجابة مستندة إلى المنهج، بما فيها إجابة المتابعة، سؤالًا واحدًا. لا تستهلك أعطال النظام أو المعلومات غير الكافية رصيدًا. أول محاولتين خارج المنهج يوميًا بتوقيت القاهرة مجانيتان؛ وبعدهما تُحتسب المحاولة بسؤال ولو رُفضت.",
     periods:
@@ -106,6 +111,8 @@ const COPY = {
     denied: "المساعد مو متاح لحسابك في هالمنهج حاليًا.",
     unlimited: "الأدمن: أسئلة بلا حد في كل المناهج.",
     admin: "أسئلة الأدمن ما لها حد، وما تستهلك أي رصيد من الطلاب.",
+    packageCharging:
+      "الإجابة الناجحة تُحسب بسؤال واحد. لو ظهر لك نفس الرد مرة ثانية ما ينخصم سؤال إضافي.",
     charging:
       "كل إجابة من محتوى المنهج، حتى سؤال المتابعة، تُحسب بسؤال واحد. أعطال النظام أو نقص المعلومات ما تستهلك رصيد. أول محاولتين خارج المنهج يوميًا بتوقيت القاهرة مجانًا؛ وبعدها تُحسب المحاولة بسؤال حتى لو انرفضت.",
     periods:
@@ -123,7 +130,7 @@ const COPY = {
     kids: "منهج الأطفال",
   },
 } as const;
-type UsageBalance = QuestionBalance & { session_key?: string | null };
+type UsageBalance = QuestionBalance & { package_source?: boolean; session_key?: string | null };
 const unavailableStorageAcknowledgements = new Set<string>();
 const markerFor = (account: string, session: string | null) =>
   `masaarat:assistant-rights:v1:${encodeURIComponent(account)}:${session ?? "tab"}`;
@@ -159,6 +166,7 @@ export function AssistantUsage({
       : scope.area === "kids"
         ? "kids"
         : scope.cardId;
+  const lessonId = scope.admitted ? scope.stepId : null;
   let key = "";
   try {
     if (isCurrent()) {
@@ -168,6 +176,7 @@ export function AssistantUsage({
           accountId,
           scope.area,
           course,
+          lessonId,
           scope.profileId,
           scope.locale,
         ]);
@@ -192,6 +201,7 @@ export function AssistantUsage({
         area: scope.area,
         course,
         childId: scope.profileId ?? null,
+        ...(lessonId ? { lesson: { id: lessonId, locale: scope.locale } } : {}),
       },
     })
       .then((value) => {
@@ -209,7 +219,7 @@ export function AssistantUsage({
     return () => {
       active = false;
     };
-  }, [key, busy, retry]);
+  }, [key, busy, retry, accountId, scope.area, course, scope.profileId, lessonId, scope.locale]);
   const live = isCurrent();
   const currentBalance = balance?.key === key && live ? balance.value : null;
   const status = lookup?.key === key ? lookup.state : "loading";
@@ -239,7 +249,9 @@ export function AssistantUsage({
       : copy.unavailable
     : unlimited
       ? copy.unlimited
-      : `${copy.allowance}: ${currentBalance.monthly_remaining} · ${scope.area === "kids" ? copy.family : copy.purchased}: ${currentBalance.purchased_remaining}`;
+      : currentBalance.package_source
+        ? `${copy.allowance}: ${currentBalance.monthly_remaining}`
+        : `${copy.allowance}: ${currentBalance.monthly_remaining} · ${scope.area === "kids" ? copy.family : copy.purchased}: ${currentBalance.purchased_remaining}`;
   function acknowledge() {
     if (!verified || !latestCurrent.current()) return;
     try {
@@ -290,13 +302,16 @@ export function AssistantUsage({
                       ? copy.allowed
                       : copy.denied}
                 </p>
-                {!unlimited && (
-                  <>
-                    <p>{copy.charging}</p>
-                    <p>{copy.periods}</p>
-                    {scope.area === "kids" && <p>{copy.children}</p>}
-                  </>
-                )}
+                {!unlimited &&
+                  (currentBalance.package_source ? (
+                    <p>{copy.packageCharging}</p>
+                  ) : (
+                    <>
+                      <p>{copy.charging}</p>
+                      <p>{copy.periods}</p>
+                      {scope.area === "kids" && <p>{copy.children}</p>}
+                    </>
+                  ))}
               </>
             )}
             {status === "error" && (

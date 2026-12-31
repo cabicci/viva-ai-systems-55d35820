@@ -13,6 +13,7 @@ import {
 } from "@/lib/commerce/catalog/package-display";
 
 type Props = {
+  embedded?: boolean;
   source: PublishedOffers | "loading" | "error";
   onRetry: () => void;
   renderChoice?: (card: DisplayPackage) => ReactNode;
@@ -28,6 +29,7 @@ export type CatalogueLabel = LabelSuffix<UiStringKey>;
 type LabelSuffix<K> = K extends `plans.catalogue.${infer L}` ? L : never;
 
 export function PackageCatalogue({
+  embedded = false,
   source,
   onRetry,
   renderChoice,
@@ -45,23 +47,35 @@ export function PackageCatalogue({
         .filter((c) => c.kind === "course")
         .flatMap((c) => c.components.map((x) => x.target)),
     ).size > 1;
+  const Container = embedded ? "section" : "main";
+  const GroupTitle = embedded ? "h3" : "h2";
+  const Title = embedded ? "h2" : "h1";
   return (
-    <main
-      id="main-content"
+    <Container
+      id={embedded ? undefined : "main-content"}
+      aria-labelledby={embedded ? "package-plans-title" : undefined}
       className="flex-1"
       lang={meta.lang}
       dir={meta.dir}
-      style={{ background: "var(--gradient-hero)" }}
+      style={embedded ? undefined : { background: "var(--gradient-hero)" }}
     >
-      <div className="mx-auto w-full max-w-7xl space-y-9 px-4 py-10 sm:px-6 md:py-16">
+      <div
+        className={
+          embedded ? "space-y-9" : "mx-auto w-full max-w-7xl space-y-9 px-4 py-10 sm:px-6 md:py-16"
+        }
+      >
         <header className="mx-auto max-w-3xl space-y-4 text-center">
-          <h1
+          <Title
             id="package-plans-title"
             tabIndex={-1}
-            className="text-3xl font-black tracking-tight text-foreground sm:text-5xl"
+            className={
+              embedded
+                ? "text-2xl font-black"
+                : "text-3xl font-black tracking-tight text-foreground sm:text-5xl"
+            }
           >
-            {t("title")}
-          </h1>
+            {t(embedded ? "additional" : "title")}
+          </Title>
           {view?.cards.length ? (
             <p className="text-lg leading-relaxed text-muted-foreground">{t("intro")}</p>
           ) : null}
@@ -109,9 +123,9 @@ export function PackageCatalogue({
               if (!list.length) return null;
               return (
                 <section key={kind} aria-labelledby={"package-" + key} className="space-y-5">
-                  <h2 className="text-2xl font-black" id={"package-" + key}>
+                  <GroupTitle className="text-2xl font-black" id={"package-" + key}>
                     {t(key)}
-                  </h2>
+                  </GroupTitle>
                   {kind === "course" && ownPath && (
                     <div className="glass rounded-2xl border border-primary/30 p-5">
                       <p className="font-bold text-primary">{t("own")}</p>
@@ -135,7 +149,7 @@ export function PackageCatalogue({
           </>
         )}
       </div>
-    </main>
+    </Container>
   );
 }
 
@@ -223,8 +237,6 @@ function OfferCard({ card: c, id, children }: CardProps) {
             )}
           </li>
         ))}
-        {c.rights.videos && <li>{t("videos")}</li>}
-        {c.rights.reviews && <li>{t("reviews")}</li>}
         {c.rights.monthlyQuestions > 0 && (
           <li>
             {t("questions")}{" "}

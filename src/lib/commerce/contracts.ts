@@ -258,6 +258,7 @@ export interface Quote {
   billing_interval?: string;
 }
 export interface PackageOrderItem {
+  term: "month" | "year" | "permanent";
   name: string;
   names: Partial<Record<z.infer<typeof localeSchema>, string>>;
   cancelled: boolean;

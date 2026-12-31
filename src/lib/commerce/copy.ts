@@ -43,6 +43,7 @@ const en = {
   receiptNote:
     "A receipt does not confirm payment. Access starts only after funds are verified and an administrator confirms the order.",
   pending: "Pending review",
+  cardPending: "Awaiting card payment confirmation",
   orders: "Orders",
   access: "Package access",
   refresh: "Refresh",
@@ -224,6 +225,7 @@ const ar: Record<keyof typeof en, string> = {
   receiptNote:
     "الإيصال لا يؤكد الدفع. تبدأ الصلاحية بعد تحقق المسؤول من وصول الأموال وتأكيد الطلب.",
   pending: "بانتظار المراجعة",
+  cardPending: "بانتظار تأكيد الدفع بالبطاقة",
   orders: "الطلبات",
   access: "صلاحيات الباقات",
   refresh: "تحديث",

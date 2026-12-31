@@ -70,7 +70,8 @@ export async function openDatabase(
       ),
     );
     await db.exec(`CREATE OR REPLACE FUNCTION auth.jwt() RETURNS jsonb LANGUAGE sql STABLE AS $$
-      SELECT jsonb_build_object('role',auth.role(),'sub',auth.uid(),'aal',current_setting('request.jwt.claim.aal',true))
+      SELECT jsonb_build_object('role',auth.role(),'sub',auth.uid(),'aal',current_setting('request.jwt.claim.aal',true),
+        'is_anonymous',current_setting('request.jwt.claim.is_anonymous',true)='true')
     $$;`);
     for (const part of remaining) await db.exec(part.replace(/\r\n/g, "\n"));
     await db.exec(`CREATE SCHEMA storage;

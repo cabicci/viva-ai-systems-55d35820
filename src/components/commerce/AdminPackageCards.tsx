@@ -1,4 +1,5 @@
 import { useState, useRef } from "react";
+import { getUiString } from "@/lib/locale/ui-strings";
 import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { Button } from "@/components/ui/button";
@@ -216,6 +217,9 @@ export function DiscountPanel({
                 onChange={(e) => setQuantity(e.target.value)}
               />
             </label>
+            <p className="text-sm text-muted-foreground">
+              {getUiString(locale, "plans.catalogue.cardLimitInfo")}
+            </p>
             <label className="grid gap-1">
               {en ? "Expires (Cairo)" : "تنتهي بتوقيت القاهرة"}
               <input

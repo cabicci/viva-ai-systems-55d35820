@@ -51,6 +51,7 @@ it("renders the current database catalogue in four languages without a purchase 
       name: "Plan " + locale,
       description: "Details " + locale,
     });
+    const stored = { videos: true, reviews: true, monthlyQuestions: 10 };
     const draft: PackageDraft = {
       ...label("en"),
       sourceLocale: "en",
@@ -61,7 +62,7 @@ it("renders the current database catalogue in four languages without a purchase 
       },
       lines: ["ai", "technical", "academic"],
       courses: [],
-      rights: { videos: true, reviews: true, monthlyQuestions: 10 },
+      rights: stored,
       prices: [
         packagePrice("EGP", "month", "23.50"),
         packagePrice("EGP", "year", "210"),
@@ -135,11 +136,14 @@ it("renders the current database catalogue in four languages without a purchase 
     ).toEqual([]);
     const offers = publishedOffers(raw);
     expect(offers).toHaveLength(2);
+    for (const offer of offers) expect(offer.rights).toEqual({ monthlyQuestions: 10 });
     for (const locale of SUPPORTED_LOCALES) {
       settings.locale = locale;
       const ui = render(<PublicCatalogue cards={publicPriceCards(offers, locale)} />);
       const card = ui.getByText(label(locale).name).closest("article")!;
       expect(card.querySelectorAll("dd")).toHaveLength(3);
+      expect(ui.queryByText(locale === "en" ? "Videos" : "فيديوهات")).toBeNull();
+      expect(ui.queryByText(locale === "en" ? "Task reviews" : "مراجعة المهام")).toBeNull();
       expect(card.textContent).toContain("USD");
       expect(card.textContent).toContain("EGP");
       expect(card.textContent).toContain(getUiString(locale, "pricing.price.egypt"));

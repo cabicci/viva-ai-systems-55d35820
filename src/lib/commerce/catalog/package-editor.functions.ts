@@ -2,7 +2,7 @@ import { PACKAGE_CARDS_ENABLED, discountAction, cardList, cardReceipt } from "./
 import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { PACKAGE_EDITOR_ENABLED } from "../admin-navigation";
-import { editCommand } from "./package-editor";
+import { editCommand, editHistory, editorStorageCommand } from "./package-editor";
 export const packageEditorCommand = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input: unknown) => editCommand.parse(input))
@@ -10,13 +10,13 @@ export const packageEditorCommand = createServerFn({ method: "POST" })
     if (!PACKAGE_EDITOR_ENABLED) throw new Error("EDITOR_DISABLED");
     const result = await context.supabase.rpc(
       "package_editor_command" as never,
-      { cmd: data } as never,
+      { cmd: editorStorageCommand(data) } as never,
     );
     if (result.error)
       throw new Error(
         result.error.message === "STALE_PACKAGE" ? "STALE_PACKAGE" : "PACKAGE_EDIT_FAILED",
       );
-    return result.data;
+    return data.action === "list" ? editHistory.parse(result.data) : result.data;
   });
 
 export const packageCardCommand = createServerFn({ method: "POST" })
