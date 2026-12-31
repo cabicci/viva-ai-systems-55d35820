@@ -81,3 +81,106 @@ BEGIN
 END $waive$;
 REVOKE ALL ON FUNCTION public.package_discount_confirm(uuid)
   FROM PUBLIC,anon,authenticated,service_role;
+
+-- Prepare one fully waived selection. The client supplies the choice, never the
+-- price, region, purchaser, or number of redemptions. Nothing is reserved here.
+CREATE FUNCTION public.package_discount_prepare(
+  selected_package uuid, selected_revision integer, selected_term text,
+  recipient_id uuid, card_code text
+) RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path='' SET timezone='UTC' AS $prepare$
+DECLARE
+  actor uuid:=auth.uid();
+  claims jsonb:=auth.jwt();
+  card billing.package_deals%ROWTYPE;
+  edition billing.package_editor_events%ROWTYPE;
+  offer billing.package_quotes%ROWTYPE;
+  price jsonb;
+  input_code text;
+  base bigint;
+  proof jsonb;
+  at_time timestamptz;
+  activated boolean;
+BEGIN
+  IF actor IS NULL OR claims->>'role' IS DISTINCT FROM 'authenticated'
+     OR coalesce(claims->>'is_anonymous','false')<>'false'
+  THEN RAISE EXCEPTION 'PACKAGE_ACCOUNT_REQUIRED' USING ERRCODE='42501'; END IF;
+  PERFORM billing.commerce_assert_identity(actor);
+  IF billing.commercial_account_allowed(actor) IS NOT TRUE
+  THEN RAISE EXCEPTION 'PACKAGE_ACCOUNT_REQUIRED' USING ERRCODE='42501'; END IF;
+  IF recipient_id IS NULL OR selected_package IS NULL OR selected_revision IS NULL
+     OR (selected_term IN ('month','year','permanent')) IS NOT TRUE
+     OR card_code IS NULL OR octet_length(card_code)>80
+  THEN RAISE EXCEPTION 'COUPON_UNAVAILABLE'; END IF;
+  input_code:=upper(btrim(card_code));
+  IF input_code !~ '^[A-F0-9]{32}$' THEN RAISE EXCEPTION 'COUPON_UNAVAILABLE'; END IF;
+
+  -- Only cards issued by this administrator workflow qualify. Use the recorded
+  -- edition even on a replay after retirement. Never substitute a new price.
+  SELECT d.* INTO card FROM billing.package_deals d
+    JOIN billing.package_discount_events e ON e.deal_id=d.id AND e.revision=d.revision
+    WHERE d.code=input_code AND e.command->>'action'='issue' AND d.bps=10000 AND d.kind='coupon'
+      AND d.package_ids=ARRAY[selected_package] AND d.term=selected_term
+      AND (e.command->>'revision')::integer=selected_revision
+      AND (d.recipient IS NULL OR (d.recipient=actor AND actor=recipient_id));
+  IF NOT FOUND THEN RAISE EXCEPTION 'COUPON_UNAVAILABLE'; END IF;
+  SELECT * INTO STRICT edition FROM billing.package_editor_events
+    WHERE package_id=selected_package AND revision=selected_revision;
+  IF billing.package_recipient_ok(actor,recipient_id,edition.document) IS NOT TRUE
+     OR (recipient_id<>actor AND NOT EXISTS(SELECT FROM public.kids_profiles
+       WHERE id=recipient_id AND parent_id=actor))
+  THEN RAISE EXCEPTION 'INVALID_BENEFICIARY'; END IF;
+
+  PERFORM pg_advisory_xact_lock(218,hashtext(actor::text||':'||card.id::text||':'||recipient_id::text));
+  at_time:=clock_timestamp();
+  SELECT q.* INTO offer FROM billing.package_quotes q
+    JOIN billing.package_confirmed_prices p ON p.selection_id=q.id
+    JOIN billing.package_activations a ON a.selection_id=q.id AND a.evidence_id=a.source_line
+    WHERE q.buyer=actor AND p.coupon_id=card.id AND p.coupon_revision=card.revision
+      AND q.region=card.region AND p.total_minor=0 AND jsonb_array_length(q.allocation)=1
+      AND q.allocation#>>'{0,beneficiaryId}'=recipient_id::text
+      AND q.allocation#>>'{0,packageId}'=selected_package::text
+      AND q.allocation#>>'{0,revision}'=selected_revision::text
+    ORDER BY q.created_at DESC,q.id LIMIT 1;
+  activated:=FOUND;
+  IF activated THEN
+    base:=(offer.allocation#>>'{0,original}')::bigint;
+  ELSE
+    IF NOT EXISTS(SELECT FROM billing.package_active_deals(at_time) d
+      WHERE d.id=card.id AND d.revision=card.revision)
+      OR (card.max_uses IS NOT NULL AND card.max_uses<=(SELECT count(*) FROM
+        billing.package_confirmed_prices WHERE coupon_id=card.id))
+    THEN RAISE EXCEPTION 'COUPON_UNAVAILABLE'; END IF;
+    SELECT p INTO price FROM jsonb_array_elements(billing.package_catalog(card.region)) c
+      CROSS JOIN LATERAL jsonb_array_elements(c#>'{draft,prices}') p
+      WHERE c->>'packageId'=selected_package::text AND (c->>'revision')::integer=selected_revision
+        AND p->>'term'=card.term AND p->>'market'=card.region
+        AND p->>'currency'=CASE WHEN card.region='EG' THEN 'EGP' ELSE 'USD' END;
+    IF NOT FOUND THEN RAISE EXCEPTION 'DISCOUNT_EDITION_CHANGED'; END IF;
+    IF billing.package_is_family(edition.document) AND billing.package_family_active(actor)
+      OR (card.term='permanent' AND EXISTS(SELECT FROM jsonb_array_elements_text(edition.document->'courses') course
+        WHERE billing.package_owned(actor,recipient_id,course)))
+    THEN RAISE EXCEPTION 'ALREADY_OWNED'; END IF;
+    base:=(price->>'amountMinor')::bigint;
+    IF base IS NULL OR base<=0 THEN RAISE EXCEPTION 'PRICE_UNAVAILABLE'; END IF;
+    proof:=jsonb_build_array(jsonb_build_object('packageId',selected_package,'revision',selected_revision,
+      'term',card.term,'beneficiaryId',recipient_id,'original',base,'bundle',NULL,'bundleOff',0,
+      'coupon',jsonb_build_object('id',card.id,'revision',card.revision),
+      'couponOff',base,'final',0,'renewal',NULL,'afterCoupon',NULL));
+    PERFORM billing.require_issued_package_card(proof);
+    SELECT q.* INTO offer FROM billing.package_quotes q WHERE q.buyer=actor
+      AND q.region=card.region AND q.shown_minor=0 AND q.allocation=proof AND q.expires_at>at_time
+      ORDER BY q.created_at DESC,q.id LIMIT 1;
+    IF NOT FOUND THEN
+      INSERT INTO billing.package_quotes(id,buyer,region,allocation,shown_minor,created_at,expires_at)
+        VALUES(gen_random_uuid(),actor,card.region,proof,0,at_time,least(card.ends_at,at_time+interval '15 minutes'))
+        RETURNING * INTO offer;
+    END IF;
+  END IF;
+  RETURN jsonb_build_object('quoteId',offer.id,'activated',activated,
+    'name',edition.document->>'name','beneficiaryId',recipient_id,'term',card.term,
+    'originalMinor',base,'discountMinor',base,'totalMinor',0,
+    'currency',CASE WHEN card.region='EG' THEN 'EGP' ELSE 'USD' END,
+    'expiresAt',CASE WHEN NOT activated THEN offer.expires_at END);
+END $prepare$;
+REVOKE ALL ON FUNCTION public.package_discount_prepare(uuid,integer,text,uuid,text)
+  FROM PUBLIC,anon,authenticated,service_role;

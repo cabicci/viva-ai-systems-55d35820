@@ -82,7 +82,7 @@ BEGIN
 
   req:=(cmd->>'requestId')::uuid;
   IF req IS NULL THEN RAISE EXCEPTION 'INVALID_COMMAND'; END IF;
-  PERFORM pg_advisory_xact_lock(215,hashtext(req::text));
+  PERFORM pg_advisory_xact_lock(217,hashtext(req::text));
   SELECT * INTO previous FROM billing.package_discount_events WHERE request_id=req;
   IF FOUND THEN
     IF previous.author_id<>actor OR previous.command<>cmd THEN

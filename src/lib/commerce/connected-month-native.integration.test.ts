@@ -1878,6 +1878,194 @@ async function installAccountReader(doc: string) {
   expect(await drafts()).toEqual(saved);
 }
 
+// Only for the isolated native fixture. No EXECUTE grants to client roles.
+async function cardContention(pkg: string, begin: (sql: Sql) => Promise<number>) {
+  const fixture = async (
+    name: "discounts" | "checkout" | "checkout.rollback" | "discounts.rollback",
+  ) => observer.unsafe(readFileSync("drizzle/proposed/package_" + name + ".sql", "utf8")).simple();
+  await fixture("discounts");
+  await fixture("checkout");
+  await fixture("checkout.rollback");
+  await fixture("discounts.rollback");
+  await fixture("discounts");
+  await fixture("checkout");
+
+  async function session(sql: Sql, account: string) {
+    const pid = await begin(sql);
+    await actor(sql, account);
+    await sql`SET LOCAL ROLE NONE`;
+    return pid;
+  }
+  async function once<T>(account: string, task: (db: Sql) => Promise<T>) {
+    try {
+      await session(leader, account);
+      const result = await task(leader);
+      await leader`COMMIT`;
+      return result;
+    } finally {
+      await leader`ROLLBACK`;
+    }
+  }
+  type Op = { user: string; run: (sql: Sql) => Promise<string> };
+  async function contend(a: Op, b: Op, key: number, id: string, rollback = false) {
+    let pending: Promise<{ value: string } | { code: string; reason: string }> | undefined;
+    try {
+      const [first, second] = await Promise.all([
+        session(leader, a.user),
+        session(follower, b.user),
+      ]);
+      expect(first).not.toBe(second);
+      const initial = await a.run(leader);
+      pending = b.run(follower).then(
+        (value) => ({ value }),
+        (e: unknown) => {
+          const error = e as { code?: string; message?: string };
+          return {
+            code: error.code === "P0001" ? error.code : "unexpected",
+            reason: error.message === "COUPON_UNAVAILABLE" ? error.message : "unexpected",
+          };
+        },
+      );
+      expect(await workerBlocked(first, second, 5000)).toBe(true);
+      const [observed] = await observer`SELECT EXISTS (SELECT FROM pg_locks
+        WHERE pid=${second} AND locktype='advisory' AND NOT granted AND objsubid=2
+          AND classid=${key}::int::oid AND objid=hashtext(${id}::text)::oid) AS waiting`;
+      expect(observed.waiting).toBe(true);
+      if (rollback) await leader`ROLLBACK`;
+      else await leader`COMMIT`;
+      const secondResult = await pending;
+      if ("value" in secondResult) await follower`COMMIT`;
+      else await follower`ROLLBACK`;
+      return { initial, secondResult };
+    } finally {
+      await leader`ROLLBACK`;
+      await pending;
+      await follower`ROLLBACK`;
+    }
+  }
+  const adminOp = (command: object): Op => ({
+    user: admins[0],
+    run: async (db: Sql) => {
+      const [reply] =
+        await db`SELECT public.package_discount_command(${JSON.stringify(command)}::text::jsonb) AS result`;
+      return String(reply.result.id);
+    },
+  });
+  const confirm = (user: string, quote: string): Op => ({
+    user,
+    run: async (db: Sql) => {
+      const [reply] = await db`SELECT public.package_discount_confirm(${quote}::uuid) AS result`;
+      return String(reply.result);
+    },
+  });
+  const denied = { code: "P0001", reason: "COUPON_UNAVAILABLE" };
+  for (const scenario of [
+    "last use",
+    "release",
+    "stop first",
+    "stop later",
+    "same quote",
+  ] as const) {
+    const req = randomUUID();
+    const issue = adminOp({
+      action: "issue",
+      requestId: req,
+      packageId: pkg,
+      revision: 2,
+      market: "EG",
+      term: "month",
+      bps: 10000,
+      maxUses: 1,
+      endsAt: until,
+    });
+    const ticket = scenario === "last use" ? await contend(issue, issue, 217, req) : null;
+    const id = ticket ? ticket.initial : await once(issue.user, issue.run);
+    if (ticket) expect(ticket.secondResult).toEqual({ value: id });
+    const [card] =
+      await observer`SELECT code FROM billing.package_deals WHERE id=${id} AND revision=1`;
+    const users = [randomUUID(), randomUUID()];
+    const claims: Op[] = [];
+    const quotes: string[] = [];
+    for (const user of users) {
+      await observer`INSERT INTO auth.users(id,email,created_at,email_confirmed_at) VALUES
+        (${user},${user + "@example.test"},now()-interval '30 days',now()-interval '29 days')`;
+      const prepare = async (db: Sql) => {
+        const [row] = await db`SELECT public.package_discount_prepare(
+          ${pkg}::uuid,2,'month',${user}::uuid,${String(card.code)}::text) AS quote`;
+        expect(row.quote).toMatchObject({
+          originalMinor: 9000,
+          discountMinor: 9000,
+          totalMinor: 0,
+          currency: "EGP",
+        });
+        return String(row.quote.quoteId);
+      };
+      let q: string;
+      if (scenario === "same quote" && !quotes.length) {
+        const op = { user, run: prepare };
+        const prepared = await contend(op, op, 218, user + ":" + id + ":" + user);
+        expect(prepared.secondResult).toEqual({ value: prepared.initial });
+        q = prepared.initial;
+      } else q = await once(user, prepare);
+      expect(await once(user, prepare)).toBe(q);
+      quotes.push(q);
+      claims.push(confirm(user, q));
+    }
+    expect(quotes[0]).not.toBe(quotes[1]);
+    const stop = adminOp({ action: "stop", requestId: randomUUID(), id, revision: 1 });
+    const stopped = scenario === "stop first";
+    const later = scenario === "stop later";
+    const released = scenario === "release";
+    const same = scenario === "same quote";
+    const outcome = same
+      ? await contend(claims[0], claims[0], 213, quotes[0])
+      : await contend(
+          stopped ? stop : claims[0],
+          stopped ? claims[0] : later ? stop : claims[1],
+          214,
+          id,
+          released,
+        );
+    expect(outcome.initial).toBe(stopped ? id : quotes[0]);
+    expect(outcome.secondResult).toEqual(
+      same
+        ? { value: quotes[0] }
+        : later
+          ? { value: id }
+          : released
+            ? { value: quotes[1] }
+            : denied,
+    );
+    const winner = released ? 1 : 0;
+    if (!stopped) {
+      const accepted = claims[winner];
+      expect(await once(accepted.user, accepted.run)).toBe(quotes[winner]);
+    }
+    const [counts] = await observer`SELECT
+      (SELECT count(*)::int FROM billing.package_confirmed_prices WHERE coupon_id=${id}) AS uses,
+      (SELECT count(*)::int FROM billing.package_discount_events WHERE deal_id=${id}) AS events,
+      (SELECT count(*)::int FROM billing.package_deals WHERE id=${id}) AS versions`;
+    const events = stopped || later ? 2 : 1;
+    expect(counts).toEqual({ uses: stopped ? 0 : 1, events, versions: events });
+    for (const [i, q] of quotes.entries()) {
+      const [state] = await observer`SELECT
+        (SELECT count(*)::int FROM billing.package_quotes WHERE id=${q} AND buyer=${users[i]}) AS quotes,
+        (SELECT count(*)::int FROM billing.package_selections WHERE id=${q}) AS selections,
+        (SELECT count(*)::int FROM billing.package_selection_lines WHERE selection_id=${q}) AS lines,
+        (SELECT count(*)::int FROM billing.package_confirmed_prices WHERE selection_id=${q} AND coupon_id=${id} AND total_minor=0) AS prices,
+        (SELECT count(*)::int FROM billing.package_activations WHERE selection_id=${q} AND evidence_id=source_line) AS grants`;
+      const count = !stopped && i === winner ? 1 : 0;
+      expect(state).toEqual({
+        quotes: 1,
+        selections: count,
+        lines: count,
+        prices: count,
+        grants: count,
+      });
+    }
+  }
+}
+
 const suite = url ? describe.sequential : describe.skip;
 suite("Native monthly transfer serialization", () => {
   beforeAll(() => checked("setup", setup), 90000);
@@ -2203,6 +2391,7 @@ suite("Native monthly transfer serialization", () => {
         } finally {
           await Promise.all([leader`ROLLBACK`, follower`ROLLBACK`]);
         }
+        await cardContention(pkg, beginSession);
       }),
     30000,
   );

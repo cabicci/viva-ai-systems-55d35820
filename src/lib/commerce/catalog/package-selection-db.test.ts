@@ -218,6 +218,69 @@ describe("one private selection from the current catalogue", () => {
       endsAt: new Date(Date.now() + 86400000).toISOString(),
     };
   }
+  it("prepares the published zero price without taking a use and recovers the same confirmation", () =>
+    isolated(async () => {
+      await db.exec(read("discounts"));
+      const row = await seed(["ai"]);
+      await cardCommand(issueInput(row));
+      const list = async () => cardList.parse(await cardCommand({ action: "list" }));
+      const [card] = await list();
+      const asBuyer = () =>
+        db.query(
+          "SELECT set_config('request.jwt.claim.sub',$1,true),set_config('request.jwt.claim.role','authenticated',true),set_config('request.jwt.claim.aal','aal1',true)",
+          [user],
+        );
+      const prepare = async (recipient: string, code = card.code) => {
+        await asBuyer();
+        const result = await db.query<{ offer: { quoteId: string; activated: boolean } }>(
+          "SELECT public.package_discount_prepare($1,$2,$3,$4,$5) AS offer",
+          [row.packageId, row.revision, row.term, recipient, code],
+        );
+        return result.rows[0].offer;
+      };
+      const privileges =
+        await db.query(`SELECT r FROM unnest(ARRAY['anon','authenticated','service_role']) t(r)
+          WHERE has_function_privilege(r,'public.package_discount_prepare(uuid,integer,text,uuid,text)','EXECUTE')
+          OR has_function_privilege(r,'public.package_discount_confirm(uuid)','EXECUTE')`);
+      expect(privileges.rows).toEqual([]);
+      await expect(isolated(() => prepare(sibling))).rejects.toThrow("INVALID_BENEFICIARY");
+      await expect(isolated(() => prepare(user, "bad-code"))).rejects.toThrow("COUPON_UNAVAILABLE");
+      const first = await prepare(user, card.code.toLowerCase());
+      expect(first).toMatchObject({
+        activated: false,
+        originalMinor: 20000,
+        discountMinor: 20000,
+        totalMinor: 0,
+        currency: "EGP",
+        name: "Selection",
+        beneficiaryId: user,
+        term: "month",
+      });
+      expect(await prepare(user)).toEqual(first);
+      expect((await list())[0].used).toBe(0);
+      const session = quotationsForSession(db, { buyer: user, market: "EG", recipients: [user] });
+      const reference = await session.prepare([row], { code: card.code, group: "track/month/EG/" });
+      if (!reference.quoteId) throw new Error("Missing reference quote");
+      const readTerms = async (id: string) =>
+        (
+          await db.query(
+            "SELECT buyer,region,allocation,shown_minor FROM billing.package_quotes WHERE id=$1",
+            [id],
+          )
+        ).rows;
+      expect(await readTerms(first.quoteId)).toEqual(await readTerms(reference.quoteId));
+      await asBuyer();
+      await db.query("SELECT public.package_discount_confirm($1)", [first.quoteId]);
+      expect(await prepare(user)).toMatchObject({
+        activated: true,
+        quoteId: first.quoteId,
+        expiresAt: null,
+      });
+      expect((await list())[0].used).toBe(1);
+      await cardCommand({ action: "stop", id: card.id, revision: 1, requestId: randomUUID() });
+      expect(await prepare(user)).toMatchObject({ activated: true, quoteId: first.quoteId });
+      expect((await list())[0].used).toBe(1);
+    }));
   it(
     "issues one card from an actual published edition, confirms access once and stops the card without revoking access",
     () =>
@@ -317,6 +380,18 @@ FROM billing.package_editor_events WHERE package_id=$1 AND revision=2`,
         });
         await update();
         expect((await list())[0]).toMatchObject({ editionChanged: true, used: 0 });
+        await expect(
+          isolated(async () => {
+            await db.query("SELECT set_config('request.jwt.claim.sub',$1,true)", [user]);
+            await db.query("SELECT public.package_discount_prepare($1,$2,$3,$4,$5)", [
+              row.packageId,
+              row.revision,
+              row.term,
+              user,
+              card.code,
+            ]);
+          }),
+        ).rejects.toThrow("DISCOUNT_EDITION_CHANGED");
         await expect(isolated(() => redeem(originalId))).rejects.toThrow("OFFER_CHANGED");
         const newer = await session.prepare([{ ...row, revision: 3 }], offer);
         if (!newer.quoteId) throw new Error("Missing private test quote");
