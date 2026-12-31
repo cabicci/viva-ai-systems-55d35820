@@ -1071,6 +1071,27 @@ async function packageOrderTrial(buyer: string, doc: string, proof: string) {
     };
     const empty = { lines: 0, allocations: 0, legacy: 0, messages: 0 };
     expect(await status()).toEqual(empty);
+    const denied = async (payment = funds(18000)) =>
+      invalid(() => confirm(payment), "P0001", "COMMERCE_ORDER_NOT_CONFIRMABLE");
+    await sql`SAVEPOINT no_proof`;
+    await sql`UPDATE billing.commerce_orders SET created_at=now()-interval '4 days',
+        expires_at=now()-interval '2 days',review_status='pending' WHERE id=${id}`;
+    await denied();
+    // A non-catalogue order with an on-time proof keeps the old deadline.
+    const legacyId = randomUUID(),
+      legacyProof = randomUUID();
+    await sql`INSERT INTO billing.commerce_orders
+        (id,user_id,recipient_email,package,billing_interval,original_minor,final_minor,currency,method,
+         request_key,parameters,created_at,expires_at,review_status)
+       SELECT ${legacyId},user_id,recipient_email,'pro','month',original_minor,final_minor,currency,method,
+         user_id::text||':'||${randomUUID()}::text,'{}',created_at,expires_at,'pending' FROM billing.commerce_orders WHERE id=${id}`;
+    const path = legacyId + "/" + legacyProof;
+    await sql`INSERT INTO billing.commerce_receipts
+       (id,order_id,user_id,storage_path,mime,size_bytes,digest,attached_by,created_at)
+       VALUES (${legacyProof},${legacyId},${buyer},${path},'image/png',1024,${createHash("sha256").update(path).digest("hex")},${buyer},now()-interval '3 days')`;
+    await sql`INSERT INTO storage.objects(bucket_id,name) VALUES ('commerce-receipts',${path})`;
+    await denied({ ...funds(18000), allocations: [{ order_id: legacyId, amount_minor: 18000 }] });
+    await sql`ROLLBACK TO SAVEPOINT no_proof`;
     await sql`SAVEPOINT elapsed`;
     await sql`UPDATE billing.commerce_orders SET expires_at=now()-interval '1 minute' WHERE id=${id}`;
     await invalid(() => prepare(), "P0001", "PACKAGE_ORDER_EXPIRED");
@@ -1127,11 +1148,12 @@ async function packageOrderTrial(buyer: string, doc: string, proof: string) {
     await sql`UPDATE billing.commerce_orders SET created_at=now()-interval '4 days',
         expires_at=now()-interval '2 days' WHERE id=${id}`;
     await sql`UPDATE billing.commerce_receipts SET created_at=now()-interval '3 days' WHERE order_id=${id}`;
-    const denied = async (payment = funds(18000)) =>
-      invalid(() => confirm(payment), "P0001", "COMMERCE_ORDER_NOT_CONFIRMABLE");
     await denied();
     await sql`INSERT INTO storage.objects(bucket_id,name)
       SELECT 'commerce-receipts',storage_path FROM billing.commerce_receipts WHERE id=${replacement}`;
+    // Same timestamp is ambiguous. Neither receipt may stand in for the other.
+    await denied();
+    await sql`UPDATE billing.commerce_receipts SET created_at=now()-interval '3 days 1 hour' WHERE id=${proofId}`;
     await sql`SAVEPOINT bad_time`;
     await sql`UPDATE billing.commerce_receipts SET created_at=now()-interval '2 days' WHERE id=${replacement}`;
     await denied();
@@ -1157,12 +1179,26 @@ async function packageOrderTrial(buyer: string, doc: string, proof: string) {
         WHERE a.selection_id=o.package_selection_id)>=o.confirmed_at AS ok
         FROM billing.commerce_orders o WHERE id=${id}`;
     expect(held.ok).toBe(true);
+    await sql`DELETE FROM storage.objects WHERE bucket_id='commerce-receipts' AND name=${id + "/" + replacement}`;
+    const [replayed] = await sql`SELECT billing.commerce_activate(${id}) AS id`;
+    expect(replayed.id).toBe(id);
+    expect(await status()).toEqual({ ...empty, lines: 2, allocations: 1 });
     await sql`ROLLBACK TO SAVEPOINT delayed_confirmation`;
     await confirm(funds(7000));
     expect(await status()).toEqual({ ...empty, allocations: 1 });
     const [partial] =
       await sql`SELECT review_status='pending' AS pending FROM billing.commerce_orders WHERE id=${id}`;
     expect(partial.pending).toBe(true);
+    await sql`SAVEPOINT part_already_paid`;
+    await sql`UPDATE billing.commerce_orders SET created_at=now()-interval '4 days',expires_at=now()-interval '2 days' WHERE id=${id}`;
+    await sql`UPDATE billing.commerce_receipts SET created_at=now()-interval '3 days' WHERE id=${replacement}`;
+    await sql`UPDATE billing.commerce_receipts SET created_at=now()-interval '3 days 1 hour' WHERE id=${proofId}`;
+    await sql`INSERT INTO storage.objects(bucket_id,name)
+      SELECT 'commerce-receipts',storage_path FROM billing.commerce_receipts WHERE id=${replacement}`;
+    await denied(funds(11000));
+    await denied();
+    expect(await status()).toEqual({ ...empty, allocations: 1 });
+    await sql`ROLLBACK TO SAVEPOINT part_already_paid`;
     const rest = funds(11000);
     await sql`SAVEPOINT late_failure`;
     await sql

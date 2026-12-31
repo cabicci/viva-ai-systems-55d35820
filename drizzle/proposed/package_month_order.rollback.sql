@@ -9,7 +9,8 @@ DO $package_review$
 DECLARE
  target regprocedure:='billing.commerce_previous_simple_command(text,jsonb)'::regprocedure;
  original text:=$old$OR o.expires_at<=now() THEN RAISE EXCEPTION 'COMMERCE_ORDER_NOT_CONFIRMABLE';$old$;
- candidate text:=$new$OR (o.expires_at<=now() AND NOT coalesce((
+ candidate text:=$new$OR ((o.expires_at<=now() OR
+        (o.package_selection_id IS NOT NULL AND o.expires_at<=clock_timestamp())) AND NOT coalesce((
         o.package_selection_id IS NOT NULL AND billing.package_timely_proof(o.id)
         AND p_data->>'group_id' IS NULL AND jsonb_array_length(p_data->'allocations')=1
         AND (p_data->>'amount_minor')::bigint=o.final_minor

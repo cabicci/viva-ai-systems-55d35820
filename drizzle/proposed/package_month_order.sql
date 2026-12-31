@@ -67,7 +67,7 @@ LANGUAGE sql STABLE SECURITY INVOKER SET search_path='' AS $proof$
       AND r.storage_path=o.id::text||'/'||r.id::text
       AND r.created_at>=o.created_at AND r.created_at<o.expires_at
       AND NOT EXISTS (SELECT FROM billing.commerce_receipts newer
-                       WHERE newer.order_id=o.id AND newer.created_at>r.created_at)
+                       WHERE newer.order_id=o.id AND newer.id<>r.id AND newer.created_at>=r.created_at)
  );
 $proof$;
 REVOKE ALL ON FUNCTION billing.package_timely_proof(uuid) FROM PUBLIC,anon,authenticated,service_role;
@@ -75,7 +75,8 @@ DO $package_review$
 DECLARE
  target regprocedure:='billing.commerce_previous_simple_command(text,jsonb)'::regprocedure;
  original text:=$old$OR o.expires_at<=now() THEN RAISE EXCEPTION 'COMMERCE_ORDER_NOT_CONFIRMABLE';$old$;
- candidate text:=$new$OR (o.expires_at<=now() AND NOT coalesce((
+ candidate text:=$new$OR ((o.expires_at<=now() OR
+        (o.package_selection_id IS NOT NULL AND o.expires_at<=clock_timestamp())) AND NOT coalesce((
         o.package_selection_id IS NOT NULL AND billing.package_timely_proof(o.id)
         AND p_data->>'group_id' IS NULL AND jsonb_array_length(p_data->'allocations')=1
         AND (p_data->>'amount_minor')::bigint=o.final_minor
@@ -113,11 +114,7 @@ BEGIN
  IF o.review_status<>'confirmed' OR o.user_id IS NULL THEN RETURN NULL; END IF;
  PERFORM billing.commerce_assert_identity(o.user_id);
  PERFORM billing.commercial_lock(o.user_id);
- IF o.recipient_email='' OR o.confirmed_at IS NULL OR (o.confirmed_at>=o.expires_at AND (
-       NOT billing.package_timely_proof(o.id) OR
-       (SELECT count(*) FROM billing.commerce_allocations s WHERE s.order_id=o.id)<>1 OR
-       NOT EXISTS (SELECT FROM billing.commerce_allocations s JOIN billing.commerce_payments p ON p.id=s.payment_id
-          WHERE s.order_id=o.id AND s.amount_minor=o.final_minor AND p.amount_minor=o.final_minor)))
+ IF o.recipient_email='' OR o.confirmed_at IS NULL
     OR billing.commercial_account_allowed(o.user_id) IS NOT TRUE
     OR NOT EXISTS (SELECT FROM billing.package_confirmed_prices p
        JOIN billing.package_selections s ON s.id=p.selection_id
@@ -141,7 +138,11 @@ BEGIN
  IF paid=n THEN RETURN o.id; END IF;
  IF paid<>0 OR EXISTS (SELECT FROM billing.package_activations WHERE selection_id=o.package_selection_id)
  THEN RAISE EXCEPTION 'PACKAGE_ACTIVATION_CONFLICT'; END IF;
- IF clock_timestamp()>=o.expires_at AND NOT billing.package_timely_proof(o.id) THEN RAISE EXCEPTION 'PACKAGE_ORDER_EXPIRED'; END IF;
+ IF clock_timestamp()>=o.expires_at AND (
+       NOT billing.package_timely_proof(o.id) OR
+       (SELECT count(*) FROM billing.commerce_allocations s WHERE s.order_id=o.id)<>1 OR
+       NOT EXISTS (SELECT FROM billing.commerce_allocations s JOIN billing.commerce_payments p ON p.id=s.payment_id
+          WHERE s.order_id=o.id AND s.amount_minor=o.final_minor AND p.amount_minor=o.final_minor)) THEN RAISE EXCEPTION 'PACKAGE_ORDER_EXPIRED'; END IF;
  INSERT INTO billing.package_activations(selection_id,source_line,evidence_id)
  SELECT l.selection_id,l.source_line,
     left(encode(sha256(uuid_send(o.id)||uuid_send(l.source_line)),'hex'),32)::uuid
