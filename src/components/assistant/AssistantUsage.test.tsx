@@ -26,7 +26,7 @@ describe("assistant rights popup", () => {
     expect(state.balance).toHaveBeenCalledWith({ data: { expectedAccountId: "owner", area: "kids", course: "kids", childId: scope.profileId } });
     await acknowledge();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "شراء رصيد أسئلة إضافي" })).toHaveAttribute("href", "/kids/pricing?locale=ar-EG#question-topup");
+    expect(screen.queryByRole("link", { name: "شراء رصيد أسئلة إضافي" })).not.toBeInTheDocument();
   });
   it("does not reopen automatically after acknowledgement in the same account and sign-in session", async () => {
     const first = render(view());await acknowledge();first.unmount();

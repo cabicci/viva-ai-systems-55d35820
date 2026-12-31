@@ -103,7 +103,9 @@ function PricingPage() {
             <div role="alert" className="space-y-3 text-center">
               <p>{t("plans.catalogue.failed")}</p>
               <Button asChild variant="outline">
-                <a href={"/pricing?locale=" + locale}>{t("plans.catalogue.retry")}</a>
+                <Link to="/pricing" search={{ locale }} reloadDocument>
+                  {t("plans.catalogue.retry")}
+                </Link>
               </Button>
             </div>
           ) : cards.length ? (

@@ -201,7 +201,7 @@ export async function createCommercialCheckout(
       "automatic_tax[enabled]": "false",
       billing_address_collection: "auto",
       success_url: `${origin}/account?payment=success&session_id={CHECKOUT_SESSION_ID}`,
-      cancel_url: `${origin}/pricing?payment=canceled#question-topup`,
+      cancel_url: `${origin}/pricing?payment=canceled`,
     });
     for (const [key, value] of Object.entries({
       app: "masaarat",

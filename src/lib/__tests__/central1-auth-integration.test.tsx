@@ -626,7 +626,9 @@ describe("central1 auth integration", () => {
       );
     }
     await waitFor(() =>
-      expect(screen.getByRole("link", { name: "pricing.cta.startFree" })).toHaveAttribute(
+      expect(
+        screen.getByRole("link", { name: signedIn ? "cta.myDashboard" : "pricing.cta.startFree" }),
+      ).toHaveAttribute(
         "href",
         signedIn ? "/dashboard?locale=en" : "/signup?locale=en",
       ),
