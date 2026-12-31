@@ -1,4 +1,7 @@
+import { PAID_PURCHASES_PAUSED } from "@/lib/commerce/purchase-policy";
 import { createClient } from "@supabase/supabase-js";
+import { loadPublishedPrices } from "@/lib/commerce/catalog/package-public-prices.server";
+import { publishedPriceFacts } from "./published-price-facts";
 import { SUPPORT_MODEL } from "./config";
 import {
   detectLang,
@@ -127,6 +130,7 @@ export async function readPublicCatalogue(fetchImpl: typeof fetch = fetch): Prom
 }
 
 export type AnswerDeps = {
+  prices?: () => ReturnType<typeof loadPublishedPrices>;
   openaiKey?: string;
   fetchImpl?: typeof fetch;
   freeAccess?: () => Promise<FreeAccessState>;
@@ -166,6 +170,15 @@ export async function answerQuestion(
     offerP,
   ]);
   const decision = decide(redacted, lang, prior, catalogue);
+  if (decision.kind === "facts" && decision.topic.subject === "pricing") {
+    const prices = await (deps.prices ?? (() => loadPublishedPrices(fetchImpl)))().catch(
+      () => null,
+    );
+    const facts = publishedPriceFacts(prices, decision.topic, lang);
+    decision.facts = facts;
+    decision.draft = facts.join("\n");
+    decision.model = facts.length > 1;
+  }
   if (opts.meta) {
     const text = metaReply(redacted, lang, prior, decision, offer, opts.publicComment);
     if (key && text) await store.set(key, decision.topic).catch(() => undefined);
@@ -188,9 +201,13 @@ export async function answerQuestion(
     const line = offerLine(offer, lang);
     return finish(line ? `${decision.draft}\n${line}` : decision.draft, decision.link, lang);
   };
-  const apiKey = opts.factsOnly ? undefined : deps.openaiKey ?? process.env.OPENAI_API_KEY;
-  if (!apiKey) return { text: deterministic(), source: decision.draft ? "deterministic" : "fallback" };
-  const allowed = new Set([...numbersIn(facts.join(" ")), ...numbersIn(redacted)]);
+  const apiKey = opts.factsOnly ? undefined : (deps.openaiKey ?? process.env.OPENAI_API_KEY);
+  if (!apiKey)
+    return { text: deterministic(), source: decision.draft ? "deterministic" : "fallback" };
+  const allowed = new Set(numbersIn(facts.join(" ")));
+  if (decision.topic.subject !== "pricing") {
+    for (const n of numbersIn(redacted)) allowed.add(n);
+  }
   try {
     const res = await fetchImpl("https://api.openai.com/v1/chat/completions", {
       method: "POST",
@@ -224,8 +241,11 @@ export async function answerQuestion(
       return opts.publicComment ? { text: null, source: "skip" } : { text: deterministic(), source: "fallback" };
     }
     const link = parsed.contact ? OFFICIAL_LINKS.contact : decision.link;
-    // Price answers always carry the displayed tax wording.
-    const ensure = decision.topic.subject === "pricing" ? decision.facts.slice(-1) : [];
+    // Price answers retain the purchase status and tax wording shown on the site.
+    const ensure =
+      decision.topic.subject === "pricing"
+        ? decision.facts.slice(PAID_PURCHASES_PAUSED ? -2 : -1)
+        : [];
     const text = sanitizeAnswer(parsed.answer, link, lang, offer, allowed, ensure);
     return text ? { text, source: "openai" } : { text: deterministic(), source: "fallback" };
   } catch {

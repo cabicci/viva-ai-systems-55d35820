@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { testOffers } from "./published-offers.fixture";
 import { readFileSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -104,9 +105,17 @@ it("finishes the other conversations and retries only the unsent message after a
 
 it("answers from public prices above quota without calling an AI provider", async () => {
   const fetchImpl = vi.fn<typeof fetch>();
-  const result = await answerQuestion("What is the monthly price of Pro in Egypt?", { publicComment: false, factsOnly: true }, {
-    openaiKey: "test-only", catalogue: async () => [], freeAccess: async () => ({kind: "inactive"}), fetchImpl,
-  });
+  const result = await answerQuestion(
+    "What is the monthly price of Pro in Egypt?",
+    { publicComment: false, factsOnly: true },
+    {
+      openaiKey: "test-only",
+      prices: testOffers,
+      catalogue: async () => [],
+      freeAccess: async () => ({ kind: "inactive" }),
+      fetchImpl,
+    },
+  );
   expect(result.text).toContain("169");
   expect(result.text).toContain("https://masaarat.ai/pricing");
   expect(fetchImpl).not.toHaveBeenCalled();

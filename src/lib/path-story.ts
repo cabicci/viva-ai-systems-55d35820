@@ -97,10 +97,10 @@ const definitions: Record<
       "Adults who want to understand AI and apply it in life and work.",
     ],
     requirements: [
-      "حساب مسارات واحد. الباقة اللي تختارها بتحدد خطواتك المتاحة؛ محطة البناء ضمن Pro Plus.",
-      "حساب مسارات موحّد. تحدد باقتك الخطوات المتاحة؛ محطة البناء مشمولة في Pro Plus.",
-      "حساب مسارات واحد. باقتك تحدد الخطوات المتاحة لك؛ محطة البناء ضمن Pro Plus.",
-      "One Masaarat account. Your plan determines access; the building station is included in Pro Plus.",
+      "حساب مسارات واحد. الباقة اللي تختارها بتحدد خطواتك المتاحة.",
+      "حساب مسارات موحّد. تحدد باقتك الخطوات المتاحة.",
+      "حساب مسارات واحد. باقتك تحدد الخطوات المتاحة لك.",
+      "One Masaarat account. Your plan determines access.",
     ],
   },
   kids: {

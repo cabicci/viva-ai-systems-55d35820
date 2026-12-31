@@ -3,8 +3,14 @@
 // lesson page, or which public facts and which single official link apply. The model only
 // phrases what this allows, and never sees anything lesson- or teaching-related: every
 // lesson, teaching, quiz/exercise or pasted-passage decision is answered deterministically.
-import { cleanTopic, type SupportArea, type SupportMarket, type SupportTerm, type TopicRef } from "./context";
-import { AREA_LINKS, pricingFacts, programFacts, url, type CatalogueLesson, type SupportLang } from "./sources";
+import {
+  cleanTopic,
+  type SupportArea,
+  type SupportMarket,
+  type SupportTerm,
+  type TopicRef,
+} from "./context";
+import { AREA_LINKS, programFacts, url, type CatalogueLesson, type SupportLang } from "./sources";
 
 const AR_DIACRITICS = /[\u064B-\u065F\u0670\u0640]/g;
 export function normalize(text: string): string {
@@ -309,8 +315,8 @@ export function decide(
           : `Sure! To give you the right price: ${parts.join(", ")}?`;
       return { kind: "clarify", text, link: area ? AREA_LINKS[area].pricing : url(), topic };
     }
-    const f = pricingFacts(area, market, lang, { term, plan });
-    return { kind: "facts", facts: f.lines, link: f.link, topic, draft: f.lines.join("\n"), model: true };
+    // Only the server can look up the current public offer after resolving the topic.
+    return { kind: "facts", facts: [], link: url("/pricing"), topic, draft: "", model: false };
   }
 
   if (area) {

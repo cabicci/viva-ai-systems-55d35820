@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { testOffers } from "./published-offers.fixture";
 // WhatsApp follow-ups across separate server instances: the production claim SQL plus the durable
 // topic store (0067) in a disposable database; each "worker" has its own empty memory fallback.
 import { readFileSync } from "node:fs";
@@ -41,7 +42,17 @@ function worker() {
     authToken: TOKEN,
     store: async () => store,
     answer: (q: string, thread: Parameters<typeof answerQuestion>[1]["thread"]) =>
-      answerQuestion(q, { publicComment: false, thread }, { context, openaiKey: "", freeAccess: async () => ({ kind: "inactive" }), catalogue: async () => staticCatalogue() }),
+      answerQuestion(
+        q,
+        { publicComment: false, thread },
+        {
+          context,
+          openaiKey: "",
+          freeAccess: async () => ({ kind: "inactive" }),
+          prices: testOffers,
+          catalogue: async () => staticCatalogue(),
+        },
+      ),
   };
 }
 let seq = 0;
@@ -61,10 +72,10 @@ describe("WhatsApp follow-up across workers", () => {
     const b = await send(worker(), "+201000000001", "والسعر كام");
     expect(b.text).toMatch(/داخل مصر ولا براها/);
     expect(b.text).not.toMatch(/لأنهي برنامج/);
-    expect(linkOf(b.text)).toEqual(["https://masaarat.ai/technical/pricing"]);
+    expect(linkOf(b.text)).toEqual(["https://masaarat.ai/pricing"]);
     const c = await send(worker(), "+201000000001", "في مصر");
     expect(c.text).toContain("اشتراك تقني: 309 جنيه في الشهر أو 3090 جنيه في السنة.");
-    expect(linkOf(c.text)).toEqual(["https://masaarat.ai/technical/pricing"]);
+    expect(linkOf(c.text)).toEqual(["https://masaarat.ai/pricing"]);
     expect(c.text).toContain("— فريق مسارات");
     for (const t of [a.text, b.text, c.text]) expect(t).not.toMatch(/رسالة تلقائية|أهلاً بيك! اسألني/);
   });
@@ -93,7 +104,13 @@ describe("WhatsApp follow-up across workers", () => {
     expect(q.text).not.toMatch(/أهلاً بيك! اسألني/);
   });
   it("the short greeting is WhatsApp-only: Meta DMs keep their existing behaviour", async () => {
-    const deps = { context: memoryContextStore(), openaiKey: "", freeAccess: async () => ({ kind: "inactive" as const }), catalogue: async () => staticCatalogue() };
+    const deps = {
+      context: memoryContextStore(),
+      openaiKey: "",
+      freeAccess: async () => ({ kind: "inactive" as const }),
+      prices: testOffers,
+      catalogue: async () => staticCatalogue(),
+    };
     for (const family of ["messenger", "instagram"]) {
       const a = await answerQuestion("السلام عليكم", { publicComment: false, thread: { family, thread: "t", visibility: "private" } }, deps);
       expect(a.text).not.toMatch(/أهلاً بيك! اسألني/);

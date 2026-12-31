@@ -1,3 +1,5 @@
+import { publishedPriceFacts } from "../published-price-facts";
+import { testOffers } from "./published-offers.fixture";
 // Regression examples for the support reply policy. All outputs here are deterministic
 // (no network, no OpenAI); a fake model is used only where model-output filtering is tested.
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -10,9 +12,12 @@ import { liveLessons, staticCatalogue } from "../sources";
 const inactive = async () => ({ kind: "inactive" as const });
 const active = async () => ({ kind: "active" as const, endsAt: "2026-12-01T00:00:00Z" });
 const catalogue = async () => staticCatalogue();
-const base = { freeAccess: inactive, catalogue, openaiKey: "" };
-const ask = (q: string, extra: Partial<Parameters<typeof answerQuestion>[2]> = {}, thread?: Parameters<typeof answerQuestion>[1]["thread"]) =>
-  answerQuestion(q, { publicComment: false, thread }, { ...base, ...extra });
+const base = { prices: testOffers, freeAccess: inactive, catalogue, openaiKey: "" };
+const ask = (
+  q: string,
+  extra: Partial<Parameters<typeof answerQuestion>[2]> = {},
+  thread?: Parameters<typeof answerQuestion>[1]["thread"],
+) => answerQuestion(q, { publicComment: false, thread }, { ...base, ...extra });
 
 function onlyLink(text: string | null): string {
   expect(text).not.toBeNull();
@@ -23,13 +28,13 @@ function onlyLink(text: string | null): string {
 afterEach(() => vi.unstubAllEnvs());
 
 describe("domestic vs international prices (from the displayed catalogues)", () => {
-  it("Academic in Egypt: 309 / 3090 EGP, tax-exclusive, academic pricing link", async () => {
+  it("Academic in Egypt: 309 / 3090 EGP, tax-exclusive, unified pricing link", async () => {
     const r = await ask("سعر الاشتراك الأكاديمي في مصر كام؟");
     expect(r.text).toContain("309 جنيه في الشهر");
     expect(r.text).toContain("3090 جنيه في السنة");
     expect(r.text).toContain("الأسعار قبل الضرائب.");
     expect(r.text).not.toMatch(/دولار|\$/);
-    expect(onlyLink(r.text)).toBe("https://masaarat.ai/academic/pricing");
+    expect(onlyLink(r.text)).toBe("https://masaarat.ai/pricing");
   });
   it("Academic outside Egypt: $12.99 / $129.90, English reply", async () => {
     const r = await ask("How much is the Academic subscription outside Egypt?");
@@ -42,11 +47,11 @@ describe("domestic vs international prices (from the displayed catalogues)", () 
     expect((await ask("Pro monthly price in Egypt?")).text).toContain("Pro: 169 EGP per month.");
     expect((await ask("Pro Plus price in dollars?")).text).toContain("Pro Plus: $12.99 per month or $129.90 per year.");
   });
-  it("Kids abroad: $7.99 base and $7.19 with an active adult plan", async () => {
+  it("Kids abroad: only the displayed price, never an assumed adult discount", async () => {
     const r = await ask("How much is Kids for my son? We live in Saudi");
     expect(r.text).toContain("$7.99 per month");
-    expect(r.text).toContain("$7.19 per month");
-    expect(onlyLink(r.text)).toBe("https://masaarat.ai/kids/pricing");
+    expect(r.text).not.toContain("$7.19 per month");
+    expect(onlyLink(r.text)).toBe("https://masaarat.ai/pricing");
   });
 });
 
@@ -221,7 +226,7 @@ describe("technical path names and official page (live Instagram regression)", (
     await pub("المسار الفني بيبدأ بأي مجال، وإيه لينك صفحته الرسمية؟", context, "reel:a1");
     const same = await pub("طب بكام في مصر؟", context, "reel:a1");
     expect(same.text).toContain("اشتراك تقني");
-    expect(onlyLink(same.text)).toBe("https://masaarat.ai/technical/pricing");
+    expect(onlyLink(same.text)).toBe("https://masaarat.ai/pricing");
     const other = await pub("طب بكام في مصر؟", context, "reel:b2");
     expect(other.text).not.toContain("اشتراك تقني");
   });
@@ -247,4 +252,95 @@ describe("technical path names and official page (live Instagram regression)", (
     const r = await answerQuestion("مين هيكسب الماتش النهارده؟", { publicComment: true }, { ...base, openaiKey: "k", fetchImpl });
     expect(r.text).toBeNull();
   });
+});
+
+it("never quotes a retired amount when a plan changes, stops or cannot be loaded", async () => {
+  const prices = vi
+    .fn()
+    .mockResolvedValueOnce(
+      (await testOffers()).map((o) => ({
+        ...o,
+        prices: o.prices.map((p) => ({ ...p, amountMinor: 24700 })),
+      })),
+    )
+    .mockResolvedValueOnce([])
+    .mockRejectedValueOnce(new Error("offline"));
+  const query = () => ask("Pro monthly price in Egypt?", { prices });
+  const current = await query();
+  expect(current.text).toContain("247 EGP per month");
+  expect(current.text).not.toContain("169");
+  const empty = await query();
+  const failure = await query();
+  expect(empty.text).not.toEqual(failure.text);
+  for (const reply of [empty, failure]) {
+    expect(onlyLink(reply.text)).toBe("https://masaarat.ai/pricing");
+    expect(reply.text).not.toMatch(/\d|EGP/);
+  }
+});
+
+it("won't substitute a bundle, missing term, ambiguous name or another market", async () => {
+  const [pro] = await testOffers();
+  const query = async (list: (typeof pro)[]) => {
+    const r = await ask("Pro monthly price in Egypt?", { prices: async () => list });
+    expect(onlyLink(r.text)).toBe("https://masaarat.ai/pricing");
+    expect(r.text).not.toMatch(/169|EGP|USD/);
+  };
+  await query([{ ...pro, lines: ["ai", "technical"] }]);
+  await query([{ ...pro, prices: pro.prices.filter((p) => p.term === "year") }]);
+  await query([{ ...pro, prices: pro.prices.filter((p) => p.market === "INTL") }]);
+  await query([pro, pro]);
+});
+
+it("does not reuse an obsolete price supplied in a question", async () => {
+  const fake = vi.fn(async () =>
+    Response.json({
+      choices: [
+        {
+          message: {
+            content: JSON.stringify({
+              action: "answer",
+              contact: false,
+              answer: "Yes, Pro is 188 EGP.",
+            }),
+          },
+        },
+      ],
+    }),
+  );
+  const r = await ask("Is the monthly price of Pro in Egypt 188 EGP?", {
+    openaiKey: "test-only",
+    fetchImpl: fake as unknown as typeof fetch,
+  });
+  expect(r.source).toBe("fallback");
+  expect(r.text).toContain("169 EGP per month");
+  expect(r.text).not.toContain("188");
+});
+
+it("does not promise every course on Meta when no matching offer was published", async () => {
+  const r = await answerQuestion(
+    "Does the Pro plan in Egypt include all courses?",
+    { publicComment: false, meta: true },
+    { ...base, prices: async () => [] },
+  );
+  expect(r.text).not.toContain("includes every course");
+  expect(r.text).toContain("No plans are available right now.");
+  expect(onlyLink(r.text)).toBe("https://masaarat.ai/pricing");
+});
+
+it("gives the same published price across sale states and never turns a missing plan into a quote", async () => {
+  const offers = await testOffers();
+  const topic = {
+    subject: "pricing",
+    area: "ai",
+    market: "domestic",
+    term: "monthly",
+    plan: "pro",
+  } as const;
+  const paused = publishedPriceFacts(offers, topic, "en", true).join(" ");
+  const active = publishedPriceFacts(offers, topic, "en", false).join(" ");
+  expect(paused).toContain("paused");
+  expect(active).not.toContain("paused");
+  for (const text of [paused, active]) expect(text).toContain("169 EGP per month");
+  const absent = await ask("Pro monthly price in Egypt?", { prices: async () => offers.slice(1) });
+  expect(absent.text).not.toMatch(/169|309|EGP/);
 });

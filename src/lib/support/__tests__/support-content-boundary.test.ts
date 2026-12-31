@@ -1,3 +1,4 @@
+import { testOffers } from "./published-offers.fixture";
 // Owner rule: social support is a public admissions desk. Lesson bodies, the lesson content
 // registry, the lesson assistant/RAG, quizzes and exercises never enter the support runtime,
 // its prompts or its replies — including on follow-ups. These tests fail if that changes.
@@ -111,6 +112,7 @@ describe("lesson content and solutions never enter prompts or replies", () => {
     openaiKey: "k",
     fetchImpl: model as unknown as typeof fetch,
     freeAccess: async () => ({ kind: "inactive" as const }),
+    prices: testOffers,
     catalogue: async () => staticCatalogue(),
     context,
   });

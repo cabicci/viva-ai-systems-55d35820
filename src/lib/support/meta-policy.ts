@@ -202,11 +202,6 @@ export function metaReply(
   } else if (pricing && !navigation) {
     link = decision.link;
     body = decision.kind === "facts" ? decision.draft : decision.text;
-    if (/يشمل|كل الكورسات|includes?|all courses/.test(n))
-      body = say(
-        "اشتراك المسار بيشمل كل كورساته.",
-        "A track subscription includes every course in that track.",
-      );
   } else if (area && track && (navigation || !needsLesson)) {
     body = trackText[area] + (join && !navigation ? " " + signupHelp : "");
     link = track;

@@ -155,10 +155,10 @@ const copy = {
     "Choose a lesson from the curriculum. Your progress is saved to your unified account.",
   ],
   technicalPrice: [
-    "باقة التعليم الفني بنفس سعر Pro Plus، واشتراكها مستقل.",
-    "باقة التعليم الفني بسعر Pro Plus، مع اشتراك مستقل.",
-    "باقة التعليم الفني بنفس سعر Pro Plus، واشتراكها مستقل.",
-    "The technical plan is priced at the same rate as Pro Plus, with an independent subscription.",
+    "للتعليم الفني اشتراك مستقل. راجع الباقات المتاحة في صفحة الأسعار.",
+    "للتعليم الفني اشتراك مستقل. راجع الباقات المتاحة في صفحة الأسعار.",
+    "للتعليم الفني اشتراك مستقل. شوف الباقات المتاحة في صفحة الأسعار.",
+    "Technical education has its own subscription. See the pricing page for current plans.",
   ],
   unavailable: [
     "موعد فتح الاشتراك هيتعلن لاحقًا",

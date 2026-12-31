@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { testOffers } from "./published-offers.fixture";
 // SIMULATION ONLY: locally signed payloads (test secret), a disposable PGlite database running the
 // production support migrations (0062/0063/0065/0067), a mock Graph transport and a stubbed network.
 // Nothing reaches Meta, OpenAI or real people. Each "worker" is a separate server instance with its
@@ -54,7 +55,17 @@ function worker(sent: Sent[], staffReplied = new Set<string>()) {
   const deps: MetaDeps = {
     appSecret: SECRET, pageToken: "simulation", store: async () => store, send,
     answer: (q, publicComment, thread, factsOnly) =>
-      answerQuestion(q, { publicComment, thread, factsOnly }, { context, openaiKey: "", freeAccess: async () => ({ kind: "inactive" }), catalogue: async () => staticCatalogue() }),
+      answerQuestion(
+        q,
+        { publicComment, thread, factsOnly },
+        {
+          context,
+          openaiKey: "",
+          freeAccess: async () => ({ kind: "inactive" }),
+          prices: testOffers,
+          catalogue: async () => staticCatalogue(),
+        },
+      ),
     beforeSend: commentReadback(async (path) => ({
       ok: true,
       data: { id: path, comments: { data: staffReplied.has(path) ? [{ from: { id: FACEBOOK_PAGE_ID } }] : [] }, replies: { data: staffReplied.has(path) ? [{ from: { id: INSTAGRAM_ACCOUNT_ID } }] : [] } },
@@ -99,7 +110,7 @@ describe("SIMULATION — durable follow-up context on the four native Meta webho
       expect(sent[0].text).toContain("النجارة وصناعة الأثاث");
       expectGrounded(sent[0].text, "https://masaarat.ai/technical");
       expect(sent[1].text).toContain("309");
-      expectGrounded(sent[1].text, "https://masaarat.ai/technical/pricing");
+      expectGrounded(sent[1].text, "https://masaarat.ai/pricing");
       expect(fetch).not.toHaveBeenCalled();
     });
   }
