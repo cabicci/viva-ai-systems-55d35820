@@ -1,9 +1,9 @@
 /** Presentation only: fulfillment remains in the verified payment ledger. */
 export function commerceProductLabel(product: string, locale: string) {
   const arabic = locale !== "en";
+  if (product === "pro" || product === "pro_plus")
+    return arabic ? "اشتراك الذكاء الاصطناعي" : "AI subscription";
   const labels: Record<string, string> = {
-    pro: "Pro",
-    pro_plus: "Pro Plus",
     kids: arabic ? "مسارات كيدز" : "Masaarat Kids",
     academic: "Masaarat Academic",
     technical: "Masaarat TECH",

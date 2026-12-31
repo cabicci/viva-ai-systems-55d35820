@@ -611,21 +611,19 @@ describe("public route identity", () => {
 });
 
 describe("truthful course structured data", () => {
-  it("keeps five paths, reserves Builder for Pro Plus and makes no certificate claim", () => {
+  it("keeps the five paths without advertising retired offers or certificates", () => {
     const graph = JSON.parse(JSON.stringify(SITE_STRUCTURED_DATA))["@graph"] as Array<
       Record<string, unknown>
     >;
     const paths = graph.find((entry) => entry["@type"] === "ItemList")!;
     const courses = paths.itemListElement as Array<{
       position: number;
-      offers: { category: string };
     }>;
     expect(paths.numberOfItems).toBe(5);
     expect(courses).toHaveLength(5);
-    expect(courses.find((entry) => entry.position === 1)!.offers.category).toBe("Pro Plus");
-    expect(
-      courses.filter((entry) => entry.position !== 1).map((entry) => entry.offers.category),
-    ).toEqual(["Pro", "Pro", "Pro", "Pro"]);
+    expect(courses.map((entry) => entry.position)).toEqual([1, 2, 3, 4, 5]);
+    for (const course of courses) expect(course).not.toHaveProperty("offers");
+    expect(JSON.stringify(graph)).not.toContain("https://schema.org/InStock");
     expect(JSON.stringify(graph)).not.toMatch(
       /educationalCredentialAwarded|Certificate of Completion/,
     );

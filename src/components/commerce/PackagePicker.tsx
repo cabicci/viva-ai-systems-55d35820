@@ -64,8 +64,6 @@ function message(reason: string): CatalogueLabel {
       return "owned";
     case "invalid_coupon":
       return "badCode";
-    case "invitation_only":
-      return "inviteAlone";
     case "ambiguous_bundle":
     case "invalid_bundle":
       return "bundleError";

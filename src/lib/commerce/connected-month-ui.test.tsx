@@ -1,6 +1,7 @@
 // @vitest-environment node
 import "./connected-month-dom";
 import { readFileSync } from "node:fs";
+import { offerCopy } from "./offer-copy";
 import { purchasePauseCopy } from "@/components/commerce/purchase-pause-copy";
 import type { ComponentType, ReactNode } from "react";
 import { focusManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -9,6 +10,8 @@ import { expect, it, vi } from "vitest";
 import { LocaleProvider } from "@/lib/locale/locale-context";
 import { getUiString } from "@/lib/locale/ui-strings";
 import { getKidsCheckoutCopy } from "@/lib/kids/checkout-copy";
+import { PlanPrices } from "@/components/site/PlanPrices";
+import { StripeCheckoutButtons } from "@/components/billing/StripeCheckoutButtons";
 import { Route as PricingRoute } from "@/routes/pricing";
 import { Route as PaymentsRoute } from "@/routes/payments";
 import { resolveObjectURL } from "node:buffer";
@@ -19,6 +22,8 @@ import { verifyAfter, verifyBefore, verifyPausedMonth } from "./connected-month-
 
 const transport = vi.hoisted(() => ({
   firstRelease: false,
+  paused: false,
+  priceError: false,
   user: "",
   search: {} as Record<string, string>,
   failures: [] as unknown[],
@@ -33,14 +38,14 @@ const transport = vi.hoisted(() => ({
 // This sale switch exists only in this isolated test module.
 vi.mock("@/lib/commerce/purchase-policy", () => ({
   get PAID_PURCHASES_PAUSED() {
-    return transport.firstRelease;
+    return transport.paused || transport.firstRelease;
   },
   get PRO_MONTH_INSTAPAY_OPEN() {
     return transport.firstRelease;
   },
 }));
 vi.mock("@/lib/auth-context", () => ({
-  useAuth: () => ({ user: { id: transport.user }, loading: false }),
+  useAuth: () => ({ user: transport.user ? { id: transport.user } : null, loading: false }),
 }));
 vi.mock("@/integrations/supabase/auth-middleware", () => ({ requireSupabaseAuth: {} }));
 vi.mock("@/lib/auth-route-guard", () => ({
@@ -116,18 +121,20 @@ vi.mock("@tanstack/react-router", () => ({
     options,
     useSearch: () => transport.search,
     useLoaderData: () =>
-      transport.firstRelease
-        ? [
-            {
-              name: "Family sample",
-              description: "Additional offer",
-              lines: ["kids"],
-              courses: [],
-              prices: [{ market: "EG", currency: "EGP", term: "month", amountMinor: 1900 }],
-              rights: { videos: true, reviews: false, monthlyQuestions: 0 },
-            },
-          ]
-        : [],
+      transport.priceError
+        ? null
+        : transport.firstRelease
+          ? [
+              {
+                name: "Family sample",
+                description: "Additional offer",
+                lines: ["kids"],
+                courses: [],
+                prices: [{ market: "EG", currency: "EGP", term: "month", amountMinor: 1900 }],
+                rights: { videos: true, reviews: false, monthlyQuestions: 0 },
+              },
+            ]
+          : [],
   }),
   useRouterState: () => undefined,
   useNavigate: () => transport.blocked,
@@ -233,6 +240,137 @@ function receiptFile() {
   return file;
 }
 
+it("keeps order history and access available without legacy coupon checkout", async () => {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, gcTime: Infinity } },
+  });
+  const s = offerCopy(locale);
+  transport.user = "student";
+  transport.paused = true;
+  const calls: string[] = [];
+  transport.rpc.mockImplementation(async (rpc, { p_action }) => {
+    if (rpc !== "commerce_command") return transport.blocked();
+    if (p_action === "my_mail_preferences") return { data: { marketing_opt_out: false } };
+    calls.push(p_action);
+    if (p_action === "my_list") return { data: { orders: [], entitlements: [] } };
+    return transport.blocked();
+  });
+  try {
+    const page = mount(Pricing, client);
+    expect(page.container.querySelector('a[href^="/payments"]')).toBeNull();
+    page.unmount();
+    const orders = mount(Payments, client);
+    expect(
+      await orders.findByText(getUiString(locale, "payments.state.noEntitlements")),
+    ).toBeVisible();
+    expect(orders.getByRole("heading", { name: w.orders })).toBeVisible();
+    expect(orders.queryByRole("heading", { name: s.code })).toBeNull();
+    expect(calls).toEqual(["my_list"]);
+    expect(transport.blocked).not.toHaveBeenCalled();
+    expect(transport.receipt).not.toHaveBeenCalled();
+    expect(transport.failures).toHaveLength(0);
+  } finally {
+    cleanup();
+    client.clear();
+    transport.rpc.mockReset();
+    transport.failures.length = 0;
+    transport.paused = false;
+    transport.search = {};
+    transport.user = "";
+  }
+});
+
+// Keep exercising the original checkout and receipt logic independently of public offers.
+function ReceiptCheckout() {
+  return (
+    <>
+      {(["pro", "pro_plus"] as const).map((plan) => (
+        <article key={plan}>
+          <h2>
+            {getUiString(
+              locale,
+              plan === "pro" ? "pricing.plan.pro.name" : "pricing.plan.proPlus.name",
+            )}
+          </h2>
+          <PlanPrices plan={plan} />
+          <StripeCheckoutButtons plan={plan} variant={plan === "pro" ? "violet" : "outline"} />
+        </article>
+      ))}
+    </>
+  );
+}
+
+it.each(["ar-EG", "ar-MSA", "ar-Gulf", "en"] as const)(
+  "renders only current public plans, free entry and recoverable errors in %s",
+  (lang) => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: Infinity } },
+    });
+    const draw = () =>
+      render(
+        <QueryClientProvider client={client}>
+          <LocaleProvider initialLocale={lang} effectiveLocale={lang}>
+            <Pricing />
+          </LocaleProvider>
+        </QueryClientProvider>,
+      );
+    const check = (page: ReturnType<typeof draw>) => {
+      expect(
+        page.getByRole("heading", { name: getUiString(lang, "pricing.faq.title") }),
+      ).toBeVisible();
+      expect(page.container.textContent).not.toMatch(/\bPro(?: Plus)?\b/);
+      expect(page.container.querySelector("form,table")).toBeNull();
+      expect(page.container.querySelector('a[href^="/privacy"]')).not.toBeNull();
+      expect(page.container.querySelector('a[href^="/terms"]')).not.toBeNull();
+      expect(page.container.querySelector('a[href^="/payments"],a[href^="/login"]')).toBeNull();
+    };
+    try {
+      transport.user = "";
+      const empty = draw();
+      check(empty);
+      expect(empty.getByText(getUiString(lang, "plans.catalogue.empty"))).toBeVisible();
+      expect(
+        empty.getByRole("link", { name: getUiString(lang, "pricing.cta.startFree") }),
+      ).toHaveAttribute("href", expect.stringMatching(/^\/signup/));
+      empty.unmount();
+      transport.user = "student";
+      const signedInEmpty = draw();
+      check(signedInEmpty);
+      expect(signedInEmpty.getByText(getUiString(lang, "plans.catalogue.empty"))).toBeVisible();
+      expect(
+        signedInEmpty.getByRole("link", { name: getUiString(lang, "cta.myDashboard") }),
+      ).toHaveAttribute("href", expect.stringMatching(/^\/dashboard/));
+      signedInEmpty.unmount();
+      transport.firstRelease = true;
+      const active = draw();
+      check(active);
+      expect(
+        active.getByRole("link", { name: getUiString(lang, "cta.myDashboard") }),
+      ).toHaveAttribute("href", expect.stringMatching(/^\/dashboard/));
+      const card = active.getByRole("heading", { name: "Family sample" }).closest("article")!;
+      expect(card.querySelector("button,a,form")).toBeNull();
+      expect(card.textContent).toContain("EGP");
+      expect(active.getByText(getUiString(lang, "plans.catalogue.displayOnly"))).toBeVisible();
+      active.unmount();
+      transport.priceError = true;
+      const failed = draw();
+      check(failed);
+      expect(failed.getByText(getUiString(lang, "plans.catalogue.failed"))).toBeVisible();
+      expect(
+        failed.getByRole("link", { name: getUiString(lang, "plans.catalogue.retry") }),
+      ).toHaveAttribute("href", "/pricing?locale=" + lang);
+      expect(failed.queryByText("Family sample")).toBeNull();
+      expect(failed.queryByText(getUiString(lang, "plans.catalogue.empty"))).toBeNull();
+    } finally {
+      cleanup();
+      client.clear();
+      transport.user = "";
+      transport.firstRelease = false;
+      transport.priceError = false;
+    }
+  },
+);
+
 async function journey(lab: MonthLab) {
   const { replies, files, settle } = connect(lab);
   const client = new QueryClient({
@@ -241,21 +379,7 @@ async function journey(lab: MonthLab) {
   const uiCalls = (action: string) => replies.filter((entry) => entry.action === action);
   try {
     await verifyBefore(lab);
-    const page = mount(Pricing, client);
-    expect(
-      page.getByRole("link", { name: getUiString(locale, "pricing.cta.startFree") }),
-    ).toBeVisible();
-    expect(
-      page.getByRole("heading", { name: getUiString(locale, "pricing.faq.title") }),
-    ).toBeVisible();
-    expect(
-      page.getByRole("heading", { name: getUiString(locale, "pricing.compare.title") }),
-    ).toBeVisible();
-    if (transport.firstRelease) {
-      const additional = page.getByRole("heading", { name: "Family sample" });
-      expect(additional.closest("article")?.querySelector("button,a,form")).toBeNull();
-      expect(page.getByText(getUiString(locale, "plans.catalogue.displayOnly"))).toBeVisible();
-    } else expect(page.queryByText("Family sample")).toBeNull();
+    const page = mount(ReceiptCheckout, client);
     const pro = page.getByRole("heading", {
       name: getUiString(locale, "pricing.plan.pro.name"),
       level: 2,
@@ -570,7 +694,7 @@ async function journey(lab: MonthLab) {
 }
 
 it.each([false, true])(
-  "connects the monthly pricing action to its confirmed receipt and access (free campaign: %s)",
+  "connects the monthly checkout component to its confirmed receipt and access (free campaign: %s)",
   async (free) => {
     vi.clearAllMocks();
     const lab = await openMonth(free);

@@ -35,16 +35,31 @@ const custom: Record<string, Custom> = {
   "PUB-PRICE": {
     input: z.object({ locale }).strict(),
     async run(input, _p, origin) {
-      const { APPROVED_PRICES_MINOR } = await import("@/lib/billing/catalogue/prices");
+      const { loadPublishedPrices } =
+        await import("@/lib/commerce/catalog/package-public-prices.server");
+      const { publicPriceCards } = await import("@/lib/commerce/catalog/package-public-prices");
       const { purchasePolicies } = await import("@/lib/purchase-policies");
+      const language = locale.parse(input.locale);
+      const offers = await loadPublishedPrices();
+      const cards = publicPriceCards(offers ?? [], language);
+      const { getUiString } = await import("@/lib/locale/ui-strings");
+      const { PAID_PURCHASES_PAUSED } = await import("@/lib/commerce/purchase-policy");
       return {
-        coreSubscriptionPricesMinor: APPROVED_PRICES_MINOR,
+        status:
+          !offers || offers.length !== cards.length
+            ? "unavailable"
+            : cards.length
+              ? "published"
+              : "empty",
+        plans: cards.map(({ name, lines, terms }) => ({ name, lines, terms })),
+        displayNotice:
+          PAID_PURCHASES_PAUSED && cards.length
+            ? getUiString(language, "plans.catalogue.displayOnly")
+            : null,
         taxExclusive: true,
-        policies: purchasePolicies(locale.parse(input.locale)),
-        otherPackagesAndCurrentOffers: `${origin}/pricing`,
-        quoteTool: "com_quote",
-        oneTimeQuoteTool: "com_one_time_quote",
-        note: "These are the published AI Pro/Pro Plus base prices. Obtain the account-specific final amount with the quote tool before purchase.",
+        policies: purchasePolicies(language),
+        otherPackagesAndCurrentOffers: origin + "/pricing",
+        note: "Displayed prices by market and term. A listing alone does not authorize a purchase.",
       };
     },
   },

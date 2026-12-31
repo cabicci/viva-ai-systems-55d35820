@@ -161,7 +161,7 @@ export function metaReply(
     /ما (?:هو|هي) (?!مسارات|المنصه|المسارات|اسعار)|اشرحلي|ما معني|عرفلي|define |teach me/.test(n);
   if (needsLesson && !join && !pricing && !isSchool && !navigation)
     return finish(lesson, decision.link, lang);
-  if (join && !area && !isSchool) {
+  if (join && !area && !isSchool && !pricing) {
     link = signup;
     body = signupHelp;
   } else if (isSchool) {
@@ -199,14 +199,20 @@ export function metaReply(
       OFFICIAL_LINKS.contact,
       lang,
     );
-  } else if (pricing && !navigation) {
-    link = decision.link;
-    body = decision.kind === "facts" ? decision.draft : decision.text;
-    if (/يشمل|كل الكورسات|includes?|all courses/.test(n))
-      body = say(
-        "اشتراك المسار بيشمل كل كورساته.",
-        "A track subscription includes every course in that track.",
-      );
+  } else if (pricing) {
+    // A price question has one destination, even on first contact during a campaign.
+    const copy = decision.kind === "facts" ? decision.draft : decision.text;
+    const answer = finish(copy, decision.link, lang);
+    return answer.length <= 990
+      ? answer
+      : finish(
+          say(
+            "راجع صفحة الأسعار للباقات المتاحة حاليًا.",
+            "See the pricing page for current plans.",
+          ),
+          decision.link,
+          lang,
+        );
   } else if (area && track && (navigation || !needsLesson)) {
     body = trackText[area] + (join && !navigation ? " " + signupHelp : "");
     link = track;

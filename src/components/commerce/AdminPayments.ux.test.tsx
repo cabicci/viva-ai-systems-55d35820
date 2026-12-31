@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { render, screen, within, fireEvent, cleanup, act } from "@testing-library/react";
 import type { AdminData, Order, Entitlement } from "@/lib/commerce/contracts";
 import type { SupportedLocale } from "@/lib/locale/types";
-import { commerceCopy } from "@/lib/commerce/copy";
+import { commerceCopy, formatAmount } from "@/lib/commerce/copy";
 import {
   adminPaymentsPresentation,
   type AdminPaymentTask,
@@ -164,6 +164,39 @@ it.each(["en", "ar-EG", "ar-MSA", "ar-Gulf"] as const)(
     expect(s.section("refund").getByText(s.p.noRefunds)).toBeTruthy();
     expect(s.run).not.toHaveBeenCalled();
     expect(h.command).not.toHaveBeenCalled();
+  },
+);
+it.each(["en", "ar-EG", "ar-MSA", "ar-Gulf"] as const)(
+  "keeps both access records and hides retired tiers in %s",
+  async (locale) => {
+    h.locale = locale;
+    const rows: Entitlement[] = [
+      entitlement("access-a"),
+      { ...entitlement("access-b"), package: "pro_plus" },
+    ];
+    const s = setup({ ...empty(), entitlements: rows });
+    s.choose("access");
+    const records = s.section("access").getAllByRole("article");
+    expect(records).toHaveLength(2);
+    for (const row of records) {
+      expect(row.textContent).toContain(
+        locale === "en" ? "AI subscription" : "اشتراك الذكاء الاصطناعي",
+      );
+      expect(row.textContent).not.toMatch(/\bpro(?:_plus)?\b/i);
+      expect(row.textContent).toContain("2020-01-01 — 2099-01-01");
+      expect(within(row).getByRole("button", { name: s.w.revoke })).toBeTruthy();
+    }
+    expect(within(records[0]).getByText("access-a")).toBeTruthy();
+    const second = within(records[1]);
+    expect(second.getByText("access-b")).toBeTruthy();
+    expect(s.run).not.toHaveBeenCalled();
+    input(second, s.w.reason, "Check the selected record");
+    await act(async () => fireEvent.click(second.getByRole("button", { name: s.w.revoke })));
+    expect(s.run).toHaveBeenCalledTimes(1);
+    expect(s.run).toHaveBeenCalledWith(
+      "manage_access",
+      expect.objectContaining({ id: "access-b", operation: "revoke" }),
+    );
   },
 );
 it("uses the supplied filtered orders/access and preserves the initial order selection in its summary", () => {
@@ -450,3 +483,36 @@ it("keeps access actions scoped and retains the request key and reason after a f
   );
   expect(s.run.mock.calls[1]).toEqual(first);
 });
+
+it.each(["en", "ar-EG", "ar-MSA", "ar-Gulf"] as const)(
+  "shows a full return in order review in %s",
+  (locale) => {
+    h.locale = locale;
+    const data: Partial<Order> = {
+      package: "catalogue",
+      review_status: "refunded",
+      currency: "EGP",
+      final_minor: 36000,
+      package_summary: {
+        items: [
+          { name: "Sample A", names: { "ar-EG": "باقة الأعمال" }, cancelled: true },
+          { name: "Sample B", names: {}, cancelled: true },
+        ],
+        paid_minor: 36000,
+        refunded_minor: 36000,
+        net_minor: 0,
+      },
+    };
+    const s = setup({ ...empty(), orders: [order("returned", data)] });
+    const card = screen
+      .getByText(locale === "en" ? "Full refund" : "استرداد كامل")
+      .closest("article");
+    expect(card).toHaveTextContent(locale === "ar-EG" ? "باقة الأعمال" : "Sample A");
+    expect(card).toHaveTextContent("Sample B");
+    expect(card).not.toHaveTextContent("catalogue");
+    expect(card).toHaveTextContent(locale === "en" ? "Cancelled packages" : "الباقات الملغاة");
+    expect(card?.textContent).toContain(formatAmount(0, "EGP", locale));
+    expect(card?.textContent).toContain(formatAmount(36000, "EGP", locale));
+    expect(s.run).not.toHaveBeenCalled();
+  },
+);

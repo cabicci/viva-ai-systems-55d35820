@@ -3,8 +3,14 @@
 // lesson page, or which public facts and which single official link apply. The model only
 // phrases what this allows, and never sees anything lesson- or teaching-related: every
 // lesson, teaching, quiz/exercise or pasted-passage decision is answered deterministically.
-import { cleanTopic, type SupportArea, type SupportMarket, type SupportTerm, type TopicRef } from "./context";
-import { AREA_LINKS, pricingFacts, programFacts, url, type CatalogueLesson, type SupportLang } from "./sources";
+import {
+  cleanTopic,
+  type SupportArea,
+  type SupportMarket,
+  type SupportTerm,
+  type TopicRef,
+} from "./context";
+import { AREA_LINKS, programFacts, url, type CatalogueLesson, type SupportLang } from "./sources";
 
 const AR_DIACRITICS = /[\u064B-\u065F\u0670\u0640]/g;
 export function normalize(text: string): string {
@@ -30,10 +36,12 @@ const EG_RE = /(مصر|مصري|بالجنيه|جنيه|جنيه|\begp\b|egypt|e
 const KIDS_RE = /(اطفال|طفل|ابني|بنتي|ولادي|عيالي|كيدز|ولي الامر|ولي امر|اولياء الامور|\bkids?\b|child|children|\bson\b|daughter|\bparents?\b)/;
 const ACADEMIC_RE = /(اكاديمي|academic|اداره الاعمال|business management)/;
 // «الفني / التعليم الفني / المسار الفني» are the public names of the technical path.
-const TECH_RE = /(تقني|technical|vocational|نجار|اثاث|موبيليا|furniture|carpentr|(?:^|\s)(?:و|ف|ب|لل)?(?:ال)?فني(?:ه)?(?:\s|$))/;
-const AI_RE = /(ذكاء اصطناعي|الذكاء الاصطناعي|\bai\b|builder|creator|automator|analyst|chatgpt|prompt|برومبت|pro plus|\bpro\b|(?:^|\s)برو(?:\s|$)|برو ?بلس)/;
-const PRO_PLUS_RE = /(pro ?plus|pro\+|برو ?بلس)/;
-const PRO_RE = /(\bpro\b|(?:^|\s)برو(?:\s|$))/;
+const TECH_RE =
+  /(تقني|technical|vocational|نجار|اثاث|موبيليا|furniture|carpentr|(?:^|\s)(?:و|ف|ب|لل)?(?:ال)?فني(?:ه)?(?:\s|$))/;
+const AI_RE =
+  /(ذكاء اصطناعي|الذكاء الاصطناعي|\bai\b|builder|creator|automator|analyst|chatgpt|prompt|برومبت)/;
+// Old names are only a stop signal. Never infer a track, offer or amount from them.
+const RETIRED_LABEL = /\bpro(?:plus)?\b|(?:^|\s)[وف]?(?:ال)?برو(?:\s?بلا?س)?(?:\s|$)/;
 const LIFETIME_RE = /(مدي الحياه|lifetime|for life|دفعه واحده)/;
 const TOPUP_RE = /(اسئله زياده|اسيله زياده|extra questions|top ?up|باقه اسئله|more questions)/;
 const PRICE_RE = /(سعر|اسعار|بكام|تكلفه|تكلف|بيتكلف|فلوس|ادفع|price|pricing|cost|how much|fee|subscri|اشتراك|اشترك|باقه|باقات|\bplan|خصم|discount)/;
@@ -89,16 +97,22 @@ export function detect(question: string): Detected {
   const age = raw.match(AGE_RE);
   const ageValue = age ? Number(age[1] ?? age[2] ?? age[3]) : NaN;
   const n = age ? raw.replace(AGE_RE, " ") : raw;
-  const area: SupportArea | undefined = has(KIDS_RE, n) || (ageValue >= 6 && ageValue <= 16)
-    ? "kids"
-    : has(ACADEMIC_RE, n)
-      ? "academic"
-      : has(TECH_RE, n.replace(/(?:ال)?دعم (?:ال)?فني/g, " "))
-        ? "technical"
-        : has(AI_RE, n)
-          ? "ai"
-          : undefined;
-  const market: SupportMarket | undefined = has(INTL_RE, n) || question.includes("$") ? "international" : has(EG_RE, n) ? "domestic" : undefined;
+  const area: SupportArea | undefined =
+    has(KIDS_RE, n) || (ageValue >= 6 && ageValue <= 16)
+      ? "kids"
+      : has(ACADEMIC_RE, n)
+        ? "academic"
+        : has(TECH_RE, n.replace(/(?:ال)?دعم (?:ال)?فني/g, " "))
+          ? "technical"
+          : has(AI_RE, n)
+            ? "ai"
+            : undefined;
+  const market: SupportMarket | undefined =
+    has(INTL_RE, n) || question.includes("$")
+      ? "international"
+      : has(EG_RE, n)
+        ? "domestic"
+        : undefined;
   const term: SupportTerm | undefined = has(OTHER_TERM_RE, n)
     ? (/(ربع|3 شهور|تلات|quarter)/.test(n) ? "quarterly" : "semiannual")
     : has(YEAR_RE, n)
@@ -106,13 +120,13 @@ export function detect(question: string): Detected {
       : has(MONTH_RE, n)
         ? "monthly"
         : undefined;
-  const plan = has(TOPUP_RE, n) ? "topup" : has(LIFETIME_RE, n) ? "lifetime" : has(PRO_PLUS_RE, n) ? "pro_plus" : has(PRO_RE, n) ? "pro" : undefined;
+  const plan = has(TOPUP_RE, n) ? "topup" : has(LIFETIME_RE, n) ? "lifetime" : undefined;
   return {
     area,
     market,
     term,
     plan,
-    pricing: has(PRICE_RE, n) || !!plan || (!!term && !has(LESSON_RE, n)),
+    pricing: has(PRICE_RE, n) || has(RETIRED_LABEL, n) || !!plan || (!!term && !has(LESSON_RE, n)),
     lessonWord: has(LESSON_RE, n),
     programWord: has(PROGRAM_RE, n),
     privateRequest: has(PRIVATE_RE, n),
@@ -235,8 +249,6 @@ export function decide(
   }
 
   // Teaching / pasted passage, or a non-price follow-up on a lesson topic: navigation only.
-  // "Explain the difference between Pro and Pro Plus" stays a public plan question; teaching
-  // about any lesson, assessment material and pasted passages are navigation-only.
   const lessonSignal = d.lessonWord || matches.length > 0 || !!priorLessonRef;
   const teachingBlocked = d.teaching && (lessonSignal || !(pricing || d.area || d.programWord));
   if (d.passage || d.assessment || teachingBlocked || (priorLessonRef && !matches.length && !pricing && !d.area)) {
@@ -293,6 +305,16 @@ export function decide(
   }
 
   if (pricing) {
+    if (has(RETIRED_LABEL, normalize(question)))
+      return {
+        kind: "navigate",
+        text:
+          lang === "ar"
+            ? "راجع صفحة الأسعار للباقات المتاحة حاليًا."
+            : "See the pricing page for current plans.",
+        link: url("/pricing"),
+        topic: { subject: "pricing" },
+      };
     const topic: TopicRef = { subject: "pricing", area, market, term, plan };
     if (!area || !market) {
       const parts: string[] = [];
@@ -309,8 +331,8 @@ export function decide(
           : `Sure! To give you the right price: ${parts.join(", ")}?`;
       return { kind: "clarify", text, link: area ? AREA_LINKS[area].pricing : url(), topic };
     }
-    const f = pricingFacts(area, market, lang, { term, plan });
-    return { kind: "facts", facts: f.lines, link: f.link, topic, draft: f.lines.join("\n"), model: true };
+    // Only the server can look up the current public offer after resolving the topic.
+    return { kind: "facts", facts: [], link: url("/pricing"), topic, draft: "", model: false };
   }
 
   if (area) {

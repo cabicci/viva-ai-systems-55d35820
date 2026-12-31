@@ -25,6 +25,8 @@ describe("MCP complete inventory and native boundaries", () => {
     expect(capabilityCatalog).toHaveLength(270);
     expect(new Set(capabilityCatalog.map((x) => x.id)).size).toBe(270);
     expect(capabilityCatalog.map((x) => x.id).sort()).toEqual(source.map((x) => x.id).sort());
+    const descriptions = new Map(source.map(({ id, behavior }) => [id, behavior]));
+    for (const row of capabilityCatalog) expect(row.description).toBe(descriptions.get(row.id));
     expect(capabilityCatalog.some((x) => x.type === "pending")).toBe(false);
     const ops = buildOperations("https://masaarat.ai", async () => {
       throw new Error("Network not allowed");

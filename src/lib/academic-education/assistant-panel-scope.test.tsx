@@ -98,7 +98,8 @@ it("shares bounded follow-up history across steps of the same card", async () =>
 it("rejects sources from another card before displaying the answer", async () => {
   state.ask.mockResolvedValueOnce({ status: 200, answer: "FOREIGN_CARD_ANSWER", sources: [{ lessonId: "AC-OTHER-M01-L01", sectionId: "concept", label: "Foreign card reference" }] });
   render(<AcademicAssistantPanel {...initial} />);
-  await screen.findByRole("link", { name: "Buy additional questions" });
+  await screen.findByText("Current allowance: 10 · Purchased questions: 0");
+  expect(screen.queryByRole("link", { name: "Buy additional questions" })).not.toBeInTheDocument();
   submit();
   await screen.findByRole("alert");
   expect(state.ask).toHaveBeenCalledTimes(1);

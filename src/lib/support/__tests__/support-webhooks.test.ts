@@ -49,7 +49,8 @@ describe("support reply policy", () => {
   it("mentions limited-time free access only when active and never denies a deadline", () => {
     const active = offerFacts({ kind: "active", endsAt: "2026-12-01T00:00:00Z" });
     expect(active).toMatch(/free for a limited time/);
-    expect(active).toMatch(/Paid plans are still available/);
+    expect(active).not.toMatch(/Paid plans are still available/);
+    expect(active).toContain("Do not assume purchases are open");
     expect(offerFacts({ kind: "inactive" })).toMatch(/Do not mention any free period/);
   });
 });

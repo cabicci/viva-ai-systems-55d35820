@@ -465,7 +465,7 @@ jobs:
           const names = fs.readFileSync("scripts/ci/platform-tests.txt", "utf8").trim().split(/\r?\n/);
           const expected = new Set(names);
           const { testResults } = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
-          if (names.length !== 70 || expected.size !== names.length) throw new Error("Invalid platform test inventory");
+          if (names.length !== 75 || expected.size !== names.length) throw new Error("Invalid platform test inventory");
           let passed = 0;
           for (const file of testResults) {
             const name = path.relative(process.cwd(), file.name);

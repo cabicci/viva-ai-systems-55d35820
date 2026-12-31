@@ -66,8 +66,8 @@ export function offerLine(state: FreeAccessState, lang: SupportLang): string | n
     timeZone: "Africa/Cairo",
   }).format(new Date(state.endsAt));
   return lang === "ar"
-    ? `ودلوقتي المحتوى متاح مجاناً لفترة محدودة لحد ${end}. الباقات المدفوعة لسه متاحة، ولو اشتركت خلال العرض فمدتك المدفوعة بتبدأ بعد ما العرض يخلص حسب نوع اشتراكك.`
-    : `Right now, content is free for a limited time until ${end}. Paid plans are still available; if you subscribe during the promotion, your paid term starts after it ends where applicable.`;
+    ? `ودلوقتي المحتوى متاح مجاناً لفترة محدودة لحد ${end}. راجع الباقات المعروضة وتفاصيل مدّتها على المنصة.`
+    : `Right now, content is free for a limited time until ${end}. Check the published plans and their terms on the platform.`;
 }
 
 /** Used when the model is unavailable or its output is rejected. Mentions an active offer. */
@@ -117,7 +117,6 @@ export function sanitizeAnswer(
   lang: SupportLang,
   offer: FreeAccessState = { kind: "unknown" },
   allowedNumbers?: ReadonlySet<string>,
-  ensure: readonly string[] = [],
 ): string | null {
   let body = raw
     .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
@@ -136,7 +135,6 @@ export function sanitizeAnswer(
   if (lang === "en" && /[\u0600-\u06FF]{3,}/.test(body)) return null;
   if (allowedNumbers && numbersIn(body).some((n) => !allowedNumbers.has(n))) return null;
   if (body.length > 700) body = `${body.slice(0, 697).replace(/\s+\S*$/, "")}…`;
-  for (const required of ensure) if (!body.includes(required)) body = `${body}\n${required}`;
   const line = offerLine(offer, lang);
   if (line) body = `${body}\n${line}`;
   return finish(body, link, lang);
@@ -151,7 +149,7 @@ export function offerFacts(state: FreeAccessState): string {
   }).format(new Date(state.endsAt));
   return [
     `A free-access promotion is active right now: content is free for a limited time, until ${end} (Cairo time).`,
-    "Paid plans are still available during the promotion.",
+    "Do not assume purchases are open.",
     "When applicable, a paid subscription's paid term starts after the promotion ends.",
     "Do not describe the promotion or its dates yourself; the system appends the official promotion sentence. Never say there is no deadline and never contradict it.",
   ].join("\n");
@@ -165,7 +163,7 @@ export function systemPrompt(
 ): string {
   return `You are the customer-support assistant of Masaarat (مسارات). Answer one customer message.
 Language: ${lang === "ar" ? "reply in natural, warm Egyptian Arabic, like a helpful person, not a bot." : "reply in natural, warm English, like a helpful person. Never reply in Arabic or Hebrew."}
-Keep path and plan names (Builder, Creator, Automator, Analyst, Business, Pro, Pro Plus) in English.
+Keep published names as provided. Do not invent names, prices or availability.
 Verified public facts for this question (the ONLY facts you may use):
 ${facts.map((f) => `- ${f}`).join("\n")}
 Live promotion state:

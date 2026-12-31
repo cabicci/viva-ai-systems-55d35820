@@ -443,7 +443,7 @@ export function SubscriptionSources({
               className="rounded-xl border border-border/50 p-3 text-sm space-y-2"
             >
               <h3 className="font-bold">{sourceTitle(source, locale)}</h3>
-              {source.kind !== "lifetime" && source.kind !== "topup" && (
+              {sourceTitle(source, locale) !== c[source.kind] && (
                 <p className="text-muted-foreground">{c[source.kind]}</p>
               )}
               <p>{c[sourceState(source)]}</p>
@@ -458,7 +458,7 @@ export function SubscriptionSources({
                           if (id === "line:academic") return c.academic;
                           if (id === "line:technical") return c.technical;
                           if (id === "line:kids") return c.kids;
-                          if (id === "ai") return c.ai;
+                          if (id === "ai" || id === "pro" || id === "pro_plus") return c.ai;
                           return id;
                         })
                         .join("، ") || c[source.area]}

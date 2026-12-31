@@ -8,7 +8,7 @@
 | PUB-SUMMARY | قراءة ملخص منهج منشور | أمر قاعدة البيانات بهوية المستخدم | platform:read | لا | curriculum_course_summary |
 | PUB-OUTLINE | معاينة فهرس ومقدمة درس | دالة الموقع | platform:read | لا | fetchOutline |
 | PUB-KCAT | عرض مستويات وعناوين الأطفال | دالة خادم موجودة | platform:read | لا | kids-catalogue |
-| PUB-PRICE | مقارنة الأسعار والشروط | تجميع وظائف موجودة | platform:read | لا | custom.server.ts |
+| PUB-PRICE | عرض أسعار الباقات المنشورة وشروطها | تجميع وظائف موجودة | platform:read | لا | custom.server.ts |
 | PUB-FREE | قراءة إعلان فتح مجاني | أمر قاعدة البيانات بهوية المستخدم | platform:read | لا | get_free_access_announcement |
 | PUB-LANG | تغيير لغة العرض | خطوة في المتصفح | platform:read | لا | / |
 | PUB-PRIV | اختيار موافقة قياس الاستخدام | خطوة في المتصفح | platform:read | لا | / |

@@ -1,7 +1,7 @@
 import { coursePlaybackUrl } from "@/lib/course-playback";
 import { JourneyVisitRecorder } from "@/components/journey/JourneyVisitRecorder";
 import { stampFreeDelivery, useFreeDeliveryDeadline } from "@/lib/commerce/free-access-client";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { Navbar } from "@/components/site/Navbar";
 import { Footer } from "@/components/site/Footer";
@@ -69,9 +69,9 @@ export function TechnicalLessonPage() {
         <main className="container py-10">
           <h1 className="text-2xl font-bold">{record.title[locale]}</h1>
           <p className="my-5">{c.locked}</p>
-          <a className="underline" href={`/technical/pricing?locale=${locale}`}>
+          <Link className="underline" to="/pricing" search={{ locale }}>
             {c.plans}
-          </a>
+          </Link>
         </main>
       ) : (
         <>

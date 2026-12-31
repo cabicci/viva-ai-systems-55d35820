@@ -96,22 +96,7 @@ export function Preview() {
             </PaymentMethods>
           </div>
         ) : tab === "groups" ? (
-          <AdminGroups
-            key={locale}
-            data={data}
-            w={w}
-            busy={false}
-            run={async (action, body) =>
-              action === "preview_import"
-                ? (body as { rows: { email: string }[] }).rows.map((row) => ({
-                    email: row.email,
-                    quote: { original_minor: 16900, final_minor: 16900 },
-                    existing: false,
-                    imported: false,
-                  }))
-                : { id: data.groups[0].id }
-            }
-          />
+          <AdminGroups key={locale} data={data} w={w} busy={false} run={async () => undefined} />
         ) : tab === "email-access" ? (
           <AdminEmailAccess key={locale} />
         ) : tab === "offers" ? (

@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { testOffers } from "./published-offers.fixture";
 import { readFileSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -52,10 +53,13 @@ describe.each([["page", FACEBOOK_PAGE_ID], ["instagram", INSTAGRAM_ACCOUNT_ID]])
       sender: { id: "person" }, recipient: { id: account },
       message: { mid: "m".repeat(205) + i, text: `question ${i}?` },
     }));
-    const batch = { object, entry: [
-      { id: account, messaging: messages.slice(0, 4) },
-      { id: account, messaging: messages.slice(4) },
-    ] };
+    const batch = {
+      object,
+      entry: [
+        { id: account, messaging: messages.slice(0, 4) },
+        { id: account, messaging: messages.slice(4) },
+      ],
+    };
     expect((await deliver(batch, options)).status).toBe(200);
     expect((await deliver(batch, options)).status).toBe(200);
     expect(vi.mocked(options.send!).mock.calls.map(([, , text]) => text)).toEqual(messages.map(m => m.message.text + SIGN));
@@ -65,7 +69,7 @@ describe.each([["page", FACEBOOK_PAGE_ID], ["instagram", INSTAGRAM_ACCOUNT_ID]])
 
   it("answers two distinct comments from one author on one post once each across concurrent redeliveries", async () => {
     const options = deps();
-    const changes = ["c1", "c2", "c1"].map(id => {
+    const changes = ["c1", "c2", "c1"].map((id) => {
       const text = id === "c1" ? "الاشتراك بكام؟" : "إزاي أسجّل؟";
       return object === "page"
       ? { field: "feed", value: { item: "comment", verb: "add", post_id: account + "_42", comment_id: id,
@@ -104,10 +108,18 @@ it("finishes the other conversations and retries only the unsent message after a
 
 it("answers from public prices above quota without calling an AI provider", async () => {
   const fetchImpl = vi.fn<typeof fetch>();
-  const result = await answerQuestion("What is the monthly price of Pro in Egypt?", { publicComment: false, factsOnly: true }, {
-    openaiKey: "test-only", catalogue: async () => [], freeAccess: async () => ({kind: "inactive"}), fetchImpl,
-  });
-  expect(result.text).toContain("169");
+  const result = await answerQuestion(
+    "What is the monthly price of the AI track in Egypt?",
+    { publicComment: false, factsOnly: true },
+    {
+      openaiKey: "test-only",
+      prices: testOffers,
+      catalogue: async () => [],
+      freeAccess: async () => ({ kind: "inactive" }),
+      fetchImpl,
+    },
+  );
+  expect(result.text).toContain("173");
   expect(result.text).toContain("https://masaarat.ai/pricing");
   expect(fetchImpl).not.toHaveBeenCalled();
 });

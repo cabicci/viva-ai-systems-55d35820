@@ -2,12 +2,10 @@ import { commercialCopy } from "@/lib/billing/commercial-copy";
 import { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
-import { Link } from "@tanstack/react-router";
-import { commerceCommand, dispatchCommerceInvitations } from "@/lib/commerce/commerce.functions";
+import { commerceCommand } from "@/lib/commerce/commerce.functions";
 import { useLocale } from "@/lib/locale/locale-context";
-import { SUPPORTED_LOCALES, LOCALE_META } from "@/lib/locale/types";
-import { commerceCopy, formatAmount } from "@/lib/commerce/copy";
-import { adminOfferCopy, offerError } from "@/lib/commerce/admin-offer-copy";
+import { commerceCopy, commerceProductLabel, formatAmount } from "@/lib/commerce/copy";
+import { adminOfferCopy } from "@/lib/commerce/admin-offer-copy";
 import { simpleOfferSchema, type SimpleOfferInput } from "@/lib/commerce/offer-input";
 import { dayInput, instant } from "@/lib/commerce/admin-ui";
 import type { AdminData, Offer, PackageKey } from "@/lib/commerce/contracts";
@@ -23,14 +21,6 @@ type Price = {
   billing_interval: "month" | "year" | "one_time";
   original_minor: number;
   currency: string;
-};
-const packageName = {
-  question_topup: "100 questions / ١٠٠ سؤال",
-  pro: "Pro",
-  pro_plus: "Pro Plus",
-  kids: "Masaarat Kids",
-  technical: "Masaarat TECH",
-  academic: "Masaarat Academic",
 };
 const makeCode = () => `MAS-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
 export function AdminOffers({
@@ -54,23 +44,15 @@ export function AdminOffers({
         ? "One payment"
         : "دفعة واحدة"
       : w[period as "month" | "year"];
-  const packageLabel = (key: keyof typeof packageName) =>
-    key === "question_topup" ? policy.topup : packageName[key];
-  const [scope, setScope] = useState<"subscription" | "question_topup">("subscription");
-  const [duration, setDuration] = useState<"once" | "repeating" | "forever">("once");
-  const [months, setMonths] = useState("3");
-  const command = useServerFn(commerceCommand),
-    dispatch = useServerFn(dispatchCommerceInvitations);
+  const packageLabel = (key: string) =>
+    key === "question_topup" ? policy.topup : commerceProductLabel(key, locale);
+  const command = useServerFn(commerceCommand);
   const sendCoupon = useServerFn(accessNoticeCommand);
   const [audience, setAudience] = useState<SimpleOfferInput["audience"]>("individual");
   const [emails, setEmails] = useState(""),
     [groupName, setGroupName] = useState("");
-  const [market, setMarket] = useState<"EG" | "INTL">("EG"),
-    [plan, setPlan] = useState("pro:month"),
-    [percent, setPercent] = useState("100");
-  const [delivery, setDelivery] = useState<"coupon" | "invitation">("coupon"),
-    [code, setCode] = useState(makeCode);
-  const [mailLocale, setMailLocale] = useState(locale),
+  const [percent, setPercent] = useState("20"),
+    [code, setCode] = useState(makeCode),
     [mode, setMode] = useState<"time" | "count">("time");
   const [until, setUntil] = useState(() => dayInput(15)),
     [limit, setLimit] = useState("100");
@@ -98,7 +80,12 @@ export function AdminOffers({
     }
   }
   const publicCouponMail = (offer: Offer) => {
-    if (offer.delivery_mode !== "coupon" || offer.audience_emails?.length || !offer.enabled)
+    if (
+      offer.package !== "question_topup" ||
+      offer.delivery_mode !== "coupon" ||
+      offer.audience_emails?.length ||
+      !offer.enabled
+    )
       return null;
     return queuedCoupons.includes(offer.id) ? (
       <p role="status">{locale === "en" ? "Coupon email queued." : "اتجدول بريد الكوبون."}</p>
@@ -118,8 +105,10 @@ export function AdminOffers({
       (await command({ data: { action: "offer_catalogue", data: {} } })) as unknown as Price[],
   });
   const price = catalogue.data?.find(
-    (p) => p.market === market && `${p.package}:${p.billing_interval}` === plan,
+    (p) => p.market === "EG" && p.package === "question_topup" && p.billing_interval === "one_time",
   );
+  const validPercent =
+    Number.isInteger(Number(percent)) && Number(percent) >= 1 && Number(percent) <= 99;
   const final = price
     ? price.original_minor - Math.floor((price.original_minor * Number(percent)) / 100)
     : 0;
@@ -131,15 +120,6 @@ export function AdminOffers({
     e.preventDefault();
     setError("");
     if (!price) return;
-    if (
-      audience !== "public" &&
-      scope === "subscription" &&
-      delivery === "invitation" &&
-      Number(percent) === 100
-    ) {
-      setError(w.canonicalRequired);
-      return;
-    }
     try {
       setReview(
         simpleOfferSchema.parse({
@@ -158,16 +138,15 @@ export function AdminOffers({
                 ],
           group_name: groupName,
           package: price.package,
-          product_scope: scope,
-          discount_duration: scope === "question_topup" ? "once" : duration,
-          discount_duration_months:
-            scope === "subscription" && duration === "repeating" ? Number(months) : null,
-          market,
+          product_scope: "question_topup",
+          discount_duration: "once",
+          discount_duration_months: null,
+          market: price.market,
           billing_interval: price.billing_interval,
           percent: Number(percent),
-          delivery: audience === "public" || scope === "question_topup" ? "coupon" : delivery,
+          delivery: "coupon",
           code,
-          locale: mailLocale,
+          locale,
           limit_mode: mode,
           valid_until: audience === "public" && mode === "time" ? instant(until) : null,
           max_redemptions: audience === "public" && mode === "count" ? Number(limit) : null,
@@ -192,27 +171,6 @@ export function AdminOffers({
       saveLock.current = false;
     }
   }
-  async function send(offer: Offer) {
-    if (sendLock.current) return;
-    sendLock.current = true;
-    setSending(true);
-    setError("");
-    setMessage("");
-    try {
-      const queued = (await run("send_offer_invitations", { id: offer.id })) as
-        | { group_id: string }
-        | undefined;
-      if (!queued) return;
-      setMessage(s.queued);
-      const result = await dispatch({ data: { groupId: queued.group_id } });
-      setMessage(`${s.sent}: ${result.accepted}. ${s.nextBatch}`);
-    } catch (err) {
-      setError(offerError(err, locale, s.queued));
-    } finally {
-      setSending(false);
-      sendLock.current = false;
-    }
-  }
   function summary(p: SimpleOfferInput) {
     return (
       <dl className="grid gap-3 rounded-lg bg-muted/40 p-4 sm:grid-cols-2">
@@ -235,14 +193,11 @@ export function AdminOffers({
         </div>
         <div>
           <dt>{policy.duration}</dt>
-          <dd>
-            {policy[p.discount_duration]}
-            {p.discount_duration === "repeating" ? ` · ${p.discount_duration_months}` : ""}
-          </dd>
+          <dd>{policy.once}</dd>
         </div>
         <div>
           <dt>{policy.couponScope}</dt>
-          <dd>{p.product_scope === "question_topup" ? policy.topupScope : policy.subscription}</dd>
+          <dd>{policy.topupScope}</dd>
         </div>
         <div>
           <dt>{s.percent}</dt>
@@ -251,13 +206,11 @@ export function AdminOffers({
         <div>
           <dt>{s.after}</dt>
           <dd>
-            {p.percent === 100
-              ? s.free
-              : formatAmount(
-                  p.expected_price_minor - Math.floor((p.expected_price_minor * p.percent) / 100),
-                  p.market === "EG" ? "EGP" : "USD",
-                  locale,
-                )}
+            {formatAmount(
+              p.expected_price_minor - Math.floor((p.expected_price_minor * p.percent) / 100),
+              price?.currency ?? "EGP",
+              locale,
+            )}
           </dd>
         </div>
         <div>
@@ -282,49 +235,36 @@ export function AdminOffers({
   return (
     <div className="space-y-6">
       <Panel title={s.title}>
-        <p>{s.intro}</p>
+        <p>{policy.topupScope}</p>
+        {onInvitations && (
+          <Button variant="outline" disabled={busy} onClick={onInvitations}>
+            {w.canonicalInvitations}
+          </Button>
+        )}
         {created ? (
           <div className="space-y-4" role="status">
             <h3 className="text-lg font-bold">{s.created}</h3>
-            {created.delivery_mode === "invitation" ? (
-              <>
-                <p>{s.sendHint}</p>
-                <Button disabled={busy || sending} onClick={() => void send(created)}>
-                  {s.send}
-                </Button>
-              </>
-            ) : (
-              <>
-                <p className="text-2xl font-bold" dir="ltr">
-                  {created.code}
-                </p>
-                <p>{s.couponHint}</p>
-                {publicCouponMail(created)}
-                <AccessNoticeStatus id={created.id} />
-                <div className="flex flex-wrap gap-3">
-                  <Button
-                    variant="outline"
-                    onClick={async () => {
-                      try {
-                        await navigator.clipboard.writeText(created.code);
-                        setMessage(s.copied);
-                      } catch {
-                        setMessage(s.copyFailed);
-                      }
-                    }}
-                  >
-                    {s.copy}
-                  </Button>
-                  <Link
-                    to="/payments"
-                    search={{ locale }}
-                    className="self-center text-primary underline"
-                  >
-                    {s.paymentPage}
-                  </Link>
-                </div>
-              </>
-            )}
+            <p className="text-2xl font-bold" dir="ltr">
+              {created.code}
+            </p>
+            <p>{s.couponHint}</p>
+            {publicCouponMail(created)}
+            <AccessNoticeStatus id={created.id} />
+            <div className="flex flex-wrap gap-3">
+              <Button
+                variant="outline"
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(created.code);
+                    setMessage(s.copied);
+                  } catch {
+                    setMessage(s.copyFailed);
+                  }
+                }}
+              >
+                {s.copy}
+              </Button>
+            </div>
             <Button
               variant="outline"
               disabled={sending}
@@ -342,7 +282,6 @@ export function AdminOffers({
           <div className="space-y-4">
             <h3 className="font-bold">{s.reviewTitle}</h3>
             {summary(review)}
-            <p>{s.activation}</p>
             <p>{s.once}</p>
             <div className="flex flex-wrap gap-3">
               <Button disabled={busy} onClick={() => void save()}>
@@ -412,159 +351,45 @@ export function AdminOffers({
               )}
             </fieldset>
             <fieldset className="space-y-3">
-              <legend className="font-semibold">{s.packageStep}</legend>
-              <Select
-                label={policy.couponScope}
-                value={scope}
-                onChange={(value) => {
-                  const next = value as typeof scope;
-                  setScope(next);
-                  setPlan(next === "question_topup" ? "question_topup:one_time" : "pro:month");
-                  if (next === "question_topup") {
-                    setMarket("EG");
-                    setDuration("once");
-                    setDelivery("coupon");
-                    if (Number(percent) > 99) setPercent("20");
-                  }
-                }}
-                options={[
-                  ["subscription", policy.subscription],
-                  ["question_topup", policy.topupScope],
-                ]}
-              />
-              <p className="text-sm text-muted-foreground">
-                {policy.couponScopeNote} {policy.discount}
-              </p>
+              <legend className="font-semibold">{policy.topupScope}</legend>
               <div className="grid gap-3 sm:grid-cols-2">
-                <Select
-                  label={s.market}
-                  value={market}
-                  onChange={(v) => setMarket(v as "EG" | "INTL")}
-                  options={[
-                    ["EG", s.egypt],
-                    ...(scope === "subscription" ? [["INTL", s.international] as const] : []),
-                  ]}
-                />
-                <Select
-                  label={s.plan}
-                  value={plan}
-                  onChange={setPlan}
-                  options={(catalogue.data ?? [])
-                    .filter(
-                      (p) =>
-                        p.market === market &&
-                        (scope === "question_topup"
-                          ? p.package === "question_topup"
-                          : p.package !== "question_topup"),
-                    )
-                    .map((p) => [
-                      `${p.package}:${p.billing_interval}`,
-                      `${packageLabel(p.package)} · ${periodLabel(p.billing_interval)} — ${formatAmount(p.original_minor, p.currency, locale)}`,
-                    ])}
-                />
-                <Field
-                  label={s.percent}
-                  type="number"
-                  value={percent}
-                  onChange={setPercent}
-                  required
-                />
-              </div>
-              {scope === "subscription" && (
-                <>
-                  <Select
-                    label={policy.duration}
-                    value={duration}
-                    onChange={(value) => setDuration(value as typeof duration)}
-                    options={[
-                      ["once", policy.once],
-                      ["repeating", policy.repeating],
-                      ["forever", policy.forever],
-                    ]}
+                <p>{price && formatAmount(price.original_minor, price.currency, locale)}</p>
+                <label className="grid gap-1 text-sm">
+                  {s.percent}
+                  <input
+                    type="number"
+                    min="1"
+                    max="99"
+                    step="1"
+                    value={percent}
+                    onChange={(event) => setPercent(event.target.value)}
+                    required
+                    className="min-h-11 w-full rounded-md border bg-background px-3"
                   />
-                  {duration === "repeating" && (
-                    <label className="block">
-                      {policy.months}
-                      <input
-                        className="mt-2 min-h-11 w-full rounded border bg-background px-3"
-                        type="number"
-                        min={1}
-                        max={1200}
-                        step={1}
-                        required
-                        value={months}
-                        onChange={(e) => setMonths(e.target.value)}
-                      />
-                    </label>
-                  )}
-                </>
-              )}
+                </label>
+              </div>
               {catalogue.isPending && <p>{w.pending}</p>}
               {catalogue.error && <p role="alert">{w.error}</p>}
-              {price && (
+              {price && validPercent && (
                 <p className="rounded-lg bg-primary/5 p-3 text-lg">
-                  {s.after}:{" "}
-                  <strong>
-                    {Number(percent) === 100 ? s.free : formatAmount(final, price.currency, locale)}
-                  </strong>
+                  {s.after}: <strong>{formatAmount(final, price.currency, locale)}</strong>
                 </p>
               )}
-              {scope === "question_topup" && (
-                <p className="text-sm text-muted-foreground">
-                  {locale === "en"
-                    ? "Top-up discounts must be between 1% and 99%."
-                    : "خصم رصيد الأسئلة من ١٪ إلى ٩٩٪."}
-                </p>
-              )}
-              <p className="text-sm text-muted-foreground">{s.activation}</p>
+              <p className="text-sm text-muted-foreground">
+                {locale === "en"
+                  ? "Top-up discounts must be between 1% and 99%."
+                  : "خصم رصيد الأسئلة من ١٪ إلى ٩٩٪."}
+              </p>
             </fieldset>
             <fieldset className="space-y-3">
               <legend className="font-semibold">{s.deliveryStep}</legend>
-              {audience !== "public" &&
-                scope === "subscription" &&
-                Number(percent) === 100 &&
-                delivery === "invitation" && (
-                  <div>
-                    <p>{w.canonicalRequired}</p>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      disabled={busy || !onInvitations}
-                      onClick={onInvitations}
-                    >
-                      {w.canonicalInvitations}
-                    </Button>
-                  </div>
-                )}
-              {audience !== "public" && scope === "subscription" && (
-                <Select
-                  label={w.kind}
-                  value={delivery}
-                  onChange={(v) => setDelivery(v as "coupon" | "invitation")}
-                  options={[
-                    ["coupon", s.coupon],
-                    ["invitation", s.invitation],
-                  ]}
-                />
-              )}
-              {audience === "public" || scope === "question_topup" || delivery === "coupon" ? (
-                <>
-                  <Field
-                    label={s.code}
-                    value={code}
-                    onChange={(v) => setCode(v.toUpperCase())}
-                    required
-                  />
-                  <p className="text-sm text-muted-foreground">{s.codeHint}</p>
-                </>
-              ) : (
-                <Select
-                  label={w.locale}
-                  value={mailLocale}
-                  onChange={(v) => setMailLocale(v as typeof locale)}
-                  options={SUPPORTED_LOCALES.map((l) => [l, LOCALE_META[l].displayName])}
-                />
-              )}
+              <Field
+                label={s.code}
+                value={code}
+                onChange={(v) => setCode(v.toUpperCase())}
+                required
+              />
+              <p className="text-sm text-muted-foreground">{s.codeHint}</p>
               {audience === "public" ? (
                 <>
                   <Select
@@ -599,7 +424,7 @@ export function AdminOffers({
               )}
               <p className="text-sm text-muted-foreground">{s.once}</p>
             </fieldset>
-            <Button type="submit" disabled={busy || !price}>
+            <Button type="submit" disabled={busy || !price || !validPercent}>
               {s.review}
             </Button>
           </form>
@@ -642,19 +467,16 @@ export function AdminOffers({
                 {o.delivery_mode === "coupon" && <AccessNoticeStatus id={o.id} />}
               </div>
               <div className="flex flex-wrap gap-2">
-                {o.delivery_mode === "invitation" && (
-                  <Button disabled={busy || sending || !o.enabled} onClick={() => void send(o)}>
-                    {s.send}
+                {publicCouponMail(o)}
+                {o.enabled && (
+                  <Button
+                    variant="outline"
+                    disabled={busy}
+                    onClick={() => void run("offer_state", { id: o.id, enabled: false })}
+                  >
+                    {w.pause}
                   </Button>
                 )}
-                {publicCouponMail(o)}
-                <Button
-                  variant="outline"
-                  disabled={busy}
-                  onClick={() => void run("offer_state", { id: o.id, enabled: !o.enabled })}
-                >
-                  {o.enabled ? w.pause : w.resume}
-                </Button>
               </div>
             </article>
           ))

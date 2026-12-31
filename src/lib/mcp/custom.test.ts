@@ -3,6 +3,10 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { customOperation } from "./custom.server";
 import { approvalPreview } from "./approval-preview";
 import type { Principal } from "./contracts";
+const readOffers = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/commerce/catalog/package-public-prices.server", () => ({
+  loadPublishedPrices: readOffers,
+}));
 const state = vi.hoisted(() => ({ calls: [] as unknown[][], profile: true }));
 vi.mock("./runtime.server", () => ({
   userClient: () => ({
@@ -105,4 +109,41 @@ describe("MCP custom adapters use the actual native data model", () => {
     });
     expect(raw.base64).toBe("YQ==");
   });
+});
+
+it("reports only public plans for the requested locale without a user session or price fallback", async () => {
+  const query = () =>
+    customOperation("PUB-PRICE").run({ locale: "en" }, p, "https://masaarat.ai", dispatch);
+  const plan = {
+    name: "Current",
+    description: "Public",
+    lines: ["technical"],
+    courses: [],
+    rights: { videos: true, reviews: false, monthlyQuestions: 0 },
+    prices: [
+      { market: "EG", currency: "EGP", term: "month", amountMinor: 4400 },
+      { market: "INTL", currency: "USD", term: "year", amountMinor: 7700 },
+    ],
+  };
+  readOffers.mockResolvedValueOnce([plan]).mockResolvedValueOnce([]).mockResolvedValueOnce(null);
+  const response = await query();
+  expect(response).toMatchObject({
+    status: "published",
+    displayNotice: expect.stringContaining("paused"),
+    plans: [
+      {
+        name: "Current",
+        lines: ["technical"],
+        terms: [
+          { market: "EG", term: "month", amount: expect.stringMatching(/EGP.*44/) },
+          { market: "INTL", term: "year", amount: expect.stringMatching(/USD.*77/) },
+        ],
+      },
+    ],
+  });
+  expect(response).not.toHaveProperty("coreSubscriptionPricesMinor");
+  expect(await query()).toMatchObject({ status: "empty", plans: [] });
+  expect(await query()).toMatchObject({ status: "unavailable", plans: [] });
+  expect(readOffers.mock.calls).toEqual([[], [], []]);
+  expect(state.calls).toEqual([]);
 });

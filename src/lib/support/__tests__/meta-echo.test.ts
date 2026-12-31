@@ -59,8 +59,9 @@ const batch = (object: "page" | "instagram", messaging: unknown[]) => {
   return { object, entry: [{ id, messaging }] };
 };
 const inbound = (object: "page" | "instagram", from: string, mid: string) => ({
-  sender: { id: from }, recipient: { id: object === "page" ? FACEBOOK_PAGE_ID : INSTAGRAM_ACCOUNT_ID },
-  message: { mid, text: "how much is Pro? " + mid },
+  sender: { id: from },
+  recipient: { id: object === "page" ? FACEBOOK_PAGE_ID : INSTAGRAM_ACCOUNT_ID },
+  message: { mid, text: "how much is the AI track? " + mid },
 });
 const echo = (object: "page" | "instagram", to: string, mid: string, extra: Record<string, unknown> = {}) => ({
   sender: { id: object === "page" ? FACEBOOK_PAGE_ID : INSTAGRAM_ACCOUNT_ID }, recipient: { id: to },

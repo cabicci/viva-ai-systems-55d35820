@@ -9,8 +9,7 @@ import { PaymentMethods } from "@/components/commerce/PaymentMethods";
 import { RedeemOffer } from "@/components/commerce/RedeemOffer";
 import { KidsCheckoutButtons } from "@/components/kids/KidsCheckoutButtons";
 import { Route as RootRoute } from "@/routes/__root";
-import { Route as AcademicRoute } from "@/routes/academic.pricing";
-import { Route as TechnicalRoute } from "@/routes/technical.pricing";
+import { Academic, Technical } from "./__tests__/line-methods.fixture";
 import { commercialCopy } from "@/lib/billing/commercial-copy";
 import { useCardOutcome, type CardOutcome } from "@/lib/commerce/card-outcome";
 import { getKidsCheckoutCopy } from "@/lib/kids/checkout-copy";
@@ -136,8 +135,6 @@ vi.mock("@/lib/locale/use-locale-link-search", () => ({
 }));
 
 const Root = RootRoute.options.component as React.ComponentType;
-const Academic = AcademicRoute.options.component as React.ComponentType;
-const Technical = TechnicalRoute.options.component as React.ComponentType;
 const w = commercialCopy("en");
 const uncertain =
   "We couldn't confirm the payment outcome. Please check your order status before making another payment.";

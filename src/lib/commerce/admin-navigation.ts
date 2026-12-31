@@ -29,10 +29,10 @@ export function commerceAdminNavigation(locale: SupportedLocale) {
     },
     offers: {
       area: "offers",
-      title: en ? "Coupons and offer invitations" : "الكوبونات ودعوات العروض",
+      title: en ? "Question credit coupons" : "كوبونات رصيد الأسئلة",
       description: en
-        ? "Prepare a coupon or an offer invitation for its intended recipients."
-        : "جهّز كوبونًا أو دعوة عرض للمستفيدين المحددين.",
+        ? "Create a discount for a one-time purchase of question credits."
+        : "جهّز خصمًا على شراء رصيد أسئلة لمرة واحدة.",
     },
     "card-offers": {
       area: "offers",
@@ -43,10 +43,10 @@ export function commerceAdminNavigation(locale: SupportedLocale) {
     },
     groups: {
       area: "offers",
-      title: en ? "Groups and recipient imports" : "المجموعات واستيراد المستفيدين",
+      title: en ? "Group history" : "سجل المجموعات",
       description: en
-        ? "Prepare a recipient group, review its import, and manage its invitations."
-        : "جهّز مجموعة مستفيدين، وراجع بيانات الاستيراد، وتابع دعواتها.",
+        ? "Review previous groups and their invitation status."
+        : "راجع المجموعات السابقة وحالة دعواتها.",
     },
     "email-access": {
       area: "access",

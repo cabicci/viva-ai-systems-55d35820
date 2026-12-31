@@ -133,7 +133,6 @@ it("never discloses why a private or expired code did not apply", () => {
     { ...coupon, person: b },
     {
       ...coupon,
-      kind: "invitation" as const,
       person: b,
       bps: 10000,
       packageIds: [first.packageId],

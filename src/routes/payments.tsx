@@ -1,3 +1,5 @@
+import { packageOrderName } from "@/lib/commerce/package-order-label";
+import { PackageOrderSummary } from "@/components/commerce/PackageOrderSummary";
 import { guardPaymentLink, parsePaymentSearch } from "@/lib/commerce/payment-links";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState } from "react";
@@ -18,7 +20,6 @@ import { useLocale } from "@/lib/locale/locale-context";
 import { useAuth } from "@/lib/auth-context";
 import { Sidebar } from "@/components/dashboard/Sidebar";
 import { Button } from "@/components/ui/button";
-import { RedeemOffer } from "@/components/commerce/RedeemOffer";
 import { orderAccess } from "@/lib/commerce/order-access";
 import { PAID_PURCHASES_PAUSED } from "@/lib/commerce/purchase-policy";
 import { AccessDates } from "@/components/commerce/AccessDates";
@@ -235,7 +236,6 @@ function Payments() {
       )}
       {!requested && (
         <>
-          <RedeemOffer />
           <MailPreferences />
           <section>
             <h2 className="text-xl font-bold">{w.access}</h2>
@@ -265,14 +265,18 @@ function Payments() {
         {orders.map((o) => (
           <article key={o.id} className="space-y-3 break-words rounded-xl border p-4">
             <h2 className="font-bold">
-              <bdi>{o.reference}</bdi> · {commerceProductLabel(o.package, locale)}
+              <bdi>{o.reference}</bdi> · {packageOrderName(o, locale)}
             </h2>
             <p>
-              {formatAmount(o.final_minor, o.currency, locale)} ·{" "}
-              {o.method === "admin" && o.review_status === "confirmed"
-                ? w.complimentary
-                : (w[o.review_status as "pending"] ?? o.review_status)}
+              {formatAmount(o.final_minor, o.currency, locale)}
+              {!o.package_summary?.refunded_minor && " · "}
+              {o.package_summary?.refunded_minor
+                ? null
+                : o.method === "admin" && o.review_status === "confirmed"
+                  ? w.complimentary
+                  : (w[o.review_status as "pending"] ?? o.review_status)}
             </p>
+            <PackageOrderSummary order={o} locale={locale} />
             {o.entitlement && (
               <AccessDates access={o.entitlement} locale={locale} renewal={renewalFor(o)} />
             )}

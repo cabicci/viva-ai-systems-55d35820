@@ -6,7 +6,7 @@ import {
   Outlet,
   RouterProvider,
 } from "@tanstack/react-router";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import type { Session } from "@supabase/supabase-js";
@@ -41,7 +41,10 @@ vi.mock("@/integrations/supabase/client", () => ({
     auth: {
       getSession: mocks.getSession,
       getUser: mocks.getUser,
-      mfa: { getAuthenticatorAssuranceLevel: mocks.getAuthenticatorAssuranceLevel, challengeAndVerify: mocks.challengeAndVerify },
+      mfa: {
+        getAuthenticatorAssuranceLevel: mocks.getAuthenticatorAssuranceLevel,
+        challengeAndVerify: mocks.challengeAndVerify,
+      },
       onAuthStateChange: mocks.onAuthStateChange,
       signInWithPassword: mocks.signInWithPassword,
       signOut: mocks.signOut,
@@ -78,7 +81,6 @@ vi.mock("@/components/site/Footer", () => ({ Footer: () => null }));
 vi.mock("@/components/billing/StripeCheckoutButtons", () => ({
   StripeCheckoutButtons: () => null,
 }));
-vi.mock("@/components/kids/KidsFamilyPricing", () => ({ KidsFamilyPricing: () => null }));
 vi.mock("@/lib/billing/checkout-client", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/billing/checkout-client")>()),
   // These auth cases render the pricing page but never perform a purchase.
@@ -91,6 +93,9 @@ import { requireLearnerBeforeLoad } from "@/lib/learner-route-guard";
 import { parseAuthIntentSearch } from "@/lib/kids/auth-intent";
 import { Route as LoginFileRoute } from "@/routes/login";
 import { Route as PricingFileRoute } from "@/routes/pricing";
+import { Route as KidsPricing } from "@/routes/kids.pricing";
+import { Route as AcademicPricing } from "@/routes/academic.pricing";
+import { Route as TechnicalPricing } from "@/routes/technical.pricing";
 
 const SESSION = {
   access_token: "header.payload.signature",
@@ -212,14 +217,6 @@ async function renderAt(
   const pricingRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "/pricing",
-    beforeLoad: (context) =>
-      PricingFileRoute.options.beforeLoad?.(
-        // The isolated router supplies a query provider for rendered pages;
-        // this compatibility guard only reads location and search from context.
-        context as unknown as Parameters<
-          NonNullable<typeof PricingFileRoute.options.beforeLoad>
-        >[0],
-      ),
     validateSearch: PricingFileRoute.options.validateSearch,
     component: PricingFileRoute.options.component,
   });
@@ -262,14 +259,22 @@ async function renderAt(
       lessonRoute,
       ...(
         [
-          "/my-learning",
-          "/ai",
-          "/kids",
-          "/kids/pricing",
-          "/technical",
-          "/technical/pricing",
+          ["/academic/pricing", AcademicPricing],
+          ["/technical/pricing", TechnicalPricing],
+          ["/kids/pricing", KidsPricing],
         ] as const
-      ).map((path) =>
+      ).map(([path, route]) =>
+        createRoute({
+          getParentRoute: () => rootRoute,
+          path,
+          validateSearch: route.options.validateSearch,
+          beforeLoad: (ctx) => {
+            const guard = route.options.beforeLoad as unknown as (input: typeof ctx) => unknown;
+            guard(ctx);
+          },
+        }),
+      ),
+      ...(["/my-learning", "/ai", "/kids", "/technical"] as const).map((path) =>
         createRoute({
           getParentRoute: () => rootRoute,
           path,
@@ -301,11 +306,24 @@ describe("central1 auth integration", () => {
   it("takes an enrolled admin from password to TOTP and opens administration only after verification", async () => {
     const router = await renderAt("/login?locale=en");
     const navigate = vi.spyOn(router, "navigate");
-    mocks.assertAdminAccess.mockResolvedValue({ userId: SESSION.user.id, isAdmin: false, needsVerification: true });
-    mocks.getUser.mockResolvedValue({ data: { user: { ...SESSION.user, factors: [
-      { id: "enrolled-factor", factor_type: "totp", status: "verified" },
-    ] } }, error: null });
-    mocks.getAuthenticatorAssuranceLevel.mockResolvedValue({ data: { currentLevel: "aal1" }, error: null });
+    mocks.assertAdminAccess.mockResolvedValue({
+      userId: SESSION.user.id,
+      isAdmin: false,
+      needsVerification: true,
+    });
+    mocks.getUser.mockResolvedValue({
+      data: {
+        user: {
+          ...SESSION.user,
+          factors: [{ id: "enrolled-factor", factor_type: "totp", status: "verified" }],
+        },
+      },
+      error: null,
+    });
+    mocks.getAuthenticatorAssuranceLevel.mockResolvedValue({
+      data: { currentLevel: "aal1" },
+      error: null,
+    });
     mocks.signInWithPassword.mockImplementation(async () => {
       mocks.authListener?.("SIGNED_IN", SESSION);
       return { data: { user: SESSION.user, session: SESSION }, error: null };
@@ -318,7 +336,10 @@ describe("central1 auth integration", () => {
     const adminNavigation = expect.objectContaining({ to: "/admin", reloadDocument: true });
     expect(navigate).not.toHaveBeenCalledWith(adminNavigation);
     mocks.challengeAndVerify.mockImplementation(async () => {
-      mocks.getAuthenticatorAssuranceLevel.mockResolvedValue({ data: { currentLevel: "aal2" }, error: null });
+      mocks.getAuthenticatorAssuranceLevel.mockResolvedValue({
+        data: { currentLevel: "aal2" },
+        error: null,
+      });
       return { error: null };
     });
     fireEvent.change(code, { target: { value: "123456" } });
@@ -350,27 +371,47 @@ describe("central1 auth integration", () => {
       expect(await screen.findByText("protected-lesson")).toBeInTheDocument();
     },
   );
-  it.each(["/my-learning", "/ai", "/kids", "/kids/pricing", "/technical", "/technical/pricing"])(
-    "returns to %s with the chosen locale after login",
-    async (destination) => {
-      const router = await renderAt(`/login?returnTo=${encodeURIComponent(destination)}&locale=en`);
-      mocks.signInWithPassword.mockImplementation(async () => {
-        mocks.getSession.mockResolvedValue({ data: { session: SESSION }, error: null });
-        mocks.authListener?.("SIGNED_IN", SESSION);
-        return { data: { session: SESSION, user: SESSION.user }, error: null };
-      });
-      fillLoginForm();
-      fireEvent.click(screen.getByRole("button", { name: "auth.login.submit" }));
-      await waitFor(() => expect(router.state.location.pathname).toBe(destination));
-      expect(router.state.location.search).toMatchObject({ locale: "en" });
-    },
-  );
+  it.each([
+    "/my-learning",
+    "/ai",
+    "/kids",
+    "/kids/pricing",
+    "/technical",
+    "/technical/pricing",
+    "/academic/pricing",
+  ])("returns to %s with the chosen locale after login", async (destination) => {
+    const router = await renderAt(`/login?returnTo=${encodeURIComponent(destination)}&locale=en`);
+    mocks.signInWithPassword.mockImplementation(async () => {
+      mocks.getSession.mockResolvedValue({ data: { session: SESSION }, error: null });
+      mocks.authListener?.("SIGNED_IN", SESSION);
+      return { data: { session: SESSION, user: SESSION.user }, error: null };
+    });
+    fillLoginForm();
+    fireEvent.click(screen.getByRole("button", { name: "auth.login.submit" }));
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe(
+        destination.endsWith("/pricing") ? "/pricing" : destination,
+      ),
+    );
+    expect(router.state.location.search).toMatchObject({ locale: "en" });
+  });
 
-  it("preserves the legacy Kids pricing URL and locale", async () => {
+  it("keeps the old Kids fragment on unified pricing without bouncing back", async () => {
     const router = await renderAt("/pricing?locale=ar-gulf#kids");
-    await waitFor(() => expect(router.state.location.pathname).toBe("/kids/pricing"));
+    expect(router.state.location.pathname).toBe("/pricing");
     expect(router.state.location.search).toMatchObject({ locale: "ar-gulf" });
   });
+  it.each(["en", "ar-EG", "ar-Gulf", "ar-MSA"])(
+    "preserves %s on all saved pricing links",
+    async (locale) => {
+      for (const path of ["/academic/pricing", "/technical/pricing", "/kids/pricing"]) {
+        const router = await renderAt(path + "?locale=" + locale);
+        await waitFor(() => expect(router.state.location.pathname).toBe("/pricing"));
+        expect(router.state.location.search).toMatchObject({ locale });
+        cleanup();
+      }
+    },
+  );
 
   it("preserves an emailed payment order through the hydration gate and successful login", async () => {
     const order = "00000000-0000-4000-8000-000000000009";
@@ -626,10 +667,9 @@ describe("central1 auth integration", () => {
       );
     }
     await waitFor(() =>
-      expect(screen.getByRole("link", { name: "pricing.cta.startFree" })).toHaveAttribute(
-        "href",
-        signedIn ? "/dashboard?locale=en" : "/signup?locale=en",
-      ),
+      expect(
+        screen.getByRole("link", { name: signedIn ? "cta.myDashboard" : "pricing.cta.startFree" }),
+      ).toHaveAttribute("href", signedIn ? "/dashboard?locale=en" : "/signup?locale=en"),
     );
   });
 });

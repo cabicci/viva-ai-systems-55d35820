@@ -466,7 +466,7 @@ describe("commerce journeys", () => {
     expect(mock.command.mock.calls.some(([x]) => x.data.action === "create_order")).toBe(false);
   });
   it.each(["ar-EG", "ar-MSA", "ar-Gulf", "en"] as const)(
-    "requires explicit preview, server validation and commit in %s",
+    "retains group controls without subscription imports or dispatch in %s",
     async (locale) => {
       const run = vi.fn(async () => []);
       const w = commerceCopy(locale);
@@ -480,16 +480,13 @@ describe("commerce journeys", () => {
       fireEvent.change(screen.getByRole("combobox", { name: w.groupName }), {
         target: { value: empty.groups[0].id },
       });
-      fireEvent.change(screen.getByLabelText(w.paste), {
-        target: { value: "member@example.test" },
-      });
-      fireEvent.click(screen.getByRole("button", { name: w.preview }));
-      expect(run).not.toHaveBeenCalled();
+      expect(screen.queryByLabelText(w.paste)).toBeNull();
+      expect(screen.queryByRole("button", { name: w.send })).toBeNull();
+      expect(screen.queryByRole("button", { name: w.dispatch })).toBeNull();
       expect(mock.dispatch).not.toHaveBeenCalled();
-      const previews = screen.getAllByRole("button", { name: w.preview });
-      fireEvent.click(previews[previews.length - 1]);
-      expect(screen.getByRole("button", { name: new RegExp(`${w.import}.*1`) })).toBeDisabled();
-      expect(screen.getByRole("button", { name: w.send })).toBeDisabled();
+      expect(run).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", { name: w.pause }));
+      expect(run).toHaveBeenCalledWith("group_state", { id: empty.groups[0].id, state: "paused" });
     },
   );
 });
@@ -545,35 +542,24 @@ describe("simple administrator offers", () => {
     );
     return { run, s: adminOfferCopy(locale), w: commerceCopy(locale) };
   }
-  it("saves a reviewed repeating coupon with its explicit month count", async () => {
+  it("never offers subscription products even if returned by the old catalogue", async () => {
     const { run, s } = setup("en");
-    await screen.findByRole("option", { name: /Pro.*169/ });
+    await waitFor(() => expect(screen.getByRole("button", { name: s.review })).toBeEnabled());
+    expect(screen.queryByText(/Pro.*169/)).toBeNull();
+    expect(screen.queryByLabelText("Discount duration")).toBeNull();
+    expect(screen.queryByLabelText("Coupon applies to")).toBeNull();
     fireEvent.change(screen.getByLabelText(s.emails), { target: { value: "member@example.test" } });
-    fireEvent.change(screen.getByLabelText("Discount duration"), {
-      target: { value: "repeating" },
-    });
-    fireEvent.change(screen.getByLabelText("Number of months"), { target: { value: "4" } });
-    fireEvent.click(screen.getByRole("button", { name: s.review }));
+    fireEvent.change(screen.getByLabelText(s.percent), { target: { value: "100" } });
+    expect(screen.getByRole("button", { name: s.review })).toBeDisabled();
+    expect(screen.getByLabelText(s.percent)).toHaveAttribute("max", "99");
+    expect(screen.queryByText(s.free)).toBeNull();
+    expect(screen.queryByText(s.after + ":")).toBeNull();
     expect(run).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: s.confirm }));
-    await waitFor(() =>
-      expect(run).toHaveBeenCalledWith(
-        "simple_offer",
-        expect.objectContaining({
-          product_scope: "subscription",
-          discount_duration: "repeating",
-          discount_duration_months: 4,
-        }),
-      ),
-    );
   });
-  it("requires explicit top-up scope and sends a one-time coupon instead of a subscription", async () => {
+  it("only sends a one-time top-up coupon", async () => {
     const { run, s } = setup("en");
-    await screen.findByRole("option", { name: /Pro.*169/ });
+    await waitFor(() => expect(screen.getByRole("button", { name: s.review })).toBeEnabled());
     fireEvent.change(screen.getByLabelText(s.emails), { target: { value: "member@example.test" } });
-    fireEvent.change(screen.getByLabelText("Coupon applies to"), {
-      target: { value: "question_topup" },
-    });
     expect(screen.queryByLabelText("Discount duration")).toBeNull();
     expect(screen.getByLabelText(s.percent)).toHaveValue(20);
     fireEvent.click(screen.getByRole("button", { name: s.review }));
@@ -603,10 +589,10 @@ describe("simple administrator offers", () => {
     expect(screen.getByRole("button", { name: /registered@example.test/ })).toBeDisabled();
   });
   it.each(["ar-EG", "ar-MSA", "ar-Gulf", "en"] as const)(
-    "creates a 100 percent email-only coupon after review in %s",
+    "creates a limited top-up coupon after review in %s",
     async (locale) => {
       const { run, s } = setup(locale);
-      await screen.findByRole("option", { name: /Pro.*169/ });
+      await waitFor(() => expect(screen.getByRole("button", { name: s.review })).toBeEnabled());
       fireEvent.change(screen.getByLabelText(s.emails), {
         target: { value: "member@example.test" },
       });
@@ -621,17 +607,18 @@ describe("simple administrator offers", () => {
         expect.objectContaining({
           audience: "individual",
           emails: ["member@example.test"],
-          percent: 100,
-          expected_price_minor: 16900,
+          percent: 20,
+          package: "question_topup",
+          expected_price_minor: 5000,
           delivery: "coupon",
         }),
       );
       expect(mock.dispatch).not.toHaveBeenCalled();
     },
   );
-  it("keeps time-only/count-only limits mutually exclusive and permits a restricted direct invitation", async () => {
+  it("keeps time and count limits exclusive without issuing direct invitations", async () => {
     const { run, s, w } = setup("en");
-    await screen.findByRole("option", { name: /Pro.*169/ });
+    await waitFor(() => expect(screen.getByRole("button", { name: s.review })).toBeEnabled());
     fireEvent.click(screen.getByRole("radio", { name: s.public }));
     expect(screen.queryByLabelText(s.emails)).toBeNull();
     fireEvent.change(screen.getByLabelText(s.limitMode), { target: { value: "count" } });
@@ -650,16 +637,10 @@ describe("simple administrator offers", () => {
     fireEvent.change(screen.getByLabelText(s.emails), {
       target: { value: "member@example.test\nother@example.test" },
     });
-    fireEvent.change(screen.getByLabelText(w.kind), { target: { value: "invitation" } });
-    fireEvent.click(screen.getByRole("button", { name: s.review }));
-    fireEvent.click(screen.getByRole("button", { name: s.confirm }));
-    await screen.findByText(s.sendHint);
+    expect(screen.queryByLabelText(w.kind)).toBeNull();
+    expect(screen.queryByRole("button", { name: s.send })).toBeNull();
     expect(mock.dispatch).not.toHaveBeenCalled();
-    mock.dispatch.mockResolvedValue({ accepted: 2, claimed: 2, pending: 0 });
-    fireEvent.click(screen.getAllByRole("button", { name: s.send })[0]);
-    await waitFor(() =>
-      expect(mock.dispatch).toHaveBeenCalledWith({ data: { groupId: empty.groups[0].id } }),
-    );
+    expect(run).toHaveBeenCalledTimes(1);
   });
   it("requires a normalized phone for free redemption, without invoking Stripe or receipt upload", async () => {
     const stripe = vi.fn(),

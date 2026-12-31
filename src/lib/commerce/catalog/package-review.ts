@@ -1,7 +1,7 @@
 import { packageTiming, type CalendarRow } from "./package-calendar";
 import { quotedLine, type SelectionResult } from "./package-selection";
 // Map only the reviewed selection. No drafts, deal identifiers, coupon codes,
-// eligibility lists, recipients of invitations or private evidence are sent.
+// eligibility lists, discount recipients or private evidence are sent.
 export function packageReview(result: SelectionResult, calendar?: readonly CalendarRow[]) {
   if (!result.ok)
     return {

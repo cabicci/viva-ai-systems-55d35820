@@ -37,6 +37,8 @@ const TERMS = new Set(["monthly", "quarterly", "semiannual", "yearly"]);
 export function cleanTopic(ref: TopicRef | null | undefined): TopicRef {
   const out: TopicRef = {};
   if (!ref) return out;
+  // Never apply a stale named offer to a new price question.
+  if (ref.plan && ref.plan !== "topup" && ref.plan !== "lifetime") return {};
   if (ref.subject && SUBJECTS.has(ref.subject)) out.subject = ref.subject;
   if (ref.area && AREAS.has(ref.area)) out.area = ref.area;
   if (ref.market && MARKETS.has(ref.market)) out.market = ref.market;

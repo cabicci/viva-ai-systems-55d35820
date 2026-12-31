@@ -12,9 +12,9 @@ export const LINE_ROUTES = {
 } as const;
 export const LINE_PRICING = {
   ai: "/pricing",
-  kids: "/kids/pricing",
-  technical: "/technical/pricing",
-  academic: "/academic/pricing",
+  kids: "/pricing",
+  technical: "/pricing",
+  academic: "/pricing",
 } as const;
 export const LINE_CURRICULUM = {
   ai: "/ai",
@@ -155,10 +155,10 @@ const copy = {
     "Choose a lesson from the curriculum. Your progress is saved to your unified account.",
   ],
   technicalPrice: [
-    "باقة التعليم الفني بنفس سعر Pro Plus، واشتراكها مستقل.",
-    "باقة التعليم الفني بسعر Pro Plus، مع اشتراك مستقل.",
-    "باقة التعليم الفني بنفس سعر Pro Plus، واشتراكها مستقل.",
-    "The technical plan is priced at the same rate as Pro Plus, with an independent subscription.",
+    "للتعليم الفني اشتراك مستقل. راجع الباقات المتاحة في صفحة الأسعار.",
+    "للتعليم الفني اشتراك مستقل. راجع الباقات المتاحة في صفحة الأسعار.",
+    "للتعليم الفني اشتراك مستقل. شوف الباقات المتاحة في صفحة الأسعار.",
+    "Technical education has its own subscription. See the pricing page for current plans.",
   ],
   unavailable: [
     "موعد فتح الاشتراك هيتعلن لاحقًا",
@@ -230,9 +230,6 @@ export function lineMeta(
     | "platform"
     | "aiApplied"
     | "about"
-    | "kidsPricing"
-    | "technicalPricing"
-    | "academicPricing"
     | "kidsCurriculum"
     | "technicalCurriculum",
 ) {
@@ -245,9 +242,6 @@ export function lineMeta(
     academic: "/academic",
     technical: "/technical",
     about: "/about",
-    kidsPricing: "/kids/pricing",
-    technicalPricing: "/technical/pricing",
-    academicPricing: "/academic/pricing",
     kidsCurriculum: "/kids",
     technicalCurriculum: "/technical",
   }[kind];
@@ -260,39 +254,23 @@ export function lineMeta(
           ? c.platformTitle
           : kind === "about"
             ? c.about
-            : kind === "kidsPricing"
-              ? `${c.kids} — ${c.plans}`
-              : kind === "academicPricing"
-                ? `${c.academic} — ${c.plans}`
-                : kind === "technicalPricing"
-                  ? `${c.technical} — ${c.plans}`
-                  : c[kind];
+            : c[kind];
   const description =
     kind === "aiApplied"
       ? getPathDefinition("ai", locale).goals
-      : kind === "technicalPricing"
-        ? c.technicalPrice
-        : kind === "kidsPricing"
+      : kind === "platform"
+        ? c.platformIntro
+        : kind === "about"
           ? locale === "en"
-            ? "Compare Masaarat Kids plans for age-based AI lessons and manage each child's learning from a parent account."
-            : "تعرّف على باقات مسارات كيدز لتعلّم الذكاء الاصطناعي حسب العمر، وخيارات الاشتراك لكل طفل من حساب وليّ الأمر."
-          : kind === "academicPricing"
-            ? locale === "en"
-              ? "Explore Masaarat Academic subscription options, billing periods and payment methods for academic courses."
-              : "تعرّف على خيارات اشتراك مسارات أكاديمي ومدد الاشتراك وطرق الدفع المتاحة لدراسة المناهج الأكاديمية."
-            : kind === "platform"
-              ? c.platformIntro
-              : kind === "about"
-                ? locale === "en"
-                  ? "Discover how Masaarat courses work, from lesson assistants and practical exercises to progress tracking and parent-managed learning."
-                  : "تعرّف على طريقة التعلّم في مسارات، من مساعد الدرس والتمارين العملية إلى تسجيل الملاحظات ومتابعة التقدّم وإدارة تعلّم الأطفال من حساب الأسرة."
-                : kind.startsWith("kids")
-                  ? c.kidsIntro
-                  : kind.startsWith("academic")
-                    ? c.academicIntro
-                    : kind.startsWith("technical")
-                      ? c.technicalIntro
-                      : c.aiIntro;
+            ? "Discover how Masaarat courses work, from lesson assistants and practical exercises to progress tracking and parent-managed learning."
+            : "تعرّف على طريقة التعلّم في مسارات، من مساعد الدرس والتمارين العملية إلى تسجيل الملاحظات ومتابعة التقدّم وإدارة تعلّم الأطفال من حساب الأسرة."
+          : kind.startsWith("kids")
+            ? c.kidsIntro
+            : kind.startsWith("academic")
+              ? c.academicIntro
+              : kind.startsWith("technical")
+                ? c.technicalIntro
+                : c.aiIntro;
   const url = localizedUrl(path, locale);
   return {
     meta: [

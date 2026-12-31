@@ -124,7 +124,7 @@ it("removes owned singles before checking eligibility, never estimates the remai
     indices: [0],
   });
 });
-it("applies one code to the chosen group only and will not mix an invitation with other choices", () => {
+it("applies a personal full discount only to the chosen group and keeps the other group payable", () => {
   const pair = [line(a), line(first)];
   expect(selectPackages(items, pair, ctx, policy, { code: "TEN", group })).toMatchObject({
     ok: true,
@@ -135,12 +135,11 @@ it("applies one code to the chosen group only and will not mix an invitation wit
     packageIds: [a.packageId],
     bps: 10000,
     person: user,
-    kind: "invitation" as const,
   };
   const restricted = { ...emptyPolicy, rules: [personal] };
-  expect(selectPackages(items, pair, ctx, restricted, { code: "TEN", group })).toEqual({
-    ok: false,
-    reason: "invitation_only",
+  expect(selectPackages(items, pair, ctx, restricted, { code: "TEN", group })).toMatchObject({
+    ok: true,
+    totalMinor: 20000,
   });
   expect(
     selectPackages(
@@ -181,12 +180,11 @@ it("combines free access for the platform, one track and one course without losi
   ).toEqual([{ target: "line:ai", throughMs: 120 }]);
 });
 
-it("does not let an annual invitation suppress a monthly coupon with the same printed code", () => {
+it("does not let a full annual discount suppress a monthly coupon with the same printed code", () => {
   const annual = {
     ...coupon,
     id: randomUUID(),
     term: "year" as const,
-    kind: "invitation" as const,
     packageIds: [a.packageId],
     person: user,
     bps: 10000,

@@ -16,7 +16,7 @@ const rule = z
     startsAtMs: epoch,
     endsAtMs: epoch,
     bps: z.number().int().min(1).max(10000),
-    kind: z.enum(["bundle", "coupon", "invitation"]),
+    kind: z.enum(["bundle", "coupon"]),
     code: z.string().trim().min(1).nullable(),
     person: id.nullable(),
     payments: z.number().int().positive(),
@@ -27,9 +27,7 @@ const rule = z
       r.startsAtMs < r.endsAtMs &&
       (r.kind === "bundle"
         ? r.bps < 10000 && r.packageIds.length > 1 && !r.code && !r.person && r.payments === 1
-        : !!r.code &&
-          (r.kind !== "invitation" ||
-            (!!r.person && r.bps === 10000 && r.packageIds.length === 1 && r.payments === 1))),
+        : !!r.code && (r.bps < 10000 || r.payments === 1)),
   );
 const free = z
   .object({ targets: z.array(z.string()).min(1), startsAtMs: epoch, endsAtMs: epoch })

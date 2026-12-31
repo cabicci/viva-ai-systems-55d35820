@@ -1,3 +1,5 @@
+import { packageOrderName } from "@/lib/commerce/package-order-label";
+import { PackageOrderSummary } from "@/components/commerce/PackageOrderSummary";
 import { useCommandKey } from "@/lib/commerce/use-command-key";
 import { instant, dayInput, moneyToMinor } from "@/lib/commerce/admin-ui";
 import { useState, useRef } from "react";
@@ -232,8 +234,7 @@ export function AdminPayments({
               {picked.map((o) => (
                 <p key={o.id}>
                   <bdi>{o.reference}</bdi> · <bdi>{o.recipient_email}</bdi> ·{" "}
-                  {commerceProductLabel(o.package, locale)} ·{" "}
-                  {formatAmount(remaining(o), o.currency, locale)} ·{" "}
+                  {packageOrderName(o, locale)} · {formatAmount(remaining(o), o.currency, locale)} ·{" "}
                   {w[o.method as "bank"] ?? o.method}
                 </p>
               ))}
@@ -348,7 +349,7 @@ export function AdminPayments({
                   >
                     <div className="min-w-0 flex-1">
                       <Check
-                        label={`${o.reference} · ${o.recipient_email} · ${commerceProductLabel(o.package, locale)}`}
+                        label={`${o.reference} · ${o.recipient_email} · ${packageOrderName(o, locale)}`}
                         checked={selected.includes(o.id)}
                         onChange={(yes) =>
                           setSelected((current) =>
@@ -506,15 +507,18 @@ function OrderCard({
           <bdi>{o.reference}</bdi>
         </strong>
         <span>
-          {o.method === "admin" && o.review_status === "confirmed"
-            ? w.complimentary
-            : (w[o.review_status as "pending"] ?? o.review_status)}
+          {o.package_summary?.refunded_minor
+            ? null
+            : o.method === "admin" && o.review_status === "confirmed"
+              ? w.complimentary
+              : (w[o.review_status as "pending"] ?? o.review_status)}
         </span>
       </div>
       <p>
-        {o.recipient_email} · {commerceProductLabel(o.package, locale)} ·{" "}
+        {o.recipient_email} · {packageOrderName(o, locale)} ·{" "}
         {formatAmount(o.final_minor, o.currency, locale)} · {w[o.method as "bank"] ?? o.method}
       </p>
+      <PackageOrderSummary order={o} locale={locale} />
       <p>
         {w.paymentExpiry}: {o.expires_at.slice(0, 16)} · {o.review_reason}
       </p>
@@ -659,6 +663,9 @@ function Access({
       <p>
         <bdi>{row.user_id}</bdi> · {commerceProductLabel(row.package, locale)} ·{" "}
         {w[accessState(row)]} · {row.starts_at.slice(0, 10)} — {row.ends_at.slice(0, 10)}
+      </p>
+      <p className="text-xs text-muted-foreground break-all">
+        {locale === "en" ? "Record reference" : "مرجع السجل"} <bdi dir="ltr">{row.id}</bdi>
       </p>
       <div className="flex flex-wrap items-end gap-2">
         <Field label={w.reason} value={reason} onChange={setReason} />

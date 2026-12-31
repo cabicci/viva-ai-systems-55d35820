@@ -42,11 +42,6 @@ export const SITE_STRUCTURED_DATA = {
             courseMode: "Online",
             courseWorkload: "PT80H",
           },
-          offers: {
-            "@type": "Offer",
-            category: "Pro Plus",
-            availability: "https://schema.org/InStock",
-          },
         },
         {
           "@type": "Course",
@@ -61,11 +56,6 @@ export const SITE_STRUCTURED_DATA = {
             courseMode: "Online",
             courseWorkload: "PT40H",
           },
-          offers: {
-            "@type": "Offer",
-            category: "Pro",
-            availability: "https://schema.org/InStock",
-          },
         },
         {
           "@type": "Course",
@@ -79,11 +69,6 @@ export const SITE_STRUCTURED_DATA = {
             "@type": "CourseInstance",
             courseMode: "Online",
             courseWorkload: "PT50H",
-          },
-          offers: {
-            "@type": "Offer",
-            category: "Pro",
-            availability: "https://schema.org/InStock",
           },
         },
         {
@@ -100,11 +85,6 @@ export const SITE_STRUCTURED_DATA = {
             courseMode: "Online",
             courseWorkload: "PT35H",
           },
-          offers: {
-            "@type": "Offer",
-            category: "Pro",
-            availability: "https://schema.org/InStock",
-          },
         },
         {
           "@type": "Course",
@@ -119,11 +99,6 @@ export const SITE_STRUCTURED_DATA = {
             "@type": "CourseInstance",
             courseMode: "Online",
             courseWorkload: "PT30H",
-          },
-          offers: {
-            "@type": "Offer",
-            category: "Pro",
-            availability: "https://schema.org/InStock",
           },
         },
       ],

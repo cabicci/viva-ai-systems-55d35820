@@ -79,6 +79,31 @@ describe("real account/admin display JSX with isolated imports", () => {
       expect(html).not.toContain("portal:");
     },
   );
+  it("keeps the expired access dates without advertising a retired plan", () => {
+    const html = renderToStaticMarkup(
+      <SubscriptionSources
+        data={snapshot([
+          {
+            ...source,
+            kind: "core_subscription",
+            product: "pro_plus",
+            accessUntil: "2021-01-01T00:00:00Z",
+            eligible: false,
+          },
+        ])}
+        accountId={owner}
+        locale="en"
+        loading={false}
+        error={false}
+        retry={() => {}}
+      />,
+    );
+    expect(html.match(/AI subscription/g)).toHaveLength(1);
+    expect(html).toContain(subscriptionCopy.en.ended);
+    expect(html).toContain(subscriptionCopy.en.starts);
+    expect(html).toContain(subscriptionCopy.en.ends);
+    expect(html).not.toMatch(/\bpro(?:_plus)?\b/i);
+  });
   it("hides stale private details after error or account switch", () => {
     const data = snapshot([{ ...source, beneficiary: "PRIVATE CHILD" }]);
     for (const props of [

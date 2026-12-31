@@ -53,6 +53,7 @@ src/lib/__tests__/stripe-prorated-upgrade.test.ts
 src/lib/__tests__/system-state-four-locale-parity.test.tsx
 src/lib/__tests__/trustedsite.test.ts
 src/lib/__tests__/use-entitlement-refetch.test.tsx
+src/lib/commerce/catalog/package-public-prices.server.test.ts
 src/lib/communications/phone-admin.functions.test.ts
 src/lib/communications/phone-maintenance.test.ts
 src/lib/communications/phone-route.test.ts
@@ -63,8 +64,12 @@ src/lib/kids/access.test.ts
 src/lib/kids/ai-consent-client.test.ts
 src/lib/kids/use-ai-consent.test.tsx
 src/lib/support/__tests__/facebook-connect.test.ts
+src/lib/support/__tests__/meta-batch.test.ts
+src/lib/support/__tests__/meta-durable-context.test.ts
 src/lib/support/__tests__/meta-policy.test.ts
+src/lib/support/__tests__/meta-public-handoff.test.ts
 src/lib/support/__tests__/support-answers.test.ts
 src/lib/support/__tests__/support-content-boundary.test.ts
 src/lib/support/__tests__/support-webhooks.test.ts
+src/lib/support/__tests__/whatsapp-followup.test.ts
 src/routes/__tests__/subscription-display.test.tsx

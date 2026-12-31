@@ -131,7 +131,7 @@ export function StripeCheckoutButtons({
                 />
                 <p>{pause?.kids ?? kidsCopy.choice}</p>
                 <Link
-                  to="/kids/pricing"
+                  to="/pricing"
                   search={localeSearch()}
                   className="inline-flex min-h-11 items-center font-bold text-primary underline"
                 >

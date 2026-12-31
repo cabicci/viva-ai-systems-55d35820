@@ -1,0 +1,236 @@
+-- Disposable PostgreSQL fixture only. No endpoint, price editing, or live sale.
+-- Install after the recorded account reader. The caller owns the transaction.
+ALTER TABLE billing.commerce_orders
+ DROP CONSTRAINT commerce_orders_package_check,
+ ADD CONSTRAINT commerce_orders_package_check CHECK(package IN
+ ('pro','pro_plus','kids','technical','academic','lifetime_course','question_topup','catalogue')),
+ ADD COLUMN package_selection_id uuid REFERENCES billing.package_confirmed_prices(selection_id),
+ ADD CONSTRAINT catalogue_binding CHECK (
+    (package<>'catalogue' AND package_selection_id IS NULL)
+ OR (package='catalogue' AND package_selection_id IS NOT NULL
+     AND commercial_purchase_id IS NULL AND group_id IS NULL AND offer_id IS NULL
+     AND billing_interval='month' AND duration_days IS NULL AND requested_start IS NULL
+     AND start_rule='confirmation' AND final_minor>0 AND method IN ('instapay','wallet','bank')));
+
+CREATE UNIQUE INDEX package_active_order ON billing.commerce_orders(package_selection_id)
+ WHERE package_selection_id IS NOT NULL AND review_status<>'cancelled';
+
+-- A single selection fixes the buyer and the price. A customer cannot repoint
+-- a paid order or turn an older SKU into an order for these lines.
+CREATE FUNCTION billing.check_package_month_order() RETURNS trigger
+LANGUAGE plpgsql SET search_path='' AS $bind$
+BEGIN
+ IF TG_OP='UPDATE' AND NEW.package_selection_id IS DISTINCT FROM OLD.package_selection_id
+ THEN RAISE EXCEPTION 'PACKAGE_SELECTION_IMMUTABLE'; END IF;
+ IF NEW.package_selection_id IS NULL THEN RETURN NEW; END IF;
+ IF TG_OP='UPDATE' THEN
+   -- Account erasure clears contact and parameters together. It never
+   -- changes the payer, the selection, the method or the amount.
+   IF ROW(NEW.user_id,NEW.original_minor,NEW.final_minor,NEW.currency,NEW.method)
+      IS DISTINCT FROM ROW(OLD.user_id,OLD.original_minor,OLD.final_minor,OLD.currency,OLD.method)
+      OR (NEW.recipient_email IS DISTINCT FROM OLD.recipient_email
+          AND (NEW.recipient_email IS DISTINCT FROM '' OR NEW.parameters IS DISTINCT FROM '{}'::jsonb))
+   THEN RAISE EXCEPTION 'PACKAGE_ORDER_MISMATCH'; END IF;
+   RETURN NEW;
+ END IF;
+ IF NOT EXISTS (
+    SELECT FROM billing.package_selections s
+    JOIN billing.package_confirmed_prices p ON p.selection_id=s.id
+    JOIN auth.users u ON u.id=s.buyer
+    WHERE s.id=NEW.package_selection_id AND s.buyer=NEW.user_id
+      AND lower(btrim(u.email))=NEW.recipient_email
+      AND NEW.currency=CASE s.region WHEN 'EG' THEN 'EGP' WHEN 'INTL' THEN 'USD' END
+      AND p.total_minor=NEW.final_minor
+      AND NEW.original_minor=(SELECT sum((x->>'original')::bigint) FROM jsonb_array_elements(p.terms) x)
+      AND (SELECT count(*) FROM billing.package_chosen_terms l WHERE l.selection_id=s.id
+        AND l.term='month' AND l.price->>'currency'=NEW.currency)=jsonb_array_length(p.terms)
+      AND jsonb_array_length(p.terms)>0
+ ) THEN RAISE EXCEPTION 'PACKAGE_ORDER_MISMATCH'; END IF;
+ RETURN NEW;
+END $bind$;
+REVOKE ALL ON FUNCTION billing.check_package_month_order() FROM PUBLIC,anon,authenticated,service_role;
+CREATE TRIGGER package_month_order_guard BEFORE INSERT OR UPDATE OF package_selection_id,user_id,
+ recipient_email,original_minor,final_minor,currency,method ON billing.commerce_orders
+ FOR EACH ROW EXECUTE FUNCTION billing.check_package_month_order();
+
+-- Alternative to monthly_receipt_review.sql for this disposable fixture.
+-- Never install both patches to the private confirmation command.
+CREATE FUNCTION billing.package_timely_proof(target uuid) RETURNS boolean
+LANGUAGE sql STABLE SECURITY INVOKER SET search_path='' AS $proof$
+ SELECT EXISTS (
+    SELECT FROM billing.commerce_orders o
+    JOIN billing.commerce_receipts r ON r.order_id=o.id AND r.user_id=o.user_id AND r.attached_by=o.user_id
+    JOIN storage.objects f ON f.bucket_id='commerce-receipts' AND f.name=r.storage_path
+    WHERE o.id=target AND o.package='catalogue' AND o.package_selection_id IS NOT NULL
+      AND o.billing_interval='month' AND o.method IN ('instapay','bank','wallet')
+      AND o.review_status IN ('pending','more_info','confirmed')
+      AND r.storage_path=o.id::text||'/'||r.id::text
+      AND r.created_at>=o.created_at AND r.created_at<o.expires_at
+      AND NOT EXISTS (SELECT FROM billing.commerce_receipts newer
+                       WHERE newer.order_id=o.id AND newer.id<>r.id AND newer.created_at>=r.created_at)
+ );
+$proof$;
+REVOKE ALL ON FUNCTION billing.package_timely_proof(uuid) FROM PUBLIC,anon,authenticated,service_role;
+DO $package_review$
+DECLARE
+ target regprocedure:='billing.commerce_previous_simple_command(text,jsonb)'::regprocedure;
+ original text:=$old$OR o.expires_at<=now() THEN RAISE EXCEPTION 'COMMERCE_ORDER_NOT_CONFIRMABLE';$old$;
+ candidate text:=$new$OR ((o.expires_at<=now() OR
+        (o.package_selection_id IS NOT NULL AND o.expires_at<=clock_timestamp())) AND NOT coalesce((
+        o.package_selection_id IS NOT NULL AND billing.package_timely_proof(o.id)
+        AND p_data->>'group_id' IS NULL AND jsonb_array_length(p_data->'allocations')=1
+        AND (p_data->>'amount_minor')::bigint=o.final_minor
+        AND (r.value->>'amount_minor')::bigint=o.final_minor
+        AND NOT EXISTS (SELECT FROM billing.commerce_allocations applied WHERE applied.order_id=o.id)
+      ),false)) THEN RAISE EXCEPTION 'COMMERCE_ORDER_NOT_CONFIRMABLE';$new$;
+ current_def text:=pg_get_functiondef(target);
+ base_def text:=current_def;
+ next_def text:=replace(base_def,original,candidate);
+ prior_owner oid;
+ prior_acl aclitem[];
+BEGIN
+ SELECT proowner,proacl INTO STRICT prior_owner,prior_acl FROM pg_proc WHERE oid=target AND prosecdef;
+ IF encode(sha256(convert_to(replace(base_def,chr(13)||chr(10),chr(10)),'UTF8')),'hex')
+      <>'8672a38ff13d8a590a41a3f552b3f088e3220ef8ff0cfaadb6e683485569cfe4'
+    OR length(base_def)-length(replace(base_def,original,''))<>length(original)
+    OR next_def=current_def
+    OR NOT has_table_privilege(prior_owner,'storage.objects','SELECT')
+ THEN RAISE EXCEPTION 'PACKAGE_REVIEW_BASELINE'; END IF;
+ EXECUTE next_def;
+ IF NOT EXISTS (SELECT FROM pg_proc WHERE oid=target AND prosecdef AND proowner=prior_owner
+    AND proacl IS NOT DISTINCT FROM prior_acl AND pg_get_functiondef(oid)=next_def)
+ THEN RAISE EXCEPTION 'PACKAGE_REVIEW_ACCESS'; END IF;
+END $package_review$;
+
+ALTER FUNCTION billing.commerce_activate(uuid) RENAME TO commerce_activate_previous;
+CREATE FUNCTION billing.commerce_activate(p_order uuid) RETURNS uuid
+LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $activate$
+DECLARE o billing.commerce_orders%ROWTYPE; n integer; paid integer;
+BEGIN
+ SELECT * INTO o FROM billing.commerce_orders WHERE id=p_order FOR UPDATE;
+ IF o.package_selection_id IS NULL THEN
+   RETURN billing.commerce_activate_previous(p_order);
+ END IF;
+ IF o.review_status<>'confirmed' OR o.user_id IS NULL THEN RETURN NULL; END IF;
+ PERFORM billing.commerce_assert_identity(o.user_id);
+ PERFORM billing.commercial_lock(o.user_id);
+ IF o.recipient_email='' OR o.confirmed_at IS NULL
+    OR billing.commercial_account_allowed(o.user_id) IS NOT TRUE
+    OR NOT EXISTS (SELECT FROM billing.package_confirmed_prices p
+       JOIN billing.package_selections s ON s.id=p.selection_id
+       WHERE s.id=o.package_selection_id AND s.buyer=o.user_id AND p.total_minor=o.final_minor)
+    OR (SELECT coalesce(sum(amount_minor),0) FROM billing.commerce_allocations WHERE order_id=o.id)<>o.final_minor
+    OR EXISTS (SELECT FROM billing.commerce_allocations a JOIN billing.commerce_payments f ON f.id=a.payment_id
+       WHERE a.order_id=o.id AND (f.user_id IS DISTINCT FROM o.user_id OR f.group_id IS NOT NULL
+       OR f.currency<>o.currency OR f.method<>o.method OR f.confirmed_by IS NULL
+       OR a.amount_minor>f.amount_minor))
+    OR EXISTS (SELECT FROM billing.commerce_refunds WHERE order_id=o.id)
+ THEN RAISE EXCEPTION 'PACKAGE_PAYMENT_MISMATCH'; END IF;
+
+ -- Stable identifiers for reconciliation only. Evidence comes from verified funds above.
+ SELECT count(*), count(a.evidence_id) INTO n,paid
+ FROM billing.package_selection_lines l
+ LEFT JOIN billing.package_activations a ON a.source_line=l.source_line
+   AND a.selection_id=l.selection_id
+   AND a.evidence_id=left(encode(sha256(uuid_send(o.id)||uuid_send(l.source_line)),'hex'),32)::uuid
+ WHERE l.selection_id=o.package_selection_id;
+ IF n=0 THEN RAISE EXCEPTION 'PACKAGE_EMPTY'; END IF;
+ IF paid=n THEN RETURN o.id; END IF;
+ IF paid<>0 OR EXISTS (SELECT FROM billing.package_activations WHERE selection_id=o.package_selection_id)
+ THEN RAISE EXCEPTION 'PACKAGE_ACTIVATION_CONFLICT'; END IF;
+ IF clock_timestamp()>=o.expires_at AND (
+       NOT billing.package_timely_proof(o.id) OR
+       (SELECT count(*) FROM billing.commerce_allocations s WHERE s.order_id=o.id)<>1 OR
+       NOT EXISTS (SELECT FROM billing.commerce_allocations s JOIN billing.commerce_payments p ON p.id=s.payment_id
+          WHERE s.order_id=o.id AND s.amount_minor=o.final_minor AND p.amount_minor=o.final_minor)) THEN RAISE EXCEPTION 'PACKAGE_ORDER_EXPIRED'; END IF;
+ INSERT INTO billing.package_activations(selection_id,source_line,evidence_id)
+ SELECT l.selection_id,l.source_line,
+    left(encode(sha256(uuid_send(o.id)||uuid_send(l.source_line)),'hex'),32)::uuid
+ FROM billing.package_selection_lines l WHERE l.selection_id=o.package_selection_id ORDER BY l.source_line;
+ RETURN o.id;
+END $activate$;
+REVOKE ALL ON FUNCTION billing.commerce_activate(uuid) FROM PUBLIC,anon,authenticated,service_role;
+
+-- Private entry point. Only the test service owner can call it, and only
+-- while carrying the authenticated buyer's identity. The price is never input.
+CREATE TABLE billing.package_order_control(
+ singleton boolean PRIMARY KEY DEFAULT true CHECK(singleton),enabled boolean NOT NULL DEFAULT false
+);
+ALTER TABLE billing.package_order_control ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON billing.package_order_control FROM PUBLIC,anon,authenticated,service_role;
+INSERT INTO billing.package_order_control(singleton) VALUES(true);
+
+CREATE FUNCTION billing.prepare_package_month_order(choice uuid, rail text, request_id uuid)
+RETURNS uuid LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $prepare$
+DECLARE
+ buyer_id uuid := auth.uid();
+ email_address text;
+ key_text text;
+ prior billing.commerce_orders%ROWTYPE;
+ channel billing.commerce_methods%ROWTYPE;
+ denomination text;
+ due bigint;
+ gross bigint;
+ order_id uuid;
+BEGIN
+ IF buyer_id IS NULL OR choice IS NULL OR request_id IS NULL OR rail IS NULL
+ THEN RAISE EXCEPTION 'PACKAGE_ORDER_UNAVAILABLE'; END IF;
+ key_text:=buyer_id::text||':'||request_id::text;
+ PERFORM pg_advisory_xact_lock(hashtextextended('commerce-key:'||key_text,0));
+ PERFORM billing.commercial_lock(buyer_id);
+ email_address:=billing.commerce_assert_identity(buyer_id);
+ IF billing.commercial_account_allowed(buyer_id) IS NOT TRUE
+ THEN RAISE EXCEPTION 'PACKAGE_ORDER_UNAVAILABLE'; END IF;
+ PERFORM pg_advisory_xact_lock(213,hashtext(choice::text));
+ SELECT * INTO prior FROM billing.commerce_orders WHERE request_key=key_text;
+ IF FOUND THEN
+   IF prior.user_id IS DISTINCT FROM buyer_id OR prior.package_selection_id IS DISTINCT FROM choice
+      OR prior.method IS DISTINCT FROM rail OR prior.recipient_email=''
+   THEN RAISE EXCEPTION 'COMMERCE_RETRY_CONFLICT'; END IF;
+ ELSE
+   SELECT * INTO prior FROM billing.commerce_orders WHERE package_selection_id=choice
+      AND review_status<>'cancelled';
+   IF FOUND THEN
+     IF prior.user_id IS DISTINCT FROM buyer_id OR prior.recipient_email=''
+     THEN RAISE EXCEPTION 'PACKAGE_ORDER_UNAVAILABLE'; END IF;
+     IF prior.method IS DISTINCT FROM rail THEN RAISE EXCEPTION 'PACKAGE_ORDER_EXISTS'; END IF;
+   END IF;
+ END IF;
+ IF prior.id IS NOT NULL THEN
+   -- Keep rejected transfers available for a replacement receipt. A stale
+   -- empty attempt must not display a destination or extend the old quote.
+   IF prior.review_status NOT IN ('cancelled','confirmed','refunded')
+      AND (prior.review_status='expired' OR prior.expires_at<=clock_timestamp())
+      AND NOT EXISTS (SELECT FROM billing.commerce_receipts related WHERE related.order_id=prior.id)
+      AND NOT EXISTS (SELECT FROM billing.commerce_allocations related WHERE related.order_id=prior.id)
+   THEN RAISE EXCEPTION 'PACKAGE_ORDER_EXPIRED'; END IF;
+   RETURN prior.id;
+ END IF;
+ PERFORM 1 FROM billing.commerce_control a JOIN billing.package_order_control b USING(singleton)
+   WHERE a.singleton AND a.enabled AND b.enabled FOR SHARE OF a,b;
+ IF NOT FOUND THEN RAISE EXCEPTION 'PACKAGE_SALES_PAUSED'; END IF;
+ SELECT CASE s.region WHEN 'EG' THEN 'EGP' WHEN 'INTL' THEN 'USD' END,p.total_minor,
+        (SELECT sum((x->>'original')::bigint) FROM jsonb_array_elements(p.terms) x)
+ INTO denomination,due,gross FROM billing.package_selections s
+ JOIN billing.package_confirmed_prices p ON p.selection_id=s.id
+ JOIN billing.package_quotes q ON q.id=s.id AND q.buyer=s.buyer AND q.region=s.region
+ WHERE s.buyer=buyer_id AND s.id=choice AND q.shown_minor=p.total_minor
+   AND q.expires_at>clock_timestamp() FOR UPDATE OF s,q;
+ IF NOT FOUND OR due<=0 OR EXISTS (SELECT FROM billing.package_activations WHERE selection_id=choice)
+    OR EXISTS (SELECT FROM billing.package_chosen_terms t WHERE t.selection_id=choice
+       AND (t.term<>'month' OR billing.package_recipient_ok(buyer_id,t.beneficiary,t.document) IS NOT TRUE
+        OR (billing.package_is_family(t.document) AND billing.package_family_active(buyer_id))))
+ THEN RAISE EXCEPTION 'PACKAGE_ORDER_UNAVAILABLE'; END IF;
+ SELECT * INTO channel FROM billing.commerce_methods WHERE code=rail FOR SHARE;
+ IF NOT FOUND OR channel.code NOT IN ('instapay','wallet','bank') OR NOT channel.enabled
+    OR nullif(btrim(channel.destination),'') IS NULL OR nullif(btrim(channel.instructions),'') IS NULL
+    OR (denomination=ANY(channel.currencies)) IS NOT TRUE
+ THEN RAISE EXCEPTION 'COMMERCE_METHOD_UNAVAILABLE'; END IF;
+ INSERT INTO billing.commerce_orders(user_id,recipient_email,package,billing_interval,
+    original_minor,final_minor,currency,method,instructions_snapshot,request_key,parameters,package_selection_id)
+ VALUES(buyer_id,email_address,'catalogue','month',gross,due,denomination,channel.code,
+    to_jsonb(channel),key_text,jsonb_build_object('selection',choice,'method',channel.code),choice)
+ RETURNING id INTO order_id;
+ RETURN order_id;
+END $prepare$;
+REVOKE ALL ON FUNCTION billing.prepare_package_month_order(uuid,text,uuid) FROM PUBLIC,anon,authenticated,service_role;
