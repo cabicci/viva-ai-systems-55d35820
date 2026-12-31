@@ -1527,11 +1527,17 @@ FROM billing.package_editor_events WHERE package_id=$1 AND revision=2`,
         const before = await receiptDef();
         await db.exec(read("month_order"));
         await db.exec(read("quote_route"));
+        await db.exec(read("month_refunds"));
+        await db.exec(read("stripe_risk"));
+        await db.exec(read("stripe_risk.rollback"));
+        await db.exec(read("stripe_risk"));
+        const adjustFn =
+          "public.package_stripe_adjust(uuid,uuid,text,text,text,text,bigint,text,timestamptz,jsonb)";
         const orderFn = "public.package_stripe_order(uuid,uuid)";
         const bindingFn = "public.package_bind_stripe(uuid,uuid,text,bigint,text)";
         const paidFn =
           "public.package_stripe_paid(uuid,uuid,text,text,text,text,bigint,text,timestamptz)";
-        for (const signature of [orderFn, bindingFn, paidFn]) {
+        for (const signature of [orderFn, bindingFn, paidFn, adjustFn]) {
           expect(
             (
               await db.query(
@@ -1546,7 +1552,15 @@ FROM billing.package_editor_events WHERE package_id=$1 AND revision=2`,
             orderFn +
             ",public.package_transfer_order(uuid,text,uuid) TO authenticated",
         );
-        await db.exec("GRANT EXECUTE ON FUNCTION " + bindingFn + "," + paidFn + " TO service_role");
+        await db.exec(
+          "GRANT EXECUTE ON FUNCTION " +
+            bindingFn +
+            "," +
+            paidFn +
+            "," +
+            adjustFn +
+            " TO service_role",
+        );
         const choice = await seed(["technical"]);
         const session = quotationsForSession(db, { buyer: user, market: "EG", recipients: [user] });
         const { quoteId } = await session.prepare([choice]);
@@ -1684,6 +1698,122 @@ FROM billing.package_editor_events WHERE package_id=$1 AND revision=2`,
             expect(await proof()).toEqual([{ active: 1, allocated: 1, paid: 1 }]);
           });
           await expect(bind()).rejects.toThrow("PACKAGE_SALES_PAUSED");
+          // Notification order must not affect access, even if the refund is seen first.
+          const adjust = (notification: string, changes: unknown[]) =>
+            asService(
+              "SELECT public.package_stripe_adjust($1,$2,$3,$4,'pi_package','ch_package',20000,'EGP',$5,$6::jsonb) AS v",
+              [user, id, checkout, notification, time, JSON.stringify(changes)],
+            );
+          const state = async () =>
+            (
+              await db.query(
+                `SELECT o.review_status AS status,
+             (SELECT coalesce(sum(amount_minor),0)::int FROM billing.commerce_refunds WHERE order_id=o.id) AS returned,
+             (SELECT count(*)::int FROM billing.package_card_disputes WHERE order_id=o.id AND state='open') AS holds,
+             EXISTS(SELECT FROM billing.package_usage_periods(o.user_id,o.user_id,'technical') p WHERE p.questions=0) AS lesson,
+             EXISTS(SELECT FROM billing.package_usage_periods(o.user_id,o.user_id,'technical') p WHERE p.questions>0) AS questions
+           FROM billing.commerce_orders o WHERE o.id=$1`,
+                [id],
+              )
+            ).rows[0];
+          const firstReturn = { id: "re_part", amount: 4000, state: "refund" };
+          const objection = { id: "dp_first", amount: 16000, state: "open" };
+          await isolated(async () => {
+            await expect(adjust("evt_bad", [{ ...firstReturn, amount: -1 }])).rejects.toThrow(
+              "PACKAGE_RISK_EVIDENCE",
+            );
+            expect(await proof()).toEqual(none);
+            expect(await adjust("evt_early", [firstReturn])).toBe("recorded");
+            expect(await settle()).toBe("duplicate");
+            expect(await adjust("evt_again", [firstReturn])).toBe("recorded");
+            expect(await state()).toEqual({
+              status: "confirmed",
+              returned: 4000,
+              holds: 0,
+              lesson: true,
+              questions: true,
+            });
+            expect(await adjust("evt_dispute", [objection])).toBe("recorded");
+            expect(await state()).toEqual({
+              status: "confirmed",
+              returned: 4000,
+              holds: 1,
+              lesson: false,
+              questions: false,
+            });
+            const terms = async () =>
+              (await db.query("SELECT state,offer FROM billing.package_renewals($1,$1)", [user]))
+                .rows;
+            expect(await terms()).toEqual([{ state: "disputed", offer: null }]);
+            expect(await adjust("evt_won", [{ ...objection, state: "won" }])).toBe("recorded");
+            expect(await adjust("evt_old", [objection])).toBe("recorded");
+            expect(await state()).toEqual({
+              status: "confirmed",
+              returned: 4000,
+              holds: 0,
+              lesson: true,
+              questions: true,
+            });
+            expect((await terms())[0]).toMatchObject({ state: "needsConsent" });
+            expect(
+              await adjust("evt_over", [{ ...firstReturn, id: "re_big", amount: 18000 }]),
+            ).toBe("review");
+            expect(await state()).toMatchObject({ returned: 4000 });
+            const excess = { ...objection, id: "dp_excess", amount: 19000 };
+            expect(await adjust("evt_excess", [{ ...excess, state: "lost" }])).toBe("review");
+            expect(await adjust("evt_stale", [excess])).toBe("recorded");
+            expect(await state()).toMatchObject({
+              returned: 4000,
+              holds: 0,
+              lesson: true,
+              questions: true,
+            });
+            const lost = { ...objection, id: "dp_second", state: "lost" };
+            expect(await adjust("evt_lost", [firstReturn, lost])).toBe("recorded");
+            expect(await adjust("evt_lostAgain", [lost])).toBe("recorded");
+            expect(await state()).toEqual({
+              status: "refunded",
+              returned: 20000,
+              holds: 0,
+              lesson: false,
+              questions: false,
+            });
+            await expect(isolated(() => db.exec(read("stripe_risk.rollback")))).rejects.toThrow(
+              "PACKAGE_ADJUSTMENTS_PRESENT",
+            );
+          });
+          await isolated(async () => {
+            expect(await settle()).toBe("confirmed");
+            expect(
+              await adjust("evt_two", [objection, { ...objection, id: "dp_other", amount: 4000 }]),
+            ).toBe("recorded");
+            expect(await adjust("evt_resolved", [{ ...objection, state: "won" }])).toBe("recorded");
+            expect(await state()).toMatchObject({ holds: 1, lesson: false, questions: false });
+            expect(
+              await adjust("evt_secondClosed", [{ id: "dp_other", amount: 4000, state: "lost" }]),
+            ).toBe("recorded");
+            expect(await state()).toMatchObject({
+              holds: 0,
+              returned: 4000,
+              lesson: true,
+              questions: true,
+            });
+          });
+          await isolated(async () => {
+            expect(
+              await adjust("evt_full", [{ id: "re_all", amount: 20000, state: "refund" }]),
+            ).toBe("recorded");
+            expect(await state()).toEqual({
+              status: "refunded",
+              returned: 20000,
+              holds: 0,
+              lesson: false,
+              questions: false,
+            });
+            expect(await settle()).toBe("duplicate");
+            expect(await state()).toMatchObject({ lesson: false, questions: false });
+          });
+
           expect(await settle()).toBe("confirmed");
           expect(await settle()).toBe("duplicate");
           expect(await settle("evt_retry")).toBe("duplicate");
@@ -1697,6 +1827,8 @@ FROM billing.package_editor_events WHERE package_id=$1 AND revision=2`,
             ).rows,
           ).toEqual([{ review_status: "confirmed", instructions_snapshot: {} }]);
         });
+        await db.exec(read("stripe_risk.rollback"));
+        await db.exec(read("month_refunds.rollback"));
         await db.exec(read("quote_route.rollback"));
         await db.exec(read("month_order.rollback"));
         expect(await receiptDef()).toEqual(before);

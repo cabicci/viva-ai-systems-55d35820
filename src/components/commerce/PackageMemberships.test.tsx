@@ -73,6 +73,43 @@ const snapshot = (accountId: string = user): MembershipSnapshot => ({
   ],
 });
 it.each(SUPPORTED_LOCALES)(
+  "shows a disputed payment without offering use or blocking a renewal stop in %s",
+  async (locale) => {
+    settings.locale = locale;
+    const data = snapshot();
+    const card = data.groups[0].items[1];
+    if (!card.active) throw new Error("Missing subscription");
+    const account = {
+      ...data,
+      groups: [
+        {
+          ...data.groups[0],
+          items: [
+            {
+              ...card,
+              timing: {
+                ...card.timing,
+                renewal: {
+                  ...card.timing.renewal,
+                  state: "disputed" as const,
+                  due: null,
+                  amountMinor: null,
+                },
+              },
+            },
+          ],
+        },
+      ],
+    };
+    const ui = render(
+      <PackageMemberships accountId={user} read={async () => account} change={vi.fn()} />,
+    );
+    await ui.findByText(labels("paymentDisputed"));
+    expect(ui.queryByText("17 / 20")).toBeNull();
+    expect(ui.getByRole("button", { name: labels("myStop") })).toBeTruthy();
+  },
+);
+it.each(SUPPORTED_LOCALES)(
   "separates inactive choices and preserved credit in %s",
   async (locale) => {
     settings.locale = locale;
