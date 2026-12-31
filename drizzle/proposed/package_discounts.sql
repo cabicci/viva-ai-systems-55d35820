@@ -48,7 +48,9 @@ DECLARE
   total integer;
 BEGIN
   PERFORM billing.commerce_assert_identity(actor);
-  IF public.has_role(actor,'admin'::public.app_role) IS NOT TRUE OR
+  IF auth.jwt()->>'role' IS DISTINCT FROM 'authenticated' OR
+     coalesce(auth.jwt()->>'is_anonymous','false')<>'false' OR
+     public.has_role(actor,'admin'::public.app_role) IS NOT TRUE OR
      (auth.jwt()->>'aal') IS DISTINCT FROM 'aal2' THEN
     RAISE EXCEPTION 'ADMIN_REQUIRED' USING ERRCODE='42501';
   END IF;
@@ -99,7 +101,7 @@ BEGIN
       OR jsonb_typeof(cmd->'maxUses') IS DISTINCT FROM 'number'
       OR jsonb_typeof(cmd->'bps') IS DISTINCT FROM 'number'
       OR cmd->>'maxUses' !~ '^[1-9][0-9]*$' OR cmd->>'bps' !~ '^[1-9][0-9]*$'
-      OR (cmd->>'bps')::integer>10000
+      OR cmd->>'bps'<>'10000'
       OR (cmd->>'market' IN ('EG','INTL')) IS NOT TRUE
       OR (cmd->>'term' IN ('month','year','permanent')) IS NOT TRUE
       OR (cmd->>'endsAt' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?Z$') IS NOT TRUE

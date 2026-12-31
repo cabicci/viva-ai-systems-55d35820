@@ -2,6 +2,7 @@
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { beforeAll, afterAll, describe, it, expect } from "vitest";
+import { cardInstallation, withdrawCardExecution } from "./package-cards.fixture";
 import { cardList, cardReceipt, discountAction } from "./package-discounts";
 import { openDatabase } from "../connected-month-database";
 import { setupChild, allowAssistant, questionFixture } from "./package-family.fixture";
@@ -205,6 +206,121 @@ describe("one private selection from the current catalogue", () => {
     );
     return rows[0].v;
   }
+  async function exerciseCardInstall() {
+    // Account-only installation is already in place. Remove the isolated
+    // confirmation stub and apply the exact release SQL with no private helpers.
+    await db.exec(read("checkout.rollback"));
+    await db.query(
+      readFileSync("drizzle/migrations/0103_package_public_prices.sql", "utf8").replace(
+        /\r\n/g,
+        "\n",
+      ),
+    );
+    const sql = cardInstallation();
+    const rollback = withdrawCardExecution;
+    const enabled = [
+      "public.package_discount_command(jsonb)",
+      "public.package_discount_prepare(text,uuid)",
+      "public.package_discount_confirm(uuid)",
+    ];
+    const check = async (granted: boolean) => {
+      const grants = await db.query(`SELECT r.name AS role,f.name AS entry
+        FROM unnest(ARRAY['anon','authenticated','service_role']) AS r(name)
+        CROSS JOIN unnest(ARRAY['public.package_discount_command(jsonb)',
+          'public.package_discount_prepare(text,uuid)','public.package_discount_confirm(uuid)',
+          'billing.confirm_package_checkout(uuid,uuid,text,uuid[])',
+          'billing.require_issued_package_card(jsonb)']) AS f(name)
+        WHERE has_function_privilege(r.name,f.name,'EXECUTE') ORDER BY f.name`);
+      expect(grants.rows).toEqual(
+        granted ? [...enabled].sort().map((entry) => ({ role: "authenticated", entry })) : [],
+      );
+      expect(
+        (
+          await db.query(`SELECT r FROM unnest(ARRAY['anon','authenticated','service_role']) t(r)
+        WHERE has_table_privilege(r,'billing.package_discount_events','SELECT,INSERT,UPDATE,DELETE')`)
+        ).rows,
+      ).toEqual([]);
+    };
+    expect(sql).toContain(read("discounts").replace(/\r\n/g, "\n").trim());
+    expect(sql).toContain(read("checkout").replace(/\r\n/g, "\n").trim());
+    await isolated(async () => {
+      const late = sql.replace(
+        "\nEND;\n$install_package_cards_0104$",
+        "\nRAISE EXCEPTION 'INSTALL_INTERRUPTED';\nEND;\n$install_package_cards_0104$",
+      );
+      expect(late).not.toBe(sql);
+      await expect(isolated(() => db.query(late))).rejects.toThrow("INSTALL_INTERRUPTED");
+      expect(
+        (await db.query("SELECT to_regclass('billing.package_discount_events') AS events")).rows,
+      ).toEqual([{ events: null }]);
+    });
+    await db.query(sql);
+    await check(true);
+    const row = await seed(["technical"]);
+    const command = issueInput(row);
+    const permit = async (id: string) => {
+      await db.query(
+        "SELECT set_config('request.jwt.claim.sub',$1,true),set_config('request.jwt.claim.role','authenticated',true),set_config('request.jwt.claim.aal','aal1',true)",
+        [id],
+      );
+      await db.exec("SET LOCAL ROLE authenticated");
+    };
+    await permit(admin);
+    await expect(isolated(() => cardCommand(command, admin, "aal1"))).rejects.toThrow(
+      "ADMIN_REQUIRED",
+    );
+    await expect(isolated(() => cardCommand(command, user))).rejects.toThrow("ADMIN_REQUIRED");
+    await expect(isolated(() => cardCommand({ ...command, bps: 5000 }))).rejects.toThrow(
+      "INVALID_COMMAND",
+    );
+    const issued = cardReceipt.parse(await cardCommand(command));
+    const [card] = cardList.parse(await cardCommand({ action: "list" }));
+    expect(card.id).toBe(issued.id);
+    await expect(
+      isolated(async () => {
+        await db.exec("SET LOCAL ROLE anon");
+        return db.query("SELECT public.package_discount_prepare($1,NULL)", [card.code]);
+      }),
+    ).rejects.toThrow("permission denied");
+    await permit(user);
+    await expect(
+      isolated(() => db.query("SELECT count(*) FROM billing.package_discount_events")),
+    ).rejects.toThrow("permission denied");
+    const prepare = () =>
+      db.query<{ v: { quoteId: string; activated: boolean } }>(
+        "SELECT public.package_discount_prepare($1,NULL) AS v",
+        [card.code],
+      );
+    const [{ v }] = (await prepare()).rows;
+    expect(v.activated).toBe(false);
+    const activate = () =>
+      db.query("SELECT public.package_discount_confirm($1) AS id", [v.quoteId]);
+    await expect(
+      isolated(async () => {
+        await permit(sibling);
+        return activate();
+      }),
+    ).rejects.toThrow("QUOTE_UNAVAILABLE");
+    expect((await activate()).rows).toEqual([{ id: v.quoteId }]);
+    expect((await prepare()).rows[0].v).toMatchObject({ activated: true, quoteId: v.quoteId });
+    await permit(admin);
+    expect(cardList.parse(await cardCommand({ action: "list" }))[0].used).toBe(1);
+    await cardCommand({ action: "stop", requestId: randomUUID(), ...issued });
+    await db.exec("RESET ROLE");
+    await db.exec(rollback);
+    await check(false);
+    await expect(
+      isolated(async () => {
+        await permit(user);
+        return activate();
+      }),
+    ).rejects.toThrow("permission denied");
+    expect(accountView(await sessionView(db, user), user, "en").groups).toHaveLength(1);
+    expect(accountView(await sessionView(db, sibling), sibling, "en").groups).toHaveLength(0);
+    expect(
+      (await db.query("SELECT count(*)::int AS n FROM billing.package_discount_events")).rows,
+    ).toEqual([{ n: 2 }]);
+  }
   function issueInput(row: PackageChoice) {
     return {
       action: "issue" as const,
@@ -267,7 +383,9 @@ describe("one private selection from the current catalogue", () => {
         await db.query("SELECT public.kids_parent_withdraw_consent($1)", [child]);
         await expect(
           isolated(() => db.query("SELECT public.package_discount_confirm($1)", [chosen.quoteId])),
-        ).rejects.toThrow("INVALID_BENEFICIARY");
+        ).rejects.toThrow("INVALID_SELECTION");
+        expect(await selected()).toHaveLength(0);
+        expect((await db.query("SELECT * FROM billing.package_activations")).rows).toHaveLength(0);
         expect(await prepare(course)).toEqual({ kind: "choose", allowSelf: false, children: [] });
         expect((await db.query("SELECT * FROM billing.package_confirmed_prices")).rows).toEqual([]);
       }),
@@ -491,6 +609,7 @@ FROM billing.package_editor_events WHERE package_id=$1 AND revision=2`,
           { code: "custom" },
           { maxUses: 0 },
           { bps: 10001 },
+          { bps: 5000 },
           { endsAt: "infinity" },
           { bps: 0 },
         ]) {
@@ -2982,6 +3101,7 @@ FROM billing.package_editor_events WHERE package_id=$1 AND revision=2`,
         const saved = await listDrafts();
         expect(saved).toMatchObject([{ drafts: [{ packageId: draft.packageId, action: "save" }] }]);
         await db.query(accountInstallation().install);
+        await isolated(exerciseCardInstall);
         expect(await listDrafts()).toEqual(saved);
         expect(accountView(await sessionView(db, user), user, "en").groups).toEqual([]);
         await isolated(async () => {

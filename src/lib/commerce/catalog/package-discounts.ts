@@ -20,6 +20,7 @@ export const discountAction = z.discriminatedUnion("action", [
       revision: positive,
       ...scope,
       ...limits,
+      bps: positive.refine((value) => value === 10000),
       endsAt: z.string().datetime(),
     })
     .strict(),
