@@ -20,19 +20,33 @@ function requireMatch(valid: boolean): asserts valid {
   if (!valid) throw new Error("PACKAGE_CHECKOUT_UNAVAILABLE");
 }
 
+async function configuredProduct(request: Request, deps: LiveDeps) {
+  if (PAID_PURCHASES_PAUSED) throw new Error("PACKAGE_SALES_PAUSED");
+  requireMatch(!!trustedLiveOriginFor(request));
+  await assertLiveCheckoutAllowed("live", deps);
+  return z
+    .string()
+    .regex(/^prod_[A-Za-z0-9]{1,180}$/)
+    .parse(deps.getEnv("STRIPE_LIVE_PACKAGE_PRODUCT_ID"));
+}
+
+export async function packageCardAvailable(request: Request, deps: LiveDeps) {
+  try {
+    await configuredProduct(request, deps);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function openPackageCheckout(
   request: Request,
   buyer: string,
   prepare: () => Promise<unknown>,
   deps: LiveDeps,
 ) {
-  if (PAID_PURCHASES_PAUSED) throw new Error("PACKAGE_SALES_PAUSED");
-  requireMatch(!!trustedLiveOriginFor(request) && id.safeParse(buyer).success);
-  await assertLiveCheckoutAllowed("live", deps);
-  const product = z
-    .string()
-    .regex(/^prod_[A-Za-z0-9]{1,180}$/)
-    .parse(deps.getEnv("STRIPE_LIVE_PACKAGE_PRODUCT_ID"));
+  requireMatch(id.safeParse(buyer).success);
+  const product = await configuredProduct(request, deps);
   const order = snapshot.parse(await prepare());
   const currency = order.currency.toLowerCase();
   const expiry = Math.floor(Date.parse(order.expires) / 1000);

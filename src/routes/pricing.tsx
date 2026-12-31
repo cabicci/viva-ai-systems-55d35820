@@ -6,6 +6,7 @@ import { Footer } from "@/components/site/Footer";
 import { Button } from "@/components/ui/button";
 import { PACKAGE_REDEMPTION_ENABLED } from "@/lib/commerce/catalog/package-discounts";
 import { PACKAGE_ACCOUNT_ENABLED } from "@/lib/commerce/catalog/package-account";
+import { lazy, Suspense } from "react";
 import { PublicCatalogue } from "@/components/commerce/PackageCatalogue";
 import {
   publicPriceCards,
@@ -19,6 +20,8 @@ import { resolveRouteHeadLocale } from "@/lib/locale/resolve-route-head-locale";
 import { useUiString } from "@/lib/locale/use-ui-strings";
 import type { UiStringKey } from "@/lib/locale/ui-strings";
 import { useAuth } from "@/lib/auth-context";
+
+const PersonalOffers = lazy(() => import("@/components/commerce/PersonalOffers"));
 
 const FAQ_KEYS = [
   { q: "pricing.faq.1.q", a: "pricing.faq.1.a" },
@@ -50,7 +53,9 @@ function PricingPage() {
   const t = useUiString();
   const { dir, locale } = useLocale();
   const localeSearch = useLocaleLinkSearch();
-  const { user } = useAuth();
+  const { user, loading, session } = useAuth();
+  const buyer =
+    !loading && user && !user.is_anonymous && session?.user.id === user.id ? user.id : null;
 
   const offers = Route.useLoaderData();
   const cards = publicPriceCards(offers ?? [], locale);
@@ -105,7 +110,17 @@ function PricingPage() {
               </Button>
             </div>
           ) : cards.length ? (
-            <PublicCatalogue cards={cards} />
+            buyer ? (
+              <Suspense fallback={<PublicCatalogue cards={cards} />}>
+                <PersonalOffers
+                  key={buyer}
+                  buyer={buyer}
+                  fallback={<PublicCatalogue cards={cards} />}
+                />
+              </Suspense>
+            ) : (
+              <PublicCatalogue cards={cards} />
+            )
           ) : (
             <p role="status" className="text-center text-muted-foreground">
               {t("plans.catalogue.empty")}

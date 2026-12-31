@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { LiveDeps } from "../../billing/live/stripe-live";
-import { openPackageCheckout } from "./package-checkout.server";
+import { packageMarket } from "./package-market.server";
+import { openPackageCheckout, packageCardAvailable } from "./package-checkout.server";
 
 const flags = vi.hoisted(() => ({ paused: false }));
 vi.mock("../purchase-policy", () => ({
@@ -80,6 +81,44 @@ function fixture() {
   return { config, order, session, prepare, bind, create, run, deps };
 }
 describe("package checkout, with a simulated provider only", () => {
+  it("prices by the worker country independently of a chosen language and browser country headers", () => {
+    const request = new Request("https://masaarat.ai/pricing?locale=ar-EG", {
+      headers: { "cf-ipcountry": "EG", "x-country-code": "EG", cookie: "masaarat_locale=ar-EG" },
+    });
+    expect(packageMarket(request)).toBeNull();
+    const withCountry = (country: string | null) =>
+      Object.assign(new Request(request), { cf: { country } });
+    for (const country of ["SA", "AE", "GB", "US"])
+      expect(packageMarket(withCountry(country))).toBe("INTL");
+    for (const country of ["XX", "ZZ", "T1", "", null, "EG,SA", "XX1"])
+      expect(packageMarket(withCountry(country))).toBeNull();
+    expect(
+      packageMarket(
+        Object.assign(new Request("https://masaarat.ai/pricing?locale=en"), {
+          cf: { country: "EG" },
+        }),
+      ),
+    ).toBe("EG");
+  });
+
+  it("checks card readiness without creating an order or contacting Stripe", async () => {
+    const f = fixture();
+    const request = new Request("https://masaarat.ai/", {
+      headers: { Origin: "https://masaarat.ai" },
+    });
+    expect(await packageCardAvailable(request, f.deps)).toBe(true);
+    expect(
+      await packageCardAvailable(request, { ...f.deps, databaseLiveEnabled: async () => false }),
+    ).toBe(false);
+    flags.paused = true;
+    expect(await packageCardAvailable(request, f.deps)).toBe(false);
+    flags.paused = false;
+    delete f.config.STRIPE_LIVE_PACKAGE_PRODUCT_ID;
+    expect(await packageCardAvailable(request, f.deps)).toBe(false);
+    expect(f.prepare).not.toHaveBeenCalled();
+    expect(f.create).not.toHaveBeenCalled();
+    expect(f.bind).not.toHaveBeenCalled();
+  });
   it("uses a fixed server product, exact total and order references and binds before release", async () => {
     const f = fixture();
     await expect(f.run()).resolves.toBe(link);

@@ -11,11 +11,19 @@ import { selectPackages, type PackageChoice } from "@/lib/commerce/catalog/packa
 import { packageReview, type PackageReview } from "@/lib/commerce/catalog/package-review";
 import { emptyPolicy } from "@/lib/commerce/catalog/package-rates";
 import { PackagePicker, type PickerProps } from "./PackagePicker";
+import PersonalOffers from "./PersonalOffers";
+const accountCalls = vi.hoisted(() => ({
+  readPackageOffers: vi.fn(),
+  reviewPackageOffers: vi.fn(),
+}));
+vi.mock("@/lib/commerce/catalog/package-offers.functions", () => accountCalls);
 const settings = vi.hoisted(() => ({ locale: "en" as SupportedLocale }));
 vi.mock("@/lib/locale/locale-context", () => ({ useLocale: () => settings }));
 afterEach(() => {
   cleanup();
   settings.locale = "en";
+  accountCalls.readPackageOffers.mockReset();
+  accountCalls.reviewPackageOffers.mockReset();
 });
 const user = randomUUID(),
   child = randomUUID(),
@@ -311,3 +319,89 @@ it("keeps a title only for the reviewed courses and restores keyboard focus afte
   expect(((await ui.findByRole("textbox")) as HTMLInputElement).value).toBe("");
   expect(output().titles[0].label).toBeNull();
 });
+
+it("keeps the public view for an absent market, no offers or a failed account read", async () => {
+  const readOffers = accountCalls.readPackageOffers;
+  readOffers
+    .mockResolvedValueOnce(null)
+    .mockResolvedValueOnce({ principal: user, source: { rows: [] } })
+    .mockRejectedValueOnce(new Error("offline"));
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    const ui = render(<PersonalOffers buyer={user} fallback={<p>Public prices</p>} />);
+    await waitFor(() => expect(readOffers).toHaveBeenCalledTimes(attempt));
+    expect(ui.getByText("Public prices")).toBeTruthy();
+    expect(ui.queryByRole("article")).toBeNull();
+    ui.unmount();
+  }
+  expect(accountCalls.reviewPackageOffers).not.toHaveBeenCalled();
+});
+it("embeds the authenticated choices without a second main and discards late results on account change", async () => {
+  const data = { source, principal: user, recipients, snapshot: "first", methods: [] };
+  let deliver!: (value: typeof data) => void;
+  const pending = new Promise<typeof data>((resolve) => {
+    deliver = resolve;
+  });
+  accountCalls.readPackageOffers
+    .mockResolvedValueOnce(data)
+    .mockImplementationOnce(() => pending)
+    .mockResolvedValueOnce(null);
+  accountCalls.reviewPackageOffers.mockImplementation(async ({ data }) => read(data.choices));
+  const page = (buyer: string) => (
+    <main>
+      <h1>Prices</h1>
+      <PersonalOffers key={buyer} buyer={buyer} fallback={<p>Public prices</p>} />
+    </main>
+  );
+  const ui = render(page(user));
+  const card = await ui.findByRole("article", { name: "Skills" });
+  expect(ui.getAllByRole("main")).toHaveLength(1);
+  expect(ui.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+  fireEvent.click(within(card).getByRole("button", { name: "Add to my choices · Monthly" }));
+  await ui.findByText(ready);
+  expect(accountCalls.reviewPackageOffers).toHaveBeenCalledWith({
+    data: {
+      expectedAccountId: user,
+      choices: [{ beneficiaryId: user, packageId: ai.packageId, revision: 1, term: "month" }],
+    },
+  });
+  ui.rerender(page(other));
+  expect(ui.queryByRole("article")).toBeNull();
+  await waitFor(() => expect(accountCalls.readPackageOffers).toHaveBeenCalledTimes(2));
+  ui.rerender(page(child));
+  await act(async () => {
+    deliver({ ...data, principal: other });
+    await pending;
+  });
+  expect(ui.getByText("Public prices")).toBeTruthy();
+  expect(ui.queryByRole("article")).toBeNull();
+});
+
+it.each(["market", "consent"])(
+  "drops the old selection when a review loses its %s",
+  async (reason) => {
+    accountCalls.readPackageOffers
+      .mockResolvedValueOnce({
+        source,
+        principal: user,
+        recipients,
+        snapshot: "original",
+        methods: [],
+      })
+      .mockResolvedValueOnce(null);
+    if (reason === "market")
+      accountCalls.reviewPackageOffers.mockResolvedValueOnce({ ok: true, currency: "USD" });
+    else
+      accountCalls.reviewPackageOffers.mockRejectedValueOnce(
+        new Error("PACKAGE_QUOTE_UNAVAILABLE"),
+      );
+    const ui = render(<PersonalOffers buyer={user} fallback={<p>Public prices</p>} />);
+    const card = await ui.findByRole("article", { name: "Junior" });
+    fireEvent.click(
+      within(card).getByRole("button", { name: "Add to my choices · Permanent access" }),
+    );
+    await waitFor(() => expect(accountCalls.readPackageOffers).toHaveBeenCalledTimes(2));
+    expect(ui.queryByRole("article")).toBeNull();
+    expect(ui.queryByText(ready)).toBeNull();
+    expect(accountCalls.reviewPackageOffers).toHaveBeenCalledTimes(1);
+  },
+);
