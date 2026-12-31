@@ -223,7 +223,6 @@ function OfferCard({ card: c, id, children }: CardProps) {
             )}
           </li>
         ))}
-        {c.rights.reviews && <li>{t("reviews")}</li>}
         {c.rights.monthlyQuestions > 0 && (
           <li>
             {t("questions")}{" "}

@@ -89,6 +89,7 @@ it.each(SUPPORTED_LOCALES)(
     expect(pending.queryByText(labels("datesActual"))).toBeNull();
     expect(ui.getByText("17 / 20")).toBeTruthy();
     expect(ui.queryByText(locale === "en" ? "Videos" : "فيديوهات")).toBeNull();
+    expect(ui.queryByText(locale === "en" ? "Task reviews" : "مراجعة المهام")).toBeNull();
     expect(ui.getByText(labels("mySaved"))).toBeTruthy();
     const click = (k: CatalogueLabel) =>
       fireEvent.click(ui.getByRole("button", { name: labels(k) }));

@@ -57,6 +57,7 @@ it("lets an admin prepare packages without enabling purchases in all locales", a
         ),
       ).toBeTruthy();
       fireEvent.click(ui.getByText(en ? "New package" : "باقة جديدة"));
+      expect(ui.queryByLabelText(en ? "Task reviews" : "مراجعة المهام")).toBeNull();
       for (const label of en ? ["Package name", "Description"] : ["اسم الباقة", "وصف الباقة"]) {
         expect(ui.getByLabelText(label).dir).toBe(en ? "ltr" : "rtl");
       }
@@ -186,7 +187,8 @@ it("saves, reopens, schedules, revises and stops in a disposable database throug
     const rows = await read();
     expect(rows.map((r) => r.action)).toEqual(["stop", "save", "schedule"]);
     expect(rows[1].draft.name).toBe("Version two");
-    expect(rows[2].draft.rights).toMatchObject({ videos: true, monthlyQuestions: 25 });
+    expect(rows[2].draft.rights).toEqual({ videos: true, reviews: true, monthlyQuestions: 25 });
+    expect(ui.queryByText("Task reviews")).toBeNull();
     expect(rows[2].draft.translations?.["ar-EG"]?.name).toBe("أساسيات الذكاء");
     expect(rows[1].draft.translations).toEqual(rows[2].draft.translations);
     tap("Cancel pending stop");
@@ -216,9 +218,22 @@ it("saves, reopens, schedules, revises and stops in a disposable database throug
       lines: [],
       courses: [courseId],
       prices: [{ term: "permanent", currency: "USD", market: "INTL", amountMinor: 2950 }],
-      rights: { videos: true, monthlyQuestions: 0 },
+      rights: { videos: true, reviews: true, monthlyQuestions: 0 },
     });
     expect(course?.action).toBe("save");
+    tap("New package");
+    change("Package name", "More questions");
+    change("Description", "Additional questions");
+    change("Monthly · EGP", "50");
+    change("Questions per month", "10");
+    tap("Save draft");
+    await saved();
+    const extra = (await read()).find((row) => row.draft.name === "More questions");
+    expect(extra?.draft).toMatchObject({
+      lines: [],
+      courses: [],
+      rights: { videos: false, reviews: false, monthlyQuestions: 10 },
+    });
   } finally {
     cleanup();
     try {

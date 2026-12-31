@@ -108,6 +108,7 @@ async function scheduleEditions(db: DB) {
     fireEvent.click(ui.getByLabelText(getLineCopy("en")[p.area]));
     change("Monthly · EGP", String(p.amount));
     expect(ui.queryByLabelText("Videos")).toBeNull();
+    expect(ui.queryByLabelText("Task reviews")).toBeNull();
     change("Questions per month", "20");
     fireEvent.click(ui.getByText("Save draft"));
     await ui.findByText("Saved in the private workspace.", {}, { timeout: 5000 });
@@ -228,6 +229,7 @@ async function checkIssuedEdition(db: DB, edition: PackageRevision) {
     expect(membership.getByText("20 / 20")).toBeTruthy();
     expect(ui.getAllByRole("article")).toHaveLength(1);
     expect(ui.container.textContent).not.toContain(card.code);
+    expect(ui.queryByText("Task reviews")).toBeNull();
     ui.unmount();
     expect(await reader(user)).toBe(true);
     expect(await reader(other)).toBe(false);

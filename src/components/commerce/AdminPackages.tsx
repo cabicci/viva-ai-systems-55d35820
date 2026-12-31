@@ -187,6 +187,7 @@ export function PackageWorkspace({ locale, rows, targets, submit, reload }: Edit
             const v = prices[c + t]?.trim();
             if (v) amounts.push(packagePrice(c, t, v));
           }
+        const includesLessons = draft.lines.length > 0 || draft.courses.length > 0;
         const data = {
           action: "save" as const,
           packageId: editor.id,
@@ -195,9 +196,9 @@ export function PackageWorkspace({ locale, rows, targets, submit, reload }: Edit
             ...draft,
             prices: amounts,
             rights: {
-              // Keep the stored format. Video follows the lesson automatically.
-              videos: draft.lines.length + draft.courses.length > 0,
-              reviews: draft.rights.reviews,
+              // The stored schema requires both flags. Lesson contents are never sold separately.
+              videos: includesLessons,
+              reviews: includesLessons,
               monthlyQuestions: Number(quota),
             },
           }),
@@ -304,12 +305,7 @@ export function PackageWorkspace({ locale, rows, targets, submit, reload }: Edit
           ))}
         </ul>
         <p>
-          {[
-            d.rights.reviews && (en ? "Task reviews" : "مراجعة المهام"),
-            (en ? "Monthly questions" : "الأسئلة الشهرية") + " " + d.rights.monthlyQuestions,
-          ]
-            .filter(Boolean)
-            .join(" · ")}
+          {en ? "Monthly questions" : "الأسئلة الشهرية"} {d.rights.monthlyQuestions}
         </p>
       </div>
     );
@@ -628,24 +624,14 @@ export function PackageWorkspace({ locale, rows, targets, submit, reload }: Edit
                     </div>
                   ))}
                 </fieldset>
-                <fieldset>
-                  <legend className="font-semibold">{en ? "Access" : "الصلاحيات"}</legend>
-                  <Check
-                    label={en ? "Task reviews" : "مراجعة المهام"}
-                    checked={draft.rights.reviews}
-                    onChange={(reviews) =>
-                      setDraft({ ...draft, rights: { ...draft.rights, reviews } })
-                    }
-                  />
-                  <Field
-                    label={en ? "Questions per month" : "عدد أسئلة المساعد في الشهر"}
-                    type="number"
-                    required
-                    step="1"
-                    value={quota}
-                    onChange={setQuota}
-                  />
-                </fieldset>
+                <Field
+                  label={en ? "Questions per month" : "عدد أسئلة المساعد في الشهر"}
+                  type="number"
+                  required
+                  step="1"
+                  value={quota}
+                  onChange={setQuota}
+                />
               </>
             )}
             {decision && (

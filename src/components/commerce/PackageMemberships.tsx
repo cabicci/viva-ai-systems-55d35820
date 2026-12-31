@@ -351,14 +351,6 @@ function Account({ accountId, read, change, embedded }: Props) {
                         <p className="mt-4">{t("myPending")}</p>
                       ) : (
                         <>
-                          {item.reviews && (
-                            <ul
-                              aria-label={t("myAllowances")}
-                              className="mt-3 flex flex-wrap gap-3 text-sm"
-                            >
-                              <li>{t("reviews")}</li>
-                            </ul>
-                          )}
                           <PackageDates timing={item.timing} components={item.components} />
                           {item.balance && <Balance balance={item.balance} />}
                           {item.children && (
