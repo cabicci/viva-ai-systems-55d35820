@@ -39,6 +39,7 @@ describe("assistant rights popup", () => {
   it.each(["ai", "kids"] as const)(
     "loads the exact admitted %s course balance instead of a legacy course balance",
     async (area) => {
+      state.balance.mockResolvedValueOnce({ ...rights, package_source: true });
       render(
         <AssistantUsage
           scope={{
@@ -54,7 +55,9 @@ describe("assistant rights popup", () => {
           isCurrent={() => true}
         />,
       );
-      await screen.findByRole("dialog");
+      const dialog = await screen.findByRole("dialog");
+      expect(within(dialog).getByText("رصيد الحصص الحالية: 10")).toBeInTheDocument();
+      expect(within(dialog).queryByText(/90/)).not.toBeInTheDocument();
       expect(state.balance).toHaveBeenCalledWith({
         data: {
           expectedAccountId: "owner",

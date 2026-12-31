@@ -166,6 +166,7 @@ export function AssistantUsage({
       : scope.area === "kids"
         ? "kids"
         : scope.cardId;
+  const lessonId = scope.admitted ? scope.stepId : null;
   let key = "";
   try {
     if (isCurrent()) {
@@ -175,7 +176,7 @@ export function AssistantUsage({
           accountId,
           scope.area,
           course,
-          scope.admitted ? scope.stepId : null,
+          lessonId,
           scope.profileId,
           scope.locale,
         ]);
@@ -200,9 +201,7 @@ export function AssistantUsage({
         area: scope.area,
         course,
         childId: scope.profileId ?? null,
-        ...(scope.admitted && scope.stepId
-          ? { lesson: { id: scope.stepId, locale: scope.locale } }
-          : {}),
+        ...(lessonId ? { lesson: { id: lessonId, locale: scope.locale } } : {}),
       },
     })
       .then((value) => {
@@ -220,7 +219,7 @@ export function AssistantUsage({
     return () => {
       active = false;
     };
-  }, [key, busy, retry]);
+  }, [key, busy, retry, accountId, scope.area, course, scope.profileId, lessonId, scope.locale]);
   const live = isCurrent();
   const currentBalance = balance?.key === key && live ? balance.value : null;
   const status = lookup?.key === key ? lookup.state : "loading";
@@ -250,7 +249,9 @@ export function AssistantUsage({
       : copy.unavailable
     : unlimited
       ? copy.unlimited
-      : `${copy.allowance}: ${currentBalance.monthly_remaining} · ${scope.area === "kids" ? copy.family : copy.purchased}: ${currentBalance.purchased_remaining}`;
+      : currentBalance.package_source
+        ? `${copy.allowance}: ${currentBalance.monthly_remaining}`
+        : `${copy.allowance}: ${currentBalance.monthly_remaining} · ${scope.area === "kids" ? copy.family : copy.purchased}: ${currentBalance.purchased_remaining}`;
   function acknowledge() {
     if (!verified || !latestCurrent.current()) return;
     try {

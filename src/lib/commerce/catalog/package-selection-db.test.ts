@@ -275,6 +275,16 @@ describe("one private selection from the current catalogue", () => {
           "SELECT public.package_settle_assistant_question($1,$2,$3,$4,$5::jsonb) AS v",
           [...ids, a.p_outcome, JSON.stringify(a.p_response)],
         );
+      } else if (name === "kids_ai_consent_context") {
+        output = await asAssistant("SELECT public.kids_ai_consent_context($1,$2) AS v", [
+          a.p_user,
+          a.p_profile,
+        ]);
+      } else if (name === "package_assistant_question_delivery") {
+        output = await asAssistant(
+          "SELECT public.package_assistant_question_delivery($1,$2,$3) AS v",
+          ids,
+        );
       } else throw new Error("Unexpected routing " + name);
       return { ok: true, data: output as Record<string, unknown> };
     });
@@ -289,9 +299,11 @@ describe("one private selection from the current catalogue", () => {
       requestId: randomUUID(),
     };
     let runs = 0;
-    const ask = (requestId: string, fail = false) =>
+    const ask = (requestId: string, fail = false, childId: string | null = null) =>
       runMeteredQuestion(
-        { ...identity, requestId },
+        childId
+          ? { ...identity, requestId, childId, area: "kids", course: "K-ONE" }
+          : { ...identity, requestId },
         call,
         async (fingerprint) => {
           runs++;
@@ -326,6 +338,83 @@ describe("one private selection from the current catalogue", () => {
     expect(await ask(randomUUID(), true)).toMatchObject({ status: 503, body: { chargedUnits: 0 } });
     expect(await balance(user)).toMatchObject({ monthly_remaining: 19 });
     expect(await usage()).toEqual([{ used: 1, reserved: 0, unit_limit: 20 }]);
+    // Reuse the credited academic question. A free window may not spend the other 19.
+    await isolated(async () => {
+      await db.exec(`INSERT INTO billing.free_access_windows(title,targets,starts_at,ends_at,enabled,assistant_questions,created_at,updated_at)
+          VALUES ('Free questions',ARRAY['line:academic'],now()-interval '1 hour',now()+interval '1 day',true,2,now()-interval '1 hour',now()-interval '1 hour')`);
+      expect(await ask(identity.requestId)).toMatchObject({ status: 200, body: { replay: true } });
+      expect(await ask(randomUUID())).toMatchObject({ status: 200, body: { chargedUnits: 1 } });
+      expect(await questionSources()).toMatchObject([{ origin: "campaign", remaining: 1 }]);
+      expect(await usage()).toEqual([{ used: 1, reserved: 0, unit_limit: 20 }]);
+    });
+    await isolated(async () => {
+      const first = await setupChild(db, user);
+      const second = (
+        await db.query<{ id: string }>(
+          "SELECT public.kids_parent_create_consented_profile('Second','level-1',id,true) AS id FROM public.kids_consent_policies WHERE country_code='EG' AND version='synthetic'",
+        )
+      ).rows[0].id;
+      const issued = cardReceipt.parse(await cardCommand(issueInput(await seed(["kids"]))));
+      const card = cardList
+        .parse(await cardCommand({ action: "list" }))
+        .find((x) => x.id === issued.id)!;
+      const parent = () =>
+        db.query(
+          "SELECT set_config('request.jwt.claim.sub',$1,true),set_config('request.jwt.claim.role','authenticated',true),set_config('request.jwt.claim.aal','aal1',true)",
+          [user],
+        );
+      await parent();
+      const quote = (
+        await db.query<{ v: { quoteId: string; family: boolean; totalMinor: number } }>(
+          "SELECT public.package_discount_prepare($1,NULL) AS v",
+          [card.code],
+        )
+      ).rows[0].v;
+      expect(quote).toMatchObject({ family: true, totalMinor: 0 });
+      await db.query("SELECT public.package_discount_confirm($1)", [quote.quoteId]);
+      const { event, notice, rows } = await allowAssistant(db, first);
+      await db.query("SELECT public.kids_parent_accept_ai_consent($1,$2,'en',$3,$4,true)", [
+        second,
+        notice,
+        rows[0].hash,
+        randomUUID(),
+      ]);
+      const askChild = (requestId: string) => ask(requestId, false, first);
+      const id = randomUUID();
+      const before = runs;
+      expect(await askChild(id)).toMatchObject({
+        status: 200,
+        body: { answer: "synthetic", chargedUnits: 1 },
+      });
+      expect(await askChild(id)).toMatchObject({
+        status: 200,
+        body: { answer: "synthetic", replay: true },
+      });
+      expect(await questionSources(user, first, "kids", "K-ONE")).toMatchObject([
+        { remaining: 19 },
+      ]);
+      expect(await questionSources(user, second, "kids", "K-ONE")).toMatchObject([
+        { remaining: 20 },
+      ]);
+      await parent();
+      await db.query("SELECT public.kids_parent_withdraw_ai_consent($1,$2,$3)", [
+        first,
+        event,
+        randomUUID(),
+      ]);
+      for (const request of [id, randomUUID()]) {
+        const denied = await askChild(request);
+        expect(denied.status).toBe(403);
+        expect(denied.body).not.toHaveProperty("answer");
+      }
+      expect(runs).toBe(before + 1);
+      expect(await canRead(user, first, "kids", "K-ONE")).toBe(true);
+      expect(await questionSources(user, first, "kids", "K-ONE")).toEqual([]);
+      expect(await questionSources(user, second, "kids", "K-ONE")).toMatchObject([
+        { remaining: 20 },
+      ]);
+      expect(await balance(user)).toMatchObject({ monthly_remaining: 19 });
+    });
     await db.exec(read("question_route.rollback"));
     expect(await usage()).toEqual([{ used: 1, reserved: 0, unit_limit: 20 }]);
   }
