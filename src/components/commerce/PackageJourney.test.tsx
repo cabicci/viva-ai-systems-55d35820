@@ -279,6 +279,18 @@ it("carries both scheduled editions through prices, access, independent question
       );
       // End the preparation transaction in this test's own in-memory database.
       await db.exec("COMMIT; BEGIN");
+      // A new request must authenticate the same parent again, with no admin privileges.
+      await db.query(
+        "SELECT set_config('request.jwt.claim.sub',$1,true),set_config('request.jwt.claim.role','authenticated',true),set_config('request.jwt.claim.aal','aal1',true)",
+        [user],
+      );
+      expect(
+        (
+          await db.query(
+            "SELECT auth.uid() AS buyer, auth.role() AS role, auth.jwt()->>'aal' AS assurance",
+          )
+        ).rows,
+      ).toEqual([{ buyer: user, role: "authenticated", assurance: "aal1" }]);
       fireEvent.click(confirmButton);
       expect(prepared).toHaveBeenCalledTimes(1);
       expect(confirmed).toHaveBeenCalledTimes(1);
