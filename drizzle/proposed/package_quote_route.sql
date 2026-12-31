@@ -67,3 +67,18 @@ BEGIN
 END $save$;
 REVOKE ALL ON FUNCTION public.package_quote_save(uuid,text,uuid,jsonb,bigint)
   FROM PUBLIC,anon,authenticated,service_role;
+
+-- Unlike the private pricing calls this command always runs for the signed-in
+-- buyer. It accepts only the saved offer, selected transfer method and retry key.
+CREATE FUNCTION public.package_transfer_order(quote_id uuid, rail text, request_id uuid)
+RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $transfer$
+DECLARE
+  claims jsonb:=auth.jwt();
+BEGIN
+  IF auth.uid() IS NULL OR claims->>'role' IS DISTINCT FROM 'authenticated'
+     OR coalesce(claims->>'is_anonymous','false')<>'false'
+  THEN RAISE EXCEPTION 'PACKAGE_ACCOUNT_REQUIRED' USING ERRCODE='42501'; END IF;
+  RETURN billing.prepare_package_month_order(quote_id,rail,request_id);
+END $transfer$;
+REVOKE ALL ON FUNCTION public.package_transfer_order(uuid,text,uuid)
+  FROM PUBLIC,anon,authenticated,service_role;

@@ -1356,12 +1356,15 @@ FROM billing.package_editor_events WHERE package_id=$1 AND revision=2`,
             try {
               const data =
                 name === "package_quote_snapshot"
-                  ? await asService("SELECT public.package_quote_snapshot($1,$2,$3::jsonb,$4) AS v", [
-                      ...base,
-                      args.entered_code,
-                    ])
+                  ? await asService(
+                      "SELECT public.package_quote_snapshot($1,$2,$3::jsonb,$4) AS v",
+                      [...base, args.entered_code],
+                    )
                   : name === "package_quote_dates"
-                    ? await asService("SELECT public.package_quote_dates($1,$2,$3::jsonb) AS v", base)
+                    ? await asService(
+                        "SELECT public.package_quote_dates($1,$2,$3::jsonb) AS v",
+                        base,
+                      )
                     : (() => {
                         throw new Error("Unexpected quote write");
                       })();
@@ -1379,7 +1382,9 @@ FROM billing.package_editor_events WHERE package_id=$1 AND revision=2`,
           ok: true,
           totalMinor: 10000,
           currency: "EGP",
-          groups: [{ applied: true, lines: [{ couponDiscountMinor: 10000, timing: expect.any(Object) }] }],
+          groups: [
+            { applied: true, lines: [{ couponDiscountMinor: 10000, timing: expect.any(Object) }] },
+          ],
         });
         for (const hidden of [rule, discount.code, "policy", "recipients", "allocation", "maxUses"])
           expect(JSON.stringify(visible)).not.toContain(hidden);
@@ -1402,6 +1407,109 @@ FROM billing.package_editor_events WHERE package_id=$1 AND revision=2`,
         expect((await db.query("SELECT id FROM billing.package_quotes")).rows).toEqual([]);
         expect(await selected()).toEqual([]);
         await db.exec(read("quote_route.rollback"));
+        await db.exec(read("month_order.rollback"));
+      }),
+    20000,
+  );
+  it(
+    "binds each transfer to the signed-in owner of a private quote and waits for receipt review",
+    () =>
+      isolated(async () => {
+        await db.exec(read("month_order"));
+        await db.exec(read("quote_route"));
+        const signature = "public.package_transfer_order(uuid,text,uuid)";
+        const roles = async () =>
+          (
+            await db.query(
+              `SELECT role FROM unnest(ARRAY['anon','authenticated','service_role']) x(role)
+        WHERE has_function_privilege(role,$1::text,'EXECUTE')`,
+              [signature],
+            )
+          ).rows;
+        expect(await roles()).toEqual([]);
+        await db.exec("GRANT EXECUTE ON FUNCTION " + signature + " TO authenticated");
+        await db.exec(
+          "GRANT EXECUTE ON FUNCTION public.package_quote_save(uuid,text,uuid,jsonb,bigint) TO service_role",
+        );
+        expect(await roles()).toEqual([{ role: "authenticated" }]);
+        await db.exec(
+          "UPDATE billing.commerce_methods SET enabled=true,destination='synthetic',instructions='fixture' WHERE code IN ('instapay','wallet','bank')",
+        );
+        await db.exec("UPDATE billing.package_order_control SET enabled=true WHERE singleton");
+        const choice = await seed(["technical"]);
+        const proof = confirmedTerms(await review([choice]));
+        for (const method of ["instapay", "wallet", "bank"] as const) {
+          await isolated(async () => {
+            const quote = randomUUID(),
+              key = randomUUID();
+            expect(
+              await asService("SELECT public.package_quote_save($1,'EG',$2,$3::jsonb,20000) AS v", [
+                user,
+                quote,
+                JSON.stringify(proof),
+              ]),
+            ).toBe(quote);
+            const send = async (actor: string) => {
+              await db.query(
+                "SELECT set_config('request.jwt.claim.sub',$1,true),set_config('request.jwt.claim.role','authenticated',true),set_config('request.jwt.claim.aal','aal1',true)",
+                [actor],
+              );
+              await db.exec("SET LOCAL ROLE authenticated");
+              const { rows } = await db.query<{ id: string }>(
+                "SELECT public.package_transfer_order($1,$2,$3) AS id",
+                [quote, method, key],
+              );
+              await db.exec("RESET ROLE");
+              return rows[0].id;
+            };
+            await expect(isolated(() => send(sibling))).rejects.toThrow(
+              "PACKAGE_ORDER_UNAVAILABLE",
+            );
+            await expect(
+              isolated(async () => {
+                await db.exec("SET LOCAL request.jwt.claim.is_anonymous = 'true'");
+                return send(user);
+              }),
+            ).rejects.toThrow("PACKAGE_ACCOUNT_REQUIRED");
+            await expect(
+              isolated(async () => {
+                await db.exec(
+                  "UPDATE billing.package_order_control SET enabled=false WHERE singleton",
+                );
+                return send(user);
+              }),
+            ).rejects.toThrow("PACKAGE_SALES_PAUSED");
+            expect(await selected()).toEqual([]);
+            const order = await send(user);
+            expect(await send(user)).toBe(order);
+            const saved = await db.query(
+              `SELECT id,user_id,method,review_status,final_minor::int AS amount
+             FROM billing.commerce_orders WHERE package_selection_id=$1`,
+              [quote],
+            );
+            expect(saved.rows).toEqual([
+              {
+                id: order,
+                user_id: user,
+                method,
+                review_status: "awaiting_receipt",
+                amount: 20000,
+              },
+            ]);
+            expect(
+              (
+                await db.query(
+                  "SELECT source_line FROM billing.package_activations WHERE selection_id=$1",
+                  [quote],
+                )
+              ).rows,
+            ).toEqual([]);
+          });
+        }
+        await db.exec(read("quote_route.rollback"));
+        expect(
+          (await db.query("SELECT to_regprocedure($1)::text AS op", [signature])).rows,
+        ).toEqual([{ op: null }]);
         await db.exec(read("month_order.rollback"));
       }),
     20000,
