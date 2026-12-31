@@ -996,6 +996,9 @@ async function checkGuestPrices(doc: string) {
 // No BEGIN on the writer. In particular, a test rollback cannot mask partial DDL.
 async function installAccountReader(doc: string) {
   const { install, failAfterGrant } = accountInstallation();
+  expect(
+    readFileSync("drizzle/proposed/package_account.install.sql", "utf8").replace(/\r\n/g, "\n"),
+  ).toBe(install);
   const path = (name: string) => readFileSync("drizzle/proposed/package_" + name + ".sql", "utf8");
   const names = Array.from(
     install.matchAll(/^CREATE (?:TABLE|VIEW|FUNCTION) ([a-z_]+\.[a-z_]+)/gm),
