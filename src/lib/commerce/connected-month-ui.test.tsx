@@ -1,6 +1,7 @@
 // @vitest-environment node
 import "./connected-month-dom";
 import { readFileSync } from "node:fs";
+import { offerCopy } from "./offer-copy";
 import { purchasePauseCopy } from "@/components/commerce/purchase-pause-copy";
 import type { ComponentType, ReactNode } from "react";
 import { focusManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -21,6 +22,7 @@ import { verifyAfter, verifyBefore, verifyPausedMonth } from "./connected-month-
 
 const transport = vi.hoisted(() => ({
   firstRelease: false,
+  paused: false,
   priceError: false,
   user: "",
   search: {} as Record<string, string>,
@@ -36,7 +38,7 @@ const transport = vi.hoisted(() => ({
 // This sale switch exists only in this isolated test module.
 vi.mock("@/lib/commerce/purchase-policy", () => ({
   get PAID_PURCHASES_PAUSED() {
-    return transport.firstRelease;
+    return transport.paused || transport.firstRelease;
   },
   get PRO_MONTH_INSTAPAY_OPEN() {
     return transport.firstRelease;
@@ -238,6 +240,113 @@ function receiptFile() {
   return file;
 }
 
+it("keeps free code redemption reachable from pricing without opening paid checkout", async () => {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, gcTime: Infinity } },
+  });
+  const s = offerCopy(locale);
+  const activate = purchasePauseCopy(locale).activate;
+  const selection = { package: "pro_plus", market: "INTL", billing_interval: "year" };
+  transport.user = "student";
+  transport.paused = true;
+  const calls: string[] = [];
+  transport.rpc.mockImplementation(async (rpc, { p_action, p_data }) => {
+    if (rpc !== "commerce_command") return transport.blocked();
+    calls.push(p_action);
+    if (p_action === "my_list") return { data: { orders: [], entitlements: [] } };
+    if (p_action === "quote") {
+      if (p_data.code === "INVALID") return { error: { message: "COMMERCE_OFFER_INELIGIBLE" } };
+      const free = p_data.code === "FREE";
+      return {
+        data: {
+          original_minor: 10000,
+          final_minor: free ? 0 : 9000,
+          currency: "USD",
+          offer_kind: free ? "complimentary" : "percent",
+          live_stripe_available: false,
+        },
+      };
+    }
+    if (p_action === "create_order" && p_data.method === "admin") {
+      return {
+        data: {
+          id: "00000000-0000-4000-8000-000000000042",
+          reference: "LAB-FREE",
+          review_status: "confirmed",
+          final_minor: 0,
+          currency: "USD",
+        },
+      };
+    }
+    return transport.blocked();
+  });
+  try {
+    const page = mount(Pricing, client);
+    const link = page.getByRole("link", { name: getUiString(locale, "pricing.cta.redeem") });
+    const target = new URL(link.getAttribute("href")!, window.location.origin);
+    expect(target.pathname).toBe("/payments");
+    transport.search = Object.fromEntries(target.searchParams);
+    expect(transport.search).toEqual({ locale });
+    page.unmount();
+    const orders = mount(Payments, client);
+    const section = orders.getByRole("heading", { name: s.code }).closest("section")!;
+    const form = within(section);
+    const choose = (label: string, value: string) =>
+      fireEvent.change(form.getByLabelText(label), { target: { value } });
+    choose(w.package, selection.package);
+    choose(s.market, selection.market);
+    choose(w.interval, selection.billing_interval);
+    const review = (code: string) => {
+      choose(s.code, code);
+      fireEvent.click(form.getByRole("button", { name: w.quote }));
+    };
+    review("INVALID");
+    expect(await form.findByRole("alert")).toHaveTextContent(s.invalidOffer);
+    expect(form.queryByRole("button", { name: activate })).toBeNull();
+    review("PARTIAL");
+    await waitFor(() =>
+      expect(compact(section.textContent ?? "")).toContain(
+        compact(formatAmount(9000, "USD", locale)),
+      ),
+    );
+    expect(form.queryByRole("button", { name: activate })).toBeNull();
+    expect(calls).not.toContain("create_order");
+    review("FREE");
+    const button = await form.findByRole("button", { name: activate });
+    fireEvent.click(button);
+    fireEvent.click(button);
+    expect(await form.findByText("LAB-FREE")).toBeVisible();
+    expect(section).toHaveTextContent("تم تأكيد الطلب مجانًا");
+    expect(calls.filter((a) => a !== "my_list")).toEqual([
+      "quote",
+      "quote",
+      "quote",
+      "create_order",
+    ]);
+    expect(transport.rpc).toHaveBeenCalledWith("commerce_command", {
+      p_action: "create_order",
+      p_data: expect.objectContaining({
+        ...selection,
+        method: "admin",
+        code: "FREE",
+        key: expect.any(String),
+      }),
+    });
+    expect(transport.blocked).not.toHaveBeenCalled();
+    expect(transport.receipt).not.toHaveBeenCalled();
+    expect(transport.failures).toHaveLength(1);
+    expect(transport.failures[0]).toMatchObject({ message: "COMMERCE_OFFER_INELIGIBLE" });
+  } finally {
+    cleanup();
+    client.clear();
+    transport.rpc.mockReset();
+    transport.failures.length = 0;
+    transport.paused = false;
+    transport.search = {};
+    transport.user = "";
+  }
+});
+
 // Keep exercising the original checkout and receipt logic independently of public offers.
 function ReceiptCheckout() {
   return (
@@ -280,6 +389,13 @@ it.each(["ar-EG", "ar-MSA", "ar-Gulf", "en"] as const)(
       expect(page.container.querySelector("form,table")).toBeNull();
       expect(page.container.querySelector('a[href^="/privacy"]')).not.toBeNull();
       expect(page.container.querySelector('a[href^="/terms"]')).not.toBeNull();
+      const key = transport.user ? "pricing.cta.redeem" : "pricing.cta.signInForCode";
+      const link = page.getByRole("link", { name: getUiString(lang, key) });
+      const url = new URL(link.getAttribute("href")!, window.location.origin);
+      expect(url.pathname).toBe(transport.user ? "/payments" : "/login");
+      expect(Object.fromEntries(url.searchParams)).toEqual(
+        transport.user ? { locale: lang } : { locale: lang, returnTo: "/pricing" },
+      );
     };
     try {
       transport.user = "";

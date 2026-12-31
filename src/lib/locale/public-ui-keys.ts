@@ -27,6 +27,8 @@ export const PRICING_UI_KEYS = [
   "pricing.plan.proPlus.name",
   "pricing.badge.comingSoon",
   "pricing.badge.testMode",
+  "pricing.cta.redeem",
+  "pricing.cta.signInForCode",
   "pricing.cta.startFree",
   "pricing.cta.paymentPending",
   "pricing.cta.payMonthly",
