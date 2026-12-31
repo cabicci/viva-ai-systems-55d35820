@@ -6,6 +6,7 @@ import type { PGlite } from "@electric-sql/pglite";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { openDatabase } from "./connected-month-database";
+import { publicPriceCards, publishedOffers } from "./catalog/package-public-prices";
 import { accountInstallation, accountLayers } from "./catalog/package-memberships.fixture";
 import { parseCommand, type Order } from "./contracts";
 
@@ -1364,7 +1365,12 @@ async function packageOrderTrial(buyer: string, doc: string, proof: string) {
     await actor(sql, admins[0]);
     await sql`SELECT public.free_access_window_command('create',${JSON.stringify(nextPause)}::text::jsonb)`;
     await sql`SET LOCAL ROLE NONE`;
-    expect(Date.parse((await periods())[0].start)).toBe(Date.parse(nextPause.ends_at));
+    const [delayed] = await periods();
+    expect(Date.parse(delayed.start)).toBe(Date.parse(nextPause.ends_at));
+    const [duration] = await sql`SELECT
+  ((${delayed.finish}::timestamptz AT TIME ZONE 'Africa/Cairo') - (${delayed.start}::timestamptz AT TIME ZONE 'Africa/Cairo')) >=
+  ((${queued.finish}::timestamptz AT TIME ZONE 'Africa/Cairo') - (${queued.start}::timestamptz AT TIME ZONE 'Africa/Cairo')) AS preserved`;
+    expect(duration.preserved).toBe(true);
     await sql`ROLLBACK TO SAVEPOINT extra_free`;
 
     expect(await accountLines()).toBe(1);
@@ -1601,6 +1607,96 @@ async function packageOrderTrial(buyer: string, doc: string, proof: string) {
   }
 }
 
+// One catalogue end to end: admin command, scheduled visibility, public pricing reader.
+// The roles and temporary data only exist inside the PostgreSQL 17 trial transaction.
+async function editorToPriceCards(doc: string) {
+  const packageId = randomUUID();
+  const labels = {
+    "ar-EG": "باقة التجربة",
+    "ar-MSA": "الباقة التجريبية",
+    "ar-Gulf": "باقة تجريبية",
+    en: "Synthetic monthly",
+  };
+  const rawDraft = JSON.parse(doc);
+  const draft = {
+    ...rawDraft,
+    prices: [
+      ...rawDraft.prices,
+      { market: "INTL", currency: "USD", term: "year", amountMinor: 1200 },
+    ],
+    name: labels.en,
+    sourceLocale: "en",
+    translations: Object.fromEntries(
+      (["ar-EG", "ar-MSA", "ar-Gulf"] as const).map((lang) => [
+        lang,
+        { name: labels[lang], description: labels[lang] },
+      ]),
+    ),
+  };
+  const edit = async (
+    action: "save" | "schedule" | "stop",
+    expected: number,
+    body: Record<string, unknown>,
+  ) => {
+    await actor(observer, admins[0]);
+    const payload = { action, expected, packageId, requestId: randomUUID(), ...body };
+    const [row] =
+      await observer`SELECT public.package_editor_command(${JSON.stringify(payload)}::text::jsonb)->>'revision' AS rev`;
+    expect(Number(row.rev)).toBe(expected + 1);
+    await observer`SET LOCAL ROLE NONE`;
+  };
+  const readPublic = async () => {
+    await observer`SELECT set_config('request.jwt.claim.sub','',true),set_config('request.jwt.claim.role','anon',true),
+     set_config('request.jwt.claim.aal','',true)`;
+    await observer`SET LOCAL ROLE anon`;
+    const [row] = await observer`SELECT public.package_public_prices() AS offers`;
+    await observer`SET LOCAL ROLE NONE`;
+    return row.offers;
+  };
+  const change = async (action: "schedule" | "stop", expected: number) => {
+    const [now] =
+      await observer`SELECT (extract(epoch FROM clock_timestamp())*1000)::bigint::text AS ms`;
+    const target = Number(now.ms) + 850;
+    await edit(action, expected, { effectiveAt: new Date(target).toISOString() });
+    if (expected === 1) expect(await readPublic()).toEqual([]);
+    // Wait for the server's effective instant without changing clocks or backdating data.
+    await observer`SELECT pg_sleep(greatest(0,${target}::bigint/1000.0-extract(epoch FROM clock_timestamp()))::double precision)`;
+  };
+  await edit("save", 0, { draft });
+  expect(await readPublic()).toEqual([]);
+  await change("schedule", 1);
+  const raw = await readPublic();
+  expect(raw).toHaveLength(1);
+  expect(raw[0].prices).toEqual(draft.prices);
+  expect(raw[0]).not.toHaveProperty("packageId");
+  const offers = publishedOffers(raw);
+  for (const locale of ["ar-EG", "ar-MSA", "ar-Gulf", "en"] as const) {
+    const cards = publicPriceCards(offers, locale);
+    expect(cards).toHaveLength(1);
+    expect(cards[0].name).toBe(labels[locale]);
+    expect(cards[0].terms[0]).toMatchObject({ term: "month", market: "EG" });
+    expect(cards[0].terms[0].amount).toContain("EGP");
+    expect(cards[0].terms[0].amount).toContain("90");
+    expect(cards[0].terms[1]).toMatchObject({ term: "year", market: "INTL" });
+    expect(cards[0].terms[1].amount).toContain("USD");
+    expect(cards[0].terms[1].amount).toContain("12");
+  }
+  const replacement = { ...draft, prices: [{ ...draft.prices[0], amountMinor: 12000 }] };
+  await edit("save", 2, { draft: replacement });
+  expect(await readPublic()).toEqual(raw);
+  await change("schedule", 3);
+  const changed = publishedOffers(await readPublic());
+  expect(changed).toHaveLength(1);
+  expect(changed[0].prices).toEqual(replacement.prices);
+  for (const locale of ["ar-EG", "ar-MSA", "ar-Gulf", "en"] as const) {
+    const updated = publicPriceCards(changed, locale)[0].terms[0].amount;
+    expect(updated).toContain("120");
+    expect(updated).not.toEqual(publicPriceCards(offers, locale)[0].terms[0].amount);
+  }
+  await change("stop", 4);
+  expect(await readPublic()).toEqual([]);
+}
+
 // Rehearse the visitor read only inside the disposable database transaction.
 // Nothing in the install or the proposed reader grants this privilege.
 async function checkGuestPrices(doc: string) {
@@ -1697,6 +1793,7 @@ async function checkGuestPrices(doc: string) {
     const [visible] = await observer`SELECT public.package_public_prices() AS offers`;
     expect(visible.offers).toEqual([]);
     await observer`SET LOCAL ROLE NONE`;
+    await editorToPriceCards(doc);
     await observer
       .unsafe(readFileSync("drizzle/proposed/package_public_prices.rollback.sql", "utf8"))
       .simple();

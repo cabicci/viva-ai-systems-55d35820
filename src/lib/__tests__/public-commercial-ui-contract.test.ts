@@ -12,16 +12,20 @@ function source(path: string): string {
 }
 
 describe("public commercial UI contract", () => {
-  it("renders every approved catalogue plan from the canonical price source", () => {
+  it("shows only published packages and preserves free entry and family returns", () => {
     const pricing = source("src/routes/pricing.tsx");
-
     expect(pricing).toContain("pricing.plan.free.name");
-    expect(pricing).toContain("pricing.plan.pro.name");
-    expect(pricing).toContain("pricing.plan.proPlus.name");
-    expect(pricing).toContain('<PlanPrices plan="pro" />');
-    expect(pricing).toContain('<PlanPrices plan="pro_plus" />');
-    expect(pricing).toContain("pricing.compare.colProPlus");
+    expect(pricing).toContain("readPublicPrices()");
+    expect(pricing).toContain("publicPriceCards(");
+    expect(pricing).toContain("<PublicCatalogue");
+    expect(pricing).not.toMatch(
+      /PlanPrices|StripeCheckoutButtons|CommercialPurchases|pricing\.plan\.pro|pricing\.compare\./,
+    );
+    expect(pricing).toContain('"/kids/pricing"');
+    expect(pricing).toContain('"#kids"');
+  });
 
+  it("keeps previously quoted amounts consistent for the original checkout components", () => {
     expect(APPROVED_PRICES_MINOR.EG.pro.month).toBe(16_900);
     expect(APPROVED_PRICES_MINOR.EG.pro_plus.month).toBe(30_900);
 

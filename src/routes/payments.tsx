@@ -1,4 +1,5 @@
-import { packageOrderName, PackageOrderSummary } from "@/components/commerce/PackageOrderSummary";
+import { packageOrderName } from "@/lib/commerce/package-order-label";
+import { PackageOrderSummary } from "@/components/commerce/PackageOrderSummary";
 import { guardPaymentLink, parsePaymentSearch } from "@/lib/commerce/payment-links";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState } from "react";

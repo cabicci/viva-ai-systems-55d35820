@@ -1,18 +1,7 @@
-import { commerceProductLabel, formatAmount } from "@/lib/commerce/copy";
-import type { Order, PackageOrderItem } from "@/lib/commerce/contracts";
+import { formatAmount } from "@/lib/commerce/copy";
+import { packageItemNames } from "@/lib/commerce/package-order-label";
+import type { Order } from "@/lib/commerce/contracts";
 import type { SupportedLocale } from "@/lib/locale/types";
-
-function names(items: PackageOrderItem[], locale: SupportedLocale) {
-  return items.map((item) => item.names[locale] || item.name).join(locale === "en" ? ", " : "، ");
-}
-
-export function packageOrderName(order: Order, locale: SupportedLocale) {
-  if (order.package !== "catalogue") return commerceProductLabel(order.package, locale);
-  return (
-    names(order.package_summary?.items ?? [], locale) ||
-    (locale === "en" ? "Package order" : "طلب باقات")
-  );
-}
 
 export function PackageOrderSummary({ order, locale }: { order: Order; locale: SupportedLocale }) {
   const summary = order.package_summary;
@@ -48,7 +37,7 @@ export function PackageOrderSummary({ order, locale }: { order: Order; locale: S
       {cancelled.length > 0 && (
         <p>
           {english ? "Cancelled packages" : "الباقات الملغاة"} ·{" "}
-          <bdi>{names(cancelled, locale)}</bdi>
+          <bdi>{packageItemNames(cancelled, locale)}</bdi>
         </p>
       )}
     </div>

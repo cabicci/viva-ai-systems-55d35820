@@ -1,4 +1,5 @@
-import { packageOrderName, PackageOrderSummary } from "@/components/commerce/PackageOrderSummary";
+import { packageOrderName } from "@/lib/commerce/package-order-label";
+import { PackageOrderSummary } from "@/components/commerce/PackageOrderSummary";
 import { useCommandKey } from "@/lib/commerce/use-command-key";
 import { instant, dayInput, moneyToMinor } from "@/lib/commerce/admin-ui";
 import { useState, useRef } from "react";
