@@ -1565,6 +1565,32 @@ async function packageOrderTrial(buyer: string, doc: string, proof: string) {
       (await sql`SELECT billing.package_coupon_uses(${coupon})::int AS used`)[0].used;
     expect(await usesNow()).toBe(1);
     await sql`SAVEPOINT coupon_unpaid`;
+    // A late review retains the discount while a receipt remains on file.
+    // Once the order has expired without a receipt or payment, recovery
+    // and the coupon counter must both treat that attempt as closed.
+    const missingProof = randomUUID();
+    await attach(missingProof, pair);
+    await buyerContext(buyer);
+    await sql`UPDATE billing.commerce_orders SET expires_at=clock_timestamp() WHERE id=${pair}`;
+    expect(await usesNow()).toBe(1);
+    expect(await purchase()).toBe(pair);
+    await sql`SELECT set_config('request.jwt.claim.role','service_role',true)`;
+    await sql`SET LOCAL ROLE service_role`;
+    await sql`SELECT public.commerce_receipt(${buyer},'discard',
+      jsonb_build_object('order_id',${pair}::uuid,'id',${missingProof}::uuid))`;
+    await sql`SET LOCAL ROLE NONE`;
+    await buyerContext(buyer);
+    expect(await usesNow()).toBe(0);
+    await invalid(purchase, "P0001", "PACKAGE_ORDER_EXPIRED");
+    await sql`ROLLBACK TO SAVEPOINT coupon_unpaid`;
+    await actor(sql, admins[0]);
+    await command(sql, "review", { id: pair, status: "more_info", reason: "Awaiting evidence" });
+    await buyerContext(buyer);
+    expect(await usesNow()).toBe(1);
+    await sql`UPDATE billing.commerce_orders SET expires_at=clock_timestamp() WHERE id=${pair}`;
+    expect(await usesNow()).toBe(0);
+    await invalid(purchase, "P0001", "PACKAGE_ORDER_EXPIRED");
+    await sql`ROLLBACK TO SAVEPOINT coupon_unpaid`;
     const proofForCoupon = randomUUID();
     await attach(proofForCoupon, pair);
     await actor(sql, admins[0]);

@@ -60,7 +60,7 @@ BEGIN
      AND (o.review_status='cancelled' OR
        (o.expires_at<=clock_timestamp() AND
         ((o.method='stripe' AND o.review_status IN ('pending','expired'))
-         OR (o.method IN ('bank','instapay','wallet') AND o.review_status IN ('awaiting_receipt','expired','rejected')))))
+         OR (o.method IN ('bank','instapay','wallet') AND o.review_status IN ('awaiting_receipt','pending','more_info','expired','rejected')))))
      AND NOT EXISTS (SELECT FROM billing.commerce_orders x WHERE x.package_selection_id=p.selection_id AND x.id<>o.id)
    ORDER BY o.id FOR UPDATE OF o SKIP LOCKED
  LOOP
