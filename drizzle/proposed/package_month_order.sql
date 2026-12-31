@@ -1,16 +1,19 @@
--- Disposable PostgreSQL fixture only. No endpoint, price editing, or sale switch.
+-- Disposable PostgreSQL fixture only. No endpoint, price editing, or live sale.
 -- Install after the recorded account reader. The caller owns the transaction.
 ALTER TABLE billing.commerce_orders
  DROP CONSTRAINT commerce_orders_package_check,
  ADD CONSTRAINT commerce_orders_package_check CHECK(package IN
  ('pro','pro_plus','kids','technical','academic','lifetime_course','question_topup','catalogue')),
- ADD COLUMN package_selection_id uuid UNIQUE REFERENCES billing.package_confirmed_prices(selection_id),
+ ADD COLUMN package_selection_id uuid REFERENCES billing.package_confirmed_prices(selection_id),
  ADD CONSTRAINT catalogue_binding CHECK (
     (package<>'catalogue' AND package_selection_id IS NULL)
  OR (package='catalogue' AND package_selection_id IS NOT NULL
      AND commercial_purchase_id IS NULL AND group_id IS NULL AND offer_id IS NULL
      AND billing_interval='month' AND duration_days IS NULL AND requested_start IS NULL
      AND start_rule='confirmation' AND final_minor>0 AND method IN ('instapay','wallet','bank')));
+
+CREATE UNIQUE INDEX package_active_order ON billing.commerce_orders(package_selection_id)
+ WHERE package_selection_id IS NOT NULL AND review_status NOT IN ('cancelled','rejected','expired');
 
 -- A single selection fixes the buyer and the price. A customer cannot repoint
 -- a paid order or turn an older SKU into an order for these lines.
@@ -20,6 +23,16 @@ BEGIN
  IF TG_OP='UPDATE' AND NEW.package_selection_id IS DISTINCT FROM OLD.package_selection_id
  THEN RAISE EXCEPTION 'PACKAGE_SELECTION_IMMUTABLE'; END IF;
  IF NEW.package_selection_id IS NULL THEN RETURN NEW; END IF;
+ IF TG_OP='UPDATE' THEN
+   -- Account erasure clears contact and parameters together. It never
+   -- changes the payer, the selection, the method or the amount.
+   IF ROW(NEW.user_id,NEW.original_minor,NEW.final_minor,NEW.currency,NEW.method)
+      IS DISTINCT FROM ROW(OLD.user_id,OLD.original_minor,OLD.final_minor,OLD.currency,OLD.method)
+      OR (NEW.recipient_email IS DISTINCT FROM OLD.recipient_email
+          AND (NEW.recipient_email IS DISTINCT FROM '' OR NEW.parameters IS DISTINCT FROM '{}'::jsonb))
+   THEN RAISE EXCEPTION 'PACKAGE_ORDER_MISMATCH'; END IF;
+   RETURN NEW;
+ END IF;
  IF NOT EXISTS (
     SELECT FROM billing.package_selections s
     JOIN billing.package_confirmed_prices p ON p.selection_id=s.id
@@ -37,7 +50,7 @@ BEGIN
 END $bind$;
 REVOKE ALL ON FUNCTION billing.check_package_month_order() FROM PUBLIC,anon,authenticated,service_role;
 CREATE TRIGGER package_month_order_guard BEFORE INSERT OR UPDATE OF package_selection_id,user_id,
- recipient_email,original_minor,final_minor,currency ON billing.commerce_orders
+ recipient_email,original_minor,final_minor,currency,method ON billing.commerce_orders
  FOR EACH ROW EXECUTE FUNCTION billing.check_package_month_order();
 
 ALTER FUNCTION billing.commerce_activate(uuid) RENAME TO commerce_activate_previous;
@@ -52,7 +65,7 @@ BEGIN
  IF o.review_status<>'confirmed' OR o.user_id IS NULL THEN RETURN NULL; END IF;
  PERFORM billing.commerce_assert_identity(o.user_id);
  PERFORM billing.commercial_lock(o.user_id);
- IF o.confirmed_at IS NULL OR o.confirmed_at>=o.expires_at
+ IF o.recipient_email='' OR o.confirmed_at IS NULL OR o.confirmed_at>=o.expires_at
     OR billing.commercial_account_allowed(o.user_id) IS NOT TRUE
     OR NOT EXISTS (SELECT FROM billing.package_confirmed_prices p
        JOIN billing.package_selections s ON s.id=p.selection_id
@@ -84,3 +97,78 @@ BEGIN
  RETURN o.id;
 END $activate$;
 REVOKE ALL ON FUNCTION billing.commerce_activate(uuid) FROM PUBLIC,anon,authenticated,service_role;
+
+-- Private entry point. Only the test service owner can call it, and only
+-- while carrying the authenticated buyer's identity. The price is never input.
+CREATE TABLE billing.package_order_control(
+ singleton boolean PRIMARY KEY DEFAULT true CHECK(singleton),enabled boolean NOT NULL DEFAULT false
+);
+ALTER TABLE billing.package_order_control ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON billing.package_order_control FROM PUBLIC,anon,authenticated,service_role;
+INSERT INTO billing.package_order_control(singleton) VALUES(true);
+
+CREATE FUNCTION billing.prepare_package_month_order(choice uuid, rail text, request_id uuid)
+RETURNS uuid LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $prepare$
+DECLARE
+ buyer_id uuid := auth.uid();
+ email_address text;
+ key_text text;
+ prior billing.commerce_orders%ROWTYPE;
+ channel billing.commerce_methods%ROWTYPE;
+ denomination text;
+ due bigint;
+ gross bigint;
+ order_id uuid;
+BEGIN
+ IF buyer_id IS NULL OR choice IS NULL OR request_id IS NULL OR rail IS NULL
+ THEN RAISE EXCEPTION 'PACKAGE_ORDER_UNAVAILABLE'; END IF;
+ key_text:=buyer_id::text||':'||request_id::text;
+ PERFORM pg_advisory_xact_lock(hashtextextended('commerce-key:'||key_text,0));
+ PERFORM billing.commercial_lock(buyer_id);
+ email_address:=billing.commerce_assert_identity(buyer_id);
+ IF billing.commercial_account_allowed(buyer_id) IS NOT TRUE
+ THEN RAISE EXCEPTION 'PACKAGE_ORDER_UNAVAILABLE'; END IF;
+ PERFORM pg_advisory_xact_lock(213,hashtext(choice::text));
+ SELECT * INTO prior FROM billing.commerce_orders WHERE request_key=key_text;
+ IF FOUND THEN
+   IF prior.user_id IS DISTINCT FROM buyer_id OR prior.package_selection_id IS DISTINCT FROM choice
+      OR prior.method IS DISTINCT FROM rail OR prior.recipient_email=''
+   THEN RAISE EXCEPTION 'COMMERCE_RETRY_CONFLICT'; END IF;
+   RETURN prior.id;
+ END IF;
+ SELECT * INTO prior FROM billing.commerce_orders WHERE package_selection_id=choice
+    AND review_status NOT IN ('cancelled','rejected','expired');
+ IF FOUND THEN
+   IF prior.user_id IS DISTINCT FROM buyer_id OR prior.recipient_email=''
+   THEN RAISE EXCEPTION 'PACKAGE_ORDER_UNAVAILABLE'; END IF;
+   IF prior.method IS DISTINCT FROM rail THEN RAISE EXCEPTION 'PACKAGE_ORDER_EXISTS'; END IF;
+   RETURN prior.id;
+ END IF;
+ PERFORM 1 FROM billing.commerce_control a JOIN billing.package_order_control b USING(singleton)
+   WHERE a.singleton AND a.enabled AND b.enabled FOR SHARE OF a,b;
+ IF NOT FOUND THEN RAISE EXCEPTION 'PACKAGE_SALES_PAUSED'; END IF;
+ SELECT CASE s.region WHEN 'EG' THEN 'EGP' WHEN 'INTL' THEN 'USD' END,p.total_minor,
+        (SELECT sum((x->>'original')::bigint) FROM jsonb_array_elements(p.terms) x)
+ INTO denomination,due,gross FROM billing.package_selections s
+ JOIN billing.package_confirmed_prices p ON p.selection_id=s.id
+ JOIN billing.package_quotes q ON q.id=s.id AND q.buyer=s.buyer AND q.region=s.region
+ WHERE s.buyer=buyer_id AND s.id=choice AND q.shown_minor=p.total_minor
+   AND q.expires_at>clock_timestamp() FOR UPDATE OF s,q;
+ IF NOT FOUND OR due<=0 OR EXISTS (SELECT FROM billing.package_activations WHERE selection_id=choice)
+    OR EXISTS (SELECT FROM billing.package_chosen_terms t WHERE t.selection_id=choice
+       AND (t.term<>'month' OR billing.package_recipient_ok(buyer_id,t.beneficiary,t.document) IS NOT TRUE
+        OR (billing.package_is_family(t.document) AND billing.package_family_active(buyer_id))))
+ THEN RAISE EXCEPTION 'PACKAGE_ORDER_UNAVAILABLE'; END IF;
+ SELECT * INTO channel FROM billing.commerce_methods WHERE code=rail FOR SHARE;
+ IF NOT FOUND OR channel.code NOT IN ('instapay','wallet','bank') OR NOT channel.enabled
+    OR nullif(btrim(channel.destination),'') IS NULL OR nullif(btrim(channel.instructions),'') IS NULL
+    OR (denomination=ANY(channel.currencies)) IS NOT TRUE
+ THEN RAISE EXCEPTION 'COMMERCE_METHOD_UNAVAILABLE'; END IF;
+ INSERT INTO billing.commerce_orders(user_id,recipient_email,package,billing_interval,
+    original_minor,final_minor,currency,method,instructions_snapshot,request_key,parameters,package_selection_id)
+ VALUES(buyer_id,email_address,'catalogue','month',gross,due,denomination,channel.code,
+    to_jsonb(channel),key_text,jsonb_build_object('selection',choice,'method',channel.code),choice)
+ RETURNING id INTO order_id;
+ RETURN order_id;
+END $prepare$;
+REVOKE ALL ON FUNCTION billing.prepare_package_month_order(uuid,text,uuid) FROM PUBLIC,anon,authenticated,service_role;

@@ -5,6 +5,8 @@ BEGIN
  IF EXISTS (SELECT FROM billing.commerce_orders WHERE package_selection_id IS NOT NULL)
  THEN RAISE EXCEPTION 'PACKAGE_ORDERS_PRESENT'; END IF;
 END $check$;
+DROP FUNCTION billing.prepare_package_month_order(uuid,text,uuid);
+DROP TABLE billing.package_order_control;
 DROP FUNCTION billing.commerce_activate(uuid);
 ALTER FUNCTION billing.commerce_activate_previous(uuid) RENAME TO commerce_activate;
 DROP TRIGGER package_month_order_guard ON billing.commerce_orders;

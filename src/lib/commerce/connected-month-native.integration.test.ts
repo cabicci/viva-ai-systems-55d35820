@@ -43,6 +43,11 @@ async function checked(stage: string, run: () => Promise<void>) {
     await run();
   } catch (error) {
     if (error instanceof Error && error.name === "AssertionError") throw error;
+    if (
+      error instanceof Error &&
+      /^Monthly native package order [A-Z0-9_]{4,24}$/.test(error.message)
+    )
+      throw error;
     const code = (error as { code?: unknown } | null)?.code;
     const reason = typeof code === "string" && /^[A-Z0-9_]{4,24}$/.test(code) ? code : "FAILED";
     throw new Error(`Monthly native ${stage} ${reason}`);
@@ -931,11 +936,11 @@ async function methodRace(cardFirst: boolean) {
 }
 
 // Exercise the real manual confirmation command in a rolled-back PostgreSQL
-// transaction. Only the privileged fixture inserts an order. No sale endpoint.
+// transaction. Use the private order command with synthetic buyers. No sale endpoint.
 async function packageOrderTrial(buyer: string, doc: string, proof: string) {
   const sql = observer;
   const sid = randomUUID(),
-    id = randomUUID(),
+    probe = randomUUID(),
     second = randomUUID();
   const source = (suffix: string) =>
     readFileSync("drizzle/proposed/package_month_order" + suffix + ".sql", "utf8");
@@ -943,9 +948,9 @@ async function packageOrderTrial(buyer: string, doc: string, proof: string) {
     (
       await sql`SELECT pg_get_functiondef('billing.commerce_activate(uuid)'::regprocedure) AS def`
     )[0].def;
-  const invalid = async (run: () => Promise<unknown>, expected: string) => {
+  const invalid = async (run: () => Promise<unknown>, expected: string, message?: string) => {
     await sql`SAVEPOINT invalid_order`;
-    await expect(run()).rejects.toMatchObject({ code: expected });
+    await expect(run()).rejects.toMatchObject({ code: expected, ...(message ? { message } : {}) });
     await sql`ROLLBACK TO SAVEPOINT invalid_order`;
     await sql`RELEASE SAVEPOINT invalid_order`;
   };
@@ -975,9 +980,66 @@ async function packageOrderTrial(buyer: string, doc: string, proof: string) {
       (id,user_id,recipient_email,package,billing_interval,original_minor,final_minor,currency,method,request_key,parameters,package_selection_id)
       SELECT ${orderId},id,lower(email),'catalogue','month',18000,${total},'EGP','instapay',
       id::text||':'||${randomUUID()}::text,'{}',${sid} FROM auth.users WHERE id=${owner}`;
-    await invalid(() => bind(buyer, 17999, id), "P0001");
-    await invalid(() => bind(students[0], 18000, id), "P0001");
-    await bind(buyer, amount.due, id);
+    await invalid(() => bind(buyer, 17999, probe), "P0001");
+    await invalid(() => bind(students[0], 18000, probe), "P0001");
+    const key = randomUUID();
+    const prepare = async (method = "instapay", request: string = key, selection: string = sid) => {
+      const [order] =
+        await sql`SELECT billing.prepare_package_month_order(${selection},${method},${request}) AS id`;
+      return order.id as string;
+    };
+    const buyerContext = async (uid: string) => {
+      await actor(sql, uid);
+      await sql`SET LOCAL ROLE NONE`;
+    };
+    await actor(sql, buyer);
+    await invalid(() => prepare(), "42501");
+    await sql`SET LOCAL ROLE NONE`;
+    await invalid(() => prepare(), "P0001", "PACKAGE_SALES_PAUSED");
+    await sql`UPDATE billing.package_order_control SET enabled=true WHERE singleton`;
+    await sql`UPDATE billing.commerce_control SET enabled=false WHERE singleton`;
+    await invalid(() => prepare(), "P0001", "PACKAGE_SALES_PAUSED");
+    await sql`UPDATE billing.commerce_control SET enabled=true WHERE singleton`;
+    await buyerContext(students[0]);
+    await invalid(() => prepare(), "P0001", "PACKAGE_ORDER_UNAVAILABLE");
+    await buyerContext(buyer);
+    await invalid(() => prepare("paymob"), "P0001", "COMMERCE_METHOD_UNAVAILABLE");
+    await sql`SAVEPOINT disabled_method`;
+    await sql`UPDATE billing.commerce_methods SET enabled=false WHERE code='instapay'`;
+    await invalid(() => prepare(), "P0001", "COMMERCE_METHOD_UNAVAILABLE");
+    await sql`UPDATE billing.commerce_methods SET enabled=true,currencies=ARRAY['USD'] WHERE code='instapay'`;
+    await invalid(() => prepare(), "P0001", "COMMERCE_METHOD_UNAVAILABLE");
+    await sql`ROLLBACK TO SAVEPOINT disabled_method`;
+    await sql`SAVEPOINT stale_quote`;
+    await sql`UPDATE billing.package_quotes SET created_at=now()-interval '1 hour', expires_at=now()-interval '1 minute' WHERE id=${sid}`;
+    await invalid(() => prepare(), "P0001", "PACKAGE_ORDER_UNAVAILABLE");
+    await sql`ROLLBACK TO SAVEPOINT stale_quote`;
+    const [before] =
+      await sql`SELECT count(*)::int AS total FROM billing.commerce_orders WHERE package_selection_id=${sid}`;
+    expect(before.total).toBe(0);
+    const firstKey = randomUUID();
+    const cancelled = await prepare("instapay", firstKey);
+    await sql`UPDATE billing.commerce_orders SET review_status='cancelled' WHERE id=${cancelled}`;
+    const id = await prepare();
+    expect(id).not.toBe(cancelled);
+    expect(await prepare("instapay", firstKey)).toBe(cancelled);
+    const [saved] = await sql`SELECT user_id=${buyer} AND package_selection_id=${sid}
+       AND original_minor=18000 AND final_minor=18000 AND currency='EGP'
+       AND method='instapay' AND instructions_snapshot->>'destination'='Synthetic fixture'
+       AND review_status='awaiting_receipt' AS matched FROM billing.commerce_orders WHERE id=${id}`;
+    expect(saved.matched).toBe(true);
+    await invalid(() => prepare("bank"), "P0001", "COMMERCE_RETRY_CONFLICT");
+    await invalid(() => prepare("instapay", key, randomUUID()), "P0001", "COMMERCE_RETRY_CONFLICT");
+    await invalid(() => prepare("bank", randomUUID()), "P0001", "PACKAGE_ORDER_EXISTS");
+    await invalid(
+      () =>
+        sql`UPDATE billing.commerce_orders SET recipient_email='other@example.test' WHERE id=${id}`,
+      "P0001",
+      "PACKAGE_ORDER_MISMATCH",
+    );
+    expect(await prepare("instapay", randomUUID())).toBe(id);
+    await sql`UPDATE billing.package_order_control SET enabled=false WHERE singleton`;
+    expect(await prepare()).toBe(id);
     await invalid(() => bind(buyer, amount.due, randomUUID()), "23505");
     await invalid(() => sql.unsafe(source(".rollback")).simple(), "P0001");
     const status = async () =>
@@ -1008,6 +1070,9 @@ async function packageOrderTrial(buyer: string, doc: string, proof: string) {
     expect(await status()).toEqual(empty);
     await confirm(funds(7000));
     expect(await status()).toEqual({ ...empty, allocations: 1 });
+    const [partial] =
+      await sql`SELECT review_status='pending' AS pending FROM billing.commerce_orders WHERE id=${id}`;
+    expect(partial.pending).toBe(true);
     const rest = funds(11000);
     await sql`SAVEPOINT late_failure`;
     await sql
@@ -1030,6 +1095,19 @@ async function packageOrderTrial(buyer: string, doc: string, proof: string) {
     const [again] = await sql`SELECT billing.commerce_activate(${id}) AS id`;
     expect(again.id).toBe(id);
     expect(await status()).toEqual({ ...empty, lines: 2, allocations: 2 });
+    // Exercise the existing retention writer, not a simplified UPDATE.
+    await sql`SELECT set_config('request.jwt.claim.role','service_role',true),set_config('request.jwt.claim.sub',${buyer},true)`;
+    await sql`UPDATE billing.account_deletion_control SET enabled=true,financial_retention_reference='synthetic-finance',
+       crm_retention_reference='synthetic-crm',responder_reference='synthetic-owner',release_reference='synthetic-release'`;
+    await sql`INSERT INTO billing.account_deletion_requests(user_id) VALUES (${buyer})`;
+    const [claim] = await sql`SELECT public.lc09_claim_deletion(${buyer})->>'lease_token' AS token`;
+    expect(typeof claim.token).toBe("string");
+    await sql`SELECT public.lc09_advance_deletion(${buyer},${claim.token}::uuid,'provider_reconciled')`;
+    await sql`SELECT public.lc09_advance_deletion(${buyer},${claim.token}::uuid,'learner_erased')`;
+    const [retained] =
+      await sql`SELECT count(*)::int AS orders, bool_and(recipient_email='' AND parameters='{}'::jsonb) AS hidden
+      FROM billing.commerce_orders WHERE package_selection_id=${sid}`;
+    expect(retained).toEqual({ orders: 2, hidden: true });
   } finally {
     await sql`ROLLBACK`;
   }
