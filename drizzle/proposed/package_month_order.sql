@@ -23,12 +23,101 @@ CREATE UNIQUE INDEX package_stripe_session ON billing.commerce_provider_referenc
 CREATE UNIQUE INDEX package_stripe_event ON billing.commerce_provider_references(event_id)
  WHERE provider='stripe' AND event_id IS NOT NULL;
 
+-- Only a proven end to a reservation can release a limited coupon.
+-- Never rewrite prices, allocations or the record of the original confirmation.
+CREATE TABLE billing.package_coupon_releases (
+ selection_id uuid PRIMARY KEY REFERENCES billing.package_confirmed_prices(selection_id),
+ order_id uuid NOT NULL UNIQUE REFERENCES billing.commerce_orders(id),
+ refund_id uuid NOT NULL UNIQUE REFERENCES billing.commerce_refunds(id),
+ recorded_at timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+ALTER TABLE billing.package_coupon_releases ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON billing.package_coupon_releases FROM PUBLIC,anon,authenticated,service_role;
+CREATE TRIGGER immutable_coupon_release BEFORE UPDATE OR DELETE OR TRUNCATE ON billing.package_coupon_releases
+ FOR EACH STATEMENT EXECUTE FUNCTION billing.package_editor_immutable();
+
+-- A price is immutable. Releasing a reservation must not erase the old price.
+-- Quote and acceptance share this count. Acceptance also holds lock 214 for the coupon.
+CREATE FUNCTION billing.package_coupon_uses(coupon uuid) RETURNS bigint
+LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path='' AS $uses$
+DECLARE
+ total bigint;
+ candidate record;
+BEGIN
+ SELECT count(*) INTO total FROM billing.package_confirmed_prices price
+ WHERE price.coupon_id=coupon AND NOT EXISTS (
+   SELECT FROM billing.package_coupon_releases released WHERE released.selection_id=price.selection_id
+ );
+ -- Count each selection once. An order being reviewed or bound in another
+ -- transaction stays reserved. Check its evidence again AFTER locking it.
+ FOR candidate IN
+   SELECT o.id,o.package_selection_id AS sid
+   FROM billing.package_confirmed_prices p
+   JOIN billing.commerce_orders o ON o.package_selection_id=p.selection_id
+   JOIN billing.package_deals d ON d.id=p.coupon_id AND d.revision=p.coupon_revision
+   WHERE p.coupon_id=coupon AND p.total_minor>0 AND d.bps<10000 AND d.kind='coupon'
+     AND NOT EXISTS(SELECT FROM billing.package_coupon_releases released WHERE released.selection_id=p.selection_id)
+     AND (o.review_status='cancelled' OR
+       (o.expires_at<=clock_timestamp() AND
+        ((o.method='stripe' AND o.review_status IN ('pending','expired'))
+         OR (o.method IN ('bank','instapay','wallet') AND o.review_status IN ('awaiting_receipt','expired','rejected')))))
+     AND NOT EXISTS (SELECT FROM billing.commerce_orders x WHERE x.package_selection_id=p.selection_id AND x.id<>o.id)
+   ORDER BY o.id FOR UPDATE OF o SKIP LOCKED
+ LOOP
+   IF NOT EXISTS (SELECT FROM billing.commerce_receipts r WHERE r.order_id=candidate.id)
+      AND NOT EXISTS (SELECT FROM billing.commerce_allocations a WHERE a.order_id=candidate.id)
+      AND NOT EXISTS (SELECT FROM billing.commerce_provider_references f WHERE f.order_id=candidate.id
+        AND NOT (f.provider='stripe' AND f.state='expired_unpaid' AND f.verified_at IS NOT NULL
+                 AND f.payment_id IS NULL AND f.event_id IS NULL))
+      AND NOT EXISTS (SELECT FROM billing.commerce_audit a WHERE a.target_id=candidate.id
+        AND a.action='package_stripe_review')
+      AND NOT EXISTS (SELECT FROM billing.package_activations g WHERE g.selection_id=candidate.sid)
+      AND NOT EXISTS (SELECT FROM billing.commerce_orders x WHERE x.package_selection_id=candidate.sid AND x.id<>candidate.id)
+   THEN total:=total-1; END IF;
+ END LOOP;
+ RETURN total;
+END $uses$;
+REVOKE ALL ON FUNCTION billing.package_coupon_uses(uuid) FROM PUBLIC,anon,authenticated,service_role;
+
+DO $coupon_count$
+DECLARE
+ x record;
+ original text;
+ replacement text;
+ old_def text;
+ next_def text;
+ prior_owner oid;
+ prior_acl aclitem[];
+BEGIN
+ FOR x IN SELECT * FROM (VALUES
+  ('billing.package_pricing_context(uuid,uuid[],text,jsonb,text)'::regprocedure,'(SELECT count(*) FROM billing.package_confirmed_prices z WHERE z.coupon_id=d.id)'),
+  ('billing.confirm_package_price(uuid,uuid,text,uuid[],jsonb)'::regprocedure,'(SELECT count(*) FROM billing.package_confirmed_prices WHERE coupon_id=d.id)')
+ ) AS changes(target,base)
+ LOOP
+   original:=x.base;
+   replacement:='billing.package_coupon_uses(d.id)';
+   SELECT pg_get_functiondef(oid),proowner,proacl INTO STRICT old_def,prior_owner,prior_acl
+     FROM pg_proc WHERE oid=x.target AND NOT prosecdef;
+   next_def:=replace(old_def,original,replacement);
+   IF length(old_def)-length(replace(old_def,original,''))<>length(original)
+      OR strpos(old_def,replacement)>0
+   THEN RAISE EXCEPTION 'PACKAGE_COUPON_BASELINE'; END IF;
+   EXECUTE next_def;
+   IF NOT EXISTS (SELECT FROM pg_proc WHERE oid=x.target AND NOT prosecdef AND proowner=prior_owner
+     AND proacl IS NOT DISTINCT FROM prior_acl AND pg_get_functiondef(oid)=next_def)
+   THEN RAISE EXCEPTION 'PACKAGE_COUPON_ACCESS'; END IF;
+ END LOOP;
+END $coupon_count$;
+
 -- Preserve the existing receipt procedure and its exact owner/ACL.
 DO $guard_receipt$
 DECLARE
   target regprocedure:='public.commerce_receipt(uuid,text,jsonb)'::regprocedure;
   marker text:=$anchor$IF p_action='read' THEN RETURN$anchor$;
   guarded text:=$anchor$IF o.method='stripe' THEN RAISE EXCEPTION 'CARD_RECEIPT_FORBIDDEN' USING ERRCODE='42501'; END IF;
+ IF o.package_selection_id IS NOT NULL AND p_action IN ('authorize','attach')
+    AND o.review_status NOT IN ('confirmed','refunded') AND o.expires_at<=clock_timestamp()
+ THEN RAISE EXCEPTION 'COMMERCE_RECEIPT_ORDER_CLOSED'; END IF;
  IF p_action='read' THEN RETURN$anchor$;
   body text:=pg_get_functiondef(target);
   changed text:=replace(body,marker,guarded);
@@ -238,6 +327,7 @@ DECLARE
  market_code text;
  permitted uuid[];
  key_text text;
+ recovery_until timestamptz;
  prior billing.commerce_orders%ROWTYPE;
  channel billing.commerce_methods%ROWTYPE;
  denomination text;
@@ -270,6 +360,14 @@ BEGIN
    END IF;
  END IF;
  IF prior.id IS NOT NULL THEN
+   IF path_titles IS NULL AND prior.request_key IS DISTINCT FROM key_text
+   THEN RAISE EXCEPTION 'COMMERCE_RETRY_CONFLICT'; END IF;
+   -- An open card session can still report a timely payment after order expiry.
+   -- Recovery may locate that order, but must never initiate a replacement.
+   IF path_titles IS NULL AND prior.method='stripe' AND prior.review_status IN ('pending','expired','cancelled')
+      AND EXISTS (SELECT FROM billing.commerce_provider_references r
+        WHERE r.provider='stripe' AND r.order_id=prior.id AND r.state='open' AND r.payment_id IS NULL)
+   THEN RETURN prior.id; END IF;
    -- Keep rejected transfers available for a replacement receipt. A stale
    -- empty attempt must not display a destination or extend the old quote.
    IF prior.review_status NOT IN ('cancelled','confirmed','refunded')
@@ -279,6 +377,23 @@ BEGIN
    THEN RAISE EXCEPTION 'PACKAGE_ORDER_EXPIRED'; END IF;
    RETURN prior.id;
  END IF;
+ -- Explicit SQL NULL is lookup only. Omitted titles still default to [] on a new order.
+ -- The original request and this lookup hold the same buyer, key and quote locks.
+ IF path_titles IS NULL THEN
+   SELECT expires_at INTO recovery_until FROM billing.package_quotes
+     WHERE id=choice AND buyer=buyer_id AND shown_minor>0 FOR UPDATE;
+   IF recovery_until>clock_timestamp() THEN
+     RAISE EXCEPTION 'PACKAGE_ATTEMPT_PENDING'
+       USING DETAIL=floor(extract(epoch FROM recovery_until)*1000)::bigint::text;
+   END IF;
+   RAISE EXCEPTION 'PACKAGE_ATTEMPT_CLOSED';
+ END IF;
+ -- Never revive an abandoned discounted selection with a different key.
+ -- The earlier key still leads to its own history. A new quote rechecks the limit.
+ IF EXISTS (SELECT FROM billing.commerce_orders old_order
+   JOIN billing.package_confirmed_prices price ON price.selection_id=old_order.package_selection_id
+   WHERE price.selection_id=choice AND price.coupon_id IS NOT NULL AND old_order.review_status='cancelled')
+ THEN RAISE EXCEPTION 'PACKAGE_ORDER_UNAVAILABLE'; END IF;
  PERFORM 1 FROM billing.commerce_control a JOIN billing.package_order_control b USING(singleton)
    WHERE a.singleton AND a.enabled AND b.enabled FOR SHARE OF a,b;
  IF NOT FOUND THEN RAISE EXCEPTION 'PACKAGE_SALES_PAUSED'; END IF;

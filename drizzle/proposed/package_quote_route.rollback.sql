@@ -1,3 +1,4 @@
+DROP FUNCTION public.package_stripe_unpaid(uuid,uuid,text,bigint,text,timestamptz);
 DROP FUNCTION public.package_stripe_paid(uuid,uuid,text,text,text,text,bigint,text,timestamptz);
 DROP FUNCTION public.package_bind_stripe(uuid,uuid,text,bigint,text);
 DROP FUNCTION public.package_stripe_order(uuid,uuid,jsonb);

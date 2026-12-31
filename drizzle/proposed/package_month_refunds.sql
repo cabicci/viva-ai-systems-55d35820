@@ -12,6 +12,7 @@ CREATE TABLE billing.package_returned_lines (
  source_line uuid PRIMARY KEY REFERENCES billing.package_activations(source_line),
  order_id uuid NOT NULL REFERENCES billing.commerce_orders(id),
  refund_id uuid NOT NULL REFERENCES billing.commerce_refunds(id),
+ before_service boolean NOT NULL,
  recorded_at timestamptz NOT NULL DEFAULT clock_timestamp()
 );
 ALTER TABLE billing.package_returned_lines ENABLE ROW LEVEL SECURITY;
@@ -107,11 +108,32 @@ BEGIN
        AND NOT EXISTS(SELECT FROM billing.package_returned_lines z WHERE z.source_line=prior.source_line)
        AND prior.beneficiary=person.beneficiary
        AND prior.scope_key=p.scope_key AND (prior.activated_at,prior.source_line)<(next_a.activated_at,next_a.source_line));
- INSERT INTO billing.package_returned_lines(source_line,order_id,refund_id)
-   SELECT a.source_line,o.id,NEW.id FROM billing.package_activations a
+ INSERT INTO billing.package_returned_lines(source_line,order_id,refund_id,before_service)
+   SELECT a.source_line,o.id,NEW.id,
+      coalesce((SELECT bool_and(p.starts_at IS NOT NULL AND NOT p.permanent AND p.starts_at>clock_timestamp())
+        FROM billing.package_periods(o.user_id,t.beneficiary) p WHERE p.source_line=t.source_line),false)
+   FROM billing.package_activations a
+   JOIN billing.package_chosen_terms t ON t.selection_id=a.selection_id AND t.source_line=a.source_line
    WHERE a.selection_id=o.package_selection_id
      AND (refunded=o.final_minor OR a.source_line=requested)
      AND NOT EXISTS(SELECT FROM billing.package_returned_lines z WHERE z.source_line=a.source_line);
+ -- A refunded renewal can release the coupon only before *every* covered
+ -- service has started. Capture this while the original calendar still exists.
+ IF refunded=o.final_minor
+   AND NOT EXISTS(SELECT FROM billing.commerce_refunds r WHERE r.order_id=o.id AND r.reason='stripe_lost')
+   AND EXISTS(SELECT FROM billing.package_confirmed_prices cp
+       JOIN billing.package_deals d ON d.id=cp.coupon_id AND d.revision=cp.coupon_revision
+       WHERE cp.selection_id=o.package_selection_id AND cp.total_minor>0 AND d.kind='coupon' AND d.bps<10000)
+   AND EXISTS(SELECT FROM billing.package_chosen_terms t WHERE t.selection_id=o.package_selection_id)
+   AND NOT EXISTS (
+     SELECT FROM billing.package_chosen_terms t
+     LEFT JOIN billing.package_returned_lines z ON z.source_line=t.source_line AND z.order_id=o.id
+     WHERE t.selection_id=o.package_selection_id AND z.before_service IS NOT TRUE
+   )
+ THEN
+   INSERT INTO billing.package_coupon_releases(selection_id,order_id,refund_id)
+   VALUES(o.package_selection_id,o.id,NEW.id);
+ END IF;
  RETURN NULL;
 END $apply$;
 REVOKE ALL ON FUNCTION billing.package_apply_refund() FROM PUBLIC,anon,authenticated,service_role;

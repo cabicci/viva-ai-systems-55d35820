@@ -1,7 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { LiveDeps } from "../../billing/live/stripe-live";
 import { packageMarket } from "./package-market.server";
-import { openPackageCheckout, packageCardAvailable } from "./package-checkout.server";
+import {
+  expiredWithoutPayment,
+  recordExpiredPackage,
+  openPackageCheckout,
+  packageCardAvailable,
+} from "./package-checkout.server";
 
 const flags = vi.hoisted(() => ({ paused: false }));
 vi.mock("../purchase-policy", () => ({
@@ -101,6 +106,121 @@ describe("package checkout, with a simulated provider only", () => {
     ).toBe("EG");
   });
 
+  it("only releases a verified expired unpaid card, including a declined or cancelled attempt", async () => {
+    const f = fixture();
+    const request = new Request("https://masaarat.ai/pricing", {
+      headers: { Origin: "https://masaarat.ai" },
+    });
+    const evidence = { ...f.order, session: id, unresolved: true };
+    const closed = { ...f.session, status: "expired", payment_intent: null, url: null };
+    const status = async (session: unknown, intent?: unknown, req = request) => {
+      const reads: string[] = [];
+      const result = await expiredWithoutPayment(req, buyer, evidence, {
+        stripe: async <T>(path: string, options?: Parameters<LiveDeps["stripe"]>[1]) => {
+          reads.push((options?.method ?? "GET") + " " + path);
+          if (path === "/checkout/sessions/" + id) return session as T;
+          if (path === "/payment_intents/pi_fake") return intent as T;
+          throw new Error("unexpected");
+        },
+      });
+      return { result, reads };
+    };
+    flags.paused = true;
+    expect(await status(closed)).toEqual({ result: false, reads: [] });
+    vi.setSystemTime(expiry * 1000 + 1);
+    expect(await status(closed, undefined, new Request("https://preview.invalid/"))).toEqual({
+      result: false,
+      reads: [],
+    });
+    const sessionRead = "GET /checkout/sessions/" + id;
+    expect(await status(closed)).toEqual({ result: true, reads: [sessionRead] });
+    for (const bad of [
+      { status: "complete" },
+      { status: "open" },
+      { payment_status: "paid" },
+      { payment_intent: undefined },
+      { payment_intent: "bad" },
+      { currency: "usd" },
+      { amount_total: 1 },
+      { id: "cs_live_other" },
+      { livemode: false },
+      { metadata: { ...closed.metadata, masaarat_package_buyer: target } },
+      { client_reference_id: buyer },
+      { expires_at: expiry + 1 },
+    ]) {
+      expect(await status({ ...closed, ...bad })).toEqual({ result: false, reads: [sessionRead] });
+    }
+    const bound = { ...closed, payment_intent: "pi_fake" };
+    const rejected = {
+      object: "payment_intent",
+      id: "pi_fake",
+      livemode: true,
+      metadata: closed.metadata,
+      amount: 12345,
+      currency: "egp",
+      amount_received: 0,
+      amount_capturable: 0,
+      status: "requires_payment_method",
+    };
+    const reads = [sessionRead, "GET /payment_intents/pi_fake"];
+    for (const state of ["requires_payment_method", "canceled"])
+      expect(await status(bound, { ...rejected, status: state })).toEqual({ result: true, reads });
+    for (const bad of [
+      { status: "succeeded" },
+      { status: "processing" },
+      { status: "requires_action" },
+      { status: "requires_capture" },
+      { amount_received: 1 },
+      { amount_capturable: 1 },
+      { metadata: {} },
+      { id: "pi_wrong" },
+      { amount: 1 },
+    ]) {
+      expect(await status(bound, { ...rejected, ...bad })).toEqual({ result: false, reads });
+    }
+    expect(
+      await expiredWithoutPayment(request, buyer, evidence, {
+        stripe: async () => {
+          throw new Error("offline");
+        },
+      }),
+    ).toBe(false);
+    expect(f.create).not.toHaveBeenCalled();
+    expect(f.bind).not.toHaveBeenCalled();
+  });
+  it("records only a verified expiry through the service, never a charge or a second session", async () => {
+    const f = fixture();
+    flags.paused = true;
+    const request = new Request("https://masaarat.ai/pricing", {
+      headers: { Origin: "https://masaarat.ai" },
+    });
+    const evidence = { ...f.order, session: id, unresolved: true };
+    vi.setSystemTime(expiry * 1000 + 1);
+    const expireWithProof = vi
+      .fn<(...args: unknown[]) => Promise<boolean>>()
+      .mockResolvedValue(false);
+    const deps = {
+      stripe: f.deps.stripe,
+      rpc: async <T>(name: string, args: Record<string, unknown>) =>
+        (await expireWithProof(name, args)) as T,
+    };
+    expect(await recordExpiredPackage(request, buyer, evidence, deps)).toBe(false);
+    expect(expireWithProof).not.toHaveBeenCalled();
+    Object.assign(f.session, { payment_intent: null, status: "expired", url: null });
+    expect(await recordExpiredPackage(request, buyer, evidence, deps)).toBe(false);
+    expect(expireWithProof).toHaveBeenCalledWith("package_stripe_unpaid", {
+      buyer,
+      target,
+      checkout: id,
+      amount: 12345,
+      denomination: "EGP",
+      cutoff: f.order.expires,
+    });
+    expireWithProof.mockResolvedValueOnce(true);
+    expect(await recordExpiredPackage(request, buyer, evidence, deps)).toBe(true);
+    expect(f.bind).not.toHaveBeenCalled();
+    expect(f.create).not.toHaveBeenCalled();
+  });
   it("checks card readiness without creating an order or contacting Stripe", async () => {
     const f = fixture();
     const request = new Request("https://masaarat.ai/", {

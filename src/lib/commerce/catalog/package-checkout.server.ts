@@ -39,6 +39,94 @@ export async function packageCardAvailable(request: Request, deps: LiveDeps) {
   }
 }
 
+// Shared identity checks, separate allowed states for opening and for recovery.
+function sameSession(order: z.infer<typeof snapshot>, buyer: string, session: string) {
+  return z.object({
+    id: z.literal(session),
+    object: z.literal("checkout.session"),
+    mode: z.literal("payment"),
+    livemode: z.literal(true),
+    client_reference_id: z.literal(order.order),
+    metadata: z.object({
+      masaarat_package_order: z.literal(order.order),
+      masaarat_package_buyer: z.literal(buyer),
+    }),
+    amount_total: z.literal(order.amount),
+    amount_subtotal: z.literal(order.amount),
+    currency: z.literal(order.currency.toLowerCase()),
+    expires_at: z.literal(Math.floor(Date.parse(order.expires) / 1000)),
+    payment_method_types: z.tuple([z.literal("card")]),
+  });
+}
+
+// Read the bound session only. A late webhook still owns all activation decisions.
+// Failure, a pending payment or any mismatch must keep the attempt recoverable.
+export async function expiredWithoutPayment(
+  request: Request,
+  buyer: string,
+  evidence: unknown,
+  deps: Pick<LiveDeps, "stripe">,
+): Promise<boolean> {
+  if (!trustedLiveOriginFor(request) || !id.safeParse(buyer).success) return false;
+  try {
+    const order = snapshot
+      .extend({ unresolved: z.literal(true), session: checkout })
+      .parse(evidence);
+    if (Date.parse(order.expires) > Date.now()) return false;
+    const closed = sameSession(order, buyer, order.session)
+      .extend({
+        status: z.literal("expired"),
+        payment_status: z.literal("unpaid"),
+        payment_intent: z
+          .string()
+          .regex(/^pi_[A-Za-z0-9]{1,180}$/)
+          .nullable(),
+      })
+      .parse(await deps.stripe<unknown>("/checkout/sessions/" + order.session));
+    if (closed.payment_intent === null) return true;
+    return z
+      .object({
+        object: z.literal("payment_intent"),
+        id: z.literal(closed.payment_intent),
+        livemode: z.literal(true),
+        status: z.enum(["requires_payment_method", "canceled"]),
+        metadata: z.object({
+          masaarat_package_order: z.literal(order.order),
+          masaarat_package_buyer: z.literal(buyer),
+        }),
+        amount: z.literal(order.amount),
+        amount_received: z.literal(0),
+        amount_capturable: z.literal(0),
+        currency: z.literal(order.currency.toLowerCase()),
+      })
+      .safeParse(await deps.stripe<unknown>("/payment_intents/" + closed.payment_intent)).success;
+  } catch {
+    return false;
+  }
+}
+
+// Browser input cannot supply the binding. Only the authenticated lookup
+// provides this evidence, and the service rechecks it under the order lock.
+export async function recordExpiredPackage(
+  request: Request,
+  buyer: string,
+  evidence: unknown,
+  deps: Pick<LiveDeps, "stripe" | "rpc">,
+) {
+  if (!(await expiredWithoutPayment(request, buyer, evidence, deps))) return false;
+  const order = snapshot.extend({ unresolved: z.literal(true), session: checkout }).parse(evidence);
+  return (
+    (await deps.rpc<boolean>("package_stripe_unpaid", {
+      buyer,
+      target: order.order,
+      checkout: order.session,
+      amount: order.amount,
+      denomination: order.currency,
+      cutoff: order.expires,
+    })) === true
+  );
+}
+
 export async function openPackageCheckout(
   request: Request,
   buyer: string,
@@ -87,22 +175,8 @@ export async function openPackageCheckout(
     session = z.object({ id: checkout, livemode: z.literal(true) }).parse(created).id;
   }
   // A replayed POST can contain a stale status. Re-read before returning any link.
-  const current = z
-    .object({
-      id: z.literal(session),
-      object: z.literal("checkout.session"),
-      mode: z.literal("payment"),
-      livemode: z.literal(true),
-      client_reference_id: z.literal(order.order),
-      metadata: z.object({
-        masaarat_package_order: z.literal(order.order),
-        masaarat_package_buyer: z.literal(buyer),
-      }),
-      amount_total: z.literal(order.amount),
-      amount_subtotal: z.literal(order.amount),
-      currency: z.literal(currency),
-      expires_at: z.literal(expiry),
-      payment_method_types: z.tuple([z.literal("card")]),
+  const current = sameSession(order, buyer, session)
+    .extend({
       status: z.literal("open"),
       payment_status: z.literal("unpaid"),
       url: z.string().url(),

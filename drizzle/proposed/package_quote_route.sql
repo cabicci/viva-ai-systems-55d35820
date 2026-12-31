@@ -142,7 +142,20 @@ BEGIN
      OR NOT EXISTS(SELECT FROM billing.commerce_control a JOIN billing.package_order_control b USING(singleton)
          WHERE a.singleton AND a.enabled AND b.enabled)
      OR NOT EXISTS(SELECT FROM billing.commerce_methods m WHERE m.code='stripe' AND billing.package_accepts_method(m,o.currency))
-  THEN RAISE EXCEPTION 'PACKAGE_ORDER_UNAVAILABLE'; END IF;
+  THEN
+    IF path_titles IS NULL THEN
+      IF o.review_status IN ('pending','expired','cancelled') THEN
+        SELECT reference INTO bound FROM billing.commerce_provider_references r
+          WHERE r.order_id=o.id AND r.provider='stripe' AND r.state='open' AND r.payment_id IS NULL;
+        IF FOUND THEN
+          RETURN jsonb_build_object('order',o.id,'unresolved',true,'session',bound,
+            'amount',o.final_minor,'currency',o.currency,'expires',o.expires_at);
+        END IF;
+      END IF;
+      RETURN jsonb_build_object('order',o.id);
+    END IF;
+    RAISE EXCEPTION 'PACKAGE_ORDER_UNAVAILABLE';
+  END IF;
   SELECT reference INTO bound FROM billing.commerce_provider_references WHERE order_id=o.id AND provider='stripe';
   RETURN jsonb_build_object('order',o.id,'amount',o.final_minor,'currency',o.currency,'expires',o.expires_at,'session',bound);
 END $card$;
@@ -175,6 +188,50 @@ BEGIN
   RETURN true;
 END $bind_card$;
 REVOKE ALL ON FUNCTION public.package_bind_stripe(uuid,uuid,text,bigint,text) FROM PUBLIC,anon,authenticated,service_role;
+
+-- Only the service that has just verified the bound expired, unpaid session
+-- can record the outcome. It cannot create an order, settle funds or grant access.
+CREATE FUNCTION public.package_stripe_unpaid(buyer uuid, target uuid, checkout text,
+ amount bigint, denomination text, cutoff timestamptz)
+RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $unpaid$
+DECLARE
+ o billing.commerce_orders%ROWTYPE;
+ bound billing.commerce_provider_references%ROWTYPE;
+BEGIN
+ PERFORM billing.commercial_require_service();
+ IF num_nulls(buyer,target,checkout,amount,denomination,cutoff)<>0
+    OR checkout !~ '^cs_live_[A-Za-z0-9]{1,180}$' OR amount<=0 OR NOT isfinite(cutoff)
+    OR NOT EXISTS (SELECT FROM billing.commerce_orders WHERE id=target AND user_id=buyer
+       AND method='stripe' AND package_selection_id IS NOT NULL)
+ THEN RETURN false; END IF;
+ PERFORM billing.commercial_lock(buyer);
+ SELECT * INTO o FROM billing.commerce_orders WHERE id=target AND method='stripe'
+   AND user_id=buyer AND package_selection_id IS NOT NULL FOR UPDATE;
+ IF NOT FOUND OR o.review_status NOT IN ('pending','expired','cancelled')
+    OR o.expires_at IS DISTINCT FROM cutoff OR cutoff>clock_timestamp()
+    OR o.final_minor<>amount OR o.currency<>denomination OR o.recipient_email=''
+    OR billing.commercial_account_allowed(buyer) IS NOT TRUE
+ THEN RETURN false; END IF;
+ SELECT * INTO bound FROM billing.commerce_provider_references
+   WHERE provider='stripe' AND order_id=o.id FOR UPDATE;
+ IF NOT FOUND OR bound.reference<>checkout OR bound.state NOT IN ('open','expired_unpaid')
+    OR bound.payment_id IS NOT NULL OR bound.event_id IS NOT NULL
+    OR EXISTS (SELECT FROM billing.commerce_allocations WHERE order_id=o.id)
+    OR EXISTS (SELECT FROM billing.commerce_receipts WHERE order_id=o.id)
+    OR EXISTS (SELECT FROM billing.commerce_payments WHERE method='stripe'
+        AND (request_key='stripe:package:'||o.id::text OR parameters->>'session'=checkout))
+    OR EXISTS (SELECT FROM billing.commerce_audit WHERE action='package_stripe_review' AND target_id=o.id)
+    OR EXISTS (SELECT FROM billing.package_activations WHERE selection_id=o.package_selection_id)
+ THEN RETURN false; END IF;
+ IF bound.state='expired_unpaid' THEN RETURN bound.verified_at IS NOT NULL; END IF;
+ UPDATE billing.commerce_provider_references SET state='expired_unpaid',verified_at=clock_timestamp()
+ WHERE id=bound.id;
+ INSERT INTO billing.commerce_audit(action,target_id,user_id,details)
+ VALUES('package_stripe_unpaid',o.id,buyer,jsonb_build_object('binding',bound.id,'cutoff',cutoff));
+ RETURN true;
+END $unpaid$;
+REVOKE ALL ON FUNCTION public.package_stripe_unpaid(uuid,uuid,text,bigint,text,timestamptz)
+ FROM PUBLIC,anon,authenticated,service_role;
 
 -- The caller supplies a signed, retrieved live checkout/intent/charge, never browser input.
 -- Payment, allocation and access commit together. A repeated notification is read-only.

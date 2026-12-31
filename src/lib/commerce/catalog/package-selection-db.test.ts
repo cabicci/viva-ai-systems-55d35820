@@ -1617,6 +1617,7 @@ FROM billing.package_editor_events WHERE package_id=$1 AND revision=2`,
         public.package_stripe_order(uuid,uuid,jsonb),
         public.package_transfer_order(uuid,text,uuid,jsonb) TO authenticated;
         GRANT EXECUTE ON FUNCTION public.package_bind_stripe(uuid,uuid,text,bigint,text),
+          public.package_stripe_unpaid(uuid,uuid,text,bigint,text,timestamptz),
           public.package_stripe_paid(uuid,uuid,text,text,text,text,bigint,text,timestamptz) TO service_role;
         UPDATE billing.package_order_control SET enabled=true;
         UPDATE billing.commerce_methods SET enabled=true,destination='synthetic',instructions='fixture' WHERE code='bank'`);
@@ -1627,6 +1628,13 @@ FROM billing.package_editor_events WHERE package_id=$1 AND revision=2`,
            OR (n.nspname='billing' AND p.proname='prepare_package_month_order')`)
           ).rows,
         ).toHaveLength(3);
+        expect(
+          (
+            await db.query(
+              "SELECT r FROM unnest(ARRAY['anon','authenticated','service_role']) t(r) WHERE has_function_privilege(r,'public.package_stripe_unpaid(uuid,uuid,text,bigint,text,timestamptz)','EXECUTE')",
+            )
+          ).rows,
+        ).toEqual([{ r: "service_role" }]);
         const session = quotationsForSession(db, { buyer: user, market: "EG", recipients: [user] });
         const choices = [await seed([], [car]), await seed([], [tech])];
         const { quoteId, view } = await session.prepare(choices);
@@ -1635,7 +1643,12 @@ FROM billing.package_editor_events WHERE package_id=$1 AND revision=2`,
         expect(view.totalMinor).toBe(14000);
         const key = randomUUID();
         const title = { beneficiaryId: user, label: "تصميم وتنفيذ" };
-        const request = async (entries: unknown, transfer = false, principal = user) => {
+        const request = async (
+          entries: unknown,
+          transfer = false,
+          principal = user,
+          field = "order",
+        ) => {
           await db.query(
             "SELECT set_config('request.jwt.claim.sub',$1,true),set_config('request.jwt.claim.role','authenticated',true),set_config('request.jwt.claim.aal','aal1',true)",
             [principal],
@@ -1644,12 +1657,28 @@ FROM billing.package_editor_events WHERE package_id=$1 AND revision=2`,
           const { rows } = await db.query<{ id: string }>(
             transfer
               ? "SELECT public.package_transfer_order($1,'bank',$2,$3::jsonb) AS id"
-              : "SELECT public.package_stripe_order($1,$2,$3::jsonb)->>'order' AS id",
-            [quoteId, key, JSON.stringify(entries)],
+              : field === "unresolved"
+                ? "SELECT public.package_stripe_order($1,$2,$3::jsonb)->>'unresolved' AS id"
+                : "SELECT public.package_stripe_order($1,$2,$3::jsonb)->>'order' AS id",
+            [quoteId, key, entries === null ? null : JSON.stringify(entries)],
           );
           await db.exec("RESET ROLE");
           return rows[0].id;
         };
+        await expect(isolated(() => request(null))).rejects.toThrow("PACKAGE_ATTEMPT_PENDING");
+        await expect(isolated(() => request(null, true))).rejects.toThrow(
+          "PACKAGE_ATTEMPT_PENDING",
+        );
+        await expect(isolated(() => request(null, false, sibling))).rejects.toThrow(
+          "PACKAGE_ATTEMPT_CLOSED",
+        );
+        await isolated(async () => {
+          await db.query(
+            "UPDATE billing.package_quotes SET created_at=clock_timestamp()-interval '20 minutes', expires_at=clock_timestamp()-interval '5 minutes' WHERE id=$1",
+            [quoteId],
+          );
+          await expect(isolated(() => request(null))).rejects.toThrow("PACKAGE_ATTEMPT_CLOSED");
+        });
         await expect(isolated(() => request([title], false, sibling))).rejects.toThrow(
           "PACKAGE_ORDER_UNAVAILABLE",
         );
@@ -1671,6 +1700,8 @@ FROM billing.package_editor_events WHERE package_id=$1 AND revision=2`,
         await isolated(async () => {
           const transfer = await request([title], true);
           expect(await request([{ ...title, label: "second" }], true)).toBe(transfer);
+          await db.exec("UPDATE billing.package_order_control SET enabled=false");
+          expect(await request(null, true)).toBe(transfer);
           expect(await label()).toEqual([{ label: title.label }]);
         });
         const order = await request([title]);
@@ -1690,12 +1721,78 @@ FROM billing.package_editor_events WHERE package_id=$1 AND revision=2`,
             [user, order],
           ),
         ).toBe(true);
+        expect(await request(null)).toBe(order);
+        await isolated(async () => {
+          await db.exec("UPDATE billing.package_order_control SET enabled=false");
+          expect(await request(null, false, user, "unresolved")).toBe("true");
+          await db.query(
+            "UPDATE billing.commerce_orders SET created_at=now()-interval '49 hours', expires_at=now()-interval '1 hour',review_status='expired' WHERE id=$1",
+            [order],
+          );
+          expect(await request(null, false, user, "unresolved")).toBe("true");
+          expect(await request(null)).toBe(order);
+          const proofSql =
+            "SELECT public.package_stripe_unpaid($1,$2,$3,$4,'EGP',$5::timestamptz) AS v";
+          const time = (
+            await db.query<{ cutoff: string }>(
+              "SELECT expires_at::text AS cutoff FROM billing.commerce_orders WHERE id=$1",
+              [order],
+            )
+          ).rows[0].cutoff;
+          const expiredCard = [user, order, "cs_live_path", 14000, time];
+          expect(await asService(proofSql, [sibling, ...expiredCard.slice(1)])).toBe(false);
+          expect(await asService(proofSql, [user, order, "cs_live_wrong", 14000, time])).toBe(
+            false,
+          );
+          expect(await asService(proofSql, [user, order, "cs_live_path", 1, time])).toBe(false);
+          await isolated(async () => {
+            await db.query(
+              "INSERT INTO billing.commerce_audit(action,target_id,user_id) VALUES('package_stripe_review',$1,$2)",
+              [order, user],
+            );
+            expect(await asService(proofSql, expiredCard)).toBe(false);
+          });
+          expect(await asService(proofSql, expiredCard)).toBe(true);
+          expect(await asService(proofSql, expiredCard)).toBe(true);
+          expect(
+            (
+              await db.query(
+                "SELECT target_id FROM billing.commerce_audit WHERE target_id=$1 AND action='package_stripe_unpaid'",
+                [order],
+              )
+            ).rows,
+          ).toHaveLength(1);
+          expect(
+            await asService(
+              "SELECT public.package_stripe_paid($1,$2,'cs_live_path','evt_late','pi_late','ch_late',14000,'EGP',$3::timestamptz-interval '1 second') AS v",
+              [user, order, time],
+            ),
+          ).toBe("review");
+          expect(
+            (
+              await db.query(
+                "SELECT payment_id FROM billing.commerce_allocations WHERE order_id=$1",
+                [order],
+              )
+            ).rows,
+          ).toHaveLength(0);
+          expect(
+            (
+              await db.query(
+                "SELECT selection_id FROM billing.package_activations WHERE selection_id=$1",
+                [quoteId],
+              )
+            ).rows,
+          ).toHaveLength(0);
+        });
         expect(
           await asService(
             "SELECT public.package_stripe_paid($1,$2,'cs_live_path','evt_path','pi_path','ch_path',14000,'EGP',date_trunc('second',clock_timestamp())) AS v",
             [user, order],
           ),
         ).toBe("confirmed");
+        expect(await request(null)).toBe(order);
+        expect(await request(null, false, user, "unresolved")).toBeNull();
         const account = accountView(await sessionView(db, user), user, "en");
         expect(account.groups[0].items.map((i) => i.path)).toEqual([title.label, title.label]);
         expect(accountView(await sessionView(db, sibling), sibling, "en").groups).toEqual([]);

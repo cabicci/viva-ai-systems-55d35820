@@ -1160,6 +1160,11 @@ async function packageOrderTrial(buyer: string, doc: string, proof: string) {
           WHERE r.order_id=o.id AND m.provider_email_id IS NULL) AS queued
       FROM billing.commerce_orders o WHERE o.id=${id}`
       )[0];
+    // An upload can start before the deadline and acquire the order lock after it.
+    await sql`SAVEPOINT late_upload`;
+    await sql`UPDATE billing.commerce_orders SET expires_at=clock_timestamp() WHERE id=${id}`;
+    await invalid(() => attach(randomUUID()), "P0001", "COMMERCE_RECEIPT_ORDER_CLOSED");
+    await sql`ROLLBACK TO SAVEPOINT late_upload`;
     const proofId = randomUUID();
     await attach(proofId);
     await invalid(() => attach(proofId), "23505");
@@ -1455,9 +1460,9 @@ async function packageOrderTrial(buyer: string, doc: string, proof: string) {
               (${part.tag},2,'schedule',${item}::text::jsonb,now()-interval '1 day',${admins[0]},gen_random_uuid())`;
     }
     const ids = sql.array(parts.map((part) => part.tag));
-    await sql`INSERT INTO billing.package_deals(id,revision,kind,package_ids,term,region,bps,code,starts_at,ends_at)
-      VALUES(${bundle},1,'bundle',${ids}::uuid[],'month','EG',1000,NULL,now()-interval '1 day',now()+interval '1 day'),
-            (${coupon},1,'coupon',${ids}::uuid[],'month','EG',2000,'SAVE20',now()-interval '1 day',now()+interval '1 day')`;
+    await sql`INSERT INTO billing.package_deals(id,revision,kind,package_ids,term,region,bps,code,starts_at,ends_at,max_uses)
+      VALUES(${bundle},1,'bundle',${ids}::uuid[],'month','EG',1000,NULL,now()-interval '1 day',now()+interval '1 day',NULL),
+            (${coupon},1,'coupon',${ids}::uuid[],'month','EG',2000,'SAVE20',now()-interval '1 day',now()+interval '1 day',2)`;
     // Carry the actual two catalogue choices and coupon through the server quotation.
     // The caller supplies no line prices, discounts or net amount.
     await buyerContext(buyer);
@@ -1553,6 +1558,29 @@ async function packageOrderTrial(buyer: string, doc: string, proof: string) {
       JOIN billing.commerce_orders o ON o.package_selection_id=p.selection_id
       WHERE p.selection_id=${joint} AND o.id=${pair}`;
     expect(match).toEqual({ due: 36000, amount: view.totalMinor });
+    const usesNow = async () =>
+      (await sql`SELECT billing.package_coupon_uses(${coupon})::int AS used`)[0].used;
+    expect(await usesNow()).toBe(1);
+    await sql`SAVEPOINT coupon_unpaid`;
+    await sql`UPDATE billing.commerce_orders SET created_at=now()-interval '4 days',
+      expires_at=now()-interval '2 days' WHERE id=${pair}`;
+    expect(await usesNow()).toBe(0);
+    // Expiry frees capacity without rewriting history.
+    expect(await effects()).toEqual({ uses: 1, orders: 1, grants: 0 });
+    await sql`ROLLBACK TO SAVEPOINT coupon_unpaid`;
+    await actor(sql, buyer);
+    await command(sql, "cancel_order", { id: pair });
+    await sql`SET LOCAL ROLE NONE`;
+    expect(await usesNow()).toBe(0);
+    expect(await purchase()).toBe(pair);
+    await invalid(
+      () => prepare("instapay", randomUUID(), joint),
+      "P0001",
+      "PACKAGE_ORDER_UNAVAILABLE",
+    );
+    await sql`ROLLBACK TO SAVEPOINT coupon_unpaid`;
+    await sql`RELEASE SAVEPOINT coupon_unpaid`;
+    expect(await usesNow()).toBe(1);
     await sql`SAVEPOINT paid_quote_replay`;
     await sql`UPDATE billing.package_quotes SET created_at=now()-interval '1 hour',expires_at=now()-interval '1 minute' WHERE id=${joint}`;
     expect(await purchase()).toBe(pair);
@@ -1562,6 +1590,7 @@ async function packageOrderTrial(buyer: string, doc: string, proof: string) {
     const settlePair = async (n: number) =>
       confirm({ ...funds(n), allocations: [{ order_id: pair, amount_minor: n }] });
     const deposit = await settlePair(7000);
+    expect(await usesNow()).toBe(1);
     const balance = await settlePair(29000);
     const [selected] = await sql`SELECT source_line AS target FROM billing.package_chosen_terms
         WHERE selection_id=${joint} AND package_id=${parts[0].tag}`;
@@ -1603,6 +1632,40 @@ async function packageOrderTrial(buyer: string, doc: string, proof: string) {
       }
     };
     await checkDisplayed(0, []);
+    // Same buyer renews both active scopes. Only a full return before
+    // either new period begins restores the second coupon reservation.
+    await sql`SAVEPOINT unopened_renewal`;
+    await buyerContext(buyer);
+    const queuedSale = await session.prepare(choices, discount);
+    if (!queuedSale.quoteId || !queuedSale.view.ok) throw new Error("Missing renewal quote");
+    expect(queuedSale.view.totalMinor).toBe(36000);
+    const future = await prepare("instapay", randomUUID(), queuedSale.quoteId);
+    const pendingFunds = await confirm({
+      ...funds(36000),
+      allocations: [{ order_id: future, amount_minor: 36000 }],
+    });
+    expect(await usesNow()).toBe(2);
+    await returnFunds(refund(pendingFunds, 1000, future));
+    expect(await usesNow()).toBe(2);
+    const fullReturn = refund(pendingFunds, 35000, future);
+    const lastReturn = await returnFunds(fullReturn);
+    expect(await returnFunds(fullReturn)).toBe(lastReturn);
+    expect(await usesNow()).toBe(1);
+    expect(
+      (
+        await sql`SELECT count(*)::int AS n FROM billing.package_coupon_releases WHERE order_id=${future}`
+      )[0].n,
+    ).toBe(1);
+    await buyerContext(buyer);
+    const restored = await session.prepare(choices, discount);
+    if (!restored.quoteId || !restored.view.ok)
+      throw new Error("Coupon not restored for unused renewal");
+    expect(restored.view.totalMinor).toBe(36000);
+    expect(await prepare("instapay", randomUUID(), restored.quoteId)).not.toBe(future);
+    expect(await usesNow()).toBe(2);
+    await sql`ROLLBACK TO SAVEPOINT unopened_renewal`;
+    await sql`RELEASE SAVEPOINT unopened_renewal`;
+
     await actor(sql, students[0]);
     const unrelated = await command<{ orders: { id: string }[] }>(sql, "my_list", {});
     expect(unrelated.orders.some((o) => o.id === pair)).toBe(false);
@@ -1610,6 +1673,7 @@ async function packageOrderTrial(buyer: string, doc: string, proof: string) {
     await sql`SET LOCAL ROLE NONE`;
     await sql`SAVEPOINT money_only`;
     await returnFunds(refund(balance, 14400, pair));
+    expect(await usesNow()).toBe(1);
     await checkDisplayed(14400, []);
     expect(await periods()).toEqual(originalPair);
     expect(await accountLines()).toBe(3);
@@ -1657,6 +1721,7 @@ async function packageOrderTrial(buyer: string, doc: string, proof: string) {
        FROM billing.commerce_orders o JOIN billing.commerce_refunds r ON r.order_id=o.id
        WHERE o.id=${pair} GROUP BY o.id,o.review_status`;
     expect(done).toEqual({ status: "refunded", total: 36000, tagged: 2 });
+    expect(await usesNow()).toBe(1);
     await checkDisplayed(36000, ["Test technical", "Test academic"]);
     expect(await periods()).toEqual(fresh);
     expect(await accountLines()).toBe(1);
@@ -2233,6 +2298,17 @@ async function cardContention(pkg: string, begin: (sql: Sql) => Promise<number>)
   try {
     const { initial, secondResult } = await contend(purchase, purchase, "order", request);
     expect(secondResult).toEqual({ value: initial });
+    const resume: Op = {
+      user,
+      run: async (db) => {
+        const [result] =
+          await db`SELECT billing.prepare_package_month_order(${quoteId},'instapay',${request},NULL) AS id`;
+        return String(result.id);
+      },
+    };
+    const recovered = await contend(purchase, resume, "order", request);
+    expect(recovered.initial).toBe(initial);
+    expect(recovered.secondResult).toEqual({ value: initial });
     const [effects] = await observer`SELECT
       (SELECT count(*)::int FROM billing.commerce_orders WHERE package_selection_id=${quoteId}) AS orders,
       (SELECT final_minor::int FROM billing.commerce_orders WHERE id=${initial} AND user_id=${user}) AS amount,
@@ -2240,6 +2316,36 @@ async function cardContention(pkg: string, begin: (sql: Sql) => Promise<number>)
       (SELECT count(*)::int FROM billing.package_confirmed_prices WHERE coupon_id=${coupon}) AS uses,
       (SELECT count(*)::int FROM billing.package_activations WHERE selection_id=${quoteId}) AS grants`;
     expect(effects).toEqual({ orders: 1, amount: 8100, selections: 1, uses: 1, grants: 0 });
+    // Two new buyers compete for the last use left by a never-paid transfer.
+    await observer`UPDATE billing.commerce_orders SET created_at=now()-interval '4 days',
+      expires_at=now()-interval '2 days' WHERE id=${initial}`;
+    const retryBuyer = async (): Promise<Op> => {
+      const person = randomUUID(),
+        key = randomUUID();
+      await observer`INSERT INTO auth.users(id,email,created_at,email_confirmed_at) VALUES
+        (${person},${person + "@example.test"},now()-interval '30 days',now()-interval '29 days')`;
+      const fresh = await nativeQuotation(observer, person).prepare(
+        [{ packageId: pkg, revision: 2, term: "month", beneficiaryId: person }],
+        { code: "ONCE10", group: "track/month/EG/" },
+      );
+      const selected = fresh.quoteId;
+      if (!selected || !fresh.view.ok) throw new Error("Expired coupon reservation was retained");
+      expect(fresh.view.totalMinor).toBe(8100);
+      return {
+        user: person,
+        run: async (db) => {
+          const [result] =
+            await db`SELECT billing.prepare_package_month_order(${selected},'instapay',${key}) AS id`;
+          return String(result.id);
+        },
+      };
+    };
+    const race = await contend(await retryBuyer(), await retryBuyer(), 214, coupon);
+    expect(race.secondResult).toEqual({ code: "P0001", reason: "COUPON_UNAVAILABLE" });
+    const [redemptions] =
+      await observer`SELECT billing.package_coupon_uses(${coupon})::int AS reserved,
+      (SELECT count(*)::int FROM billing.package_confirmed_prices WHERE coupon_id=${coupon}) AS history`;
+    expect(redemptions).toEqual({ reserved: 1, history: 2 });
   } finally {
     await observer`UPDATE billing.package_order_control SET enabled=false WHERE singleton`;
   }

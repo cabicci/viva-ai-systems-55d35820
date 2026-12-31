@@ -37,7 +37,7 @@ export type PickerProps = {
   onInvalidated?: () => void;
   // This outlet is only available for the exact reviewed choices. Path titles
   // go to the parent separately, never into the price request.
-  renderReviewed?: (value: ReviewedChoices) => ReactNode;
+  renderReviewed?: (value: ReviewedChoices, totalMinor: number) => ReactNode;
 };
 type Translate = (key: CatalogueLabel) => string;
 const field =
@@ -518,14 +518,17 @@ function Basket({
             <PriceTotal result={result} />
             {(!code || applied) &&
               result.paths.every((p) => pathTitle.safeParse(names[titleKey(p)] ?? "").success) &&
-              props.renderReviewed?.({
-                ...(discount ? { discount } : {}),
-                choices: choices.filter((c) => !owned.has(slot(c))),
-                titles: result.paths.map((p) => ({
-                  beneficiaryId: p.beneficiaryId,
-                  label: names[titleKey(p)]?.trim() || null,
-                })),
-              })}
+              props.renderReviewed?.(
+                {
+                  ...(discount ? { discount } : {}),
+                  choices: choices.filter((c) => !owned.has(slot(c))),
+                  titles: result.paths.map((p) => ({
+                    beneficiaryId: p.beneficiaryId,
+                    label: names[titleKey(p)]?.trim() || null,
+                  })),
+                },
+                result.totalMinor,
+              )}
           </>
         ) : (
           <div className="space-y-2">
