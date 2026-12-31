@@ -207,7 +207,7 @@ LANGUAGE sql STABLE SECURITY INVOKER SET search_path='' AS $summary$
    FROM billing.commerce_orders co
    CROSS JOIN LATERAL (
      SELECT coalesce(jsonb_agg(jsonb_build_object(
-       'name',t.document->>'name',
+       'name',t.document->>'name','term',t.term,
        'names',coalesce((
          SELECT jsonb_object_agg(l.lang,n.label#>>'{}') FROM
            (VALUES ('ar-EG'),('ar-MSA'),('ar-Gulf'),('en')) AS l(lang)

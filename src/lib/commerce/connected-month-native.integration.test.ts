@@ -1536,6 +1536,7 @@ async function packageOrderTrial(buyer: string, doc: string, proof: string) {
         items: ["Test academic", "Test technical"].map((name) => ({
           name,
           names: {},
+          term: "month",
           cancelled: cancelled.includes(name),
         })),
       };

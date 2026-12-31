@@ -1515,6 +1515,121 @@ FROM billing.package_editor_events WHERE package_id=$1 AND revision=2`,
     20000,
   );
   it(
+    "keeps each confirmed term on yearly, permanent and mixed orders through activation and a full return",
+    () =>
+      isolated(async () => {
+        await db.exec(read("month_order"));
+        await db.exec(read("quote_route"));
+        await db.exec(read("month_refunds"));
+        await db.exec(read("stripe_risk"));
+        await db.exec(`GRANT EXECUTE ON FUNCTION
+        public.package_bind_stripe(uuid,uuid,text,bigint,text),
+        public.package_stripe_paid(uuid,uuid,text,text,text,text,bigint,text,timestamptz),
+        public.package_stripe_adjust(uuid,uuid,text,text,text,text,bigint,text,timestamptz,jsonb)
+        TO service_role;
+        UPDATE billing.package_order_control SET enabled=true;
+        UPDATE billing.commerce_methods SET enabled=true,destination='synthetic',instructions='fixture' WHERE code='bank'`);
+        await academicLesson();
+        const month = await seed(["ai"]);
+        const year = await seed(["technical"], [], "schedule", [
+          packagePrice("EGP", "year", "900"),
+        ]);
+        const course = await seed([], [car]);
+        const session = quotationsForSession(db, { buyer: user, market: "EG", recipients: [user] });
+        for (const [choices, header, price, method] of [
+          [[year], "year", 90000, "bank"],
+          [[course], "custom", 7000, "bank"],
+          [[month, year], "custom", 110000, "bank"],
+          [[month, course], "custom", 27000, "bank"],
+          [[month, year, course], "custom", 117000, "stripe"],
+        ] as const) {
+          await isolated(async () => {
+            const { quoteId, view } = await session.prepare([...choices]);
+            if (!view.ok || !quoteId) throw new Error("Expected a priced basket");
+            expect(view.totalMinor).toBe(price);
+            await db.query(
+              "SELECT set_config('request.jwt.claim.sub',$1,true),set_config('request.jwt.claim.role','authenticated',true),set_config('request.jwt.claim.aal','aal1',true)",
+              [user],
+            );
+            const order = (
+              await db.query<{ id: string }>(
+                "SELECT billing.prepare_package_month_order($1,$2,$3) AS id",
+                [quoteId, method, randomUUID()],
+              )
+            ).rows[0].id;
+            const summary = await db.query<{
+              period: string;
+              items: { term: string }[];
+              minor: number;
+            }>(
+              `SELECT billing_interval AS period,final_minor::int AS minor,
+              billing.package_order_summary(id)->'package_summary'->'items' AS items
+              FROM billing.commerce_orders WHERE id=$1`,
+              [order],
+            );
+            const { period, minor, items } = summary.rows[0];
+            expect([period, minor]).toEqual([header, price]);
+            expect(items.map((i) => i.term).sort()).toEqual(choices.map((i) => i.term).sort());
+            await expect(
+              isolated(() =>
+                db.query(
+                  "UPDATE billing.commerce_orders SET billing_interval='month' WHERE id=$1",
+                  [order],
+                ),
+              ),
+            ).rejects.toThrow("PACKAGE_ORDER_MISMATCH");
+            expect(await periods()).toEqual([]);
+            if (method !== "stripe") return;
+            const settledAt = (
+              await db.query<{ t: string }>(
+                "SELECT date_trunc('second',clock_timestamp())::text AS t",
+              )
+            ).rows[0].t;
+            expect(
+              await asService(
+                "SELECT public.package_bind_stripe($1,$2,'cs_live_terms',$3,'EGP') AS v",
+                [user, order, price],
+              ),
+            ).toBe(true);
+            expect(
+              await asService(
+                "SELECT public.package_stripe_paid($1,$2,'cs_live_terms','evt_terms','pi_terms','ch_terms',$3,'EGP',$4) AS v",
+                [user, order, price, settledAt],
+              ),
+            ).toBe("confirmed");
+            const rights = await periods();
+            expect(rights.find((r) => r.scope_key === car)).toMatchObject({
+              permanent: true,
+              ends_at: null,
+            });
+            expect(
+              rights.find((r) => r.scope_key === "technical")?.local_seconds,
+            ).toBeGreaterThanOrEqual(365 * 86400);
+            expect(rights.find((r) => r.scope_key === "ai")?.local_seconds).toBeLessThanOrEqual(
+              31 * 86400,
+            );
+            expect(rights.filter((r) => r.questions > 0)).toHaveLength(13);
+            expect(await canRead()).toBe(true);
+            expect(
+              await asService(
+                "SELECT public.package_stripe_adjust($1,$2,'cs_live_terms','evt_terms_return','pi_terms','ch_terms',$3,'EGP',$4,$5::jsonb) AS v",
+                [
+                  user,
+                  order,
+                  price,
+                  settledAt,
+                  JSON.stringify([{ id: "re_terms", state: "refund", amount: price }]),
+                ],
+              ),
+            ).toBe("recorded");
+            expect(await periods()).toEqual([]);
+            expect(await canRead()).toBe(false);
+          });
+        }
+      }),
+    20000,
+  );
+  it(
     "settles a private monthly card order only once, without granting manual proof or trusting the browser",
     () =>
       isolated(async () => {

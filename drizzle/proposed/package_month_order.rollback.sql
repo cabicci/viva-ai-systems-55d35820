@@ -67,6 +67,7 @@ DROP FUNCTION billing.package_timely_proof(uuid);
 ALTER FUNCTION billing.commerce_activate_previous(uuid) RENAME TO commerce_activate;
 DROP TRIGGER package_month_order_guard ON billing.commerce_orders;
 DROP FUNCTION billing.check_package_month_order();
+DROP FUNCTION billing.package_order_interval(uuid);
 ALTER TABLE billing.commerce_orders
  DROP CONSTRAINT commerce_orders_method_check,
  ADD CONSTRAINT commerce_orders_method_check CHECK(method NOT IN ('stripe','paymob')),

@@ -11,7 +11,7 @@ ALTER TABLE billing.commerce_orders
     (package<>'catalogue' AND package_selection_id IS NULL)
  OR (package='catalogue' AND package_selection_id IS NOT NULL
      AND commercial_purchase_id IS NULL AND group_id IS NULL AND offer_id IS NULL
-     AND billing_interval='month' AND duration_days IS NULL AND requested_start IS NULL
+     AND billing_interval IN ('month','year','custom') AND duration_days IS NULL AND requested_start IS NULL
      AND start_rule='confirmation' AND final_minor>0 AND method IN ('instapay','wallet','bank','stripe')));
 
 CREATE UNIQUE INDEX package_active_order ON billing.commerce_orders(package_selection_id)
@@ -47,6 +47,17 @@ END $guard_receipt$;
 
 -- A single selection fixes the buyer and the price. A customer cannot repoint
 -- a paid order or turn an older SKU into an order for these lines.
+-- This is an order label, never an entitlement clock. The legacy one_time
+-- category is reserved for commercial purchases by migration 0030.
+CREATE FUNCTION billing.package_order_interval(selection uuid) RETURNS text
+LANGUAGE sql STABLE STRICT SECURITY INVOKER SET search_path='' AS $interval$
+ SELECT CASE WHEN bool_and(term='month') THEN 'month'
+             WHEN bool_and(term='year') THEN 'year'
+             WHEN count(*)>0 THEN 'custom' END
+ FROM billing.package_chosen_terms WHERE selection_id=selection;
+$interval$;
+REVOKE ALL ON FUNCTION billing.package_order_interval(uuid) FROM PUBLIC,anon,authenticated,service_role;
+
 CREATE FUNCTION billing.check_package_month_order() RETURNS trigger
 LANGUAGE plpgsql SET search_path='' AS $bind$
 BEGIN
@@ -58,8 +69,8 @@ BEGIN
  IF TG_OP='UPDATE' THEN
    -- Account erasure clears contact and parameters together. It never
    -- changes the payer, the selection, the method or the amount.
-   IF ROW(NEW.user_id,NEW.original_minor,NEW.final_minor,NEW.currency,NEW.method)
-      IS DISTINCT FROM ROW(OLD.user_id,OLD.original_minor,OLD.final_minor,OLD.currency,OLD.method)
+   IF ROW(NEW.user_id,NEW.original_minor,NEW.final_minor,NEW.currency,NEW.method,NEW.billing_interval)
+      IS DISTINCT FROM ROW(OLD.user_id,OLD.original_minor,OLD.final_minor,OLD.currency,OLD.method,OLD.billing_interval)
       OR (NEW.recipient_email IS DISTINCT FROM OLD.recipient_email
           AND (NEW.recipient_email IS DISTINCT FROM '' OR NEW.parameters IS DISTINCT FROM '{}'::jsonb))
    THEN RAISE EXCEPTION 'PACKAGE_ORDER_MISMATCH'; END IF;
@@ -75,7 +86,8 @@ BEGIN
       AND p.total_minor=NEW.final_minor
       AND NEW.original_minor=(SELECT sum((x->>'original')::bigint) FROM jsonb_array_elements(p.terms) x)
       AND (SELECT count(*) FROM billing.package_chosen_terms l WHERE l.selection_id=s.id
-        AND l.term='month' AND l.price->>'currency'=NEW.currency)=jsonb_array_length(p.terms)
+        AND l.term IN ('month','year','permanent') AND l.price->>'currency'=NEW.currency)=jsonb_array_length(p.terms)
+      AND NEW.billing_interval=billing.package_order_interval(s.id)
       AND jsonb_array_length(p.terms)>0
  ) THEN RAISE EXCEPTION 'PACKAGE_ORDER_MISMATCH'; END IF;
  -- A card session and its order share one cutoff. Receipt-based rails keep the normal deadline.
@@ -86,7 +98,7 @@ BEGIN
 END $bind$;
 REVOKE ALL ON FUNCTION billing.check_package_month_order() FROM PUBLIC,anon,authenticated,service_role;
 CREATE TRIGGER package_month_order_guard BEFORE INSERT OR UPDATE OF package_selection_id,user_id,review_status,
- recipient_email,original_minor,final_minor,currency,method ON billing.commerce_orders
+ recipient_email,original_minor,final_minor,currency,method,billing_interval ON billing.commerce_orders
  FOR EACH ROW EXECUTE FUNCTION billing.check_package_month_order();
 
 -- Alternative to monthly_receipt_review.sql for this disposable fixture.
@@ -98,7 +110,8 @@ LANGUAGE sql STABLE SECURITY INVOKER SET search_path='' AS $proof$
     JOIN billing.commerce_receipts r ON r.order_id=o.id AND r.user_id=o.user_id AND r.attached_by=o.user_id
     JOIN storage.objects f ON f.bucket_id='commerce-receipts' AND f.name=r.storage_path
     WHERE o.id=target AND o.package='catalogue' AND o.package_selection_id IS NOT NULL
-      AND o.billing_interval='month' AND o.method IN ('instapay','bank','wallet')
+      AND o.billing_interval=billing.package_order_interval(o.package_selection_id)
+      AND o.method IN ('instapay','bank','wallet')
       AND o.review_status IN ('pending','more_info','confirmed')
       AND r.storage_path=o.id::text||'/'||r.id::text
       AND r.created_at>=o.created_at AND r.created_at<o.expires_at
@@ -280,7 +293,7 @@ BEGIN
    AND q.expires_at>clock_timestamp() FOR UPDATE OF s,q;
  IF NOT FOUND OR due<=0 OR EXISTS (SELECT FROM billing.package_activations WHERE selection_id=choice)
     OR EXISTS (SELECT FROM billing.package_chosen_terms t WHERE t.selection_id=choice
-       AND (t.term<>'month' OR billing.package_recipient_ok(buyer_id,t.beneficiary,t.document) IS NOT TRUE
+       AND (t.term NOT IN ('month','year','permanent') OR billing.package_recipient_ok(buyer_id,t.beneficiary,t.document) IS NOT TRUE
         OR (billing.package_is_family(t.document) AND billing.package_family_active(buyer_id))))
  THEN RAISE EXCEPTION 'PACKAGE_ORDER_UNAVAILABLE'; END IF;
  SELECT * INTO channel FROM billing.commerce_methods WHERE code=rail FOR SHARE;
@@ -290,7 +303,7 @@ BEGIN
  THEN RAISE EXCEPTION 'COMMERCE_METHOD_UNAVAILABLE'; END IF;
  INSERT INTO billing.commerce_orders(user_id,recipient_email,package,billing_interval,
     original_minor,final_minor,currency,method,instructions_snapshot,request_key,parameters,package_selection_id,review_status)
- VALUES(buyer_id,email_address,'catalogue','month',gross,due,denomination,channel.code,
+ VALUES(buyer_id,email_address,'catalogue',billing.package_order_interval(choice),gross,due,denomination,channel.code,
     CASE WHEN rail='stripe' THEN '{}'::jsonb ELSE to_jsonb(channel) END,
     key_text,jsonb_build_object('selection',choice,'method',channel.code),choice,
     CASE WHEN rail='stripe' THEN 'pending' ELSE 'awaiting_receipt' END)

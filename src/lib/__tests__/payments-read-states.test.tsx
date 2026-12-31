@@ -426,8 +426,8 @@ it.each(["en", "ar-EG", "ar-MSA", "ar-Gulf"] as const)(
       final_minor: 36000,
       package_summary: {
         items: [
-          { name: "Sample A", names: { "ar-EG": "باقة الأعمال" }, cancelled: true },
-          { name: "Sample B", names: {}, cancelled: false },
+          { name: "Sample A", term: "year", names: { "ar-EG": "باقة الأعمال" }, cancelled: true },
+          { name: "Sample B", term: "permanent", names: {}, cancelled: false },
         ],
         paid_minor: 36000,
         refunded_minor: 14400,
@@ -440,7 +440,16 @@ it.each(["en", "ar-EG", "ar-MSA", "ar-Gulf"] as const)(
       .getByText(locale === "en" ? "Partial refund" : "استرداد جزئي")
       .closest("article");
     expect(card).toHaveTextContent(locale === "ar-EG" ? "باقة الأعمال" : "Sample A");
-    expect(card).toHaveTextContent("Sample B");
+    expect(card).toHaveTextContent(
+      locale === "en" ? "Sample B (Permanent access)" : "Sample B (وصول دائم)",
+    );
+    expect(card).toHaveTextContent(
+      locale === "en"
+        ? "Sample A (Annual)"
+        : locale === "ar-EG"
+          ? "باقة الأعمال (سنوي)"
+          : "Sample A (سنوي)",
+    );
     expect(card).not.toHaveTextContent("catalogue");
     expect(card).toHaveTextContent(locale === "en" ? "Cancelled packages" : "الباقات الملغاة");
     expect(card?.textContent).toContain(formatAmount(21600, "EGP", locale));
