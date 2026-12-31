@@ -939,6 +939,36 @@ async function methodRace(cardFirst: boolean) {
 
 // Exercise the real manual confirmation command in a rolled-back PostgreSQL
 // transaction. Use the private order command with synthetic buyers. No sale endpoint.
+function nativeQuotation(sql: Sql, buyer: string) {
+  return quotationsForSession(
+    {
+      async query<T>(statement: string, parameters: unknown[]) {
+        const args = parameters.map((value) => {
+          if (value === null || typeof value === "number" || typeof value === "string")
+            return value;
+          if (
+            Array.isArray(value) &&
+            value.every((id) => typeof id === "string" && /^[a-f0-9-]{36}$/.test(id))
+          )
+            return "{" + value.join(",") + "}";
+          throw new Error("Invalid quotation parameters");
+        });
+        return {
+          rows: Array.from(
+            await sql.unsafe(
+              statement
+                .replaceAll("::uuid[]", "::text::uuid[]")
+                .replaceAll("::jsonb", "::text::jsonb"),
+              args,
+            ),
+          ) as unknown as T[],
+        };
+      },
+    },
+    { buyer, recipients: [buyer], market: "EG" },
+  );
+}
+
 async function packageOrderTrial(buyer: string, doc: string, proof: string) {
   const sql = observer;
   const sid = randomUUID(),
@@ -1428,33 +1458,7 @@ async function packageOrderTrial(buyer: string, doc: string, proof: string) {
     // Carry the actual two catalogue choices and coupon through the server quotation.
     // The caller supplies no line prices, discounts or net amount.
     await buyerContext(buyer);
-    const session = quotationsForSession(
-      {
-        async query<T>(statement: string, parameters: unknown[]) {
-          const args = parameters.map((value) => {
-            if (value === null || typeof value === "number" || typeof value === "string")
-              return value;
-            if (
-              Array.isArray(value) &&
-              value.every((id) => typeof id === "string" && /^[a-f0-9-]{36}$/.test(id))
-            )
-              return "{" + value.join(",") + "}";
-            throw new Error("Invalid quotation parameters");
-          });
-          return {
-            rows: Array.from(
-              await sql.unsafe(
-                statement
-                  .replaceAll("::uuid[]", "::text::uuid[]")
-                  .replaceAll("::jsonb", "::text::jsonb"),
-                args,
-              ),
-            ) as unknown as T[],
-          };
-        },
-      },
-      { buyer, recipients: [buyer], market: "EG" },
-    );
+    const session = nativeQuotation(sql, buyer);
     const choices = parts.map(({ tag }) => ({
       packageId: tag,
       revision: 2,
@@ -1952,7 +1956,7 @@ async function installAccountReader(doc: string) {
 // Only for the isolated native fixture. No EXECUTE grants to client roles.
 async function cardContention(pkg: string, begin: (sql: Sql) => Promise<number>) {
   const fixture = async (
-    name: "discounts" | "checkout" | "checkout.rollback" | "discounts.rollback",
+    name: "discounts" | "checkout" | "checkout.rollback" | "discounts.rollback" | "month_order",
   ) => observer.unsafe(readFileSync("drizzle/proposed/package_" + name + ".sql", "utf8")).simple();
   await fixture("discounts");
   await fixture("checkout");
@@ -1978,7 +1982,7 @@ async function cardContention(pkg: string, begin: (sql: Sql) => Promise<number>)
     }
   }
   type Op = { user: string; run: (sql: Sql) => Promise<string> };
-  async function contend(a: Op, b: Op, key: number, id: string, rollback = false) {
+  async function contend(a: Op, b: Op, key: number | "order", id: string, rollback = false) {
     let pending: Promise<{ value: string } | { code: string; reason: string }> | undefined;
     try {
       const [first, second] = await Promise.all([
@@ -1998,19 +2002,30 @@ async function cardContention(pkg: string, begin: (sql: Sql) => Promise<number>)
         },
       );
       expect(await workerBlocked(first, second, 5000)).toBe(true);
-      // For one account, commerce_assert_identity serializes the second
-      // request before it can reach the operation lock held by the first.
-      const [observed] = await observer`SELECT
+      if (key === "order") {
+        const [witness] = await observer`SELECT
+          coalesce(bool_or(pid=${first} AND granted),false) AS held,
+          coalesce(bool_or(pid=${second} AND NOT granted),false) AS waiting
+          FROM pg_locks WHERE locktype='advisory' AND mode='ExclusiveLock' AND objsubid=1
+            AND database=(SELECT oid FROM pg_database WHERE datname=current_database())
+            AND ((classid::bigint << 32) | objid::bigint) =
+              hashtextextended('commerce-key:'||${a.user}::text||':'||${id}::text,0)`;
+        expect(witness).toEqual({ held: true, waiting: true });
+      } else {
+        // For one account, commerce_assert_identity serializes the second
+        // request before it can reach the operation lock held by the first.
+        const [observed] = await observer`SELECT
         coalesce(bool_or(pid=${first} AND granted),false) AS held,
         coalesce(bool_or(pid=${second} AND NOT granted),false) AS waiting
         FROM pg_locks WHERE locktype='advisory' AND mode='ExclusiveLock' AND objsubid=2
           AND database=(SELECT oid FROM pg_database WHERE datname=current_database())
           AND classid=${key}::int::oid AND objid=hashtext(${id}::text)::oid`;
-      expect(observed.held).toBe(true);
-      if (a.user === b.user) {
-        expect((await locks(a.user, first, second)).blocked).toBe(true);
-      } else {
-        expect(observed.waiting).toBe(true);
+        expect(observed.held).toBe(true);
+        if (a.user === b.user) {
+          expect((await locks(a.user, first, second)).blocked).toBe(true);
+        } else {
+          expect(observed.waiting).toBe(true);
+        }
       }
       if (rollback) await leader`ROLLBACK`;
       else await leader`COMMIT`;
@@ -2144,6 +2159,45 @@ async function cardContention(pkg: string, begin: (sql: Sql) => Promise<number>)
         grants: count,
       });
     }
+  }
+  // Run last. Both clients must see the same committed quote in the disposable database.
+  await fixture("month_order");
+  const user = randomUUID(),
+    coupon = randomUUID(),
+    request = randomUUID();
+  await observer`INSERT INTO auth.users(id,email,created_at,email_confirmed_at) VALUES
+      (${user},${user + "@example.test"},now()-interval '30 days',now()-interval '29 days')`;
+  await observer`INSERT INTO billing.package_deals
+    (id,revision,kind,package_ids,term,region,bps,code,starts_at,ends_at,max_uses)
+    VALUES (${coupon},1,'coupon',ARRAY[${pkg}::uuid],'month','EG',1000,'ONCE10',
+            now()-interval '1 day',now()+interval '1 day',1)`;
+  const { quoteId, view } = await nativeQuotation(observer, user).prepare(
+    [{ packageId: pkg, revision: 2, term: "month", beneficiaryId: user }],
+    { code: "ONCE10", group: "track/month/EG/" },
+  );
+  if (!quoteId || !view.ok) throw new Error("Missing order contention quote");
+  expect(view.totalMinor).toBe(8100);
+  const purchase: Op = {
+    user,
+    run: async (db) => {
+      const [result] =
+        await db`SELECT billing.prepare_package_month_order(${quoteId},'instapay',${request}) AS id`;
+      return String(result.id);
+    },
+  };
+  await observer`UPDATE billing.package_order_control SET enabled=true WHERE singleton`;
+  try {
+    const { initial, secondResult } = await contend(purchase, purchase, "order", request);
+    expect(secondResult).toEqual({ value: initial });
+    const [effects] = await observer`SELECT
+      (SELECT count(*)::int FROM billing.commerce_orders WHERE package_selection_id=${quoteId}) AS orders,
+      (SELECT final_minor::int FROM billing.commerce_orders WHERE id=${initial} AND user_id=${user}) AS amount,
+      (SELECT count(*)::int FROM billing.package_selections WHERE id=${quoteId}) AS selections,
+      (SELECT count(*)::int FROM billing.package_confirmed_prices WHERE coupon_id=${coupon}) AS uses,
+      (SELECT count(*)::int FROM billing.package_activations WHERE selection_id=${quoteId}) AS grants`;
+    expect(effects).toEqual({ orders: 1, amount: 8100, selections: 1, uses: 1, grants: 0 });
+  } finally {
+    await observer`UPDATE billing.package_order_control SET enabled=false WHERE singleton`;
   }
 }
 
