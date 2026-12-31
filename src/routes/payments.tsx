@@ -20,7 +20,6 @@ import { useLocale } from "@/lib/locale/locale-context";
 import { useAuth } from "@/lib/auth-context";
 import { Sidebar } from "@/components/dashboard/Sidebar";
 import { Button } from "@/components/ui/button";
-import { RedeemOffer } from "@/components/commerce/RedeemOffer";
 import { orderAccess } from "@/lib/commerce/order-access";
 import { PAID_PURCHASES_PAUSED } from "@/lib/commerce/purchase-policy";
 import { AccessDates } from "@/components/commerce/AccessDates";
@@ -237,7 +236,6 @@ function Payments() {
       )}
       {!requested && (
         <>
-          <RedeemOffer />
           <MailPreferences />
           <section>
             <h2 className="text-xl font-bold">{w.access}</h2>

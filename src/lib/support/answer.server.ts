@@ -101,10 +101,15 @@ export async function readPublicCatalogue(fetchImpl: typeof fetch = fetch): Prom
       if (academic) entry.academic = academic;
       const intake = await Promise.all(
         COURSE_AREAS.map((area) =>
-          client.rpc("curriculum_catalogue" as never, { p_area: area, p_locale: locale } as never).then(
-            (r) => (r.error || !Array.isArray(r.data) ? [] : (r.data as Record<string, unknown>[]).map((c) => projectIntake(c, area))),
-            () => [],
-          ),
+          client
+            .rpc("curriculum_catalogue" as never, { p_area: area, p_locale: locale } as never)
+            .then(
+              (r) =>
+                r.error || !Array.isArray(r.data)
+                  ? []
+                  : (r.data as Record<string, unknown>[]).map((c) => projectIntake(c, area)),
+              () => [],
+            ),
         ),
       );
       entry.intake = intake.flat();

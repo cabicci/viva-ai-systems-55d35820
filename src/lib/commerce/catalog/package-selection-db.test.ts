@@ -117,7 +117,7 @@ const accept = async (sid: string, proof: unknown) =>
     )
   ).rows[0].v;
 async function offerRule(
-  kind: string,
+  kind: "coupon" | "bundle",
   choices: PackageChoice[],
   code: string | null,
   bps: number,
@@ -135,8 +135,8 @@ async function offerRule(
       choices[0].term,
       bps,
       code,
-      kind === "invitation" ? user : recipient,
-      kind === "invitation" ? 1 : limit,
+      recipient,
+      limit,
       periods,
     ],
   );
@@ -584,10 +584,10 @@ describe("one private selection from the current catalogue", () => {
         ).rows,
       ).toEqual([]);
     }));
-  it("reading an invitation uses nothing; only one confirmed selection can use it", () =>
+  it("reading a personal discount uses nothing; only one confirmed selection can use it", () =>
     isolated(async () => {
       const row = await seed(["ai"]);
-      await offerRule("invitation", [row], "PRIVATE", 10000);
+      await offerRule("coupon", [row], "PRIVATE", 10000, 1, 1, user);
       const proof = confirmedTerms(await review([row], "PRIVATE"));
       await review([row], "PRIVATE");
       expect(await selected()).toHaveLength(0);
@@ -1148,12 +1148,12 @@ describe("one private selection from the current catalogue", () => {
     20000,
   );
   it(
-    "does not offer renewal for a permanent course or a waived invitation",
+    "does not offer renewal for a permanent course or a full discount",
     () =>
       isolated(async () => {
         await activate(await confirm([await seed([], [tech])]));
         const row = await seed(["technical"]);
-        await offerRule("invitation", [row], "WELCOME", 10000);
+        await offerRule("coupon", [row], "WELCOME", 10000, 1, 1, user);
         const sid = randomUUID();
         await accept(sid, confirmedTerms(await review([row], "WELCOME")));
         await activate(sid);
@@ -1556,6 +1556,34 @@ describe("one private selection from the current catalogue", () => {
       await expect(isolated(() => session.confirm(quoteId))).rejects.toThrow("ALREADY_OWNED");
       expect(await selected()).toEqual([]);
     }));
+  it(
+    "activates one family package for a parent's full discount without starting paid renewal",
+    () =>
+      isolated(async () => {
+        const child = await setupChild(db, user);
+        const row = await seed(["kids"]);
+        await offerRule("coupon", [row], "FAMILYFULL", 10000, 1, 1, user);
+        const session = quotationsForSession(db, {
+          buyer: user,
+          recipients: [user, child],
+          market: "EG",
+        });
+        const { quoteId, view } = await session.prepare([row], {
+          code: "FAMILYFULL",
+          group: "track/month/EG/family",
+        });
+        if (!quoteId || !view.ok) throw new Error("Missing family offer");
+        expect(view.totalMinor).toBe(0);
+        const confirmed = await session.confirm(quoteId);
+        expect(await session.confirm(quoteId)).toEqual(confirmed);
+        expect(await selected()).toHaveLength(1);
+        expect(await canRead(user, child, "kids", "K-ONE")).toBe(true);
+        expect(await canRead(sibling, child, "kids", "K-ONE")).toBe(false);
+        expect(await schedule(user, user)).toEqual([]);
+      }),
+    20000,
+  );
+
   it(
     "quotes the whole family once and isolates each child's lessons and question usage",
     () =>

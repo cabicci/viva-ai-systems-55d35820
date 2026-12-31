@@ -97,16 +97,22 @@ export function detect(question: string): Detected {
   const age = raw.match(AGE_RE);
   const ageValue = age ? Number(age[1] ?? age[2] ?? age[3]) : NaN;
   const n = age ? raw.replace(AGE_RE, " ") : raw;
-  const area: SupportArea | undefined = has(KIDS_RE, n) || (ageValue >= 6 && ageValue <= 16)
-    ? "kids"
-    : has(ACADEMIC_RE, n)
-      ? "academic"
-      : has(TECH_RE, n.replace(/(?:ال)?دعم (?:ال)?فني/g, " "))
-        ? "technical"
-        : has(AI_RE, n)
-          ? "ai"
-          : undefined;
-  const market: SupportMarket | undefined = has(INTL_RE, n) || question.includes("$") ? "international" : has(EG_RE, n) ? "domestic" : undefined;
+  const area: SupportArea | undefined =
+    has(KIDS_RE, n) || (ageValue >= 6 && ageValue <= 16)
+      ? "kids"
+      : has(ACADEMIC_RE, n)
+        ? "academic"
+        : has(TECH_RE, n.replace(/(?:ال)?دعم (?:ال)?فني/g, " "))
+          ? "technical"
+          : has(AI_RE, n)
+            ? "ai"
+            : undefined;
+  const market: SupportMarket | undefined =
+    has(INTL_RE, n) || question.includes("$")
+      ? "international"
+      : has(EG_RE, n)
+        ? "domestic"
+        : undefined;
   const term: SupportTerm | undefined = has(OTHER_TERM_RE, n)
     ? (/(ربع|3 شهور|تلات|quarter)/.test(n) ? "quarterly" : "semiannual")
     : has(YEAR_RE, n)

@@ -215,17 +215,6 @@ export function selectPackages(
       ctx,
     );
     if (!quote.ok) return quote;
-    if (
-      quote.coupon &&
-      (groups.size !== 1 || selections.length !== 1) &&
-      policy.rules.some(
-        (r) =>
-          r.id === quote.coupon?.id &&
-          r.revision === quote.coupon?.revision &&
-          r.kind === "invitation",
-      )
-    )
-      return denied("invitation_only");
     totalMinor += quote.totalMinor;
     if (!Number.isSafeInteger(totalMinor)) return denied("invalid_total");
     priced.push({ key, selections, quote });

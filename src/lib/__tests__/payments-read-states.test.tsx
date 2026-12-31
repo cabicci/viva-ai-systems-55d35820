@@ -53,7 +53,6 @@ vi.mock("@/lib/locale/use-ui-strings", () => ({
   useUiString: () => (key: Parameters<typeof getUiString>[1]) => getUiString(state.locale, key),
 }));
 vi.mock("@/components/dashboard/Sidebar", () => ({ Sidebar: () => null }));
-vi.mock("@/components/commerce/RedeemOffer", () => ({ RedeemOffer: () => null }));
 vi.mock("@/components/commerce/ReceiptUpload", () => ({
   ReceiptUpload: () => null,
   ReceiptView: () => null,

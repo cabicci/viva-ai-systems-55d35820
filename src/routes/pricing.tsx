@@ -54,7 +54,6 @@ function PricingPage() {
   const cards = publicPriceCards(offers ?? [], locale);
   const unavailable = offers == null || cards.length !== offers.length;
 
-
   return (
     <div className="min-h-dvh flex flex-col" dir={dir}>
       <Navbar />
@@ -99,23 +98,6 @@ function PricingPage() {
               {t("plans.catalogue.empty")}
             </p>
           )}
-          <div className="text-center">
-            <Button
-              asChild
-              variant="outline"
-              className="h-auto min-h-11 max-w-full whitespace-normal"
-            >
-              {user ? (
-                <Link to="/payments" search={{ locale }}>
-                  {t("pricing.cta.redeem")}
-                </Link>
-              ) : (
-                <Link to="/login" search={{ locale, returnTo: "/pricing" }}>
-                  {t("pricing.cta.signInForCode")}
-                </Link>
-              )}
-            </Button>
-          </div>
           <section className="space-y-4">
             <h2 className="text-lg font-bold">{t("pricing.faq.title")}</h2>
             <div className="grid gap-3">

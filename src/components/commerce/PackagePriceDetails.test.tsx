@@ -66,9 +66,8 @@ const bundle: Rule = {
   packageIds: [first.packageId, second.packageId, family.packageId],
 };
 const coupon: Rule = { ...bundle, kind: "coupon", id: randomUUID(), code: "WELCOME", bps: 1000 };
-const invitation: Rule = {
+const fullDiscount: Rule = {
   ...coupon,
-  kind: "invitation",
   id: randomUUID(),
   person,
   code: "GIFT",
@@ -77,7 +76,12 @@ const invitation: Rule = {
 };
 const policy = {
   ...emptyPolicy,
-  rules: [bundle, coupon, invitation, { ...coupon, code: "TWICE", id: randomUUID(), payments: 2 }],
+  rules: [
+    bundle,
+    coupon,
+    fullDiscount,
+    { ...coupon, code: "TWICE", id: randomUUID(), payments: 2 },
+  ],
 };
 function read(input: PackageChoice[], discount?: RequestedDiscount) {
   return packageReview(selectPackages(rows, input, ctx, policy, discount));
@@ -121,13 +125,17 @@ it("applies the coupon only to the chosen group; displays exact discounts, total
   const select = basket().getByRole("combobox", { name: /Apply to/ });
   type("WELCOME");
   expect(basket().queryByText("Total due now")).toBeNull();
-  expect((basket().getByRole("button", { name: "Apply code" }) as HTMLButtonElement).disabled).toBe(
-    true,
-  );
+  expect(
+    (
+      basket().getByRole("button", {
+        name: getUiString("en", "plans.catalogue.applyCode"),
+      }) as HTMLButtonElement
+    ).disabled,
+  ).toBe(true);
   const monthly = within(select).getByRole("option", { name: /Monthly/ }) as HTMLOptionElement;
   fireEvent.change(select, { target: { value: monthly.value } });
   apply();
-  await ui.findByText("Code applied.");
+  await ui.findByText(getUiString("en", "plans.catalogue.codeSaved"));
   const readRow = (name: string) =>
     within(
       basket()
@@ -142,11 +150,11 @@ it("applies the coupon only to the chosen group; displays exact discounts, total
   expect(basket().getByText(/EGP\s*1,260/)).toBeTruthy();
   fireEvent.click(basket().getByRole("button", { name: "Remove Engineering Myself" }));
   expect(ui.queryByTestId("reviewed")).toBeNull();
-  await ui.findByText(/Code not applied/);
+  await ui.findByText(getUiString("en", "plans.catalogue.reapply"));
   expect(basket().queryByText("Total due now")).toBeNull();
   expect((basket().getByRole("textbox") as HTMLInputElement).value).toBe("WELCOME");
   apply();
-  await ui.findByText("Code applied.");
+  await ui.findByText(getUiString("en", "plans.catalogue.codeSaved"));
   expect(basket().getByText(/EGP\s*360$/)).toBeTruthy();
 }, 20000);
 it("distinguishes the family coupon target from the guardian's own monthly plan", async () => {
@@ -165,12 +173,14 @@ it("distinguishes the family coupon target from the guardian's own monthly plan"
   fireEvent.change(select, { target: { value: target.value } });
   type("WELCOME");
   apply();
-  await ui.findByText("Code applied.");
+  await ui.findByText(getUiString("en", "plans.catalogue.codeSaved"));
   expect(review.mock.calls.at(-1)?.[1]).toEqual({ group: target.value, code: "WELCOME" });
   const row = (name: string) => within(basket().getByText(name).closest("li")!);
-  expect(row("Junior").getByText("Coupon discount")).toBeTruthy();
+  expect(row("Junior").getByText(getUiString("en", "plans.catalogue.couponSaving"))).toBeTruthy();
   expect(row("Junior").getByText(/EGP\s*90$/)).toBeTruthy();
-  expect(row("Essentials").queryByText("Coupon discount")).toBeNull();
+  expect(
+    row("Essentials").queryByText(getUiString("en", "plans.catalogue.couponSaving")),
+  ).toBeNull();
   expect(basket().getByText(/EGP\s*290$/)).toBeTruthy();
   expect(ui.getByTestId("reviewed")).toBeTruthy();
 });
@@ -180,17 +190,19 @@ it("explains refusal without a silent price fallback and clears the code only on
   await open();
   type("EXPIRED");
   apply();
-  await ui.findByText(/isn’t valid/);
+  await ui.findByText(getUiString("en", "plans.catalogue.badCode"));
   expect(ui.queryByTestId("reviewed")).toBeNull();
   expect(basket().queryByText("Total due now")).toBeNull();
   type("TWICE");
   apply();
-  await ui.findByText("Code applied.");
-  expect(basket().getByText("After the coupon ends")).toBeTruthy();
-  fireEvent.click(basket().getByRole("button", { name: "Remove code" }));
+  await ui.findByText(getUiString("en", "plans.catalogue.codeSaved"));
+  expect(basket().getByText(getUiString("en", "plans.catalogue.regular"))).toBeTruthy();
+  fireEvent.click(
+    basket().getByRole("button", { name: getUiString("en", "plans.catalogue.clearCode") }),
+  );
   await ui.findByTestId("reviewed");
-  expect(ui.queryByText("Code applied.")).toBeNull();
-  expect(ui.queryByText("After the coupon ends")).toBeNull();
+  expect(ui.queryByText(getUiString("en", "plans.catalogue.codeSaved"))).toBeNull();
+  expect(ui.queryByText(getUiString("en", "plans.catalogue.regular"))).toBeNull();
 });
 it("never shows a delayed coupon reply after the student changes the code", async () => {
   let send!: (value: PackageReview) => void;
@@ -208,17 +220,17 @@ it("never shows a delayed coupon reply after the student changes the code", asyn
   await waitFor(() => expect(review).toHaveBeenCalledTimes(2));
   type("NO");
   apply();
-  await ui.findByText(/isn’t valid/);
+  await ui.findByText(getUiString("en", "plans.catalogue.badCode"));
   const [s, d] = review.mock.calls[1];
   await act(async () => {
     send(read(s, d));
     await deferred;
   });
   expect(basket().queryByText("Total due now")).toBeNull();
-  expect(ui.queryByText("Code applied.")).toBeNull();
+  expect(ui.queryByText(getUiString("en", "plans.catalogue.codeSaved"))).toBeNull();
 });
 it.each(SUPPORTED_LOCALES)(
-  "shows nothing due for an invitation and no automatic renewal in %s",
+  "shows nothing due with a full discount and no automatic renewal in %s",
   async (locale) => {
     settings.locale = locale;
     const { ui, add, open, type, apply, basket } = mount();
@@ -276,7 +288,7 @@ it("allows choosing the target before entering a code without losing the reviewe
   type("WELCOME");
   expect(ui.queryByTestId("reviewed")).toBeNull();
   apply();
-  await ui.findByText("Code applied.");
+  await ui.findByText(getUiString("en", "plans.catalogue.codeSaved"));
   expect(basket().getByText(/EGP\s*1,080/)).toBeTruthy();
 });
 
@@ -317,10 +329,10 @@ it("removes both the old dates and price when editing and identifies the chosen 
   expect(basket().queryByText("Estimated dates if activated now")).toBeNull();
   expect(basket().queryByText("Total due now")).toBeNull();
   apply();
-  await ui.findByText("Code applied.");
+  await ui.findByText(getUiString("en", "plans.catalogue.codeSaved"));
   expect(review.mock.calls.at(-1)?.[1]).toEqual({ group: "track/month/EG/", code: "WELCOME" });
   expect(basket().getAllByText("Optional renewal")).toHaveLength(2);
-  expect(basket().getByText("This coupon applies to the first term only.")).toBeTruthy();
+  expect(basket().getByText(getUiString("en", "plans.catalogue.datesFirstOnly"))).toBeTruthy();
 });
 it.each(SUPPORTED_LOCALES)(
   "shows paused, permanent and annual rights without a made-up renewal in %s",

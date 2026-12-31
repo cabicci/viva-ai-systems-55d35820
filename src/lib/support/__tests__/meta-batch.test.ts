@@ -53,10 +53,13 @@ describe.each([["page", FACEBOOK_PAGE_ID], ["instagram", INSTAGRAM_ACCOUNT_ID]])
       sender: { id: "person" }, recipient: { id: account },
       message: { mid: "m".repeat(205) + i, text: `question ${i}?` },
     }));
-    const batch = { object, entry: [
-      { id: account, messaging: messages.slice(0, 4) },
-      { id: account, messaging: messages.slice(4) },
-    ] };
+    const batch = {
+      object,
+      entry: [
+        { id: account, messaging: messages.slice(0, 4) },
+        { id: account, messaging: messages.slice(4) },
+      ],
+    };
     expect((await deliver(batch, options)).status).toBe(200);
     expect((await deliver(batch, options)).status).toBe(200);
     expect(vi.mocked(options.send!).mock.calls.map(([, , text]) => text)).toEqual(messages.map(m => m.message.text + SIGN));
@@ -66,7 +69,7 @@ describe.each([["page", FACEBOOK_PAGE_ID], ["instagram", INSTAGRAM_ACCOUNT_ID]])
 
   it("answers two distinct comments from one author on one post once each across concurrent redeliveries", async () => {
     const options = deps();
-    const changes = ["c1", "c2", "c1"].map(id => {
+    const changes = ["c1", "c2", "c1"].map((id) => {
       const text = id === "c1" ? "الاشتراك بكام؟" : "إزاي أسجّل؟";
       return object === "page"
       ? { field: "feed", value: { item: "comment", verb: "add", post_id: account + "_42", comment_id: id,
