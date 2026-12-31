@@ -7,7 +7,7 @@ import {
 import { curriculumQuestionRpc } from "../../billing/curriculum-question-rpc";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { beforeAll, afterAll, describe, it, expect } from "vitest";
+import { beforeAll, afterAll, describe, it, expect, vi } from "vitest";
 import { cardInstallation, withdrawCardExecution } from "./package-cards.fixture";
 import { cardList, cardReceipt, discountAction } from "./package-discounts";
 import { openDatabase } from "../connected-month-database";
@@ -17,6 +17,13 @@ import type { PackagePolicy } from "./package-rates";
 import { confirmedTerms, selectPackages, type PackageChoice } from "./package-selection";
 import { packageReview } from "./package-review";
 import { accountQuotations } from "./package-quote-rpc.server";
+const sales = vi.hoisted(() => ({ paused: false }));
+vi.mock("../purchase-policy", async (original) => ({
+  ...(await original<typeof import("../purchase-policy")>()),
+  get PACKAGE_PURCHASES_PAUSED() {
+    return sales.paused;
+  },
+}));
 import { quotationsForSession } from "./package-quotation.server";
 import { membershipsForSession } from "./package-memberships.server";
 import { accountRequest, accountView, managedAccountView } from "./package-account";
@@ -1571,6 +1578,13 @@ FROM billing.package_editor_events WHERE package_id=$1 AND revision=2`,
             [user, region],
           );
         expect(await channels("EG")).toEqual(["instapay"]);
+        expect((await picker(user)).methods).toEqual(["instapay"]);
+        try {
+          sales.paused = true;
+          expect((await picker(user)).methods).toEqual([]);
+        } finally {
+          sales.paused = false;
+        }
         expect(await channels("INTL")).toEqual([]);
         await db.exec("UPDATE billing.commerce_methods SET enabled=false WHERE code='instapay'");
         expect(await channels("EG")).toEqual([]);
@@ -1693,7 +1707,12 @@ FROM billing.package_editor_events WHERE package_id=$1 AND revision=2`,
           ok: false,
           reason: "invalid_beneficiary",
         });
-        await expect(account.prepare([row], discount)).rejects.toThrow("PACKAGE_SALES_PAUSED");
+        try {
+          sales.paused = true;
+          await expect(account.prepare([row], discount)).rejects.toThrow("PACKAGE_SALES_PAUSED");
+        } finally {
+          sales.paused = false;
+        }
         const allocation = confirmedTerms(await review([row], "RESERVED"));
         const save = (terms: unknown) =>
           asService("SELECT public.package_quote_save($1,'EG',$2,$3::jsonb,10000) AS v", [

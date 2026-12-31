@@ -2,7 +2,7 @@ import { z } from "zod";
 import { packageQuotations } from "./package-quotation.server";
 import { coverageTargets, packageCatalogue } from "./package-selection";
 import { currentCoverage, packagePolicy } from "./package-rates";
-import { PAID_PURCHASES_PAUSED } from "../purchase-policy";
+import { PACKAGE_PURCHASES_PAUSED } from "../purchase-policy";
 import type { DisplayMarket } from "./package-display";
 
 const snapshot = z.object({
@@ -106,7 +106,7 @@ export function accountQuotations(rpc: QuoteCall, buyer: string, market: Display
         return parsed.data;
       },
       async save(id, terms, amount) {
-        if (PAID_PURCHASES_PAUSED) throw new Error("PACKAGE_SALES_PAUSED");
+        if (PACKAGE_PURCHASES_PAUSED) throw new Error("PACKAGE_SALES_PAUSED");
         if (amount <= 0) throw unavailable();
         const { data, error } = await rpc("package_quote_save", {
           ...identity,
@@ -177,9 +177,11 @@ export function accountQuotations(rpc: QuoteCall, buyer: string, market: Display
         policy.familyActive,
       ]);
       const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(signature));
-      const methods = PAID_PURCHASES_PAUSED
+      const methods = PACKAGE_PURCHASES_PAUSED
         ? []
-        : parsed.data.methods.filter((method) => method !== "stripe" || cardReady);
+        : parsed.data.methods.filter(
+            (method) => method === "instapay" || (method === "stripe" && cardReady),
+          );
       return {
         principal: buyer,
         recipients,

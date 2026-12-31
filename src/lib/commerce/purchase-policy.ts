@@ -1,4 +1,8 @@
-// Release switch shared by the checkout endpoint and the price screens.
+// Package sales are independent of the retired checkout. The database also
+// requires an enabled package order switch and a configured payment method.
+export const PACKAGE_PURCHASES_PAUSED: boolean = false;
+
+// Legacy checkout and card payments remain paused.
 // Only paid starts are paused. Grant redemption, portal and settlement stay available.
 export const PAID_PURCHASES_PAUSED: boolean = true;
 

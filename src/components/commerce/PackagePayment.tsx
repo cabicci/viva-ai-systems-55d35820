@@ -10,7 +10,7 @@ import { useLocale } from "@/lib/locale/locale-context";
 import { getUiString } from "@/lib/locale/ui-strings";
 import { commercialCopy } from "@/lib/billing/commercial-copy";
 import { commerceCopy } from "@/lib/commerce/copy";
-import { PAID_PURCHASES_PAUSED } from "@/lib/commerce/purchase-policy";
+import { PACKAGE_PURCHASES_PAUSED } from "@/lib/commerce/purchase-policy";
 import { isTransfer, type CheckoutMethod } from "@/lib/commerce/payment-catalog";
 import { preparePackageOffers } from "@/lib/commerce/catalog/package-offers.functions";
 import { submitPackageCardPayment } from "@/lib/commerce/catalog/package-checkout.functions";
@@ -64,13 +64,7 @@ export function PackagePayment({
     const timer = setTimeout(() => expire(true), Math.max(0, saved.expiresAtMs - Date.now()));
     return () => clearTimeout(timer);
   }, [saved]);
-  if (PAID_PURCHASES_PAUSED || !reviewedTotal) return null;
-  if (!methods.length)
-    return (
-      <p role="status">
-        {w.methods} · {w.unavailable}
-      </p>
-    );
+  if (PACKAGE_PURCHASES_PAUSED || !reviewedTotal || !methods.length) return null;
   const cards = visiblePackages(source, locale)?.cards ?? [];
   const invalid = getUiString(locale, "plans.catalogue.priceError");
   const retry = getUiString(locale, "plans.catalogue.refreshPrices");

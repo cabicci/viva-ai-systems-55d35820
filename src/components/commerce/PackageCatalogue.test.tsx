@@ -2,10 +2,14 @@
 import "@/lib/commerce/connected-month-dom";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { render, cleanup, fireEvent } from "@testing-library/react";
+import { render, cleanup, fireEvent, within } from "@testing-library/react";
 import { it, expect, vi } from "vitest";
 import { LOCALE_META, SUPPORTED_LOCALES, type SupportedLocale } from "@/lib/locale/types";
 import { getUiString } from "@/lib/locale/ui-strings";
+import { commerceCopy } from "@/lib/commerce/copy";
+import { commercialCopy } from "@/lib/billing/commercial-copy";
+import { packageReview } from "@/lib/commerce/catalog/package-review";
+import { selectPackages } from "@/lib/commerce/catalog/package-selection";
 import { openDatabase } from "@/lib/commerce/connected-month-database";
 import { packagePrice, type PackageDraft } from "@/lib/commerce/catalog/package-editor";
 import type { PublishedOffers } from "@/lib/commerce/catalog/package-display";
@@ -15,8 +19,51 @@ import {
   PUBLIC_PACKAGES_ENABLED,
 } from "@/lib/commerce/catalog/package-public-prices";
 import { PackageCatalogue, PublicCatalogue } from "./PackageCatalogue";
-const settings = vi.hoisted(() => ({ locale: "en" as SupportedLocale }));
+import PersonalOffers from "./PersonalOffers";
+const settings = vi.hoisted(() => ({ locale: "en" as SupportedLocale, paused: true }));
 vi.mock("@/lib/locale/locale-context", () => ({ useLocale: () => settings }));
+vi.mock("@/lib/commerce/purchase-policy", () => ({
+  PAID_PURCHASES_PAUSED: true,
+  get PACKAGE_PURCHASES_PAUSED() {
+    return settings.paused;
+  },
+}));
+const accountCalls = vi.hoisted(() => ({
+  readPackageOffers: vi.fn(),
+  reviewPackageOffers: vi.fn(),
+  preparePackageOffers: vi.fn(),
+}));
+vi.mock("@/lib/commerce/catalog/package-offers.functions", () => accountCalls);
+vi.mock("@/lib/commerce/catalog/package-recovery.functions", () => ({
+  recoverPackageOrder: vi.fn(),
+}));
+vi.mock("@/lib/commerce/catalog/package-transfer.functions", () => ({
+  submitPackageTransfer: vi.fn(),
+}));
+vi.mock("@/lib/commerce/catalog/package-checkout.functions", () => ({
+  submitPackageCardPayment: vi.fn(),
+}));
+it("distinguishes a failed account read from a market with no offers and only retries on request", async () => {
+  settings.locale = "en";
+  const buyer = randomUUID();
+  accountCalls.readPackageOffers
+    .mockRejectedValueOnce(new Error("unavailable"))
+    .mockResolvedValueOnce({ principal: buyer, source: { rows: [] } });
+  try {
+    const ui = render(<PersonalOffers buyer={buyer} fallback={<span>Public prices</span>} />);
+    await ui.findByText(getUiString("en", "plans.catalogue.personalFailed"));
+    expect(ui.getByText("Public prices")).toBeTruthy();
+    expect(accountCalls.readPackageOffers).toHaveBeenCalledTimes(1);
+    fireEvent.click(ui.getByRole("button", { name: getUiString("en", "plans.catalogue.retry") }));
+    await ui.findByText(getUiString("en", "plans.catalogue.noMarketOffers"));
+    expect(accountCalls.readPackageOffers).toHaveBeenCalledTimes(2);
+    expect(accountCalls.preparePackageOffers).not.toHaveBeenCalled();
+    expect(ui.queryByRole("button")).toBeNull();
+  } finally {
+    cleanup();
+    vi.clearAllMocks();
+  }
+});
 const active: PublishedOffers = {
   rows: [],
   nowMs: Date.now(),
@@ -139,7 +186,14 @@ it("renders the current database catalogue in four languages without a purchase 
     for (const offer of offers) expect(offer.rights).toEqual({ monthlyQuestions: 10 });
     for (const locale of SUPPORTED_LOCALES) {
       settings.locale = locale;
-      const ui = render(<PublicCatalogue cards={publicPriceCards(offers, locale)} />);
+      const cards = publicPriceCards(offers, locale);
+      const ui = render(<PublicCatalogue cards={cards} />);
+      const paused = getUiString(locale, "plans.catalogue.displayOnly");
+      expect(ui.getByText(paused)).toBeTruthy();
+      settings.paused = false;
+      ui.rerender(<PublicCatalogue cards={cards} />);
+      expect(ui.queryByText(paused)).toBeNull();
+      settings.paused = true;
       const card = ui.getByText(label(locale).name).closest("article")!;
       expect(card.querySelectorAll("dd")).toHaveLength(3);
       expect(ui.queryByText(locale === "en" ? "Videos" : "فيديوهات")).toBeNull();
@@ -188,6 +242,7 @@ it("renders the current database catalogue in four languages without a purchase 
     await db.exec(readFileSync("drizzle/proposed/package_public_prices.rollback.sql", "utf8"));
     expect(await read()).toEqual([]);
   } finally {
+    settings.paused = true;
     cleanup();
     try {
       await db.exec("ROLLBACK");
@@ -196,3 +251,98 @@ it("renders the current database catalogue in four languages without a purchase 
     }
   }
 }, 90000);
+
+it.each([
+  { state: "paused", paused: true, methods: ["instapay"] },
+  { state: "unavailable", paused: false, methods: [] },
+  { state: "open", paused: false, methods: ["instapay"] },
+])("reviews choices with checkout $state", async ({ paused, methods }) => {
+  settings.locale = "en";
+  settings.paused = paused;
+  const buyer = randomUUID();
+  const packageId = randomUUID();
+  const draft: PackageDraft = {
+    name: "Skills",
+    description: "Practice",
+    lines: ["ai"],
+    courses: [],
+    prices: [packagePrice("EGP", "month", "23.50")],
+    rights: { monthlyQuestions: 0 },
+  };
+  const rows = [{ packageId, revision: 1, draft }];
+  const source = { ...active, rows, windows: [] };
+  const choice = { packageId, revision: 1, term: "month", beneficiaryId: buyer };
+  const now = new Date();
+  const view = packageReview(
+    selectPackages(rows, [choice], {
+      person: buyer,
+      market: "EG",
+      currency: "EGP",
+      authorizedBeneficiaries: [buyer],
+      nowMs: now.getTime(),
+    }),
+    [
+      {
+        package_id: packageId,
+        revision: 1,
+        recipient_id: buyer,
+        source_line: null,
+        selected_term: "month",
+        existing_agreement: false,
+        scope_key: "ai",
+        cycle: 1,
+        as_of: now,
+        starts_at: now,
+        ends_at: new Date(now.getTime() + 31 * 86400000),
+        paused: false,
+        permanent: false,
+        questions: 0,
+        free_delay: false,
+        after_credit: false,
+      },
+    ],
+  );
+  accountCalls.readPackageOffers.mockResolvedValue({
+    principal: buyer,
+    recipients: [{ id: buyer, name: "Student" }],
+    snapshot: "current",
+    methods,
+    source,
+  });
+  accountCalls.reviewPackageOffers.mockResolvedValue(view);
+  accountCalls.preparePackageOffers.mockResolvedValue({
+    view,
+    quoteId: randomUUID(),
+    expiresAtMs: now.getTime() + 60000,
+  });
+  try {
+    const ui = render(<PersonalOffers buyer={buyer} fallback={null} />);
+    const plan = await ui.findByRole("article", { name: draft.name });
+    const pause = getUiString("en", "plans.catalogue.paused");
+    const unavailable = getUiString("en", "pricing.checkout.error");
+    expect(!!ui.queryByText(pause)).toBe(paused);
+    expect(!!ui.queryByText(unavailable)).toBe(!paused && !methods.length);
+    fireEvent.click(within(plan).getByRole("button", { name: "Add to my choices · Monthly" }));
+    await ui.findByText(getUiString("en", "plans.catalogue.ready"));
+    expect(accountCalls.reviewPackageOffers).toHaveBeenCalledWith({
+      data: { expectedAccountId: buyer, choices: [choice] },
+    });
+    const buy = { name: commercialCopy("en").buy };
+    expect(accountCalls.preparePackageOffers).not.toHaveBeenCalled();
+    if (paused || !methods.length) {
+      expect(ui.queryByRole("button", buy)).toBeNull();
+      return;
+    }
+    fireEvent.click(ui.getByRole("button", buy));
+    const dialog = within(await ui.findByRole("dialog"));
+    const method = await dialog.findByRole("radio", { name: commerceCopy("en").instapay });
+    expect(dialog.getAllByRole("radio")).toHaveLength(1);
+    expect(accountCalls.preparePackageOffers).toHaveBeenCalledTimes(1);
+    fireEvent.click(method);
+    expect(dialog.getByText(commerceCopy("en").receiptNote)).toBeTruthy();
+  } finally {
+    cleanup();
+    settings.paused = true;
+    vi.clearAllMocks();
+  }
+});

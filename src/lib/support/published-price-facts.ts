@@ -1,4 +1,4 @@
-import { PAID_PURCHASES_PAUSED } from "@/lib/commerce/purchase-policy";
+import { PACKAGE_PURCHASES_PAUSED } from "@/lib/commerce/purchase-policy";
 import { getUiString } from "@/lib/locale/ui-strings";
 import { publicPriceCards, type PublicOffer } from "@/lib/commerce/catalog/package-public-prices";
 import type { TopicRef } from "./context";
@@ -10,7 +10,7 @@ export function publishedPriceFacts(
   offers: PublicOffer[] | null,
   topic: TopicRef,
   lang: SupportLang,
-  paused = PAID_PURCHASES_PAUSED,
+  paused = PACKAGE_PURCHASES_PAUSED,
 ) {
   const ar = lang === "ar";
   const locale = ar ? "ar-EG" : "en";
