@@ -19,41 +19,104 @@ REVOKE ALL ON billing.package_returned_lines FROM PUBLIC,anon,authenticated,serv
 CREATE TRIGGER immutable_package_returned_lines BEFORE UPDATE OR DELETE OR TRUNCATE ON billing.package_returned_lines
  FOR EACH STATEMENT EXECUTE FUNCTION billing.package_editor_immutable();
 
+-- Hold the actual next start, including time earned under intervening campaigns.
+-- Each row comes from the calendar immediately before the affected source closed.
+CREATE TABLE billing.package_return_starts (
+ source_line uuid NOT NULL,
+ scope_key text NOT NULL,
+ cycle integer NOT NULL,
+ refund_id uuid NOT NULL REFERENCES billing.commerce_refunds(id),
+ earliest_start timestamptz NOT NULL,
+ PRIMARY KEY(source_line,scope_key,cycle,refund_id),
+ FOREIGN KEY(source_line,scope_key,cycle) REFERENCES billing.package_term_promises(source_line,scope_key,cycle)
+);
+ALTER TABLE billing.package_return_starts ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON billing.package_return_starts FROM PUBLIC,anon,authenticated,service_role;
+CREATE TRIGGER immutable_package_return_starts BEFORE UPDATE OR DELETE OR TRUNCATE ON billing.package_return_starts
+ FOR EACH STATEMENT EXECUTE FUNCTION billing.package_editor_immutable();
+
 CREATE FUNCTION billing.package_apply_refund() RETURNS trigger
 LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $apply$
 DECLARE
  o billing.commerce_orders%ROWTYPE;
  refunded bigint;
  recipient uuid;
+ requested uuid;
+ line_price bigint;
+ line_returned bigint;
 BEGIN
  SELECT * INTO o FROM billing.commerce_orders
  WHERE id=NEW.order_id AND package_selection_id IS NOT NULL FOR UPDATE;
- IF NOT FOUND THEN RETURN NULL; END IF;
+ IF NOT FOUND THEN
+   IF NEW.parameters ? 'package_return_line' THEN RAISE EXCEPTION 'PACKAGE_RETURN_LINE'; END IF;
+   RETURN NULL;
+ END IF;
 
- -- A fresh request key cannot replay the same bank reference for this allocation.
+ -- A fresh request key cannot replay the same bank reference for this order, even across allocations.
  IF nullif(btrim(NEW.reference),'') IS NULL OR EXISTS(
     SELECT FROM billing.commerce_refunds r
-    WHERE r.order_id=o.id AND r.payment_id=NEW.payment_id AND r.id<>NEW.id
+    WHERE r.order_id=o.id AND r.id<>NEW.id
       AND lower(btrim(r.reference))=lower(btrim(NEW.reference)))
  THEN RAISE EXCEPTION 'PACKAGE_REFUND_REFERENCE'; END IF;
  SELECT sum(r.amount_minor) INTO STRICT refunded FROM billing.commerce_refunds r WHERE r.order_id=o.id;
  IF refunded>o.final_minor THEN RAISE EXCEPTION 'PACKAGE_REFUND_EXCESS'; END IF;
- -- A verified partial money return never selects a line by guessing its price.
- IF refunded<o.final_minor THEN RETURN NULL; END IF;
+ -- An explicit cancellation belongs to one activated line in the order.
+ -- Keep its allocation from the accepted price, including both discounts.
+ IF NEW.parameters ? 'package_return_line' THEN
+   requested:= (NEW.parameters->>'package_return_line')::uuid;
+   SELECT (item->>'final')::bigint INTO line_price
+   FROM billing.package_confirmed_prices cp
+   JOIN billing.package_chosen_terms t ON t.selection_id=cp.selection_id
+   JOIN billing.package_activations a ON a.source_line=t.source_line AND a.selection_id=t.selection_id
+   CROSS JOIN LATERAL jsonb_array_elements(cp.terms) item
+   WHERE cp.selection_id=o.package_selection_id AND t.source_line=requested
+     AND (item->>'packageId')::uuid=t.package_id AND (item->>'beneficiaryId')::uuid=t.beneficiary
+     AND NOT EXISTS (SELECT FROM billing.package_returned_lines z WHERE z.source_line=t.source_line);
+   IF NOT FOUND OR line_price IS NULL OR line_price<=0 OR NEW.revoke_access IS NOT TRUE
+   THEN RAISE EXCEPTION 'PACKAGE_RETURN_LINE'; END IF;
+   IF EXISTS(SELECT FROM billing.commerce_refunds r WHERE r.order_id=o.id
+     AND (r.parameters->>'package_return_line') IS NULL)
+   THEN RAISE EXCEPTION 'PACKAGE_RETURN_CONFLICT'; END IF;
+   SELECT sum(r.amount_minor) INTO line_returned FROM billing.commerce_refunds r
+   WHERE r.order_id=o.id AND (r.parameters->>'package_return_line')::uuid=requested;
+   IF line_returned>line_price THEN RAISE EXCEPTION 'PACKAGE_RETURN_AMOUNT'; END IF;
+ ELSIF EXISTS(SELECT FROM billing.commerce_refunds r WHERE r.order_id=o.id
+    AND r.parameters ? 'package_return_line')
+ THEN RAISE EXCEPTION 'PACKAGE_RETURN_CONFLICT';
+ END IF;
+ -- General full return closes every remaining line. A split line return
+ -- keeps it open until all of that line's discounted amount is returned.
+ IF refunded<o.final_minor AND (requested IS NULL OR line_returned<line_price) THEN RETURN NULL; END IF;
  PERFORM pg_catalog.pg_advisory_xact_lock(215,hashtext(o.user_id::text));
  FOR recipient IN SELECT DISTINCT t.beneficiary FROM billing.package_chosen_terms t
      WHERE t.selection_id=o.package_selection_id ORDER BY t.beneficiary
  LOOP
     PERFORM pg_catalog.pg_advisory_xact_lock(215,hashtext(recipient::text));
  END LOOP;
+ INSERT INTO billing.package_return_starts(source_line,scope_key,cycle,refund_id,earliest_start)
+ SELECT p.source_line,p.scope_key,p.cycle,NEW.id,p.starts_at
+ FROM (SELECT DISTINCT t.beneficiary FROM billing.package_chosen_terms t
+       WHERE t.selection_id=o.package_selection_id) person
+ CROSS JOIN LATERAL billing.package_periods(o.user_id,person.beneficiary) p
+ JOIN billing.package_activations next_a ON next_a.source_line=p.source_line
+ WHERE p.starts_at IS NOT NULL AND NOT p.permanent
+   AND next_a.selection_id<>o.package_selection_id
+   AND EXISTS(SELECT FROM billing.package_right_parts prior
+     WHERE prior.selection_id=o.package_selection_id
+       AND (refunded=o.final_minor OR prior.source_line=requested)
+       AND NOT EXISTS(SELECT FROM billing.package_returned_lines z WHERE z.source_line=prior.source_line)
+       AND prior.beneficiary=person.beneficiary
+       AND prior.scope_key=p.scope_key AND (prior.activated_at,prior.source_line)<(next_a.activated_at,next_a.source_line));
  INSERT INTO billing.package_returned_lines(source_line,order_id,refund_id)
    SELECT a.source_line,o.id,NEW.id FROM billing.package_activations a
-   WHERE a.selection_id=o.package_selection_id;
+   WHERE a.selection_id=o.package_selection_id
+     AND (refunded=o.final_minor OR a.source_line=requested)
+     AND NOT EXISTS(SELECT FROM billing.package_returned_lines z WHERE z.source_line=a.source_line);
  RETURN NULL;
 END $apply$;
 REVOKE ALL ON FUNCTION billing.package_apply_refund() FROM PUBLIC,anon,authenticated,service_role;
 CREATE TRIGGER package_apply_refund AFTER INSERT ON billing.commerce_refunds
- FOR EACH ROW WHEN (NEW.order_id IS NOT NULL) EXECUTE FUNCTION billing.package_apply_refund();
+ FOR EACH ROW EXECUTE FUNCTION billing.package_apply_refund();
 
 -- Keep a settled order confirmed during a partial return. Only the amount ledger
 -- determines the refunded balance. A return before activation still closes it.
@@ -92,16 +155,11 @@ BEGIN
    (2,'billing.package_calendar(uuid,uuid,text,jsonb)',
     $was$last_end,anchor,count_months,p.duration,p.activated_at,cover,p.promise$was$,
     $now$last_end,anchor,count_months,p.duration,
-        -- Preserve the later paid month's promised start after a predecessor is returned.
-        -- A brand new purchase has no promise yet and never waits behind cancelled credit.
-        CASE WHEN p.promise IS NOT NULL AND EXISTS (
-          SELECT FROM billing.package_returned_lines z JOIN billing.package_right_parts old_part USING(source_line)
-          WHERE old_part.buyer=who AND old_part.beneficiary=recipient AND old_part.scope_key=p.scope_key
-            AND (old_part.activated_at,old_part.source_line)<(p.activated_at,p.source_line)
-            AND z.recorded_at>=p.activated_at)
-          THEN greatest(p.activated_at,lower(p.promise)) ELSE p.activated_at END,cover,p.promise$now$,
+        -- The floor belongs to an already-paid period. A new choice has no floor.
+        greatest(p.activated_at,(SELECT max(f.earliest_start) FROM billing.package_return_starts f
+         WHERE (f.source_line,f.scope_key,f.cycle)=(p.source_line,p.scope_key,p.cycle))),cover,p.promise$now$,
     'bc8b8e2ffa336370563395aaead6bea664da9d366983626a16cede85eae59f3b',
-    '267a3ef6e2b02a6ad9aad92fe2ade768bc25760455631c28b5fb7aad9a161496'),
+    '40d487c4c88012ad7dd6a0485ef94c70340701cb266458dbf2ad1551eb0a2bc9'),
    (3,'billing.package_memberships(uuid,uuid)',
     $was$WHERE s.buyer=who AND t.beneficiary=recipient$was$,
     $now$WHERE s.buyer=who AND t.beneficiary=recipient

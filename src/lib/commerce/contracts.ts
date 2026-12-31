@@ -200,6 +200,7 @@ export const commandSchemas = {
     reference: z.string().min(3).max(200),
     reason,
     revoke_access: z.boolean(),
+    package_return_line: uuid.optional(),
     funds_verified: z.literal(true),
     key,
   }),

@@ -1319,11 +1319,32 @@ async function packageOrderTrial(buyer: string, doc: string, proof: string) {
     await returnFunds({ ...refund(paid, 7000), revoke_access: true });
     expect(await stateOfReturn()).toEqual({ state: "confirmed", withdrawn: 0, credited: 11000 });
     expect(await accountLines()).toBe(3);
+    // A free week announced after purchase must not disappear with the first month.
+    const pause = JSON.stringify({
+      key: randomUUID(),
+      title: "Synthetic later pause",
+      enabled: true,
+      targets: ["platform"],
+      starts_at: new Date(Date.parse(paidParts[1].start) + 5 * 86400000).toISOString(),
+      ends_at: new Date(Date.parse(paidParts[1].start) + 10 * 86400000).toISOString(),
+      assistant_questions: 100,
+      email_notices: false,
+    });
+    await actor(sql, admins[0]);
+    await sql`SELECT public.free_access_window_command('create',${pause}::text::jsonb)`;
+    await sql`SET LOCAL ROLE NONE`;
+    const queued = (await periods())[2];
+    expect(Date.parse(queued.start)).toBeGreaterThan(Date.parse(later.start));
+    await invalid(
+      () => returnFunds({ ...refund(firstPayment, 4000), reference: first.reference }),
+      "P0001",
+      "PACKAGE_REFUND_REFERENCE",
+    );
     const lastPart = refund(firstPayment, 7000);
     const completion = await returnFunds(lastPart);
     expect(await returnFunds(lastPart)).toBe(completion);
     expect(await stateOfReturn()).toEqual({ state: "refunded", withdrawn: 2, credited: 18000 });
-    expect(await periods()).toEqual([later]);
+    expect(await periods()).toEqual([queued]);
     expect(await accountLines()).toBe(1);
     await invalid(
       () =>
@@ -1346,6 +1367,114 @@ async function packageOrderTrial(buyer: string, doc: string, proof: string) {
     expect(fresh).toHaveLength(1);
     expect(Date.parse(fresh[0].start)).toBeLessThan(Date.parse(later.start));
     expect(await accountLines()).toBe(1);
+    // Same discounted receipt, two decisions: general refund versus an explicit cancellation.
+    // Ensure the real input contract passes the line through to the verified admin command.
+    await sql`SAVEPOINT discounted_package`;
+    const bundle = randomUUID(),
+      coupon = randomUUID(),
+      joint = randomUUID();
+    const parts = [
+      { tag: randomUUID(), scope: "technical", price: 20000 },
+      { tag: randomUUID(), scope: "academic", price: 30000 },
+    ];
+    for (const part of parts) {
+      const item = JSON.stringify({
+        ...JSON.parse(doc),
+        name: "Test " + part.scope,
+        lines: [part.scope],
+        prices: [{ market: "EG", term: "month", currency: "EGP", amountMinor: part.price }],
+      });
+      await sql`INSERT INTO billing.package_editor_events(package_id,revision,action,document,effective_at,author_id,request_id)
+        VALUES(${part.tag},1,'save',${item}::text::jsonb,NULL,${admins[0]},gen_random_uuid()),
+              (${part.tag},2,'schedule',${item}::text::jsonb,now()-interval '1 day',${admins[0]},gen_random_uuid())`;
+    }
+    const ids = sql.array(parts.map((part) => part.tag));
+    await sql`INSERT INTO billing.package_deals(id,revision,kind,package_ids,term,region,bps,code,starts_at,ends_at)
+      VALUES(${bundle},1,'bundle',${ids}::uuid[],'month','EG',1000,NULL,now()-interval '1 day',now()+interval '1 day'),
+            (${coupon},1,'coupon',${ids}::uuid[],'month','EG',2000,'SAVE20',now()-interval '1 day',now()+interval '1 day')`;
+    const offer = JSON.stringify(
+      parts.map(({ tag, price }) => ({
+        ...line,
+        packageId: tag,
+        original: price,
+        bundle: { id: bundle, revision: 1 },
+        bundleOff: price / 10,
+        coupon: { id: coupon, revision: 1 },
+        couponOff: (price * 18) / 100,
+        final: (price * 72) / 100,
+        renewal: (price * 9) / 10,
+        afterCoupon: (price * 9) / 10,
+      })),
+    );
+    await buyerContext(buyer);
+    await sql`INSERT INTO billing.package_quotes(id,buyer,region,allocation,shown_minor)
+      VALUES(${joint},${buyer},'EG',${offer}::text::jsonb,36000)`;
+    const [quoted] =
+      await sql`SELECT billing.accept_package_quote(${joint},${buyer},'EG',ARRAY[${buyer}::uuid])::int AS due`;
+    expect(quoted.due).toBe(36000);
+    const pair = await prepare("instapay", randomUUID(), joint);
+    const settlePair = async (n: number) =>
+      confirm({ ...funds(n), allocations: [{ order_id: pair, amount_minor: n }] });
+    const deposit = await settlePair(7000);
+    const balance = await settlePair(29000);
+    const [selected] = await sql`SELECT source_line AS target FROM billing.package_chosen_terms
+        WHERE selection_id=${joint} AND package_id=${parts[0].tag}`;
+    const requestLine = async (data: ReturnType<typeof refund>, target = selected.target) => {
+      return returnFunds({ ...data, revoke_access: true, package_return_line: target });
+    };
+    const originalPair = await periods();
+    expect(originalPair).toHaveLength(3);
+    expect(await accountLines()).toBe(3);
+    await sql`SAVEPOINT money_only`;
+    await returnFunds(refund(balance, 14400, pair));
+    expect(await periods()).toEqual(originalPair);
+    expect(await accountLines()).toBe(3);
+    await invalid(
+      () => requestLine(refund(balance, 14400, pair)),
+      "P0001",
+      "PACKAGE_RETURN_CONFLICT",
+    );
+    await sql`ROLLBACK TO SAVEPOINT money_only`;
+    await invalid(
+      () => requestLine(refund(balance, 14401, pair)),
+      "P0001",
+      "PACKAGE_RETURN_AMOUNT",
+    );
+    await invalid(
+      () => requestLine(refund(balance, 14400, pair), closed.target),
+      "P0001",
+      "PACKAGE_RETURN_LINE",
+    );
+    const split = refund(deposit, 7000, pair);
+    const partReceipt = await requestLine(split);
+    expect(typeof partReceipt).toBe("string");
+    expect(await requestLine(split)).toBe(partReceipt);
+    await invalid(() => requestLine(split, closed.target), "P0001", "COMMERCE_RETRY_CONFLICT");
+    expect(await periods()).toEqual(originalPair);
+    await requestLine(refund(balance, 7400, pair));
+    expect(await periods()).toEqual(originalPair.filter((x) => x.source_line !== selected.target));
+    expect(await accountLines()).toBe(2);
+    const [left] = await sql`SELECT (o.final_minor-sum(r.amount_minor))::int AS net
+      FROM billing.commerce_orders o JOIN billing.commerce_refunds r ON o.id=r.order_id
+      WHERE o.id=${pair} GROUP BY o.id,o.final_minor`;
+    expect(left.net).toBe(21600);
+    await invalid(() => requestLine(refund(balance, 1, pair)), "P0001", "PACKAGE_RETURN_LINE");
+    await invalid(
+      () => returnFunds(refund(balance, 21600, pair)),
+      "P0001",
+      "PACKAGE_RETURN_CONFLICT",
+    );
+    const [other] = await sql`SELECT source_line AS target FROM billing.package_chosen_terms
+        WHERE selection_id=${joint} AND package_id=${parts[1].tag}`;
+    await requestLine(refund(balance, 21600, pair), other.target);
+    const [done] = await sql`SELECT o.review_status AS status,sum(r.amount_minor)::int AS total,
+       count(*) FILTER(WHERE r.parameters->>'package_return_line'=${selected.target}::text)::int AS tagged
+       FROM billing.commerce_orders o JOIN billing.commerce_refunds r ON r.order_id=o.id
+       WHERE o.id=${pair} GROUP BY o.id,o.review_status`;
+    expect(done).toEqual({ status: "refunded", total: 36000, tagged: 2 });
+    expect(await periods()).toEqual(fresh);
+    expect(await accountLines()).toBe(1);
+    await sql`ROLLBACK TO SAVEPOINT discounted_package`;
     await invalid(() => proposal(".rollback"), "P0001", "PACKAGE_REFUNDS_PRESENT");
     await sql`ROLLBACK TO SAVEPOINT before_returns`;
     // This test needs the paired erasure routine as well as the consent

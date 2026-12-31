@@ -1,4 +1,4 @@
--- Disposable fixture only. Never drop the evidence or re-open a refunded purchase.
+-- Roll this back before the order, membership, renewal and balance proposals. Disposable fixture only. Never drop the evidence or re-open a refunded purchase.
 LOCK TABLE billing.commerce_orders, billing.commerce_refunds, billing.package_returned_lines IN ACCESS EXCLUSIVE MODE;
 DO $baseline$
 BEGIN
@@ -45,16 +45,11 @@ BEGIN
     '2c023228ce674d5e069dd9e987b1e755b5c8e0a8dde379e3cfef272dcf491cf9'),
    (4,'billing.package_calendar(uuid,uuid,text,jsonb)',
     $was$last_end,anchor,count_months,p.duration,
-        -- Preserve the later paid month's promised start after a predecessor is returned.
-        -- A brand new purchase has no promise yet and never waits behind cancelled credit.
-        CASE WHEN p.promise IS NOT NULL AND EXISTS (
-          SELECT FROM billing.package_returned_lines z JOIN billing.package_right_parts old_part USING(source_line)
-          WHERE old_part.buyer=who AND old_part.beneficiary=recipient AND old_part.scope_key=p.scope_key
-            AND (old_part.activated_at,old_part.source_line)<(p.activated_at,p.source_line)
-            AND z.recorded_at>=p.activated_at)
-          THEN greatest(p.activated_at,lower(p.promise)) ELSE p.activated_at END,cover,p.promise$was$,
+        -- The floor belongs to an already-paid period. A new choice has no floor.
+        greatest(p.activated_at,(SELECT max(f.earliest_start) FROM billing.package_return_starts f
+         WHERE (f.source_line,f.scope_key,f.cycle)=(p.source_line,p.scope_key,p.cycle))),cover,p.promise$was$,
     $now$last_end,anchor,count_months,p.duration,p.activated_at,cover,p.promise$now$,
-    '267a3ef6e2b02a6ad9aad92fe2ade768bc25760455631c28b5fb7aad9a161496',
+    '40d487c4c88012ad7dd6a0485ef94c70340701cb266458dbf2ad1551eb0a2bc9',
     'bc8b8e2ffa336370563395aaead6bea664da9d366983626a16cede85eae59f3b'),
    (5,'billing.package_calendar(uuid,uuid,text,jsonb)',
     $was$WHERE x.beneficiary=recipient AND x.buyer=who
@@ -78,4 +73,5 @@ BEGIN
  END LOOP;
 END $readers$;
 
+DROP TABLE billing.package_return_starts;
 DROP TABLE billing.package_returned_lines;
