@@ -20,6 +20,8 @@ import {
   isolatedMemberships,
   sessionView,
 } from "@/lib/commerce/catalog/package-memberships.fixture";
+import { cardList, cardPreview, cardReceipt } from "@/lib/commerce/catalog/package-discounts";
+import { cardInstallation } from "@/lib/commerce/catalog/package-cards.fixture";
 import { getLineCopy } from "@/lib/learning-lines";
 import { PACKAGE_EDITOR_ENABLED } from "@/lib/commerce/admin-navigation";
 import { openDatabase } from "@/lib/commerce/connected-month-database";
@@ -138,6 +140,105 @@ async function scheduleEditions(db: DB) {
   return { scheduled, start };
 }
 
+// Check the card path against the same edition just saved and scheduled in the editor.
+// The regular paid quote below must still start with no access and no consumed offer.
+async function checkIssuedEdition(db: DB, edition: PackageRevision) {
+  await db.exec("SAVEPOINT issued_edition");
+  try {
+    await db.exec(readFileSync("drizzle/proposed/package_checkout.rollback.sql", "utf8"));
+    await db.query(
+      readFileSync("drizzle/migrations/0103_package_public_prices.sql", "utf8").replace(
+        /\r\n/g,
+        "\n",
+      ),
+    );
+    await db.query(cardInstallation());
+    await db.exec(readFileSync("drizzle/proposed/package_curriculum.sql", "utf8"));
+    const published = await db.query<{ items: unknown[] }>(
+      "SELECT public.package_public_prices() AS items",
+    );
+    expect(published.rows[0].items).toContainEqual(
+      expect.objectContaining({ name: edition.draft.name }),
+    );
+    const reader = async (actor: string) =>
+      (
+        await db.query<{ ok: boolean }>(
+          "SELECT curriculum_private.access($1,'academic','AC-FUTURE','first','en',NULL) AS ok",
+          [actor],
+        )
+      ).rows[0].ok;
+    expect(await reader(user)).toBe(false);
+    await db.query(
+      "SELECT set_config('request.jwt.claim.sub',$1,true),set_config('request.jwt.claim.aal','aal2',true)",
+      [admin],
+    );
+    await db.exec("SET LOCAL ROLE authenticated");
+    const command = async (payload: unknown) =>
+      (
+        await db.query<{ v: unknown }>("SELECT public.package_discount_command($1::jsonb) AS v", [
+          JSON.stringify(payload),
+        ])
+      ).rows[0].v;
+    const receipt = cardReceipt.parse(
+      await command({
+        action: "issue",
+        requestId: randomUUID(),
+        packageId: edition.packageId,
+        revision: edition.revision,
+        bps: 10000,
+        market: "EG",
+        term: "month",
+        maxUses: 1,
+        endsAt: new Date(Date.now() + 86400000).toISOString(),
+      }),
+    );
+    const card = cardList
+      .parse(await command({ action: "list" }))
+      .find((x) => x.id === receipt.id)!;
+    await db.query(
+      "SELECT set_config('request.jwt.claim.sub',$1,true),set_config('request.jwt.claim.aal','aal1',true)",
+      [user],
+    );
+    const result = cardPreview.parse(
+      (
+        await db.query<{ v: unknown }>("SELECT public.package_discount_prepare($1,NULL) AS v", [
+          card.code,
+        ])
+      ).rows[0].v,
+    );
+    if (result.kind !== "preview") throw new Error("Missing scheduled edition");
+    expect(result).toMatchObject({
+      name: edition.draft.name,
+      beneficiaryId: user,
+      originalMinor: 7500,
+      discountMinor: 7500,
+      totalMinor: 0,
+    });
+    await db.query("SELECT public.package_discount_confirm($1)", [result.quoteId]);
+    await db.exec("RESET ROLE");
+    const payload = await sessionView(db, user);
+    const ui = render(
+      <PackageMemberships
+        accountId={user}
+        read={async (locale) => accountView(payload, user, locale)}
+        embedded={{ empty: null }}
+      />,
+    );
+    const membership = within(await ui.findByRole("article", { name: edition.draft.name }));
+    expect(membership.getByText("20 / 20")).toBeTruthy();
+    expect(ui.getAllByRole("article")).toHaveLength(1);
+    expect(ui.container.textContent).not.toContain(card.code);
+    ui.unmount();
+    expect(await reader(user)).toBe(true);
+    expect(await reader(other)).toBe(false);
+    for (const locale of ["ar-EG", "ar-MSA", "ar-Gulf"] as const) {
+      expect(accountView(payload, user, locale).groups[0].items[0].name).toBe("الدراسة");
+    }
+  } finally {
+    await db.exec("ROLLBACK TO SAVEPOINT issued_edition; RELEASE SAVEPOINT issued_edition");
+  }
+}
+
 it("carries both scheduled editions through prices, access, independent question credit and renewal without charging", async () => {
   expect(PACKAGE_EDITOR_ENABLED).toBe(true);
   const db = await openDatabase(user, admin, other);
@@ -193,6 +294,7 @@ it("carries both scheduled editions through prices, access, independent question
     await new Promise((resolve) => setTimeout(resolve, Math.max(0, start - Date.now()) + 100));
     const source = await quotes.catalogue({});
     expect(source.rows).toHaveLength(2);
+    await checkIssuedEdition(db, scheduled.find((row) => row.draft.name === plans[0].title)!);
     const { hold, simulateAnswer, settle, receive, validAnswer } = questionFixture(() => db, user);
     const lesson = async (who: string, area: string, course: string) =>
       (

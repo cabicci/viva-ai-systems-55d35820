@@ -1,6 +1,7 @@
 // @vitest-environment node
 import {
   recordedQuestionProvider,
+  questionRpcFailure,
   runMeteredQuestion,
 } from "../../../../supabase/functions/assistant-runtime/question-metering";
 import { curriculumQuestionRpc } from "../../billing/curriculum-question-rpc";
@@ -281,10 +282,14 @@ describe("one private selection from the current catalogue", () => {
           a.p_profile,
         ]);
       } else if (name === "package_assistant_question_delivery") {
-        output = await asAssistant(
-          "SELECT public.package_assistant_question_delivery($1,$2,$3) AS v",
-          ids,
-        );
+        try {
+          output = await asAssistant(
+            "SELECT public.package_assistant_question_delivery($1,$2,$3) AS v",
+            ids,
+          );
+        } catch (error) {
+          return questionRpcFailure(error);
+        }
       } else throw new Error("Unexpected routing " + name);
       return { ok: true, data: output as Record<string, unknown> };
     });
@@ -299,7 +304,12 @@ describe("one private selection from the current catalogue", () => {
       requestId: randomUUID(),
     };
     let runs = 0;
-    const ask = (requestId: string, fail = false, childId: string | null = null) =>
+    const ask = (
+      requestId: string,
+      fail = false,
+      childId: string | null = null,
+      beforeSettlement?: () => Promise<unknown>,
+    ) =>
       runMeteredQuestion(
         childId
           ? { ...identity, requestId, childId, area: "kids", course: "K-ONE" }
@@ -316,6 +326,7 @@ describe("one private selection from the current catalogue", () => {
               return "synthetic";
             },
           );
+          await beforeSettlement?.();
           return {
             status: 200,
             body: { answer },
@@ -340,8 +351,13 @@ describe("one private selection from the current catalogue", () => {
     expect(await usage()).toEqual([{ used: 1, reserved: 0, unit_limit: 20 }]);
     // Reuse the credited academic question. A free window may not spend the other 19.
     await isolated(async () => {
-      await db.exec(`INSERT INTO billing.free_access_windows(title,targets,starts_at,ends_at,enabled,assistant_questions,created_at,updated_at)
+      const beginFree = () =>
+        db.exec(`INSERT INTO billing.free_access_windows(title,targets,starts_at,ends_at,enabled,assistant_questions,created_at,updated_at)
           VALUES ('Free questions',ARRAY['line:academic'],now()-interval '1 hour',now()+interval '1 day',true,2,now()-interval '1 hour',now()-interval '1 hour')`);
+      const interrupted = await ask(randomUUID(), false, null, beginFree);
+      expect(interrupted).toMatchObject({ status: 403, body: { chargedUnits: 0 } });
+      expect(interrupted.body).not.toHaveProperty("answer");
+      expect(await questionSources()).toMatchObject([{ origin: "campaign", remaining: 2 }]);
       expect(await ask(identity.requestId)).toMatchObject({ status: 200, body: { replay: true } });
       expect(await ask(randomUUID())).toMatchObject({ status: 200, body: { chargedUnits: 1 } });
       expect(await questionSources()).toMatchObject([{ origin: "campaign", remaining: 1 }]);
@@ -396,18 +412,23 @@ describe("one private selection from the current catalogue", () => {
       expect(await questionSources(user, second, "kids", "K-ONE")).toMatchObject([
         { remaining: 20 },
       ]);
-      await parent();
-      await db.query("SELECT public.kids_parent_withdraw_ai_consent($1,$2,$3)", [
-        first,
-        event,
-        randomUUID(),
-      ]);
+      const interrupted = await ask(randomUUID(), false, first, async () => {
+        await parent();
+        await db.query("SELECT public.kids_parent_withdraw_ai_consent($1,$2,$3)", [
+          first,
+          event,
+          randomUUID(),
+        ]);
+      });
+      expect(interrupted.status).toBe(403);
+      expect(interrupted.body).not.toHaveProperty("answer");
+      expect(await usage()).toEqual(Array(2).fill({ used: 1, reserved: 0, unit_limit: 20 }));
       for (const request of [id, randomUUID()]) {
         const denied = await askChild(request);
         expect(denied.status).toBe(403);
         expect(denied.body).not.toHaveProperty("answer");
       }
-      expect(runs).toBe(before + 1);
+      expect(runs).toBe(before + 2);
       expect(await canRead(user, first, "kids", "K-ONE")).toBe(true);
       expect(await questionSources(user, first, "kids", "K-ONE")).toEqual([]);
       expect(await questionSources(user, second, "kids", "K-ONE")).toMatchObject([
