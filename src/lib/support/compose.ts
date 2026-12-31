@@ -117,7 +117,6 @@ export function sanitizeAnswer(
   lang: SupportLang,
   offer: FreeAccessState = { kind: "unknown" },
   allowedNumbers?: ReadonlySet<string>,
-  ensure: readonly string[] = [],
 ): string | null {
   let body = raw
     .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
@@ -136,7 +135,6 @@ export function sanitizeAnswer(
   if (lang === "en" && /[\u0600-\u06FF]{3,}/.test(body)) return null;
   if (allowedNumbers && numbersIn(body).some((n) => !allowedNumbers.has(n))) return null;
   if (body.length > 700) body = `${body.slice(0, 697).replace(/\s+\S*$/, "")}…`;
-  for (const required of ensure) if (!body.includes(required)) body = `${body}\n${required}`;
   const line = offerLine(offer, lang);
   if (line) body = `${body}\n${line}`;
   return finish(body, link, lang);

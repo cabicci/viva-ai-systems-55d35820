@@ -161,11 +161,26 @@ describe("lesson content and solutions never enter prompts or replies", () => {
     expect(model).not.toHaveBeenCalled();
   });
 
-  it("plan questions still use the model, and its prompt holds no lesson text", async () => {
+  it("keeps prices out of the model and lesson content out of program prompts", async () => {
     model.mockClear();
     prompts.length = 0;
-    await answerQuestion("اشرحلي الفرق بين Pro و Pro Plus في مصر", { publicComment: false }, deps());
-    await answerQuestion("How much is the Academic subscription outside Egypt?", { publicComment: false }, deps());
+    await answerQuestion(
+      "اشرحلي الفرق بين Pro و Pro Plus في مصر",
+      { publicComment: false },
+      deps(),
+    );
+    await answerQuestion(
+      "How much is the Academic subscription outside Egypt?",
+      { publicComment: false },
+      deps(),
+    );
+    expect(model).not.toHaveBeenCalled();
+    await answerQuestion(
+      "المسار الفني بيبدأ بأي مجال، وإيه لينك صفحته الرسمية؟",
+      { publicComment: false },
+      deps(),
+    );
+    await answerQuestion("Tell me about the Academic track", { publicComment: false }, deps());
     expect(model).toHaveBeenCalledTimes(2);
     for (const p of prompts) {
       for (const c of canaries) expect(p).not.toContain(c);

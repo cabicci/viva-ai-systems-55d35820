@@ -22,6 +22,8 @@ export function normalize(text: string): string {
     .replace(/ة/g, "ه")
     .replace(/ؤ/g, "و")
     .replace(/ئ/g, "ي")
+    .replace(/\bpro\s*[+＋]/g, "pro plus ")
+    .replace(/برو\s*[+＋]/g, "برو بلس ")
     .replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)))
     .replace(/[^\p{L}\p{N}\s]/gu, " ")
     .replace(/\s+/g, " ")
@@ -36,9 +38,11 @@ const EG_RE = /(مصر|مصري|بالجنيه|جنيه|جنيه|\begp\b|egypt|e
 const KIDS_RE = /(اطفال|طفل|ابني|بنتي|ولادي|عيالي|كيدز|ولي الامر|ولي امر|اولياء الامور|\bkids?\b|child|children|\bson\b|daughter|\bparents?\b)/;
 const ACADEMIC_RE = /(اكاديمي|academic|اداره الاعمال|business management)/;
 // «الفني / التعليم الفني / المسار الفني» are the public names of the technical path.
-const TECH_RE = /(تقني|technical|vocational|نجار|اثاث|موبيليا|furniture|carpentr|(?:^|\s)(?:و|ف|ب|لل)?(?:ال)?فني(?:ه)?(?:\s|$))/;
-const AI_RE = /(ذكاء اصطناعي|الذكاء الاصطناعي|\bai\b|builder|creator|automator|analyst|chatgpt|prompt|برومبت|pro plus|\bpro\b|(?:^|\s)برو(?:\s|$)|برو ?بلس)/;
-const PRO_PLUS_RE = /(pro ?plus|pro\+|برو ?بلس)/;
+const TECH_RE =
+  /(تقني|technical|vocational|نجار|اثاث|موبيليا|furniture|carpentr|(?:^|\s)(?:و|ف|ب|لل)?(?:ال)?فني(?:ه)?(?:\s|$))/;
+const AI_RE =
+  /(ذكاء اصطناعي|الذكاء الاصطناعي|\bai\b|builder|creator|automator|analyst|chatgpt|prompt|برومبت|pro plus|\bpro\b|(?:^|\s)برو(?:\s|$)|برو ?بلس)/;
+const PRO_PLUS_RE = /(pro ?plus|برو ?بلس)/;
 const PRO_RE = /(\bpro\b|(?:^|\s)برو(?:\s|$))/;
 const LIFETIME_RE = /(مدي الحياه|lifetime|for life|دفعه واحده)/;
 const TOPUP_RE = /(اسئله زياده|اسيله زياده|extra questions|top ?up|باقه اسئله|more questions)/;

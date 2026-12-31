@@ -1,4 +1,3 @@
-import { PAID_PURCHASES_PAUSED } from "@/lib/commerce/purchase-policy";
 import { createClient } from "@supabase/supabase-js";
 import { loadPublishedPrices } from "@/lib/commerce/catalog/package-public-prices.server";
 import { publishedPriceFacts } from "./published-price-facts";
@@ -140,7 +139,7 @@ export type AnswerDeps = {
 };
 
 /**
- * Resolves the question against public sources first. Only plan/price/program/general
+ * Resolves the question against public sources first. Only program and general
  * questions are phrased by OpenAI, with the redacted question and allowlisted facts; any
  * lesson, teaching, quiz/exercise or pasted-passage request is answered deterministically
  * with a navigation link and never sent. Always returns one official link.
@@ -174,10 +173,8 @@ export async function answerQuestion(
     const prices = await (deps.prices ?? (() => loadPublishedPrices(fetchImpl)))().catch(
       () => null,
     );
-    const facts = publishedPriceFacts(prices, decision.topic, lang);
-    decision.facts = facts;
-    decision.draft = facts.join("\n");
-    decision.model = facts.length > 1;
+    // Keep each amount tied to its published offer, currency and term.
+    decision.draft = publishedPriceFacts(prices, decision.topic, lang).join("\n");
   }
   if (opts.meta) {
     const text = metaReply(redacted, lang, prior, decision, offer, opts.publicComment);
@@ -189,25 +186,19 @@ export async function answerQuestion(
   if (decision.kind !== "facts") {
     return { text: finish(decision.text, decision.link, lang), source: "deterministic" };
   }
-  // Lesson-scoped decisions never reach the model: the reply is the allowlisted listing only.
-  if (!decision.model) {
-    const line = offerLine(offer, lang);
-    return { text: finish(line ? `${decision.draft}\n${line}` : decision.draft, decision.link, lang), source: "deterministic" };
-  }
-
   const facts = decision.draft ? decision.facts : [...decision.facts, ...GENERAL_FACTS[lang]];
   const deterministic = () => {
     if (!decision.draft) return fallbackReply(lang, offer);
     const line = offerLine(offer, lang);
     return finish(line ? `${decision.draft}\n${line}` : decision.draft, decision.link, lang);
   };
+  if (!decision.model || decision.topic.subject === "pricing")
+    return { text: deterministic(), source: "deterministic" };
   const apiKey = opts.factsOnly ? undefined : (deps.openaiKey ?? process.env.OPENAI_API_KEY);
   if (!apiKey)
     return { text: deterministic(), source: decision.draft ? "deterministic" : "fallback" };
   const allowed = new Set(numbersIn(facts.join(" ")));
-  if (decision.topic.subject !== "pricing") {
-    for (const n of numbersIn(redacted)) allowed.add(n);
-  }
+  for (const n of numbersIn(redacted)) allowed.add(n);
   try {
     const res = await fetchImpl("https://api.openai.com/v1/chat/completions", {
       method: "POST",
@@ -234,19 +225,13 @@ export async function answerQuestion(
     const parsed = typeof content === "string" ? parseModelJson(content) : null;
     if (!parsed) return { text: deterministic(), source: "fallback" };
     if (parsed.action === "skip") {
-      // A question the resolver already tied to a named Masaarat program or price is genuine:
-      // answer it from the verified public facts instead of staying silent.
-      const resolved = !!decision.draft && (decision.topic.subject === "program" || decision.topic.subject === "pricing");
+      // A known program has a verified answer even if the model declines.
+      const resolved = !!decision.draft && decision.topic.subject === "program";
       if (resolved) return { text: deterministic(), source: "deterministic" };
       return opts.publicComment ? { text: null, source: "skip" } : { text: deterministic(), source: "fallback" };
     }
     const link = parsed.contact ? OFFICIAL_LINKS.contact : decision.link;
-    // Price answers retain the purchase status and tax wording shown on the site.
-    const ensure =
-      decision.topic.subject === "pricing"
-        ? decision.facts.slice(PAID_PURCHASES_PAUSED ? -2 : -1)
-        : [];
-    const text = sanitizeAnswer(parsed.answer, link, lang, offer, allowed, ensure);
+    const text = sanitizeAnswer(parsed.answer, link, lang, offer, allowed);
     return text ? { text, source: "openai" } : { text: deterministic(), source: "fallback" };
   } catch {
     console.error("SUPPORT_OPENAI_UNAVAILABLE");

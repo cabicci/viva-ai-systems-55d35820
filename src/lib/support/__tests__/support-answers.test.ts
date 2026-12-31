@@ -140,10 +140,28 @@ describe("excluded / private content", () => {
     });
     expect(rows.map((r) => r.id)).toEqual(["AC-OK-M01-L01"]);
   });
-  it("rejects a model answer that invents a price and uses the verified facts instead", async () => {
-    const fake = vi.fn(async () => Response.json({ choices: [{ message: { content: JSON.stringify({ action: "answer", contact: false, answer: "Pro بـ 99 جنيه بس!" }) } }] }));
-    const r = await ask("سعر Pro في مصر؟", { openaiKey: "k", fetchImpl: fake as unknown as typeof fetch });
-    expect(r.source).toBe("fallback");
+  it("never delegates a published amount to a model", async () => {
+    const fake = vi.fn(async () =>
+      Response.json({
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                action: "answer",
+                contact: false,
+                answer: "Pro بـ 99 جنيه بس!",
+              }),
+            },
+          },
+        ],
+      }),
+    );
+    const r = await ask("سعر Pro في مصر؟", {
+      openaiKey: "k",
+      fetchImpl: fake as unknown as typeof fetch,
+    });
+    expect(r.source).toBe("deterministic");
+    expect(fake).not.toHaveBeenCalled();
     expect(r.text).not.toContain("99 جنيه بس");
     expect(r.text).toContain("Pro: 169 جنيه في الشهر أو 1690 جنيه في السنة.");
   });
@@ -200,10 +218,29 @@ describe("ages are not billing terms", () => {
 });
 
 describe("price answers keep the tax wording", () => {
-  it("appends «Prices exclude tax.» when the model omitted it", async () => {
-    const fake = vi.fn(async () => Response.json({ choices: [{ message: { content: JSON.stringify({ action: "answer", contact: false, answer: "Pro is 169 EGP per month or 1690 EGP per year." }) } }] }));
-    const r = await ask("Pro price in Egypt?", { openaiKey: "k", fetchImpl: fake as unknown as typeof fetch });
-    expect(r.source).toBe("openai");
+  it("cannot swap the monthly and yearly amounts or omit tax wording", async () => {
+    const fake = vi.fn(async () =>
+      Response.json({
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                action: "answer",
+                contact: false,
+                answer: "Pro is 1690 EGP per month or 169 EGP per year.",
+              }),
+            },
+          },
+        ],
+      }),
+    );
+    const r = await ask("Pro price in Egypt?", {
+      openaiKey: "k",
+      fetchImpl: fake as unknown as typeof fetch,
+    });
+    expect(r.source).toBe("deterministic");
+    expect(fake).not.toHaveBeenCalled();
+    expect(r.text).toContain("Pro: 169 EGP per month or 1690 EGP per year.");
     expect(r.text).toContain("Prices exclude tax.");
   });
 });
@@ -283,6 +320,7 @@ it("won't substitute a bundle, missing term, ambiguous name or another market", 
   const query = async (list: (typeof pro)[]) => {
     const r = await ask("Pro monthly price in Egypt?", { prices: async () => list });
     expect(onlyLink(r.text)).toBe("https://masaarat.ai/pricing");
+    expect(r.text).toContain("See the pricing page for current plans.");
     expect(r.text).not.toMatch(/169|EGP|USD/);
   };
   await query([{ ...pro, lines: ["ai", "technical"] }]);
@@ -311,7 +349,8 @@ it("does not reuse an obsolete price supplied in a question", async () => {
     openaiKey: "test-only",
     fetchImpl: fake as unknown as typeof fetch,
   });
-  expect(r.source).toBe("fallback");
+  expect(r.source).toBe("deterministic");
+  expect(fake).not.toHaveBeenCalled();
   expect(r.text).toContain("169 EGP per month");
   expect(r.text).not.toContain("188");
 });
@@ -325,6 +364,31 @@ it("does not promise every course on Meta when no matching offer was published",
   expect(r.text).not.toContain("includes every course");
   expect(r.text).toContain("No plans are available right now.");
   expect(onlyLink(r.text)).toBe("https://masaarat.ai/pricing");
+});
+
+it.each(["Pro+", "Pro +", "Pro Plus", "برو+", "برو +", "برو بلس"])(
+  "distinguishes %s from Pro before punctuation is removed",
+  async (alias) => {
+    const [pro, plus] = await testOffers();
+    const q = /برو/.test(alias) ? "سعر " + alias + " في مصر؟" : alias + " price in Egypt?";
+    const hit = await ask(q, { prices: async () => [pro, { ...plus, name: "Pro+" }] });
+    expect(hit.text).toContain("309");
+    expect(hit.text).not.toContain("169");
+    const missing = await ask(q, { prices: async () => [pro] });
+    expect(onlyLink(missing.text)).toBe("https://masaarat.ai/pricing");
+    expect(missing.text).not.toMatch(/169|309/);
+  },
+);
+
+it("keeps the price link during a campaign without a signup promise", async () => {
+  const r = await answerQuestion(
+    "Pro price in Egypt?",
+    { publicComment: false, meta: true },
+    { ...base, freeAccess: active },
+  );
+  expect(onlyLink(r.text)).toBe("https://masaarat.ai/pricing");
+  expect(r.text).toContain("Pro: 169 EGP per month");
+  expect(r.text).not.toMatch(/extra month|sign up/i);
 });
 
 it("gives the same published price across sale states and never turns a missing plan into a quote", async () => {

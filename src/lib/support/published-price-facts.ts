@@ -4,6 +4,12 @@ import { publicPriceCards, type PublicOffer } from "@/lib/commerce/catalog/packa
 import type { TopicRef } from "./context";
 import type { SupportLang } from "./sources";
 
+function planName(label: string) {
+  const name = label.trim().toLowerCase();
+  if (/^(?:pro\s*(?:[+＋]|plus)|برو\s*(?:[+＋]|بلس))$/.test(name)) return "pro plus";
+  return name === "برو" ? "pro" : name;
+}
+
 // Show only an exact match. Never infer a product from the cheapest plan,
 // a bundle containing the track, or the price of a past order.
 export function publishedPriceFacts(
@@ -37,8 +43,7 @@ export function publishedPriceFacts(
     if (offer.lines.length !== 1 || offer.lines[0] !== topic.area || offer.courses.length) continue;
     const label = cards[index].name;
     if (!label || /[<>@\\\r\n]|https?:|www\./i.test(label)) continue;
-    if (requested && offer.name.toLowerCase() !== requested && label.toLowerCase() !== requested)
-      continue;
+    if (requested && planName(offer.name) !== requested && planName(label) !== requested) continue;
     const terms: string[] = [];
     for (const p of offer.prices) {
       if (
@@ -56,7 +61,7 @@ export function publishedPriceFacts(
       );
     }
     if (!terms.length) continue;
-    const id = label.toLowerCase();
+    const id = requested ?? planName(label);
     if (seen.has(id)) return noPrice;
     seen.add(id);
     lines.push(label + ": " + terms.join(ar ? " أو " : " or ") + ".");
