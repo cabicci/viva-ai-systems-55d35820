@@ -1,4 +1,9 @@
 // @vitest-environment node
+import {
+  recordedQuestionProvider,
+  runMeteredQuestion,
+} from "../../../../supabase/functions/assistant-runtime/question-metering";
+import { curriculumQuestionRpc } from "../../billing/curriculum-question-rpc";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { beforeAll, afterAll, describe, it, expect } from "vitest";
@@ -206,6 +211,124 @@ describe("one private selection from the current catalogue", () => {
     );
     return rows[0].v;
   }
+  // Use the real lesson runtime, service role and proposed routing, with a synthetic provider.
+  async function exerciseQuestionRoute() {
+    await db.exec(read("question_route"));
+    const functions = [
+      "public.package_assistant_question_balance(uuid,text,text,text,text,uuid)",
+      "public.package_reserve_assistant_question(uuid,text,text,text,text,uuid,uuid,text)",
+      "public.package_assistant_question_provider_attempt(uuid,uuid,text,text,uuid,text)",
+      "public.package_settle_assistant_question(uuid,uuid,text,text,jsonb)",
+      "public.package_assistant_question_delivery(uuid,uuid,text)",
+    ];
+    const rights = async () =>
+      (
+        await db.query(
+          `SELECT r, f FROM unnest(ARRAY['anon','authenticated','service_role']) t(r)
+        CROSS JOIN unnest($1::text[]) s(f) WHERE has_function_privilege(r,f,'EXECUTE') ORDER BY f`,
+          [functions],
+        )
+      ).rows;
+    expect(await rights()).toEqual([]);
+    await db.exec("GRANT EXECUTE ON FUNCTION " + functions.join(",") + " TO service_role");
+    expect(await rights()).toEqual([...functions].sort().map((f) => ({ r: "service_role", f })));
+    const balance = (who: string) =>
+      asAssistant(
+        "SELECT public.package_assistant_question_balance($1,'academic','AC-FUTURE','first','en',NULL) AS v",
+        [who],
+      );
+    expect(await balance(sibling)).toEqual(
+      await asAssistant(
+        "SELECT public.assistant_question_balance($1,'academic','AC-FUTURE',NULL) AS v",
+        [sibling],
+      ),
+    );
+    expect(await balance(user)).toMatchObject({
+      access_allowed: true,
+      monthly_remaining: 20,
+      package_source: true,
+    });
+    const call = curriculumQuestionRpc(async (name, a) => {
+      let output: unknown;
+      const ids = [a.p_user_id, a.p_request_id, a.p_fingerprint];
+      if (name === "package_reserve_assistant_question") {
+        output = await asAssistant(
+          "SELECT public.package_reserve_assistant_question($1,$2,$3,$4,$5,$6,$7,$8) AS v",
+          [
+            a.p_user_id,
+            a.p_area,
+            a.p_course,
+            a.p_lesson,
+            a.p_locale,
+            a.p_child_id,
+            a.p_request_id,
+            a.p_fingerprint,
+          ],
+        );
+      } else if (name === "package_assistant_question_provider_attempt") {
+        output = await asAssistant(
+          "SELECT public.package_assistant_question_provider_attempt($1,$2,$3,$4,$5,$6) AS v",
+          [...ids, a.p_model, a.p_attempt_id, a.p_status],
+        );
+      } else if (name === "package_settle_assistant_question") {
+        output = await asAssistant(
+          "SELECT public.package_settle_assistant_question($1,$2,$3,$4,$5::jsonb) AS v",
+          [...ids, a.p_outcome, JSON.stringify(a.p_response)],
+        );
+      } else throw new Error("Unexpected routing " + name);
+      return { ok: true, data: output as Record<string, unknown> };
+    });
+    const identity = {
+      userId: user,
+      area: "academic" as const,
+      course: "AC-FUTURE",
+      lesson: "first",
+      locale: "en",
+      childId: null,
+      query: "Example",
+      requestId: randomUUID(),
+    };
+    let runs = 0;
+    const ask = (requestId: string, fail = false) =>
+      runMeteredQuestion(
+        { ...identity, requestId },
+        call,
+        async (fingerprint) => {
+          runs++;
+          const answer = await recordedQuestionProvider(
+            call,
+            { userId: user, requestId, fingerprint },
+            "synthetic-only",
+            async () => {
+              if (fail) throw new Error("offline");
+              return "synthetic";
+            },
+          );
+          return {
+            status: 200,
+            body: { answer },
+            outcome: "answered",
+            proof: [{ lessonId: "first" }],
+          };
+        },
+        async (response) => response.body.answer === "synthetic",
+      );
+    const reply = await ask(identity.requestId);
+    expect(reply).toMatchObject({
+      status: 200,
+      body: { answer: "synthetic", chargedUnits: 1, balance: { monthly_remaining: 19 } },
+    });
+    expect(await ask(identity.requestId)).toMatchObject({
+      status: 200,
+      body: { answer: "synthetic", replay: true, balance: { monthly_remaining: 19 } },
+    });
+    expect(runs).toBe(1);
+    expect(await ask(randomUUID(), true)).toMatchObject({ status: 503, body: { chargedUnits: 0 } });
+    expect(await balance(user)).toMatchObject({ monthly_remaining: 19 });
+    expect(await usage()).toEqual([{ used: 1, reserved: 0, unit_limit: 20 }]);
+    await db.exec(read("question_route.rollback"));
+    expect(await usage()).toEqual([{ used: 1, reserved: 0, unit_limit: 20 }]);
+  }
   async function exerciseCardInstall() {
     // Account-only installation is already in place. Remove the isolated
     // confirmation stub and apply the exact release SQL with no private helpers.
@@ -358,6 +481,7 @@ describe("one private selection from the current catalogue", () => {
       expect(await questionSources()).toEqual([]);
     });
     expect(await questionSources()).toMatchObject([{ origin: "package", remaining: 20 }]);
+    await isolated(exerciseQuestionRoute);
     const request = randomUUID();
     expect(await hold(request)).toMatchObject({ allowed: true });
     await simulateAnswer(request);

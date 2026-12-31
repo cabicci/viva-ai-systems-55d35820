@@ -46,6 +46,7 @@ describe("assistant rights popup", () => {
             admitted: true,
             area,
             cardId: "new-course",
+            stepId: "first",
             ...(area === "ai" ? { profileId: undefined } : {}),
           }}
           accountId="owner"
@@ -59,6 +60,7 @@ describe("assistant rights popup", () => {
           expectedAccountId: "owner",
           area,
           course: "new-course",
+          lesson: { id: "first", locale: scope.locale },
           childId: area === "kids" ? scope.profileId : null,
         },
       });
