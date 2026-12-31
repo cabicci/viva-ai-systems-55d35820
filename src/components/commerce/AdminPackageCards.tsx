@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Panel } from "./AdminShared";
 import type { SupportedLocale } from "@/lib/locale/types";
 import { cairoInputToUtc } from "@/lib/commerce/free-access";
+import { PAID_PURCHASES_PAUSED } from "@/lib/commerce/purchase-policy";
 import type { PackageRevision } from "@/lib/commerce/catalog/package-editor";
 import { packageCardCommand } from "@/lib/commerce/catalog/package-editor.functions";
 import {
@@ -18,6 +19,7 @@ import {
 
 type Props = { actorId: string; locale: SupportedLocale; rows: PackageRevision[] };
 type Mutation = Exclude<DiscountAction, { action: "list" }>;
+const defaultPercent = PAID_PURCHASES_PAUSED ? "100" : "";
 const input = "min-h-11 w-full min-w-0 rounded-md border bg-background px-3";
 export function AdminPackageCards(props: Props) {
   const send = useServerFn(packageCardCommand);
@@ -38,8 +40,9 @@ export function DiscountPanel({
     queryFn: async () => cardList.parse(await execute({ action: "list" })),
   });
   const [target, setTarget] = useState("");
-  const [percent, setPercent] = useState("");
-  const [quantity, setQuantity] = useState("");
+  const [enteredPercent, setPercent] = useState<string>(defaultPercent);
+  const percent = PAID_PURCHASES_PAUSED ? "100" : enteredPercent;
+  const [quantity, setQuantity] = useState("1");
   const [end, setEnd] = useState("");
   const [pending, setPending] = useState<{ data: Mutation; label: string }>();
   const [message, setMessage] = useState("");
@@ -130,9 +133,9 @@ export function DiscountPanel({
       setPending(undefined);
       setFailed(false);
       setTarget("");
-      setPercent("");
+      setPercent(defaultPercent);
       setEnd("");
-      setQuantity("");
+      setQuantity("1");
     } catch {
       setFailed(true);
       setMessage(
@@ -196,6 +199,7 @@ export function DiscountPanel({
                 max="100"
                 step="0.01"
                 value={percent}
+                readOnly={PAID_PURCHASES_PAUSED}
                 required
                 onChange={(e) => setPercent(e.target.value)}
               />

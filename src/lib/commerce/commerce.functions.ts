@@ -7,7 +7,26 @@ import { validateReceipt } from "./receipts";
 
 export const commerceCommand = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .validator(parseCommand)
+  .validator((input: unknown) => {
+    // Decline retired subscription writers even for clients still sending old forms.
+    const { action } = z.object({ action: z.string() }).parse(input);
+    if (
+      ["create_offer", "import", "preview_import", "grant", "send_offer_invitations"].includes(
+        action,
+      )
+    )
+      throw new Error("SUBSCRIPTION_OFFER_RETIRED");
+    const command = parseCommand(input);
+    const payload = command.data;
+    // simpleOfferSchema binds top-ups to an EG one-time coupon, below 100%.
+    if (
+      (command.action === "simple_offer" &&
+        (!("product_scope" in payload) || payload.product_scope !== "question_topup")) ||
+      (command.action === "offer_state" && (!("enabled" in payload) || payload.enabled !== false))
+    )
+      throw new Error("SUBSCRIPTION_OFFER_RETIRED");
+    return command;
+  })
   .handler(async ({ data, context }): Promise<import("@/integrations/supabase/types").Json> => {
     if (
       (data.action === "invitation" || data.action === "accept") &&

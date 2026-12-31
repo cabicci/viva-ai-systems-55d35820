@@ -110,7 +110,10 @@ it("issues a real isolated card from the admin form, retries a lost response, co
     const change = (field: HTMLElement, value: string) =>
       fireEvent.change(field, { target: { value } });
     change(pick, packageId + "/2/EG/month");
-    change(page.getByLabelText("Discount (%)"), "100");
+    const pct = page.getByLabelText("Discount (%)") as HTMLInputElement;
+    expect(pct.value).toBe("100");
+    expect(pct.readOnly).toBe(true);
+    expect((page.getByLabelText("Use limit") as HTMLInputElement).value).toBe("1");
     change(page.getByLabelText("Use limit"), "2");
     change(
       page.getByLabelText("Expires (Cairo)"),
@@ -134,7 +137,14 @@ it("issues a real isolated card from the admin form, retries a lost response, co
     const result = await session.prepare(choices, offer);
     if (!result.quoteId || !result.view.ok) throw new Error("No offer");
     expect(result.view.totalMinor).toBe(0);
-    await session.confirm(result.quoteId);
+    await db.query(
+      "SELECT set_config('request.jwt.claim.sub',$1,true),set_config('request.jwt.claim.role','authenticated',true),set_config('request.jwt.claim.aal','aal1',true)",
+      [user],
+    );
+    const confirm = async () =>
+      (await db.query("SELECT public.package_discount_confirm($1) AS id", [result.quoteId])).rows;
+    expect(await confirm()).toEqual([{ id: result.quoteId }]);
+    expect(await confirm()).toEqual([{ id: result.quoteId }]);
     await click("Stop");
     await click("Confirm stop");
     await page.findByText("Card stopped.", {}, { timeout: 5000 });

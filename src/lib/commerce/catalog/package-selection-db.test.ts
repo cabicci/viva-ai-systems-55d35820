@@ -716,12 +716,32 @@ describe("one private selection from the current catalogue", () => {
       const session = quotationsForSession(db, { buyer: user, market: "EG", recipients: [user] });
       const { quoteId } = await session.prepare([row], { code: "HALF", group: "track/month/EG/" });
       if (!quoteId) throw new Error("Missing offer");
+      await db.query(
+        "SELECT set_config('request.jwt.claim.sub',$1,true),set_config('request.jwt.claim.role','authenticated',true),set_config('request.jwt.claim.aal','aal1',true)",
+        [user],
+      );
+      const redeem = () => db.query("SELECT public.package_discount_confirm($1)", [quoteId]);
+      await expect(isolated(redeem)).rejects.toThrow("PACKAGE_SALES_PAUSED");
+      await expect(
+        isolated(async () => {
+          await db.query("SELECT set_config('request.jwt.claim.sub',$1,true)", [admin]);
+          return redeem();
+        }),
+      ).rejects.toThrow("QUOTE_UNAVAILABLE");
+      await expect(
+        isolated(async () => {
+          await db.exec("SELECT set_config('request.jwt.claim.role','service_role',true)");
+          return redeem();
+        }),
+      ).rejects.toThrow("PACKAGE_ACCOUNT_REQUIRED");
+      expect((await db.query("SELECT * FROM billing.package_confirmed_prices")).rows).toEqual([]);
+      expect(await selected()).toHaveLength(0);
       expect((await session.confirm(quoteId)).totalMinor).toBe(10000);
       expect((await db.query("SELECT * FROM billing.package_activations")).rows).toEqual([]);
       expect(
         (
           await db.query(
-            `SELECT r FROM unnest(ARRAY['anon','authenticated','service_role']) AS t(r) WHERE has_function_privilege(r,'billing.confirm_package_checkout(uuid,uuid,text,uuid[])','EXECUTE')`,
+            "SELECT r FROM unnest(ARRAY['anon','authenticated','service_role']) AS t(r) WHERE has_function_privilege(r,'billing.confirm_package_checkout(uuid,uuid,text,uuid[])','EXECUTE') OR has_function_privilege(r,'public.package_discount_confirm(uuid)','EXECUTE')",
           )
         ).rows,
       ).toEqual([]);

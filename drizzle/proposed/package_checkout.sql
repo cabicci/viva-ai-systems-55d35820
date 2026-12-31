@@ -40,3 +40,37 @@ BEGIN
 END $checkout$;
 REVOKE ALL ON FUNCTION billing.confirm_package_checkout(uuid,uuid,text,uuid[])
   FROM PUBLIC,anon,authenticated,service_role;
+
+-- Student confirmation is limited to a fully waived quote. No client grants here.
+CREATE FUNCTION public.package_discount_confirm(quote_id uuid) RETURNS uuid
+LANGUAGE plpgsql SECURITY DEFINER SET search_path='' SET timezone='UTC' AS $waive$
+DECLARE
+  actor uuid:=auth.uid();
+  claims jsonb:=auth.jwt();
+  market text;
+  shown bigint;
+  permitted uuid[];
+BEGIN
+  IF actor IS NULL OR claims->>'role' IS DISTINCT FROM 'authenticated'
+     OR coalesce(claims->>'is_anonymous','false')<>'false'
+  THEN RAISE EXCEPTION 'PACKAGE_ACCOUNT_REQUIRED' USING ERRCODE='42501'; END IF;
+  PERFORM billing.commerce_assert_identity(actor);
+  IF billing.commercial_account_allowed(actor) IS NOT TRUE
+  THEN RAISE EXCEPTION 'PACKAGE_ACCOUNT_REQUIRED' USING ERRCODE='42501'; END IF;
+
+  PERFORM pg_advisory_xact_lock(213,hashtext(quote_id::text));
+  SELECT q.region,q.shown_minor INTO market,shown
+    FROM billing.package_quotes q WHERE q.id=quote_id AND q.buyer=actor FOR UPDATE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'QUOTE_UNAVAILABLE'; END IF;
+  -- Fail before recording a use, and roll back if the recomputed amount differs.
+  IF shown IS DISTINCT FROM 0 THEN RAISE EXCEPTION 'PACKAGE_SALES_PAUSED'; END IF;
+  permitted:=array_prepend(actor,ARRAY(
+    SELECT k.id FROM public.kids_profiles k WHERE k.parent_id=actor
+      AND curriculum_private.child_allowed(actor,k.id) IS TRUE
+  ));
+  IF billing.confirm_package_checkout(quote_id,actor,market,permitted) IS DISTINCT FROM 0
+  THEN RAISE EXCEPTION 'PACKAGE_SALES_PAUSED'; END IF;
+  RETURN quote_id;
+END $waive$;
+REVOKE ALL ON FUNCTION public.package_discount_confirm(uuid)
+  FROM PUBLIC,anon,authenticated,service_role;

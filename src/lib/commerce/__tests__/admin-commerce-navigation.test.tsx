@@ -151,7 +151,7 @@ it("presents four primary areas and mounts only the selected functional view", (
   expect(screen.getByTestId("offers")).toBeTruthy();
   expect(screen.queryByTestId("groups")).toBeNull();
   expect(screen.queryByTestId("card-offers")).toBeNull();
-  click("Groups and recipient imports");
+  click("Group history");
   expect(screen.getByTestId("groups")).toBeTruthy();
   expect(screen.queryByTestId("offers")).toBeNull();
   click("Card-payment discounts");
@@ -284,8 +284,8 @@ it("uses Arabic RTL labels and separate offer/group views", () => {
     "rtl",
   );
   click("العروض والمجموعات");
-  expect(screen.getByRole("heading", { level: 2 }).textContent).toBe("الكوبونات ودعوات العروض");
-  click("المجموعات واستيراد المستفيدين");
+  expect(screen.getByRole("heading", { level: 2 }).textContent).toBe("كوبونات رصيد الأسئلة");
+  click("سجل المجموعات");
   expect(screen.getByTestId("groups")).toBeTruthy();
   expect(screen.queryByTestId("offers")).toBeNull();
 });

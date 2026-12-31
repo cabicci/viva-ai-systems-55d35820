@@ -113,6 +113,58 @@ beforeEach(() => {
   );
 });
 afterEach(() => vi.unstubAllGlobals());
+it.each(["create_offer", "import", "preview_import", "grant", "send_offer_invitations"])(
+  "rejects %s before any database call",
+  async (action) => {
+    await expect(async () => run({}, action)).rejects.toThrow("SUBSCRIPTION_OFFER_RETIRED");
+    expect(state.rpc).not.toHaveBeenCalled();
+  },
+);
+it("permits stopping an existing offer but never resuming it", async () => {
+  const id = "00000000-0000-4000-8000-000000000001";
+  await expect(async () => run({ id, enabled: true }, "offer_state")).rejects.toThrow(
+    "SUBSCRIPTION_OFFER_RETIRED",
+  );
+  expect(state.rpc).not.toHaveBeenCalled();
+  await run({ id, enabled: false }, "offer_state");
+  expect(state.rpc).toHaveBeenCalledWith("commerce_command", {
+    p_action: "offer_state",
+    p_data: { id, enabled: false },
+  });
+});
+it("rejects old subscriptions and preserves a one-time question credit discount", async () => {
+  const common = {
+    key: "fixture-code",
+    audience: "individual",
+    emails: ["member@example.test"],
+    market: "EG",
+    percent: 20,
+    delivery: "coupon",
+    code: "SAVE20",
+    locale: "en",
+    limit_mode: "time",
+    valid_until: null,
+    max_redemptions: null,
+    expected_price_minor: 5000,
+  };
+  await expect(async () =>
+    run({ ...common, package: "pro", billing_interval: "month" }, "simple_offer"),
+  ).rejects.toThrow("SUBSCRIPTION_OFFER_RETIRED");
+  expect(state.rpc).not.toHaveBeenCalled();
+  await run(
+    {
+      ...common,
+      product_scope: "question_topup",
+      package: "question_topup",
+      billing_interval: "one_time",
+    },
+    "simple_offer",
+  );
+  expect(state.rpc).toHaveBeenCalledWith("commerce_command", {
+    p_action: "simple_offer",
+    p_data: expect.objectContaining({ package: "question_topup", discount_duration: "once" }),
+  });
+});
 it.each(["once", "repeating", "forever"])(
   "advertises the approved enabled %s subscription mapping without altering quote amounts",
   async (duration) => {

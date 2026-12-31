@@ -82,12 +82,9 @@ try {
       await page
         .getByRole("combobox", { name: w.groupName })
         .selectOption("00000000-0000-4000-8000-000000000001");
-      await page.getByLabel(w.paste).fill("member@example.test\nother@example.test");
-      await page.getByRole("button", { name: w.preview, exact: true }).first().click();
-      await page.getByRole("button", { name: w.preview, exact: true }).last().click();
-      await page.getByRole("button", { name: w.quote, exact: true }).click();
-      if (await page.getByRole("button", { name: new RegExp(w.import) }).isDisabled())
-        throw new Error("Commit unavailable after validation");
+      await page.getByRole("button", { name: w.pause, exact: true }).waitFor();
+      if (await page.getByLabel(w.paste).count())
+        throw new Error("Legacy subscription import exposed");
       const groupOverflow = await page.evaluate(
         () => document.documentElement.scrollWidth > innerWidth + 1,
       );
