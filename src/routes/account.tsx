@@ -5,12 +5,28 @@ import { useServerFn } from "@tanstack/react-start";
 import { RedeemPackageCard } from "@/components/commerce/RedeemPackageCard";
 import { PACKAGE_REDEMPTION_ENABLED } from "@/lib/commerce/catalog/package-discounts";
 import { PackageMemberships } from "@/components/commerce/PackageMemberships";
-import { readPackageAccount } from "@/lib/commerce/catalog/package-account.functions";
-import { PACKAGE_ACCOUNT_ENABLED } from "@/lib/commerce/catalog/package-account";
+import {
+  changePackageAccount,
+  readPackageAccount,
+} from "@/lib/commerce/catalog/package-account.functions";
+import {
+  PACKAGE_ACCOUNT_ENABLED,
+  type AccountCommand,
+} from "@/lib/commerce/catalog/package-account";
 import type { MembershipSnapshot } from "@/lib/commerce/catalog/package-memberships";
 import type { SupportedLocale } from "@/lib/locale/types";
 import { getAccountSubscriptions } from "@/lib/billing/subscription-display.functions";
-import { currentSubscriptionData, subscriptionRefreshInterval, subscriptionCopy, sourceState, sourceTitle, paymentLabel, allowedPortalScope, type AccountSubscriptions, type DisplayLocale } from "@/lib/billing/subscription-display";
+import {
+  currentSubscriptionData,
+  subscriptionRefreshInterval,
+  subscriptionCopy,
+  sourceState,
+  sourceTitle,
+  paymentLabel,
+  allowedPortalScope,
+  type AccountSubscriptions,
+  type DisplayLocale,
+} from "@/lib/billing/subscription-display";
 import {
   User as UserIcon,
   Mail,
@@ -98,7 +114,9 @@ function AccountPage() {
       <main
         id="main-content"
         tabIndex={-1}
-        className={ready ? "min-w-0 flex-1 px-4 sm:px-6 lg:px-10 py-8 max-w-5xl mx-auto w-full" : undefined}
+        className={
+          ready ? "min-w-0 flex-1 px-4 sm:px-6 lg:px-10 py-8 max-w-5xl mx-auto w-full" : undefined
+        }
       >
         <AuthSessionGate loginSearch={{ locale, returnTo: "/account" }}>
           <AccountContent />
@@ -125,8 +143,12 @@ function AccountContent() {
   const membership = useQuery({
     queryKey: ["own-admin-membership", userId],
     queryFn: async () => {
-      const { data, error } = await supabase.from("user_roles").select("role")
-        .eq("user_id", userId).eq("role", "admin").maybeSingle();
+      const { data, error } = await supabase
+        .from("user_roles")
+        .select("role")
+        .eq("user_id", userId)
+        .eq("role", "admin")
+        .maybeSingle();
       if (error) throw error;
       return !!data;
     },
@@ -145,6 +167,7 @@ function AccountContent() {
 
   const subscriptionFn = useServerFn(getAccountSubscriptions);
   const packages = useServerFn(readPackageAccount);
+  const managePackages = useServerFn(changePackageAccount);
   const [generation, refreshPackages] = useState(0);
   const subscriptions = useQuery({
     queryKey: ["account-subscription-display", userId],
@@ -186,7 +209,6 @@ function AccountContent() {
     },
     enabled: !!userId,
   });
-
 
   const handleSendReset = async () => {
     if (!email) return;
@@ -305,6 +327,7 @@ function AccountContent() {
             readPackages={
               PACKAGE_ACCOUNT_ENABLED ? (language) => packages({ data: language }) : undefined
             }
+            manage={PACKAGE_ACCOUNT_ENABLED ? (data) => managePackages({ data }) : undefined}
             retry={() => {
               void subscriptions.refetch();
             }}
@@ -345,7 +368,9 @@ function AccountContent() {
         <KidsConsentControl />
       </section>
 
-      <div className="mb-5"><KidsAiConsentControl hideWhenEmpty /></div>
+      <div className="mb-5">
+        <KidsAiConsentControl hideWhenEmpty />
+      </div>
 
       {(admin || membership.data) && <AdminMfa key={userId} userId={userId} locale={locale} />}
       <PhoneVerification key={userId} />
@@ -423,10 +448,12 @@ export function SubscriptionSources({
   error,
   retry,
   readPackages,
+  manage,
   packageGeneration = 0,
 }: {
   packageGeneration?: number;
   readPackages?: (language: SupportedLocale) => Promise<MembershipSnapshot>;
+  manage?: (command: AccountCommand) => Promise<unknown>;
   data?: AccountSubscriptions;
   accountId: string | null;
   locale: DisplayLocale;
@@ -524,9 +551,10 @@ export function SubscriptionSources({
                 <StripePortalButton scope={source.portalScope === "kids" ? "kids" : "adult"} />
               )}
               {source.paymentEnvironment === "live" &&
-                source.kind.endsWith("_subscription") && source.kind !== "manual_subscription" && (
+                source.kind.endsWith("_subscription") &&
+                source.kind !== "manual_subscription" && (
                   <CampaignRenewalControl sourceKey={source.sourceKey} />
-              )}
+                )}
             </li>
           ))}
         </ul>
@@ -536,6 +564,7 @@ export function SubscriptionSources({
           key={packageGeneration}
           accountId={accountId}
           read={readPackages}
+          manage={manage}
           embedded={{ empty: !loading && current?.sources.length === 0 ? c.empty : null }}
         />
       )}

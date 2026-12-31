@@ -1344,6 +1344,105 @@ async function packageOrderTrial(buyer: string, doc: string, proof: string) {
     const [closed] = await sql`SELECT source_line AS target,
       billing.package_membership_key(${buyer},source_line,0,'line',NULL) AS ref
       FROM billing.package_activations WHERE selection_id=${sid} ORDER BY source_line LIMIT 1`;
+    // Exercise the buyer RPC while paid sales are paused. Isolate the two remaining
+    // commerce layers and the decision history from the original refund scenarios.
+    await sql`SAVEPOINT manage_account`;
+    for (const layer of ["quote_route", "stripe_risk", "account_manage"]) {
+      await sql.unsafe(readFileSync("drizzle/proposed/package_" + layer + ".sql", "utf8")).simple();
+    }
+    const activity = async () =>
+      (
+        await sql`SELECT
+        (SELECT count(*)::int FROM billing.commerce_orders WHERE user_id=${buyer}) AS orders,
+        (SELECT count(*)::int FROM billing.commerce_payments) AS payments,
+        (SELECT enabled FROM billing.package_order_control WHERE singleton) AS selling`
+      )[0];
+    const beforeDecision = await activity();
+    expect(beforeDecision.selling).toBe(false);
+    const readActions = async () => {
+      const [row] = await sql`WITH current_account AS MATERIALIZED (
+        SELECT public.package_account_manage('{"action":"read"}'::jsonb) AS payload
+      )
+      SELECT payload->'account'=public.package_account_read() AS matches,
+        payload->'previous' AS previous, jsonb_array_length(payload->'actions') AS total,
+        item->'rename' AS rename, item->>'accept' AS approval, item->>'stop' AS withdrawal
+      FROM current_account CROSS JOIN LATERAL jsonb_array_elements(payload->'actions') item
+      WHERE item->>'ref'=${closed.ref}::text`;
+      expect(row).toMatchObject({ matches: true, previous: [], total: 2, rename: false });
+      return row;
+    };
+    const decide = async (payload: Record<string, unknown>) => {
+      const [row] =
+        await sql`SELECT public.package_account_manage(${JSON.stringify(payload)}::text::jsonb) AS ok`;
+      expect(row.ok).toBe(true);
+    };
+    await actor(sql, buyer);
+    const initial = await readActions();
+    expect(initial.approval).toMatch(/^[a-f0-9]{64}$/);
+    expect(initial.withdrawal).toBeNull();
+    const approval = {
+      action: "accept",
+      ref: closed.ref,
+      actionKey: initial.approval,
+      requestId: randomUUID(),
+    };
+    await decide(approval);
+    await decide(approval);
+    const confirmedRenewal = await readActions();
+    expect(confirmedRenewal.approval).toBeNull();
+    expect(confirmedRenewal.withdrawal).toMatch(/^[a-f0-9]{64}$/);
+    const withdrawal = {
+      action: "stop",
+      ref: closed.ref,
+      actionKey: confirmedRenewal.withdrawal,
+      requestId: randomUUID(),
+    };
+    await invalid(
+      () => decide({ ...withdrawal, requestId: approval.requestId }),
+      "P0001",
+      "REQUEST_CHANGED",
+    );
+    await decide(withdrawal);
+    await decide(withdrawal);
+    await decide(approval); // A delayed retry cannot undo the later stop.
+    const stopped = await readActions();
+    expect(stopped.withdrawal).toBeNull();
+    expect(stopped.approval).toMatch(/^[a-f0-9]{64}$/);
+    expect(stopped.approval).not.toBe(initial.approval);
+    await sql`SET LOCAL ROLE NONE`;
+    const history = await sql`SELECT version,choice FROM billing.package_renewal_events
+      WHERE buyer=${buyer} AND source_line=${closed.target} ORDER BY version`;
+    expect(Array.from(history)).toEqual([
+      { version: 1, choice: "accept" },
+      { version: 2, choice: "stop" },
+    ]);
+    expect(await activity()).toEqual(beforeDecision);
+    expect(await periods()).toEqual(paidParts);
+    // Returning just this line must drop both its displayed action and a saved key.
+    await returnFunds({
+      ...refund(paid, 9000),
+      revoke_access: true,
+      package_return_line: closed.target,
+    });
+    expect(await stateOfReturn()).toEqual({ state: "confirmed", withdrawn: 1, credited: 9000 });
+    await actor(sql, buyer);
+    const [afterLineRefund] =
+      await sql`SELECT public.package_account_manage('{"action":"read"}'::jsonb) AS payload`;
+    expect(afterLineRefund.payload.actions).toHaveLength(1);
+    expect(afterLineRefund.payload.actions[0].ref).not.toBe(closed.ref);
+    expect(afterLineRefund.payload.previous).toEqual([]);
+    await invalid(
+      () => decide({ ...approval, actionKey: stopped.approval, requestId: randomUUID() }),
+      "P0001",
+      "RENEWAL_UNAVAILABLE",
+    );
+    await sql`SET LOCAL ROLE NONE`;
+    await sql`ROLLBACK TO SAVEPOINT manage_account`;
+    await sql`RELEASE SAVEPOINT manage_account`;
+    const [restored] =
+      await sql`SELECT to_regprocedure('public.package_account_manage(jsonb)') AS rpc`;
+    expect(restored.rpc).toBeNull();
+    expect(await periods()).toEqual(paidParts);
     const first = refund(paid, 4000);
     const returned = await returnFunds(first);
     expect(typeof returned).toBe("string");
