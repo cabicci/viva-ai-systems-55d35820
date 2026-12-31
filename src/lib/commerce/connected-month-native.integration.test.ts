@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { readFileSync } from "node:fs";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { setTimeout as pause } from "node:timers/promises";
 import type { PGlite } from "@electric-sql/pglite";
 import postgres from "postgres";
@@ -986,6 +986,50 @@ async function checkGuestPrices(doc: string) {
     });
     await observer`ROLLBACK TO SAVEPOINT no_private_read`;
     expect(await prices()).toEqual([JSON.parse(doc)]);
+  } finally {
+    await observer`ROLLBACK`;
+  }
+  expect(await state()).toEqual(before);
+  const source = readFileSync("drizzle/proposed/package_public_prices.sql", "utf8").replace(
+    /\r\n/g,
+    "\n",
+  );
+  const release = readFileSync(
+    "drizzle/proposed/package_public_prices.install.sql",
+    "utf8",
+  ).replace(/\r\n/g, "\n");
+  const end = "END;\n$install_package_public_prices_0103$;\n";
+  expect(release).toBe(
+    "DO $install_package_public_prices_0103$\nBEGIN\n" +
+      source +
+      "GRANT EXECUTE ON FUNCTION public.package_public_prices() TO anon;\n" +
+      end,
+  );
+  expect(createHash("sha256").update(release).digest("hex")).toBe(
+    "0e8dede671bac61e3b08e7413947bd27f740b32a0d6e7f997151eab1a68fb6b8",
+  );
+  // Exercise the exact statement and a failure after the grant, observed independently.
+  await expect(
+    leader.unsafe(release.replace(end, "RAISE EXCEPTION 'PRICE_LATE_FAILURE';\n" + end)).simple(),
+  ).rejects.toMatchObject({ code: "P0001", message: "PRICE_LATE_FAILURE" });
+  expect(await state()).toEqual(before);
+  await observer`BEGIN`;
+  try {
+    await observer.unsafe(release).simple();
+    const [acl] = await observer`SELECT
+       has_function_privilege('anon','public.package_public_prices()','execute') AS visitor,
+       has_function_privilege('authenticated','public.package_public_prices()','execute') AS account,
+       has_function_privilege('service_role','public.package_public_prices()','execute') AS service,
+       has_function_privilege('anon','public.package_account_read()','execute') AS exposed`;
+    expect(acl).toEqual({ visitor: true, account: false, service: false, exposed: false });
+    await observer`SET LOCAL ROLE anon`;
+    const [visible] = await observer`SELECT public.package_public_prices() AS offers`;
+    expect(visible.offers).toEqual([]);
+    await observer`SET LOCAL ROLE NONE`;
+    await observer
+      .unsafe(readFileSync("drizzle/proposed/package_public_prices.rollback.sql", "utf8"))
+      .simple();
+    expect(await state()).toEqual(before);
   } finally {
     await observer`ROLLBACK`;
   }
