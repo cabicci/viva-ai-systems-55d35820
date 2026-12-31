@@ -1460,6 +1460,23 @@ describe("one private selection from the current catalogue", () => {
       }),
     20000,
   );
+  it("blocks duplicate family purchases even if the earlier right appears after quoting", () =>
+    isolated(async () => {
+      const row = await seed(["kids"]);
+      const session = quotationsForSession(db, { buyer: user, recipients: [user], market: "EG" });
+      const { quoteId } = await session.prepare([row]);
+      if (!quoteId) throw new Error("Missing family quote");
+      await db.query(
+        "INSERT INTO public.kids_family_entitlements(parent_id,active_from,active_until,entitlement_reference) VALUES ($1,now()-interval '1 day',now()+interval '2 days','synthetic-only')",
+        [user],
+      );
+      expect((await session.review([row])).view).toMatchObject({
+        ok: false,
+        reason: "already_owned",
+      });
+      await expect(isolated(() => session.confirm(quoteId))).rejects.toThrow("ALREADY_OWNED");
+      expect(await selected()).toEqual([]);
+    }));
   it(
     "quotes the whole family once and isolates each child's lessons and question usage",
     () =>

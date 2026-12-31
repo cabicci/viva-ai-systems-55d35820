@@ -1173,7 +1173,7 @@ suite("Native monthly transfer serialization", () => {
              (SELECT count(*)::int FROM billing.assistant_requests a WHERE a.allowance_id=p.id) AS holds
              FROM billing.assistant_allowance_periods p WHERE p.user_id=${buyer} AND p.source_key LIKE 'package:%:questions:%'`;
             expect([...rows]).toEqual([{ reserved: 1, used: 0, unit_limit: 1, holds: 1 }]);
-            // A parent asks while a new term for the same beneficiary is being activated.
+            // A child asks while a new term for the whole family is being activated.
             const policy = randomUUID(),
               notice = randomUUID(),
               kidPack = randomUUID(),
@@ -1211,10 +1211,10 @@ suite("Native monthly transfer serialization", () => {
               await observer`INSERT INTO billing.package_editor_events(package_id,revision,action,document,effective_at,author_id,request_id) VALUES
             (${kidPack},1,'save',${kidDoc}::text::jsonb,NULL,${admins[0]},gen_random_uuid()),
             (${kidPack},2,'schedule',${kidDoc}::text::jsonb,now()-interval '2 days',${admins[0]},gen_random_uuid())`;
-              const kidTerms = proof.replace(pkg, kidPack).replace(buyer, profile);
+              const kidTerms = proof.replace(pkg, kidPack);
               for (const id of [granted, extension])
                 await observer`SELECT billing.confirm_package_price(
-              ${id},${buyer},'EG',ARRAY[${profile}::uuid],${kidTerms}::text::jsonb)`;
+              ${id},${buyer},'EG',ARRAY[${buyer}::uuid],${kidTerms}::text::jsonb)`;
               await start(observer, granted);
               await observer`COMMIT`;
             } finally {
@@ -1239,13 +1239,13 @@ suite("Native monthly transfer serialization", () => {
               await asking;
             }
             const [kidStatus] = await observer`SELECT
-            (SELECT count(*)::int FROM billing.package_periods(${buyer},${profile}) WHERE scope_key='kids') AS terms,
+            (SELECT count(*)::int FROM billing.package_periods(${buyer},${buyer}) WHERE scope_key='kids') AS terms,
             (SELECT count(*)::int FROM billing.assistant_requests WHERE child_id=${profile} AND state='reserved') AS holds`;
             expect(kidStatus).toEqual({ terms: 2, holds: 1 });
             const [draw] = await observer`SELECT count(*)::int AS current_pool
               FROM billing.assistant_requests a JOIN billing.assistant_allowance_periods p ON p.id=a.allowance_id
               JOIN billing.package_activations g ON g.selection_id=${granted}
-                AND p.source_key='package:'||g.source_line||':questions:1'
+                AND p.source_key='package:'||g.source_line||':child:'||${profile}::uuid||':questions:1'
               WHERE a.user_id=${buyer} AND a.child_id=${profile} AND p.reserved=1 AND p.used=0`;
             expect(draw.current_pool).toBe(1);
           } finally {

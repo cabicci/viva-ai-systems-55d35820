@@ -134,7 +134,11 @@ BEGIN
  SELECT * INTO terms FROM billing.package_chosen_terms
    WHERE selection_id=NEW.selection_id AND source_line=NEW.source_line;
  IF NOT FOUND THEN RAISE EXCEPTION 'WRONG_SELECTION_LINE'; END IF;
- PERFORM pg_advisory_xact_lock(215,hashtext(terms.beneficiary::text));
+ -- Lock the household before an individual grant, as in the question path.
+ PERFORM pg_advisory_xact_lock(215,hashtext(owner_id::text));
+ IF terms.beneficiary<>owner_id THEN
+   PERFORM pg_advisory_xact_lock(215,hashtext(terms.beneficiary::text));
+ END IF;
  IF billing.package_recipient_ok(owner_id,terms.beneficiary,terms.document) IS NOT TRUE
  THEN RAISE EXCEPTION 'INVALID_BENEFICIARY'; END IF;
  IF terms.term='permanent' AND EXISTS (
