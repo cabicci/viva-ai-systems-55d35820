@@ -60,7 +60,7 @@ END $guard_receipt$;
 
 DROP INDEX billing.package_stripe_session;
 DROP INDEX billing.package_stripe_event;
-DROP FUNCTION billing.prepare_package_month_order(uuid,text,uuid);
+DROP FUNCTION billing.prepare_package_month_order(uuid,text,uuid,jsonb);
 DROP TABLE billing.package_order_control;
 DROP FUNCTION billing.commerce_activate(uuid);
 DROP FUNCTION billing.package_timely_proof(uuid);

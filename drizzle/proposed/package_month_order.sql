@@ -219,7 +219,7 @@ ALTER TABLE billing.package_order_control ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON billing.package_order_control FROM PUBLIC,anon,authenticated,service_role;
 INSERT INTO billing.package_order_control(singleton) VALUES(true);
 
-CREATE FUNCTION billing.prepare_package_month_order(choice uuid, rail text, request_id uuid)
+CREATE FUNCTION billing.prepare_package_month_order(choice uuid, rail text, request_id uuid, path_titles jsonb DEFAULT '[]'::jsonb)
 RETURNS uuid LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $prepare$
 DECLARE
  buyer_id uuid := auth.uid();
@@ -233,6 +233,7 @@ DECLARE
  due bigint;
  gross bigint;
  order_id uuid;
+ entry jsonb;
 BEGIN
  IF buyer_id IS NULL OR choice IS NULL OR request_id IS NULL OR rail IS NULL
  THEN RAISE EXCEPTION 'PACKAGE_ORDER_UNAVAILABLE'; END IF;
@@ -283,6 +284,23 @@ BEGIN
    ));
    IF coalesce(billing.confirm_package_checkout(choice,buyer_id,market_code,permitted),0)<=0
    THEN RAISE EXCEPTION 'PACKAGE_ORDER_UNAVAILABLE'; END IF;
+   -- Only the first confirmation may name an existing multi-course path.
+   -- Do not put the label in provider metadata, order parameters or the quote.
+   IF jsonb_typeof(path_titles) IS DISTINCT FROM 'array'
+   THEN RAISE EXCEPTION 'PATH_UNAVAILABLE'; END IF;
+   IF jsonb_array_length(path_titles)>(SELECT count(*) FROM billing.package_path_labels WHERE selection_id=choice)
+      OR EXISTS (SELECT FROM jsonb_array_elements(path_titles) p
+                 GROUP BY (p->>'beneficiaryId')::uuid HAVING count(*)>1)
+   THEN RAISE EXCEPTION 'PATH_UNAVAILABLE'; END IF;
+   FOR entry IN SELECT value FROM jsonb_array_elements(path_titles) LOOP
+     IF jsonb_typeof(entry) IS DISTINCT FROM 'object'
+        OR (entry-ARRAY['beneficiaryId','label'])<>'{}'::jsonb
+        OR jsonb_typeof(entry->'beneficiaryId') IS DISTINCT FROM 'string'
+        OR coalesce(jsonb_typeof(entry->'label'),'missing') NOT IN ('null','string')
+        OR length(btrim(entry->>'label'))>48 OR entry->>'label' ~ '[[:cntrl:]]'
+     THEN RAISE EXCEPTION 'PATH_UNAVAILABLE'; END IF;
+     PERFORM billing.rename_package_path(choice,(entry->>'beneficiaryId')::uuid,entry->>'label');
+   END LOOP;
  END IF;
  SELECT CASE s.region WHEN 'EG' THEN 'EGP' WHEN 'INTL' THEN 'USD' END,p.total_minor,
         (SELECT sum((x->>'original')::bigint) FROM jsonb_array_elements(p.terms) x)
@@ -310,4 +328,4 @@ BEGIN
  RETURNING id INTO order_id;
  RETURN order_id;
 END $prepare$;
-REVOKE ALL ON FUNCTION billing.prepare_package_month_order(uuid,text,uuid) FROM PUBLIC,anon,authenticated,service_role;
+REVOKE ALL ON FUNCTION billing.prepare_package_month_order(uuid,text,uuid,jsonb) FROM PUBLIC,anon,authenticated,service_role;

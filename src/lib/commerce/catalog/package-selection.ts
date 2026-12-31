@@ -43,6 +43,10 @@ export const pathTitle = z
   .trim()
   .max(48)
   .refine((s) => !/\p{Cc}/u.test(s));
+export const orderPathTitles = z
+  .array(z.object({ beneficiaryId: id, label: pathTitle.nullable() }).strict())
+  .refine((rows) => new Set(rows.map((row) => row.beneficiaryId)).size === rows.length)
+  .default([]);
 export function personalTitle(name: string, locale: string) {
   return pathTitle.parse(name) || (locale === "en" ? "My own path" : "مساري الخاص");
 }

@@ -1,3 +1,4 @@
+import { orderPathTitles } from "./package-selection";
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
@@ -8,6 +9,7 @@ const transfer = z
   .object({
     quoteId: z.string().uuid(),
     method: z.enum(transferCodes),
+    titles: orderPathTitles,
     requestId: z.string().uuid(),
   })
   .strict();
@@ -22,6 +24,7 @@ export const submitPackageTransfer = createServerFn({ method: "POST" })
       {
         quote_id: data.quoteId,
         rail: data.method,
+        path_titles: data.titles,
         request_id: data.requestId,
       } as never,
     );

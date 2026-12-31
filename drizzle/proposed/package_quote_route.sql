@@ -70,7 +70,7 @@ REVOKE ALL ON FUNCTION public.package_quote_save(uuid,text,uuid,jsonb,bigint)
 
 -- Unlike the private pricing calls this command always runs for the signed-in
 -- buyer. It accepts only the saved offer, selected transfer method and retry key.
-CREATE FUNCTION public.package_transfer_order(quote_id uuid, rail text, request_id uuid)
+CREATE FUNCTION public.package_transfer_order(quote_id uuid, rail text, request_id uuid, path_titles jsonb DEFAULT '[]'::jsonb)
 RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $transfer$
 DECLARE
   claims jsonb:=auth.jwt();
@@ -80,13 +80,13 @@ BEGIN
   THEN RAISE EXCEPTION 'PACKAGE_ACCOUNT_REQUIRED' USING ERRCODE='42501'; END IF;
   IF rail IS NULL OR rail NOT IN ('instapay','wallet','bank')
   THEN RAISE EXCEPTION 'COMMERCE_METHOD_UNAVAILABLE'; END IF;
-  RETURN billing.prepare_package_month_order(quote_id,rail,request_id);
+  RETURN billing.prepare_package_month_order(quote_id,rail,request_id,path_titles);
 END $transfer$;
-REVOKE ALL ON FUNCTION public.package_transfer_order(uuid,text,uuid)
+REVOKE ALL ON FUNCTION public.package_transfer_order(uuid,text,uuid,jsonb)
   FROM PUBLIC,anon,authenticated,service_role;
 
 -- Only the signed-in purchaser may prepare the immutable amount. No sale privileges here.
-CREATE FUNCTION public.package_stripe_order(quote_id uuid, request_id uuid)
+CREATE FUNCTION public.package_stripe_order(quote_id uuid, request_id uuid, path_titles jsonb DEFAULT '[]'::jsonb)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $card$
 DECLARE
   buyer_id uuid:=auth.uid();
@@ -98,7 +98,7 @@ BEGIN
   IF buyer_id IS NULL OR claims->>'role' IS DISTINCT FROM 'authenticated'
      OR coalesce(claims->>'is_anonymous','false')<>'false'
   THEN RAISE EXCEPTION 'PACKAGE_ACCOUNT_REQUIRED' USING ERRCODE='42501'; END IF;
-  oid_:=billing.prepare_package_month_order(quote_id,'stripe',request_id);
+  oid_:=billing.prepare_package_month_order(quote_id,'stripe',request_id,path_titles);
   SELECT * INTO STRICT o FROM billing.commerce_orders WHERE id=oid_ AND user_id=buyer_id
     AND method='stripe' AND package_selection_id=quote_id FOR UPDATE;
   IF o.review_status<>'pending' OR o.expires_at<=clock_timestamp()
@@ -109,7 +109,7 @@ BEGIN
   SELECT reference INTO bound FROM billing.commerce_provider_references WHERE order_id=o.id AND provider='stripe';
   RETURN jsonb_build_object('order',o.id,'amount',o.final_minor,'currency',o.currency,'expires',o.expires_at,'session',bound);
 END $card$;
-REVOKE ALL ON FUNCTION public.package_stripe_order(uuid,uuid) FROM PUBLIC,anon,authenticated,service_role;
+REVOKE ALL ON FUNCTION public.package_stripe_order(uuid,uuid,jsonb) FROM PUBLIC,anon,authenticated,service_role;
 
 -- Called by the server after creating checkout and before returning its URL.
 CREATE FUNCTION public.package_bind_stripe(buyer uuid, target uuid, checkout text, amount bigint, denomination text)

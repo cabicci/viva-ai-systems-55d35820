@@ -1417,7 +1417,7 @@ FROM billing.package_editor_events WHERE package_id=$1 AND revision=2`,
       isolated(async () => {
         await db.exec(read("month_order"));
         await db.exec(read("quote_route"));
-        const signature = "public.package_transfer_order(uuid,text,uuid)";
+        const signature = "public.package_transfer_order(uuid,text,uuid,jsonb)";
         const roles = async () =>
           (
             await db.query(
@@ -1511,6 +1511,101 @@ FROM billing.package_editor_events WHERE package_id=$1 AND revision=2`,
           (await db.query("SELECT to_regprocedure($1)::text AS op", [signature])).rows,
         ).toEqual([{ op: null }]);
         await db.exec(read("month_order.rollback"));
+      }),
+    20000,
+  );
+  it(
+    "names only the buyer's own multi-course path once, without changing the quote or receipt",
+    () =>
+      isolated(async () => {
+        await db.exec(read("month_order"));
+        await db.exec(read("quote_route"));
+        await db.exec(`GRANT EXECUTE ON FUNCTION
+        public.package_stripe_order(uuid,uuid,jsonb),
+        public.package_transfer_order(uuid,text,uuid,jsonb) TO authenticated;
+        GRANT EXECUTE ON FUNCTION public.package_bind_stripe(uuid,uuid,text,bigint,text),
+          public.package_stripe_paid(uuid,uuid,text,text,text,text,bigint,text,timestamptz) TO service_role;
+        UPDATE billing.package_order_control SET enabled=true;
+        UPDATE billing.commerce_methods SET enabled=true,destination='synthetic',instructions='fixture' WHERE code='bank'`);
+        expect(
+          (
+            await db.query(`SELECT p.proname FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+       WHERE (n.nspname='public' AND p.proname IN ('package_stripe_order','package_transfer_order'))
+           OR (n.nspname='billing' AND p.proname='prepare_package_month_order')`)
+          ).rows,
+        ).toHaveLength(3);
+        const session = quotationsForSession(db, { buyer: user, market: "EG", recipients: [user] });
+        const choices = [await seed([], [car]), await seed([], [tech])];
+        const { quoteId, view } = await session.prepare(choices);
+        if (!quoteId || !view.ok) throw new Error("Missing course quote");
+        expect(view.paths).toHaveLength(1);
+        expect(view.totalMinor).toBe(14000);
+        const key = randomUUID();
+        const title = { beneficiaryId: user, label: "تصميم وتنفيذ" };
+        const request = async (entries: unknown, transfer = false, principal = user) => {
+          await db.query(
+            "SELECT set_config('request.jwt.claim.sub',$1,true),set_config('request.jwt.claim.role','authenticated',true),set_config('request.jwt.claim.aal','aal1',true)",
+            [principal],
+          );
+          await db.exec("SET LOCAL ROLE authenticated");
+          const { rows } = await db.query<{ id: string }>(
+            transfer
+              ? "SELECT public.package_transfer_order($1,'bank',$2,$3::jsonb) AS id"
+              : "SELECT public.package_stripe_order($1,$2,$3::jsonb)->>'order' AS id",
+            [quoteId, key, JSON.stringify(entries)],
+          );
+          await db.exec("RESET ROLE");
+          return rows[0].id;
+        };
+        await expect(isolated(() => request([title], false, sibling))).rejects.toThrow(
+          "PACKAGE_ORDER_UNAVAILABLE",
+        );
+        for (const entries of [
+          [{ ...title, beneficiaryId: sibling }],
+          [title, title],
+          [{ ...title, label: "x".repeat(49) }],
+          [{ ...title, amount: 0 }],
+        ]) {
+          await expect(isolated(() => request(entries))).rejects.toThrow("PATH_UNAVAILABLE");
+        }
+        expect(await selected()).toEqual([]);
+        const label = async () =>
+          (
+            await db.query("SELECT label FROM billing.package_path_labels WHERE selection_id=$1", [
+              quoteId,
+            ])
+          ).rows;
+        await isolated(async () => {
+          const transfer = await request([title], true);
+          expect(await request([{ ...title, label: "second" }], true)).toBe(transfer);
+          expect(await label()).toEqual([{ label: title.label }]);
+        });
+        const order = await request([title]);
+        expect(await request([{ ...title, label: "different" }])).toBe(order);
+        expect(await label()).toEqual([{ label: title.label }]);
+        expect(
+          (
+            await db.query(
+              "SELECT final_minor::int AS amount,parameters::text LIKE $2 AS exposed FROM billing.commerce_orders WHERE id=$1",
+              [order, "%" + title.label + "%"],
+            )
+          ).rows,
+        ).toEqual([{ amount: 14000, exposed: false }]);
+        expect(
+          await asService(
+            "SELECT public.package_bind_stripe($1,$2,'cs_live_path',14000,'EGP') AS v",
+            [user, order],
+          ),
+        ).toBe(true);
+        expect(
+          await asService(
+            "SELECT public.package_stripe_paid($1,$2,'cs_live_path','evt_path','pi_path','ch_path',14000,'EGP',date_trunc('second',clock_timestamp())) AS v",
+            [user, order],
+          ),
+        ).toBe("confirmed");
+        const account = accountView(await sessionView(db, user), user, "en");
+        expect(account.groups[0].items.map((i) => i.path)).toEqual([title.label, title.label]);
+        expect(accountView(await sessionView(db, sibling), sibling, "en").groups).toEqual([]);
       }),
     20000,
   );
@@ -1648,7 +1743,7 @@ FROM billing.package_editor_events WHERE package_id=$1 AND revision=2`,
         await db.exec(read("stripe_risk"));
         const adjustFn =
           "public.package_stripe_adjust(uuid,uuid,text,text,text,text,bigint,text,timestamptz,jsonb)";
-        const orderFn = "public.package_stripe_order(uuid,uuid)";
+        const orderFn = "public.package_stripe_order(uuid,uuid,jsonb)";
         const bindingFn = "public.package_bind_stripe(uuid,uuid,text,bigint,text)";
         const paidFn =
           "public.package_stripe_paid(uuid,uuid,text,text,text,text,bigint,text,timestamptz)";
@@ -1665,7 +1760,7 @@ FROM billing.package_editor_events WHERE package_id=$1 AND revision=2`,
         await db.exec(
           "GRANT EXECUTE ON FUNCTION " +
             orderFn +
-            ",public.package_transfer_order(uuid,text,uuid) TO authenticated",
+            ",public.package_transfer_order(uuid,text,uuid,jsonb) TO authenticated",
         );
         await db.exec(
           "GRANT EXECUTE ON FUNCTION " +
