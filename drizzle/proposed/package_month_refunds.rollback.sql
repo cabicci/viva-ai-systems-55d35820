@@ -6,6 +6,31 @@ BEGIN
    SELECT FROM billing.commerce_refunds r JOIN billing.commerce_orders o ON o.id=r.order_id
    WHERE o.package_selection_id IS NOT NULL) THEN RAISE EXCEPTION 'PACKAGE_REFUNDS_PRESENT'; END IF;
 END $baseline$;
+-- Preserve the installed 0030 reader, owner and grants. Apply within this disposable trial only.
+DO $receipt_display$
+DECLARE
+ current_reader regprocedure:='billing.commercial_order_view(jsonb)'::regprocedure;
+ owner_id oid;
+ rights aclitem[];
+BEGIN
+ SELECT proowner,proacl INTO STRICT owner_id,rights FROM pg_catalog.pg_proc
+  WHERE oid=current_reader AND prosecdef AND proowner=current_user::regrole
+    AND encode(sha256(convert_to(replace(prosrc,chr(13)||chr(10),chr(10)),'UTF8')),'hex')='a571ac524a0b59c2c0ce49d96c7ceb8252a69a2ab67dae848b40008ec113e03b';
+ EXECUTE $ddl$
+CREATE OR REPLACE FUNCTION billing.commercial_order_view(p_order jsonb) RETURNS jsonb
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $$
+ SELECT coalesce((SELECT p_order||jsonb_build_object('commercial_purchase',jsonb_build_object(
+  'state',cp.state,'kind',cp.kind,'area',cp.area,'course',cp.course,'child_id',cp.child_id,'wallet_scope',cp.wallet_scope))
+  FROM billing.commerce_orders co JOIN billing.commercial_purchases cp ON cp.id=co.commercial_purchase_id
+  WHERE co.id=(p_order->>'id')::uuid),p_order);
+$$;
+$ddl$;
+ IF NOT EXISTS(SELECT FROM pg_catalog.pg_proc WHERE oid=current_reader AND prosecdef
+     AND proowner=owner_id AND proacl IS NOT DISTINCT FROM rights
+     AND encode(sha256(convert_to(replace(prosrc,chr(13)||chr(10),chr(10)),'UTF8')),'hex')='6ee87544fe7d6545e0bc674d81a2efc6332400537531beb9f1d9b51423afd0e9')
+ THEN RAISE EXCEPTION 'PACKAGE_SUMMARY_MISMATCH'; END IF;
+END $receipt_display$;
+DROP FUNCTION billing.package_order_summary(uuid);
 DROP TRIGGER package_refund_state ON billing.commerce_orders;
 DROP FUNCTION billing.package_refund_state();
 DROP TRIGGER package_apply_refund ON billing.commerce_refunds;

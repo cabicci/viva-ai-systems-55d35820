@@ -195,3 +195,66 @@ BEGIN
    THEN RAISE EXCEPTION 'PACKAGE_READER_MISMATCH'; END IF;
  END LOOP;
 END $readers$;
+
+-- Only the authenticated order reader calls this private projection.
+-- Allocation and return totals are independent to avoid multiplying split payments.
+CREATE FUNCTION billing.package_order_summary(target_order uuid) RETURNS jsonb
+LANGUAGE sql STABLE SECURITY INVOKER SET search_path='' AS $summary$
+ SELECT coalesce((
+   SELECT jsonb_build_object('package_summary',jsonb_build_object(
+     'items',lines.items,'paid_minor',paid.amount,'refunded_minor',refunds.amount,
+     'net_minor',paid.amount-refunds.amount))
+   FROM billing.commerce_orders co
+   CROSS JOIN LATERAL (
+     SELECT coalesce(jsonb_agg(jsonb_build_object(
+       'name',t.document->>'name',
+       'names',coalesce((
+         SELECT jsonb_object_agg(l.lang,n.label#>>'{}') FROM
+           (VALUES ('ar-EG'),('ar-MSA'),('ar-Gulf'),('en')) AS l(lang)
+         CROSS JOIN LATERAL (SELECT CASE WHEN t.document->>'sourceLocale'=l.lang THEN t.document->'name'
+           ELSE t.document->'translations'->l.lang->'name' END AS label) n
+         WHERE jsonb_typeof(n.label)='string' AND n.label#>>'{}' ~ '[^[:space:]]'
+       ),'{}'::jsonb),
+       'cancelled',z.source_line IS NOT NULL) ORDER BY t.source_line),'[]'::jsonb) AS items
+     FROM billing.package_chosen_terms t
+     LEFT JOIN billing.package_returned_lines z ON z.source_line=t.source_line AND z.order_id=co.id
+     WHERE t.selection_id=co.package_selection_id
+   ) lines
+   CROSS JOIN LATERAL (
+     SELECT coalesce(sum(a.amount_minor),0) AS amount FROM billing.commerce_allocations a WHERE a.order_id=co.id
+   ) paid
+   CROSS JOIN LATERAL (
+     SELECT coalesce(sum(r.amount_minor),0) AS amount FROM billing.commerce_refunds r WHERE r.order_id=co.id
+   ) refunds
+   WHERE co.id=target_order AND co.package_selection_id IS NOT NULL
+     AND auth.uid() IS NOT NULL AND (co.user_id=auth.uid() OR billing.commerce_is_admin())
+ ),'{}'::jsonb);
+$summary$;
+REVOKE ALL ON FUNCTION billing.package_order_summary(uuid) FROM PUBLIC,anon,authenticated,service_role;
+
+-- Preserve the installed 0030 reader, owner and grants. Apply within this disposable trial only.
+DO $receipt_display$
+DECLARE
+ current_reader regprocedure:='billing.commercial_order_view(jsonb)'::regprocedure;
+ owner_id oid;
+ rights aclitem[];
+BEGIN
+ SELECT proowner,proacl INTO STRICT owner_id,rights FROM pg_catalog.pg_proc
+  WHERE oid=current_reader AND prosecdef AND proowner=current_user::regrole
+    AND encode(sha256(convert_to(replace(prosrc,chr(13)||chr(10),chr(10)),'UTF8')),'hex')='6ee87544fe7d6545e0bc674d81a2efc6332400537531beb9f1d9b51423afd0e9';
+ EXECUTE $ddl$
+CREATE OR REPLACE FUNCTION billing.commercial_order_view(p_order jsonb) RETURNS jsonb
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $$
+ SELECT CASE WHEN p_order->>'package_selection_id' IS NOT NULL THEN
+   p_order||billing.package_order_summary((p_order->>'id')::uuid)
+ ELSE coalesce((SELECT p_order||jsonb_build_object('commercial_purchase',jsonb_build_object(
+  'state',cp.state,'kind',cp.kind,'area',cp.area,'course',cp.course,'child_id',cp.child_id,'wallet_scope',cp.wallet_scope))
+  FROM billing.commerce_orders co JOIN billing.commercial_purchases cp ON cp.id=co.commercial_purchase_id
+  WHERE co.id=(p_order->>'id')::uuid),p_order) END;
+$$;
+$ddl$;
+ IF NOT EXISTS(SELECT FROM pg_catalog.pg_proc WHERE oid=current_reader AND prosecdef
+     AND proowner=owner_id AND proacl IS NOT DISTINCT FROM rights
+     AND encode(sha256(convert_to(replace(prosrc,chr(13)||chr(10),chr(10)),'UTF8')),'hex')='a571ac524a0b59c2c0ce49d96c7ceb8252a69a2ab67dae848b40008ec113e03b')
+ THEN RAISE EXCEPTION 'PACKAGE_SUMMARY_MISMATCH'; END IF;
+END $receipt_display$;

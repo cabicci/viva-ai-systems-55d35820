@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { getUiString } from "@/lib/locale/ui-strings";
 import type { SupportedLocale } from "@/lib/locale/types";
-import { commerceCopy } from "@/lib/commerce/copy";
+import { commerceCopy, formatAmount } from "@/lib/commerce/copy";
 import type { Entitlement, Order } from "@/lib/commerce/contracts";
 const state = vi.hoisted(() => ({
   Page: undefined as ComponentType | undefined,
@@ -405,3 +405,37 @@ it.each(["isLoading", "isError"])("waits for a successful list read during %s", 
   expect(screen.queryByText(commerceCopy("en").subscriptionDetailsUnavailable)).toBeNull();
   expect(screen.queryByText(commerceCopy("en").paidWait)).toBeNull();
 });
+
+it.each(["en", "ar-EG", "ar-MSA", "ar-Gulf"] as const)(
+  "shows the net paid and cancelled item in %s",
+  (locale) => {
+    state.locale = locale;
+    const data: Partial<Order> = {
+      package: "catalogue",
+      review_status: "confirmed",
+      currency: "EGP",
+      final_minor: 36000,
+      package_summary: {
+        items: [
+          { name: "Sample A", names: { "ar-EG": "باقة الأعمال" }, cancelled: true },
+          { name: "Sample B", names: {}, cancelled: false },
+        ],
+        paid_minor: 36000,
+        refunded_minor: 14400,
+        net_minor: 21600,
+      },
+    };
+    confirmedOrder(data);
+    setup();
+    const card = screen
+      .getByText(locale === "en" ? "Partial refund" : "استرداد جزئي")
+      .closest("article");
+    expect(card).toHaveTextContent(locale === "ar-EG" ? "باقة الأعمال" : "Sample A");
+    expect(card).toHaveTextContent("Sample B");
+    expect(card).not.toHaveTextContent("catalogue");
+    expect(card).toHaveTextContent(locale === "en" ? "Cancelled packages" : "الباقات الملغاة");
+    expect(card?.textContent).toContain(formatAmount(21600, "EGP", locale));
+    expect(card?.textContent).toContain(formatAmount(14400, "EGP", locale));
+    expectNoRenewal();
+  },
+);

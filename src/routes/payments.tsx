@@ -1,3 +1,4 @@
+import { packageOrderName, PackageOrderSummary } from "@/components/commerce/PackageOrderSummary";
 import { guardPaymentLink, parsePaymentSearch } from "@/lib/commerce/payment-links";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState } from "react";
@@ -265,14 +266,18 @@ function Payments() {
         {orders.map((o) => (
           <article key={o.id} className="space-y-3 break-words rounded-xl border p-4">
             <h2 className="font-bold">
-              <bdi>{o.reference}</bdi> · {commerceProductLabel(o.package, locale)}
+              <bdi>{o.reference}</bdi> · {packageOrderName(o, locale)}
             </h2>
             <p>
-              {formatAmount(o.final_minor, o.currency, locale)} ·{" "}
-              {o.method === "admin" && o.review_status === "confirmed"
-                ? w.complimentary
-                : (w[o.review_status as "pending"] ?? o.review_status)}
+              {formatAmount(o.final_minor, o.currency, locale)}
+              {!o.package_summary?.refunded_minor && " · "}
+              {o.package_summary?.refunded_minor
+                ? null
+                : o.method === "admin" && o.review_status === "confirmed"
+                  ? w.complimentary
+                  : (w[o.review_status as "pending"] ?? o.review_status)}
             </p>
+            <PackageOrderSummary order={o} locale={locale} />
             {o.entitlement && (
               <AccessDates access={o.entitlement} locale={locale} renewal={renewalFor(o)} />
             )}

@@ -1231,14 +1231,22 @@ async function packageOrderTrial(buyer: string, doc: string, proof: string) {
       (
         await sql`SELECT array_agg(pg_get_functiondef(oid) ORDER BY oid) AS defs
       FROM pg_proc WHERE pronamespace='billing'::regnamespace AND proname IN
-      ('package_calendar','package_memberships','package_renewal_choice','package_membership_change')`
+      ('package_calendar','package_memberships','package_renewal_choice','package_membership_change','commercial_order_view')`
       )[0].defs;
+    const previousOrders = async () =>
+      (
+        await sql`SELECT md5(billing.commercial_order_view(to_jsonb(legacy))::text) AS snapshot
+       FROM (SELECT * FROM billing.commerce_orders WHERE package_selection_id IS NULL ORDER BY id LIMIT 10) legacy`
+      ).map((r) => r.snapshot);
+    const existingOrders = await previousOrders();
+    expect(existingOrders.length).toBeGreaterThan(0);
     const priorReaders = await readers();
     await proposal();
     await proposal(".rollback");
-    expect((await readers()).length).toBe(4);
+    expect((await readers()).length).toBe(5);
     expect(await readers()).toEqual(priorReaders);
     await proposal();
+    expect(await previousOrders()).toEqual(existingOrders);
     const returnFunds = async (data: Record<string, unknown>) => {
       await actor(sql, admins[0]);
       const result = await command<{ id: string }>(sql, "refund", data);
@@ -1345,6 +1353,20 @@ async function packageOrderTrial(buyer: string, doc: string, proof: string) {
     expect(await returnFunds(lastPart)).toBe(completion);
     expect(await stateOfReturn()).toEqual({ state: "refunded", withdrawn: 2, credited: 18000 });
     expect(await periods()).toEqual([queued]);
+    await sql`SAVEPOINT extra_free`;
+    const nextPause = {
+      ...JSON.parse(pause),
+      key: randomUUID(),
+      title: "Synthetic third pause",
+      starts_at: new Date(Date.parse(queued.start) - 86400000).toISOString(),
+      ends_at: new Date(Date.parse(queued.start) + 2 * 86400000).toISOString(),
+    };
+    await actor(sql, admins[0]);
+    await sql`SELECT public.free_access_window_command('create',${JSON.stringify(nextPause)}::text::jsonb)`;
+    await sql`SET LOCAL ROLE NONE`;
+    expect(Date.parse((await periods())[0].start)).toBe(Date.parse(nextPause.ends_at));
+    await sql`ROLLBACK TO SAVEPOINT extra_free`;
+
     expect(await accountLines()).toBe(1);
     await invalid(
       () =>
@@ -1425,8 +1447,45 @@ async function packageOrderTrial(buyer: string, doc: string, proof: string) {
     const originalPair = await periods();
     expect(originalPair).toHaveLength(3);
     expect(await accountLines()).toBe(3);
+    const checkDisplayed = async (refunded: number, cancelled: string[]) => {
+      const expected = {
+        paid_minor: 36000,
+        refunded_minor: refunded,
+        net_minor: 36000 - refunded,
+        items: ["Test academic", "Test technical"].map((name) => ({
+          name,
+          names: {},
+          cancelled: cancelled.includes(name),
+        })),
+      };
+      type ShownOrder = { id: string; package_summary?: typeof expected };
+      for (const action of ["order", "my_list", "admin_list"] as const) {
+        await actor(sql, action === "admin_list" ? admins[0] : buyer);
+        const response = await command<ShownOrder & { orders?: ShownOrder[] }>(
+          sql,
+          action,
+          action === "order" ? { id: pair } : {},
+        );
+        const displayed = (
+          action === "order" ? response : response.orders?.find((x) => x.id === pair)
+        )?.package_summary;
+        expect(displayed).toBeDefined();
+        expect({
+          ...displayed,
+          items: displayed?.items.slice().sort((a, b) => a.name.localeCompare(b.name)),
+        }).toEqual(expected);
+        await sql`SET LOCAL ROLE NONE`;
+      }
+    };
+    await checkDisplayed(0, []);
+    await actor(sql, students[0]);
+    const unrelated = await command<{ orders: { id: string }[] }>(sql, "my_list", {});
+    expect(unrelated.orders.some((o) => o.id === pair)).toBe(false);
+    await invalid(() => command(sql, "order", { id: pair }), "42501", "COMMERCE_ORDER_FORBIDDEN");
+    await sql`SET LOCAL ROLE NONE`;
     await sql`SAVEPOINT money_only`;
     await returnFunds(refund(balance, 14400, pair));
+    await checkDisplayed(14400, []);
     expect(await periods()).toEqual(originalPair);
     expect(await accountLines()).toBe(3);
     await invalid(
@@ -1458,6 +1517,7 @@ async function packageOrderTrial(buyer: string, doc: string, proof: string) {
       FROM billing.commerce_orders o JOIN billing.commerce_refunds r ON o.id=r.order_id
       WHERE o.id=${pair} GROUP BY o.id,o.final_minor`;
     expect(left.net).toBe(21600);
+    await checkDisplayed(14400, ["Test technical"]);
     await invalid(() => requestLine(refund(balance, 1, pair)), "P0001", "PACKAGE_RETURN_LINE");
     await invalid(
       () => returnFunds(refund(balance, 21600, pair)),
@@ -1472,8 +1532,46 @@ async function packageOrderTrial(buyer: string, doc: string, proof: string) {
        FROM billing.commerce_orders o JOIN billing.commerce_refunds r ON r.order_id=o.id
        WHERE o.id=${pair} GROUP BY o.id,o.review_status`;
     expect(done).toEqual({ status: "refunded", total: 36000, tagged: 2 });
+    await checkDisplayed(36000, ["Test technical", "Test academic"]);
     expect(await periods()).toEqual(fresh);
     expect(await accountLines()).toBe(1);
+    // A fully waived component is bundled with a paying line in this purchase.
+    const waived = randomUUID(),
+      freeCode = randomUUID();
+    await sql`INSERT INTO billing.package_deals(id,revision,kind,package_ids,term,region,bps,code,starts_at,ends_at)
+      VALUES(${freeCode},1,'coupon',ARRAY[${parts[0].tag}::uuid],'month','EG',10000,'WAIVED',now()-interval '1 day',now()+interval '1 day')`;
+    const waivedOffer = JSON.stringify(
+      parts.map(({ tag, price }, i) => ({
+        ...line,
+        packageId: tag,
+        original: price,
+        coupon: i === 0 ? { id: freeCode, revision: 1 } : null,
+        couponOff: i === 0 ? price : 0,
+        final: i === 0 ? 0 : price,
+        renewal: i === 0 ? null : price,
+        afterCoupon: i === 0 ? null : price,
+      })),
+    );
+    await buyerContext(buyer);
+    await sql`INSERT INTO billing.package_quotes(id,buyer,region,allocation,shown_minor)
+      VALUES(${waived},${buyer},'EG',${waivedOffer}::text::jsonb,30000)`;
+    await sql`SELECT billing.accept_package_quote(${waived},${buyer},'EG',ARRAY[${buyer}::uuid])`;
+    const waivedOrder = await prepare("instapay", randomUUID(), waived);
+    const paymentForBoth = await confirm({
+      ...funds(30000),
+      allocations: [{ order_id: waivedOrder, amount_minor: 30000 }],
+    });
+    expect(await accountLines()).toBe(3);
+    await returnFunds(refund(paymentForBoth, 30000, waivedOrder));
+    expect(await accountLines()).toBe(1);
+    await actor(sql, buyer);
+    const waivedRead = await command<{ package_summary: { items: { cancelled: boolean }[] } }>(
+      sql,
+      "order",
+      { id: waivedOrder },
+    );
+    expect(waivedRead.package_summary.items.filter((t) => t.cancelled)).toHaveLength(2);
+    await sql`SET LOCAL ROLE NONE`;
     await sql`ROLLBACK TO SAVEPOINT discounted_package`;
     await invalid(() => proposal(".rollback"), "P0001", "PACKAGE_REFUNDS_PRESENT");
     await sql`ROLLBACK TO SAVEPOINT before_returns`;

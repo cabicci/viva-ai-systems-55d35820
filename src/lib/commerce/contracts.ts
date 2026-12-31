@@ -257,12 +257,23 @@ export interface Quote {
   phone_required?: boolean;
   billing_interval?: string;
 }
+export interface PackageOrderItem {
+  name: string;
+  names: Partial<Record<z.infer<typeof localeSchema>, string>>;
+  cancelled: boolean;
+}
 export interface Order extends Quote {
+  package_summary?: {
+    items: PackageOrderItem[];
+    paid_minor: number;
+    refunded_minor: number;
+    net_minor: number;
+  };
   id: string;
   reference: string;
   user_id: string | null;
   recipient_email: string;
-  package: OrderPackageKey;
+  package: OrderPackageKey | "catalogue";
   billing_interval: string;
   commercial_purchase_id?: string | null;
   commercial_purchase?: OneTimeSelection & { state: "pending" | "fulfilled" | "expired" | "held" };
