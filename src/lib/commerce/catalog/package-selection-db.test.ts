@@ -256,8 +256,17 @@ describe("one private selection from the current catalogue", () => {
     });
     await db.query(sql);
     await check(true);
-    const row = await seed(["technical"]);
+    await academicLesson();
+    const row = await seed(["academic"]);
     const command = issueInput(row);
+    const anonymous = async (action: () => Promise<unknown>, failure: string) => {
+      await expect(
+        isolated(async () => {
+          await db.exec("SET LOCAL request.jwt.claim.is_anonymous = 'true'");
+          return action();
+        }),
+      ).rejects.toThrow(failure);
+    };
     const permit = async (id: string) => {
       await db.query(
         "SELECT set_config('request.jwt.claim.sub',$1,true),set_config('request.jwt.claim.role','authenticated',true),set_config('request.jwt.claim.aal','aal1',true)",
@@ -266,6 +275,7 @@ describe("one private selection from the current catalogue", () => {
       await db.exec("SET LOCAL ROLE authenticated");
     };
     await permit(admin);
+    await anonymous(() => cardCommand(command), "ADMIN_REQUIRED");
     await expect(isolated(() => cardCommand(command, admin, "aal1"))).rejects.toThrow(
       "ADMIN_REQUIRED",
     );
@@ -291,6 +301,7 @@ describe("one private selection from the current catalogue", () => {
         "SELECT public.package_discount_prepare($1,NULL) AS v",
         [card.code],
       );
+    await anonymous(prepare, "PACKAGE_ACCOUNT_REQUIRED");
     const [{ v }] = (await prepare()).rows;
     expect(v.activated).toBe(false);
     const activate = () =>
@@ -301,12 +312,50 @@ describe("one private selection from the current catalogue", () => {
         return activate();
       }),
     ).rejects.toThrow("QUOTE_UNAVAILABLE");
+    await anonymous(activate, "PACKAGE_ACCOUNT_REQUIRED");
+    await db.exec("RESET ROLE");
+    const original = await currentReaders();
+    const hasLesson = async (who: string = user, lang = "en") =>
+      (
+        await db.query<{ ok: boolean }>(
+          "SELECT curriculum_private.access($1,'academic','AC-FUTURE','first',$2,NULL) AS ok",
+          [who, lang],
+        )
+      ).rows[0].ok;
+    expect(await hasLesson()).toBe(false);
+    await db.exec(read("access"));
+    await db.exec(read("questions"));
+    await db.exec(read("curriculum"));
+    expect(await hasLesson()).toBe(false);
+    await permit(user);
     expect((await activate()).rows).toEqual([{ id: v.quoteId }]);
     expect((await prepare()).rows[0].v).toMatchObject({ activated: true, quoteId: v.quoteId });
     await permit(admin);
     expect(cardList.parse(await cardCommand({ action: "list" }))[0].used).toBe(1);
     await cardCommand({ action: "stop", requestId: randomUUID(), ...issued });
     await db.exec("RESET ROLE");
+    expect(await hasLesson()).toBe(true);
+    expect(await hasLesson(sibling)).toBe(false);
+    expect(await hasLesson(user, "ar-EG")).toBe(false);
+    await isolated(async () => {
+      await db.exec(
+        "INSERT INTO curriculum_private.password_locks(area,course) VALUES('academic','AC-FUTURE')",
+      );
+      expect(await hasLesson()).toBe(false);
+      expect(await questionSources()).toEqual([]);
+    });
+    expect(await questionSources()).toMatchObject([{ origin: "package", remaining: 20 }]);
+    const request = randomUUID();
+    expect(await hold(request)).toMatchObject({ allowed: true });
+    await simulateAnswer(request);
+    expect(await settle(request)).toMatchObject({ charged_units: 1 });
+    expect(await receive(request)).toEqual(validAnswer);
+    expect(await hold(request)).toMatchObject({ replay: true });
+    expect(await questionSources()).toMatchObject([{ origin: "package", remaining: 19 }]);
+    await db.exec(read("curriculum.rollback"));
+    expect(await currentReaders()).toEqual(original);
+    expect(await hasLesson()).toBe(false);
+    expect(await usage()).toEqual([{ used: 1, reserved: 0, unit_limit: 20 }]);
     await db.exec(rollback);
     await check(false);
     await expect(
