@@ -1019,7 +1019,9 @@ async function packageOrderTrial(buyer: string, doc: string, proof: string) {
     expect(before.total).toBe(0);
     const firstKey = randomUUID();
     const cancelled = await prepare("instapay", firstKey);
-    await sql`UPDATE billing.commerce_orders SET review_status='cancelled' WHERE id=${cancelled}`;
+    await actor(sql, buyer);
+    await command(sql, "cancel_order", { id: cancelled });
+    await sql`SET LOCAL ROLE NONE`;
     const id = await prepare();
     expect(id).not.toBe(cancelled);
     expect(await prepare("instapay", firstKey)).toBe(cancelled);
@@ -1068,6 +1070,56 @@ async function packageOrderTrial(buyer: string, doc: string, proof: string) {
     };
     const empty = { lines: 0, allocations: 0, legacy: 0, messages: 0 };
     expect(await status()).toEqual(empty);
+    await sql`SAVEPOINT elapsed`;
+    await sql`UPDATE billing.commerce_orders SET expires_at=now()-interval '1 minute' WHERE id=${id}`;
+    await invalid(() => prepare(), "P0001", "PACKAGE_ORDER_EXPIRED");
+    await invalid(() => prepare("instapay", randomUUID()), "P0001", "PACKAGE_ORDER_EXPIRED");
+    await sql`ROLLBACK TO SAVEPOINT elapsed`;
+
+    // Private receipt manifest and queue only. No file upload or email worker.
+    const attach = async (receipt: string) => {
+      const data = JSON.stringify({
+        order_id: id,
+        id: receipt,
+        storage_path: id + "/" + receipt,
+        mime: "image/png",
+        size_bytes: 1024,
+        digest: createHash("sha256").update(receipt).digest("hex"),
+      });
+      await sql`SELECT set_config('request.jwt.claim.role','service_role',true)`;
+      await sql`SET LOCAL ROLE service_role`;
+      const [r] =
+        await sql`SELECT public.commerce_receipt(${buyer},'attach',${data}::text::jsonb)->>'id' AS ref`;
+      await sql`SET LOCAL ROLE NONE`;
+      expect(r.ref).toBe(receipt);
+    };
+    const reviewState = async () =>
+      (
+        await sql`SELECT o.review_status AS state,
+         (SELECT count(*)::int FROM billing.commerce_receipts r WHERE r.order_id=o.id) AS receipts,
+         (SELECT count(*)::int FROM billing.commerce_outbox m JOIN billing.commerce_receipts r ON r.id=m.receipt_id
+          WHERE r.order_id=o.id AND m.provider_email_id IS NULL) AS queued
+      FROM billing.commerce_orders o WHERE o.id=${id}`
+      )[0];
+    const proofId = randomUUID();
+    await attach(proofId);
+    await invalid(() => attach(proofId), "23505");
+    expect(await reviewState()).toEqual({ state: "pending", receipts: 1, queued: 1 });
+    expect(await status()).toEqual(empty);
+    await actor(sql, admins[0]);
+    await command(sql, "review", { id, status: "rejected", reason: "Unreadable synthetic image" });
+    await buyerContext(buyer);
+    expect((await reviewState()).state).toBe("rejected");
+    expect(await prepare("instapay", randomUUID())).toBe(id);
+    expect(await status()).toEqual(empty);
+    await attach(randomUUID());
+    expect(await reviewState()).toEqual({ state: "pending", receipts: 2, queued: 2 });
+    expect(await status()).toEqual(empty);
+    await buyerContext(buyer);
+    await sql`SAVEPOINT proof_at_deadline`;
+    await sql`UPDATE billing.commerce_orders SET expires_at=clock_timestamp() WHERE id=${id}`;
+    expect(await prepare("instapay", randomUUID())).toBe(id);
+    await sql`ROLLBACK TO SAVEPOINT proof_at_deadline`;
     await confirm(funds(7000));
     expect(await status()).toEqual({ ...empty, allocations: 1 });
     const [partial] =
@@ -1095,6 +1147,14 @@ async function packageOrderTrial(buyer: string, doc: string, proof: string) {
     const [again] = await sql`SELECT billing.commerce_activate(${id}) AS id`;
     expect(again.id).toBe(id);
     expect(await status()).toEqual({ ...empty, lines: 2, allocations: 2 });
+    // This test needs the paired erasure routine as well as the consent
+    // tables loaded in openDatabase. Execute the exact installed DO block.
+    const consent = readFileSync("drizzle/migrations/0043_kids_ai_purpose_consent.sql", "utf8");
+    const inventory = consent.match(
+      /DO \$consent_erasure_inventory\$[\s\S]*?END \$consent_erasure_inventory\$;/g,
+    );
+    if (inventory?.length !== 1) throw new Error("Missing consent erasure migration");
+    await sql.unsafe(inventory[0]).simple();
     // Exercise the existing retention writer, not a simplified UPDATE.
     await sql`SELECT set_config('request.jwt.claim.role','service_role',true),set_config('request.jwt.claim.sub',${buyer},true)`;
     await sql`UPDATE billing.account_deletion_control SET enabled=true,financial_retention_reference='synthetic-finance',

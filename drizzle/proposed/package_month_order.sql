@@ -13,7 +13,7 @@ ALTER TABLE billing.commerce_orders
      AND start_rule='confirmation' AND final_minor>0 AND method IN ('instapay','wallet','bank')));
 
 CREATE UNIQUE INDEX package_active_order ON billing.commerce_orders(package_selection_id)
- WHERE package_selection_id IS NOT NULL AND review_status NOT IN ('cancelled','rejected','expired');
+ WHERE package_selection_id IS NOT NULL AND review_status<>'cancelled';
 
 -- A single selection fixes the buyer and the price. A customer cannot repoint
 -- a paid order or turn an older SKU into an order for these lines.
@@ -134,14 +134,23 @@ BEGIN
    IF prior.user_id IS DISTINCT FROM buyer_id OR prior.package_selection_id IS DISTINCT FROM choice
       OR prior.method IS DISTINCT FROM rail OR prior.recipient_email=''
    THEN RAISE EXCEPTION 'COMMERCE_RETRY_CONFLICT'; END IF;
-   RETURN prior.id;
+ ELSE
+   SELECT * INTO prior FROM billing.commerce_orders WHERE package_selection_id=choice
+      AND review_status<>'cancelled';
+   IF FOUND THEN
+     IF prior.user_id IS DISTINCT FROM buyer_id OR prior.recipient_email=''
+     THEN RAISE EXCEPTION 'PACKAGE_ORDER_UNAVAILABLE'; END IF;
+     IF prior.method IS DISTINCT FROM rail THEN RAISE EXCEPTION 'PACKAGE_ORDER_EXISTS'; END IF;
+   END IF;
  END IF;
- SELECT * INTO prior FROM billing.commerce_orders WHERE package_selection_id=choice
-    AND review_status NOT IN ('cancelled','rejected','expired');
- IF FOUND THEN
-   IF prior.user_id IS DISTINCT FROM buyer_id OR prior.recipient_email=''
-   THEN RAISE EXCEPTION 'PACKAGE_ORDER_UNAVAILABLE'; END IF;
-   IF prior.method IS DISTINCT FROM rail THEN RAISE EXCEPTION 'PACKAGE_ORDER_EXISTS'; END IF;
+ IF prior.id IS NOT NULL THEN
+   -- Keep rejected transfers available for a replacement receipt. A stale
+   -- empty attempt must not display a destination or extend the old quote.
+   IF prior.review_status NOT IN ('cancelled','confirmed','refunded')
+      AND (prior.review_status='expired' OR prior.expires_at<=clock_timestamp())
+      AND NOT EXISTS (SELECT FROM billing.commerce_receipts related WHERE related.order_id=prior.id)
+      AND NOT EXISTS (SELECT FROM billing.commerce_allocations related WHERE related.order_id=prior.id)
+   THEN RAISE EXCEPTION 'PACKAGE_ORDER_EXPIRED'; END IF;
    RETURN prior.id;
  END IF;
  PERFORM 1 FROM billing.commerce_control a JOIN billing.package_order_control b USING(singleton)
