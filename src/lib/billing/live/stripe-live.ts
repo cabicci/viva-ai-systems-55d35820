@@ -13,6 +13,7 @@ import {
   coordinateCheckout,
   type CheckoutIntent,
 } from "../../../../supabase/functions/_shared/stripe-checkout-intent";
+import { handlePackagePaymentEvent } from "./package-payment";
 import { readPaymentErrorMessage, safePaymentLogCode } from "./payment-log-code";
 import { createScopedCheckout } from "./scoped-checkout-intent";
 import {
@@ -745,6 +746,8 @@ export async function handleLiveWebhookEvent(
     const occurredAt = new Date(event.created * 1000).toISOString();
     if (!event.id || !event.data?.object || !Number.isSafeInteger(event.created))
       throw new Error("STRIPE_EVENT_INVALID");
+    const packageResult = await handlePackagePaymentEvent(event, stripe, deps.rpc);
+    if (packageResult) return packageResult;
     const purchaseResult = await handleCommercialPaymentEvent(event, deps);
     if (purchaseResult) return purchaseResult;
     const purchaseRisk = await handleCommercialRiskEvent(event, deps);
