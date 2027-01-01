@@ -623,6 +623,131 @@ describe("campaign access, questions and email notices", () => {
       await db.exec(sql("drizzle/migrations/0059_campaign_paid_clock_freeze.sql"));
     });
 
+    describe("extension notices for a running platform campaign", () => {
+      const capable = { campaign_extended: true };
+      type Letter = { id: string; lease: string; payload: { kind: string } };
+      async function accept({ id, lease }: Letter) {
+        expect(await notices("authorize", { id, lease })).toBe(true);
+        expect(await notices("authorize", { id, lease })).toBe(false);
+        expect(await notices("result", { id, lease, provider_id: "sent-" + id })).toBe(true);
+      }
+
+      async function extend() {
+        await installLineAccess(db);
+        await db.exec(sql("drizzle/proposed/package_campaign_extension.sql"));
+        const now = Number(
+          await value("SELECT floor(extract(epoch FROM now())*1000)::bigint AS v"),
+        );
+        const at = (hours: number) => new Date(now + hours * 3_600_000).toISOString();
+        await actor(user);
+        await control("preferences", { opted_in: true });
+        await actor(admin);
+        const input = { ...opening(), targets: ["platform"], starts_at: at(-48), ends_at: at(10) };
+        const created = await free("create", input);
+        await actor(user, true);
+        const [start] = await notices("claim");
+        expect(start).toMatchObject({
+          recipient: "member@example.test",
+          payload: { kind: "campaign_start" },
+        });
+        await accept(start);
+        await db.exec(
+          "UPDATE billing.access_notice_outbox SET first_attempt_at=now()-interval '2 days' WHERE kind='campaign_start'",
+        );
+        const [old] = await notices("claim");
+        expect(old.payload.kind).toBe("campaign_end");
+        await accept(old);
+        await actor(admin);
+        const update = {
+          ...input,
+          id: created.id,
+          expected_version: created.version,
+          key: randomUUID(),
+          ends_at: at(72),
+        };
+        const revised = await free("update", update);
+        await free("update", update);
+        await actor(user, true);
+        expect(await notices("claim")).toEqual([]);
+        const letters = await notices("claim", capable);
+        expect(letters).toHaveLength(1);
+        expect(letters[0]).toMatchObject({
+          recipient: "member@example.test",
+          payload: { kind: "campaign_extended", marketing: true },
+        });
+        return { at, update, revised, letter: letters[0] as Letter };
+      }
+
+      it("sends one extension and a fresh reminder at 24h without losing the old delivery", async () => {
+        const { at, update, letter } = await extend();
+        await accept(letter);
+        expect(await notices("claim", capable)).toEqual([]);
+        // Only the two time readers are shifted inside this rolled-back fixture.
+        await db.exec(`DO $fixture$
+        DECLARE f regprocedure;
+        BEGIN
+          FOREACH f IN ARRAY ARRAY['billing.prepare_access_notices()'::regprocedure,
+            'billing.access_notice_payload(billing.access_notice_outbox)'::regprocedure] LOOP
+            EXECUTE replace(pg_get_functiondef(f),'now()', 'current_setting(''test.notice_at'')::timestamptz');
+          END LOOP;
+        END $fixture$;`);
+        await db.query("SELECT set_config('test.notice_at',$1,true)", [at(47.99)]);
+        expect(await notices("claim", capable)).toEqual([]);
+        await db.query("SELECT set_config('test.notice_at',$1,true)", [at(48)]);
+        const due = await notices("claim", capable);
+        expect(due).toHaveLength(1);
+        expect(due[0].payload.kind).toBe("campaign_end");
+        expect(new Date(due[0].payload.ends_at).toISOString()).toBe(update.ends_at);
+        await accept(due[0]);
+        expect(await notices("claim", capable)).toEqual([]);
+        await actor(admin);
+        const history = await control("status", { source_id: update.id });
+        expect(history.map((row: Letter) => row.id).every(Boolean)).toBe(true);
+        expect(history.map((row: { kind: string }) => row.kind).sort()).toEqual([
+          "campaign_end",
+          "campaign_end",
+          "campaign_extended",
+          "campaign_start",
+        ]);
+      });
+
+      it("checks consent again before sending a queued extension", async () => {
+        const { letter } = await extend();
+        await actor(user);
+        await control("preferences", { opted_in: false });
+        await actor(user, true);
+        expect(await notices("authorize", { id: letter.id, lease: letter.lease })).toBe(false);
+        expect(await notices("claim", capable)).toEqual([]);
+      });
+
+      it("voids an outdated lease after another extension, with no repeat for a title edit", async () => {
+        const { letter, update, revised, at } = await extend();
+        await actor(admin);
+        const next = {
+          ...update,
+          key: randomUUID(),
+          expected_version: revised.version,
+          ends_at: at(96),
+        };
+        const final = await free("update", next);
+        await actor(user, true);
+        expect(await notices("authorize", { id: letter.id, lease: letter.lease })).toBe(false);
+        const letters = await notices("claim", capable);
+        expect(letters).toHaveLength(1);
+        expect(new Date(letters[0].payload.ends_at).toISOString()).toBe(next.ends_at);
+        await accept(letters[0]);
+        await actor(admin);
+        await free("update", {
+          ...next,
+          key: randomUUID(),
+          expected_version: final.version,
+          title: "Renamed",
+        });
+        await actor(user, true);
+        expect(await notices("claim", capable)).toEqual([]);
+      });
+    });
+
     it("applies platform and line scopes to new editions while preserving individual selections and expiry", async () => {
       await installLineAccess(db);
       const adminView = await free("list", {});

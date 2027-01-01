@@ -22,7 +22,7 @@ export async function runAccessNoticeMailJob(
     return result.data;
   }
 
-  const rows = await rpc("claim", {});
+  const rows = await rpc("claim", { campaign_extended: true });
   if (!Array.isArray(rows)) throw new Error("access_notice_mail_invalid_claim");
   const stats = { accepted: 0, deferred: 0 };
   for (const row of rows as Claim[]) {

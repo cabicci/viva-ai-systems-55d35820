@@ -180,7 +180,7 @@ export const legacyWelcomeContent = {
 
 export type AccessNotice =
   | {
-      kind: "campaign_start" | "campaign_signup" | "campaign_end";
+      kind: "campaign_start" | "campaign_signup" | "campaign_end" | "campaign_extended";
       title: string;
       starts_at: string;
       ends_at: string;
@@ -222,6 +222,8 @@ export function accessNoticeContent(notice: AccessNotice, localeInput: unknown) 
   const copy = {
     "ar-EG": {
       opening: "إتاحة مجانية على مسارات",
+      extended: "مدّدنا الفترة المجانية على مسارات",
+      extension: (end: string) => `تقدر تكمّل التعلّم مجانًا لحد ${end} بتوقيت القاهرة.`,
       ending: "الإتاحة المجانية قربت تخلص",
       coupon: "كوبون مسارات الخاص بيك",
       grant: "إتاحة للتعلّم على مسارات",
@@ -231,6 +233,8 @@ export function accessNoticeContent(notice: AccessNotice, localeInput: unknown) 
     },
     "ar-MSA": {
       opening: "إتاحة مجانية على مسارات",
+      extended: "مدّدنا الفترة المجانية على مسارات",
+      extension: (end: string) => `يمكنك مواصلة التعلّم مجانًا حتى ${end} بتوقيت القاهرة.`,
       ending: "اقترب انتهاء الإتاحة المجانية",
       coupon: "كوبون مسارات الخاص بك",
       grant: "إتاحة التعلّم على مسارات",
@@ -240,6 +244,8 @@ export function accessNoticeContent(notice: AccessNotice, localeInput: unknown) 
     },
     "ar-Gulf": {
       opening: "إتاحة مجانية على مسارات",
+      extended: "مدّدنا الفترة المجانية على مسارات",
+      extension: (end: string) => `تقدر تواصل التعلّم مجانًا لين ${end} بتوقيت القاهرة.`,
       ending: "الإتاحة المجانية قربت تنتهي",
       coupon: "كوبون مسارات الخاص فيك",
       grant: "إتاحة للتعلّم على مسارات",
@@ -249,6 +255,8 @@ export function accessNoticeContent(notice: AccessNotice, localeInput: unknown) 
     },
     en: {
       opening: "Free access on Masaarat",
+      extended: "Free access on Masaarat has been extended",
+      extension: (end: string) => `You can keep learning for free until ${end} (Cairo time).`,
       ending: "Your free access ends soon",
       coupon: "Your Masaarat coupon",
       grant: "Learning access on Masaarat",
@@ -302,6 +310,9 @@ export function accessNoticeContent(notice: AccessNotice, localeInput: unknown) 
       else if (key === "kids") path = "/kids/curriculum";
       else if (key === "ai:pro" || key === "ai:pro_plus") path = "/ai";
     }
+  } else if (notice.kind === "campaign_extended") {
+    subject = copy.extended;
+    body = copy.extension(date(notice.ends_at));
   } else {
     const ending = notice.kind === "campaign_end";
     const scope = notice.catalogues.join(english ? ", " : "، ");
