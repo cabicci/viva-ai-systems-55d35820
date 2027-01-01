@@ -77,12 +77,9 @@ function safeLocalStorage(): PreviewAuthStorage | undefined {
   }
 }
 
-/**
- * On a Lovable preview surface, broker the auth session to the editor over
- * postMessage so the project's preview surfaces share one login; else localStorage.
- */
-export function brokeredPreviewStorage(): PreviewAuthStorage | undefined {
-  if (typeof window === 'undefined') return undefined;
+/** Shared by the editor broker and the SSR cookie. Never infer trust from framing alone. */
+export function trustedEditorPreview() {
+  if (typeof window === 'undefined' || location.protocol !== 'https:') return undefined;
   const host = location.hostname;
   const PREVIEW_ZONES = ['lovableproject.com', 'lovableproject-dev.com', 'lovable.app', 'gpt-eng.com', 'gptengineer.run'];
   const onPreviewZone = PREVIEW_ZONES.some((z) => host === z || host.endsWith('.' + z));
@@ -98,19 +95,23 @@ export function brokeredPreviewStorage(): PreviewAuthStorage | undefined {
   // detached frame has no parent and not every browser implements ancestorOrigins.
   const parentWindow = window.parent as Window | null;
   const framed = parentWindow !== null && parentWindow !== window;
-  if (!projectId || !framed) return safeLocalStorage();
+  if (!projectId || !framed) return undefined;
 
-  // Post only to the real editor ancestor, validated as a Lovable origin, so the
-  // session token can never reach an untrusted embedder.
   const dev = host.endsWith('.lovableproject-dev.com') || host.endsWith('.gpt-eng.com');
-  const EDITOR = dev
-    ? /^https:\/\/([a-z0-9-]+\.)*(lovable\.dev|gptengineer\.app)$|^http:\/\/localhost:3000$/
-    : /^https:\/\/([a-z0-9-]+\.)*(lovable\.dev|gptengineer\.app)$/;
-  const ancestorOrigins = location.ancestorOrigins as DOMStringList | undefined;
-  const ancestor = ancestorOrigins?.[0] ?? (document.referrer ? new URL(document.referrer).origin : '');
-  const editorOrigins = ancestor && EDITOR.test(ancestor)
-    ? [ancestor]
-    : (dev ? ['https://lovable.dev', 'http://localhost:3000'] : ['https://lovable.dev']);
+  let origin = location.ancestorOrigins?.[0];
+  if (!origin && document.referrer) {
+    try { origin = new URL(document.referrer).origin; } catch { return undefined; }
+  }
+  if (origin !== 'https://lovable.dev' && origin !== 'https://gptengineer.app' &&
+      !(dev && origin === 'http://localhost:3000')) return undefined;
+  return { projectId, parentWindow, origin };
+}
+
+export function brokeredPreviewStorage(): PreviewAuthStorage | undefined {
+  if (typeof window === 'undefined') return undefined;
+  const preview = trustedEditorPreview();
+  if (!preview) return safeLocalStorage();
+  const { projectId, parentWindow, origin } = preview;
   const TIMEOUT = 2000;
   const newId = () => Math.random().toString(36).slice(2) + Date.now().toString(36);
 
@@ -126,7 +127,7 @@ export function brokeredPreviewStorage(): PreviewAuthStorage | undefined {
         resolve(reply);
       };
       const onMessage = (e: MessageEvent<unknown>) => {
-        if (!editorOrigins.includes(e.origin)) return;
+        if (e.source !== parentWindow || e.origin !== origin) return;
         const reply = readBrokerReply(e.data, requestId);
         if (reply) finish(reply);
       };
@@ -134,8 +135,7 @@ export function brokeredPreviewStorage(): PreviewAuthStorage | undefined {
       const timer = setTimeout(() => { finish(null); }, TIMEOUT);
       const msg: BrokerRequest = { type, requestId, projectId, key };
       if (value !== undefined) msg.value = value;
-      // targetOrigin per trusted editor origin, so a session token never reaches an arbitrary embedder.
-      for (const origin of editorOrigins) window.parent.postMessage(msg, origin);
+      parentWindow.postMessage(msg, origin);
     });
 
   // The editor may not be listening yet at the first getItem, so retry once.
