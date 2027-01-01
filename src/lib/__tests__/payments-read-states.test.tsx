@@ -276,7 +276,7 @@ it.each(["stripe", "bank", "instapay"])("receipt deadline for %s", (method) => {
   if (transfer) {
     expect(deadline).toHaveTextContent("Cairo time");
     expect(deadline?.querySelector("time")).toHaveAttribute("datetime", "2028-01-01T23:12:00.000Z");
-    expect(deadline).toHaveTextContent(/2 Jan 2028.*01:12/);
+    expect(deadline?.querySelector("time")).toHaveTextContent(/^2 Jan 2028, 0?1:12$/);
   } else expect(deadline).toBeNull();
   expect(state.command).not.toHaveBeenCalled();
 });
