@@ -5,8 +5,8 @@ import { ConnectionManager } from "./ConnectionManager";
 
 const adminRequired =
   "سجّل الدخول بنفس حساب الإدارة على الكمبيوتر والموبايل وأكمل التحقق بخطوتين قبل الربط.";
-const expired = "انتهت صلاحية الطلب. افتح طلب ربط جديد من Codex.";
-type Pair = { url: string; match: string; expiresAt: string };
+const expired = "انتهت صلاحية الطلب. افتح طلب ربط جديد من البرنامج.";
+type Pair = { clientName?: string; url: string; match: string; expiresAt: string };
 async function device(requestId: string, action: "start" | "poll", signal: AbortSignal) {
   const {
     data: { session },
@@ -117,12 +117,14 @@ export function DesktopPairing({ request }: { request: string }) {
       data-private
       data-clarity-mask="true"
     >
-      <h1 className="text-2xl font-bold">ربط Codex من الموبايل</h1>
+      <h1 className="text-2xl font-bold">
+        ربط <bdi>{pair?.clientName ?? "المساعد"}</bdi> من الموبايل
+      </h1>
       {pair ? (
         <>
           <p>
             امسح الرمز بكاميرا موبايلك وأدخل رقم المطابقة الظاهر هنا. سيب التبويب ده مفتوح عشان
-            Codex يستلم موافقتك.
+            البرنامج يستلم ردك.
           </p>
           <QRCodeSVG
             value={pair.url}
@@ -179,7 +181,7 @@ export function MobilePairing({ ticket }: { ticket: string }) {
       data-private
       data-clarity-mask="true"
     >
-      <h1 className="text-2xl font-bold">موافقة ربط Codex</h1>
+      <h1 className="text-2xl font-bold">مراجعة طلب الربط</h1>
       <form onSubmit={submit} className="space-y-4">
         <label className="block">
           رقم المطابقة الظاهر على الكمبيوتر

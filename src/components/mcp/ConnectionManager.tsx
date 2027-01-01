@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { RenewableConsent } from "./RenewableConsent";
+import { useLocale } from "@/lib/locale/locale-context";
 import { useAuth } from "@/lib/auth-context";
 import { supabase } from "@/integrations/supabase/client";
 import { ConnectionGuide } from "@/components/mcp/ConnectionGuide";
@@ -8,6 +9,11 @@ import { ConnectionGuide } from "@/components/mcp/ConnectionGuide";
 type View = {
   kind: "authorization" | "operation" | "connections";
   clientName?: string;
+  device?: {
+    kind: "phone" | "tablet" | "computer" | null;
+    system: string | null;
+    browser: string | null;
+  } | null;
   renewable?: boolean;
   needsAdminVerification?: boolean;
   scopes?: string[];
@@ -31,13 +37,87 @@ const labels: Record<string, string> = {
   "admin:read": "قراءة الإدارة",
   "admin:write": "إجراءات الإدارة",
 };
+const consentPurpose = {
+  ...labels,
+  "admin:read": "الاطّلاع على بيانات الإدارة وتقارير المنصة",
+  "admin:write": "طلب تنفيذ تغييرات على المنصة بصلاحيات الإدارة",
+  "family:write": "طلب إجراء تغييرات على حسابات الأسرة",
+  "commerce:write": "طلب تنفيذ إجراءات على المشتريات والاشتراكات",
+};
+const englishPurpose: Record<string, string> = {
+  "platform:read":
+    "Read public platform information, your account ID, verified phone number and verification time if available, and the status of a contact request with proof.",
+  "learning:read": "View your learning records",
+  "learning:write": "Update your learning records and use the assistant",
+  "family:read": "View your family information",
+  "family:write": "Request changes to family accounts",
+  "commerce:read": "View your purchases and entitlements",
+  "commerce:write": "Request actions on purchases and subscriptions",
+  "admin:read": "View administration data and platform reports",
+  "admin:write": "Request changes to the platform using admin permissions",
+};
+
+function RequestDetails({ view }: { view: View }) {
+  const { locale } = useLocale();
+  const en = locale === "en";
+  const types = en
+    ? { computer: "Computer", phone: "Phone", tablet: "Tablet" }
+    : { computer: "كمبيوتر", phone: "هاتف", tablet: "جهاز لوحي" };
+  const device = view.device;
+  const description = [device?.kind && types[device.kind], device?.system, device?.browser]
+    .filter(Boolean)
+    .join(" · ");
+  const purposes: Record<string, string> = en ? englishPurpose : consentPurpose;
+  return (
+    <section
+      dir={en ? "ltr" : "rtl"}
+      className="space-y-3 rounded-2xl border bg-card p-4 text-card-foreground [overflow-wrap:anywhere]"
+    >
+      <h2 className="text-xl font-bold">
+        {en ? "Connection request for " : "طلب ربط باسم "}
+        <bdi>{view.clientName}</bdi>
+      </h2>
+      <p className="text-sm text-muted-foreground">
+        {en ? "Service" : "الخدمة"} · <bdi>{view.resource}</bdi>
+      </p>
+      {!view.needsAdminVerification && (
+        <div className="rounded-xl bg-muted/60 p-3">
+          <p>
+            {en
+              ? "Browser that first opened this request after verification"
+              : locale === "ar-EG"
+                ? "الجهاز اللي فتح الطلب أول مرة بعد التحقق"
+                : "الجهاز الذي فتح الطلب أول مرة بعد التحقق"}
+          </p>
+          <p className="font-semibold">
+            <bdi>{description || (en ? "Unknown device" : "جهاز غير معروف")}</bdi>
+          </p>
+          <p className="text-sm text-muted-foreground">
+            {en
+              ? "The browser reports this estimate. The registered name alone cannot confirm which app is running. Reject the request if you didn’t start it."
+              : "الوصف تقريبي حسب المتصفح. الاسم المسجّل لا يؤكد هوية البرنامج على الجهاز. ارفض الطلب إذا لم تبدأ الربط بنفسك."}
+          </p>
+        </div>
+      )}
+      <h3 className="font-semibold">
+        {en ? "What the app is asking to do" : "الغرض من الربط والصلاحيات المطلوبة"}
+      </h3>
+      <ul className="list-disc space-y-1 ps-6">
+        {view.scopes?.map((scope) => (
+          <li key={scope}>{purposes[scope] ?? scope}</li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 type Props = {
   params?: { request?: string; approval?: string };
   administration?: boolean;
   match?: string;
 };
 
-const expiredMessage = "انتهت صلاحية طلب الربط أو سبق استخدامه. افتح طلب ربط جديد من Codex.";
+const expiredMessage = "انتهت صلاحية طلب الربط أو سبق استخدامه. افتح طلب ربط جديد من البرنامج.";
 class ConsentRequestError extends Error {
   constructor(
     message: string,
@@ -57,7 +137,7 @@ const consentErrors: Record<string, string> = {
   MCP_ORIGIN_REJECTED: "افتح رابط الربط الأصلي على موقع مسارات.",
   MCP_SIGN_IN_AGAIN: "جلسة مسارات على وشك الانتهاء. جدّد تسجيل الدخول ثم ارجع إلى الطلب.",
   invalid_token: "انتهت جلسة مسارات. سجّل الدخول مجددًا ثم ارجع إلى الطلب.",
-  invalid_grant: "تعذّر اعتماد جلسة الربط المنفصلة. افتح طلب ربط جديد من Codex.",
+  invalid_grant: "تعذّر اعتماد جلسة الربط المنفصلة. افتح طلب ربط جديد من البرنامج.",
 };
 
 export function ConnectionManager(props: Props) {
@@ -263,13 +343,7 @@ function ConnectionScreen({
             </p>
           ) : view?.kind === "authorization" ? (
             <>
-              <h2 className="text-xl">السماح لاتصال {view.clientName}</h2>
-              <p>الموقع: {view.resource}</p>
-              <ul className="list-disc pr-6">
-                {view.scopes?.map((s) => (
-                  <li key={s}>{labels[s] ?? s}</li>
-                ))}
-              </ul>
+              <RequestDetails view={view} />
               <p>
                 العمليات التي تغيّر بيانات أو تستهلك رصيدًا تطلب تأكيدًا منفصلًا. ينتهي الاتصال
                 المؤقت بانتهاء جلسة الدخول أو خلال ساعة كحد أقصى.

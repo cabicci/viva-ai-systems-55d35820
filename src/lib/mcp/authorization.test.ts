@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, it, expect, vi } from "vitest";
-import { Authorization } from "./oauth.server";
+import { Authorization, pairingDevice } from "./oauth.server";
 import { MemoryStore } from "./test-store";
 import { hash, encrypt, decrypt, randomToken } from "./crypto.server";
 import { McpFailure, emptyInput, readConfig, type Config, type NativeIdentity } from "./contracts";
@@ -50,6 +50,35 @@ export async function fixture() {
   return { store, verify, auth, query, request, code, exchange };
 }
 describe("MCP authorization boundaries", () => {
+  it.each([
+    ["Windows NT 10.0 Chrome/124 Edg/124", "computer", "Windows", "Edge"],
+    ["Macintosh Version/17.0 Safari/605.1", "computer", "macOS", "Safari"],
+    ["X11 Linux Firefox/123", "computer", "Linux", "Firefox"],
+    ["iPhone Mobile CriOS/123", "phone", "iOS", "Chrome"],
+    ["iPad Version/17 Mobile Safari/605", "tablet", "iOS", "Safari"],
+    ["Android Mobile Chrome/123", "phone", "Android", "Chrome"],
+    ["unrecognized-private-string", null, null, null],
+    [null, null, null, null],
+  ])("uses only coarse browser hints for %s", (ua, kind, system, browser) => {
+    expect(pairingDevice(ua)).toEqual({ kind, system, browser });
+  });
+
+  it("keeps only the first verified browser description and supports an earlier empty binding", async () => {
+    const f = await fixture();
+    const raw = new URL(await f.auth.begin(f.query)).searchParams.get("request")!;
+    const hint = "Windows NT 10.0 Chrome/123 private-header";
+    const first = await f.auth.ownedRequest(raw, user, true, hint);
+    expect(first.device).toEqual({ kind: "computer", system: "Windows", browser: "Chrome" });
+    const key = "request:owner:" + (await hash(raw));
+    const row = f.store.entries.get(key)!;
+    expect(row.payload).toEqual({ device: first.device });
+    expect(JSON.stringify(row)).not.toContain("private-header");
+    expect((await f.auth.ownedRequest(raw, user, true, "Android Mobile")).device).toEqual(
+      first.device,
+    );
+    row.payload = {};
+    expect((await f.auth.ownedRequest(raw, user, true, hint)).device).toBeNull();
+  });
   it("exchanges PKCE once, encrypts the native session and returns no downstream credentials", async () => {
     const f = await fixture(),
       value = await f.auth.exchange(f.exchange);

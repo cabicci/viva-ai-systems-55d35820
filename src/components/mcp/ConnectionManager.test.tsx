@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { LocaleProvider } from "@/lib/locale/locale-context";
 import { ConnectionManager } from "./ConnectionManager";
 
 vi.mock("@/lib/auth-context", () => ({
@@ -61,18 +62,28 @@ it("shows the owner's scopes and revokes only the chosen connection", async () =
 const platformLabel =
   "قراءة معلومات المنصة العامة، ومعرّف حسابك، ورقم هاتفك الموثّق ووقت توثيقه إن وُجدا، وحالة طلب تواصل عند تقديم إثباته";
 
-function showConsent(scopes: string[], renewable: boolean) {
+function showConsent(
+  scopes: string[],
+  renewable: boolean,
+  device?: object,
+  locale: "en" | "ar-EG" = "ar-EG",
+) {
   const fetch = vi.fn().mockResolvedValueOnce(
     Response.json({
       kind: "authorization",
       clientName: "Codex",
       resource: "https://example.invalid",
       scopes,
+      device,
       renewable,
     }),
   );
   vi.stubGlobal("fetch", fetch);
-  render(<ConnectionManager administration params={{ request: "r".repeat(43) }} />);
+  render(
+    <LocaleProvider initialLocale={locale}>
+      <ConnectionManager administration params={{ request: "r".repeat(43) }} />
+    </LocaleProvider>,
+  );
   return fetch;
 }
 
@@ -93,9 +104,28 @@ it.each([false, true])(
   },
 );
 
+it("shows the requesting browser and only requested purposes before consent", async () => {
+  const fetch = showConsent(
+    ["admin:read"],
+    false,
+    { kind: "computer", system: "Windows", browser: "Edge" },
+    "en",
+  );
+  const description = await screen.findByText("Computer · Windows · Edge");
+  const purpose = screen.getByText("View administration data and platform reports");
+  const button = screen.getByRole("button", { name: "السماح بالاتصال" });
+  for (const part of [description, purpose]) {
+    expect(part).toBeVisible();
+    expect(part.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  }
+  expect(screen.queryByText(/Request changes/)).toBeNull();
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
+
 it("omits the platform explanation when only learning access is requested", async () => {
   const fetch = showConsent(["learning:read"], false);
   expect(await screen.findByText("قراءة تعلّمي")).toBeVisible();
+  expect(screen.getByText("جهاز غير معروف")).toBeVisible();
   expect(screen.queryByText(platformLabel)).toBeNull();
   expect(document.body).not.toHaveTextContent("+12025550123");
   expect(fetch).toHaveBeenCalledTimes(1);
