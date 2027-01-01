@@ -290,6 +290,7 @@ function CommerceAdmin({ actorId, targetOrderId }: { actorId: string; targetOrde
               <AdminPayments
                 actorId={actorId}
                 initialOrderId={targetOrderId}
+                balancesUnavailable={!!result.error || result.isFetching}
                 data={data}
                 orders={orders.slice(page * 25, (page + 1) * 25)}
                 access={access.slice(page * 25, (page + 1) * 25)}

@@ -102,7 +102,7 @@ function setup(
   const run = vi
     .fn<(action: string, data: unknown) => Promise<unknown>>()
     .mockResolvedValue({ ok: true });
-  const view = (busy = options.busy ?? false) => (
+  const view = (busy = options.busy ?? false, balancesUnavailable = false) => (
     <AdminPayments
       data={data}
       orders={options.orders ?? data.orders}
@@ -110,6 +110,7 @@ function setup(
       initialOrderId={options.initial}
       run={run}
       busy={busy}
+      balancesUnavailable={balancesUnavailable}
     />
   );
   const rendered = render(view());
@@ -122,7 +123,14 @@ function setup(
       }),
     );
   const section = (task: AdminPaymentTask) => within(screen.getByRole("region", { name: p[task] }));
-  return { run, p, w, choose, section, rerender: (busy: boolean) => rendered.rerender(view(busy)) };
+  return {
+    run,
+    p,
+    w,
+    choose,
+    section,
+    rerender: (busy: boolean, unavailable = false) => rendered.rerender(view(busy, unavailable)),
+  };
 }
 const input = (scope: ReturnType<typeof within>, label: string, value: string) =>
   fireEvent.change(scope.getByLabelText(label), { target: { value } });
@@ -276,7 +284,31 @@ it("keeps confirmation inputs and the exact request key through a failed result 
   expect((form.getByLabelText(s.w.funds) as HTMLInputElement).checked).toBe(true);
   await submit(form);
   expect(s.run.mock.calls[1]).toEqual(first);
-  expect(form.getByRole("status").textContent).toBe(s.w.paymentRecorded);
+  // A success response alone cannot prove full settlement.
+  expect(form.getByRole("status").textContent).toBe(s.w.saved);
+});
+it("reports the actual partial balance when a confirmation reply was lost", async () => {
+  const a = order("confirm", { package: "catalogue", review_version: 1 });
+  const data: AdminData = { ...empty(), orders: [a] };
+  const s = setup(data, { initial: a.id });
+  const form = paymentInputs(s);
+  input(form, s.w.received + " (EGP)", "50");
+  input(form, s.w.paymentAllocation + " (EGP)", "50");
+  s.run.mockResolvedValueOnce(undefined);
+  await submit(form);
+  data.orders = [{ ...a, review_version: 2 }];
+  data.allocations = [{ order_id: a.id, payment_id: "pay", amount_minor: 5000 }];
+  s.rerender(false);
+  fireEvent.click(form.getByRole("button", { name: s.p.clearSelection }));
+  fireEvent.click(form.getByRole("checkbox", { name: /REF-confirm/ }));
+  fireEvent.click(form.getByLabelText(s.w.funds));
+  await submit(form);
+  expect(s.run.mock.calls).toHaveLength(2);
+  expect(s.run.mock.calls[1][1]).toMatchObject({
+    key: (s.run.mock.calls[0][1] as { key: string }).key,
+    allocations: [{ order_id: a.id, amount_minor: 5000, review_version: 2 }],
+  });
+  expect(form.getByRole("status").textContent).toBe(s.w.partialPaymentRecorded);
 });
 it("freezes a package allocation and clears verification on a new revision without changing the retry key", async () => {
   const a = order("a", { package: "catalogue", review_version: 0 });
@@ -345,14 +377,22 @@ it("keeps an uncertain allocation key, then rotates it for an intentional equal 
   fireEvent.click(form.getByLabelText(s.w.funds));
   s.run.mockResolvedValueOnce(undefined);
   await submit(form);
-  await submit(form);
-  expect(s.run.mock.calls).toHaveLength(2);
-  expect(s.run.mock.calls[1]).toEqual(s.run.mock.calls[0]);
-  expect(s.run.mock.calls[1][1]).toMatchObject({
-    allocations: [{ order_id: a.id, amount_minor: 2500, review_version: 2 }],
-  });
   data.orders = [{ ...a, review_version: 3 }];
   data.allocations = [{ order_id: a.id, payment_id: "pay", amount_minor: 6500 }];
+  s.rerender(false);
+  fireEvent.click(form.getByRole("button", { name: s.p.clearSelection }));
+  fireEvent.click(form.getByRole("checkbox", { name: /REF-same/ }));
+  fireEvent.click(form.getByLabelText(s.w.funds));
+  await submit(form);
+  expect(s.run.mock.calls).toHaveLength(2);
+  expect(s.run.mock.calls[1][1]).toEqual({
+    ...(s.run.mock.calls[0][1] as object),
+    allocations: [{ order_id: a.id, amount_minor: 2500, review_version: 3 }],
+  });
+  expect(form.getByRole("status").textContent).toBe(s.w.partialPaymentRecorded);
+  expect(form.queryByText(s.w.paymentRecorded)).toBeNull();
+  s.rerender(false, true);
+  expect(form.getByRole("status").textContent).toBe(s.w.saved);
   s.rerender(false);
   input(form, s.w.allocateExisting, "pay");
   fireEvent.click(form.getByRole("checkbox", { name: /REF-same/ }));
@@ -365,6 +405,10 @@ it("keeps an uncertain allocation key, then rotates it for an intentional equal 
     key: expect.any(String),
     allocations: [{ order_id: a.id, amount_minor: 2500, review_version: 3 }],
   });
+  data.orders = [{ ...a, review_version: 4, review_status: "confirmed" }];
+  data.allocations = [{ order_id: a.id, payment_id: "pay", amount_minor: 9000 }];
+  s.rerender(false);
+  expect(form.getByRole("status").textContent).toBe(s.w.paymentRecorded);
 });
 
 it("never silently drops an order from a group or allocates to an unversioned package", async () => {

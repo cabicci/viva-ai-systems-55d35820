@@ -41,6 +41,7 @@ export function AdminPayments({
   access,
   run: commandRun,
   busy: parentBusy,
+  balancesUnavailable,
 }: {
   actorId?: string;
   initialOrderId?: string;
@@ -49,6 +50,7 @@ export function AdminPayments({
   access: Entitlement[];
   run: RunCommand;
   busy: boolean;
+  balancesUnavailable?: boolean;
 }) {
   const requestKey = useCommandKey();
   const { locale } = useLocale(),
@@ -91,8 +93,23 @@ export function AdminPayments({
     [date, setDate] = useState(dayInput(0)),
     [verified, setVerified] = useState(false),
     [reuse, setReuse] = useState(""),
-    [confirmation, setConfirmation] = useState(""),
+    [recordedIds, setRecordedIds] = useState<string[]>([]),
     [confirmationError, setConfirmationError] = useState("");
+  // A retry can acknowledge an earlier payment without adding money.
+  // Read the refreshed ledger, never the amounts from the submitted form.
+  function paymentFeedback() {
+    if (balancesUnavailable) return w.saved;
+    let partial = false;
+    for (const id of recordedIds) {
+      const order = data.orders.find((o) => o.id === id);
+      if (!order) return w.saved;
+      const due = remaining(order);
+      if (order.review_status === "confirmed" && due === 0) continue;
+      if (order.review_status !== "pending" || due <= 0 || due >= order.final_minor) return w.saved;
+      partial = true;
+    }
+    return partial ? w.partialPaymentRecorded : w.paymentRecorded;
+  }
   const pending = orders.filter(selectable);
   const selected = selection.map((item) => item.id);
   // Keep the allocation order and retry key stable across list refreshes.
@@ -310,7 +327,7 @@ export function AdminPayments({
               className="space-y-3"
               onSubmit={async (e) => {
                 e.preventDefault();
-                setConfirmation("");
+                setRecordedIds([]);
                 setConfirmationError("");
                 if (
                   busy ||
@@ -352,7 +369,7 @@ export function AdminPayments({
                     result.ok === true
                   ) {
                     requestKey.settle(attempt, key);
-                    setConfirmation(fullyCovered ? w.paymentRecorded : w.partialPaymentRecorded);
+                    setRecordedIds(selected);
                     setSelection([]);
                     setExistingPayment("");
                     setAmounts({});
@@ -373,7 +390,7 @@ export function AdminPayments({
                   allocations,
                 });
                 if (result) {
-                  setConfirmation(fullyCovered ? w.paymentRecorded : w.partialPaymentRecorded);
+                  setRecordedIds(selected);
                   setSelection([]);
                   setVerified(false);
                   setReference("");
@@ -490,7 +507,7 @@ export function AdminPayments({
               >
                 {existingPayment ? w.allocateExisting : w.confirm}
               </Button>
-              {confirmation && <p role="status">{confirmation}</p>}
+              {recordedIds.length > 0 && <p role="status">{paymentFeedback()}</p>}
               {confirmationError && !changed && (
                 <p role="alert" className="text-destructive">
                   {confirmationError}
