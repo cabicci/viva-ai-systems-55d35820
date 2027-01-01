@@ -1813,6 +1813,108 @@ FROM billing.package_editor_events WHERE package_id=$1 AND revision=2`,
         expect(await lookup([])).toMatchObject({
           children: [{ id: child, assistantAllowed: true }],
         });
+        const withdraw = () =>
+          db.query("SELECT public.kids_parent_withdraw_ai_consent($1,$2,$3)", [
+            child,
+            event,
+            randomUUID(),
+          ]);
+        // A redeemed waiver remains recoverable and cannot grant another month.
+        await isolated(async () => {
+          await parent();
+          const claim = async () =>
+            (
+              await db.query<{ id: string }>("SELECT public.package_discount_confirm($1) AS id", [
+                free.quoteId,
+              ])
+            ).rows[0].id;
+          const counts = async () =>
+            (
+              await db.query(
+                "SELECT (SELECT count(*)::int FROM billing.package_confirmed_prices WHERE coupon_id=$1) AS uses, (SELECT count(*)::int FROM billing.package_activations WHERE selection_id=$2) AS grants, (SELECT count(*)::int FROM billing.commerce_orders WHERE package_selection_id=$2) AS orders",
+                [issued.id, free.quoteId],
+              )
+            ).rows;
+          expect(await claim()).toBe(free.quoteId);
+          const once = [{ uses: 1, grants: 1, orders: 0 }];
+          expect(await counts()).toEqual(once);
+          await withdraw();
+          expect(await preview(null)).toMatchObject({ kind: "choose", children: [{ id: child }] });
+          expect(await preview(child)).toMatchObject({
+            kind: "activated",
+            quoteId: free.quoteId,
+            beneficiaryId: child,
+            activated: true,
+            expiresAt: null,
+          });
+          expect(await claim()).toBe(free.quoteId);
+          expect(await counts()).toEqual(once);
+          expect(await questionSources(user, child, "kids", "K-ONE")).toEqual([]);
+          const unused = cardReceipt.parse(await cardCommand(issueInput(helper)));
+          const other = cardList
+            .parse(await cardCommand({ action: "list" }))
+            .find((x) => x.id === unused.id)!;
+          expect(other.used).toBe(0);
+          await parent();
+          await expect(
+            isolated(() =>
+              db.query("SELECT public.package_discount_prepare($1,$2)", [other.code, child]),
+            ),
+          ).rejects.toThrow("INVALID_BENEFICIARY");
+          expect(await counts()).toEqual(once);
+        });
+        // Isolated pre-gateway request only. No checkout session or provider event.
+        await isolated(async () => {
+          await db.exec(
+            "GRANT EXECUTE ON FUNCTION public.package_stripe_order(uuid,uuid,jsonb) TO authenticated",
+          );
+          await db.exec(
+            "UPDATE billing.commerce_methods SET enabled=true,currencies=ARRAY['EGP','USD'] WHERE code='stripe'",
+          );
+          const initial = await save(),
+            another = await save(),
+            key = randomUUID();
+          const stripeOrder = async (q: string, k: string, recover = false) => {
+            await parent();
+            await db.exec("SET LOCAL ROLE authenticated");
+            const { rows } = await db.query<{
+              v: { order: string; session: string | null; amount: number };
+            }>("SELECT public.package_stripe_order($1,$2,$3::jsonb) AS v", [
+              q,
+              k,
+              recover ? null : "[]",
+            ]);
+            await db.exec("RESET ROLE");
+            return rows[0].v;
+          };
+          const initialOrder = await stripeOrder(initial, key);
+          expect(initialOrder).toMatchObject({
+            order: expect.any(String),
+            session: null,
+            amount: 20000,
+          });
+          await withdraw();
+          expect((await stripeOrder(initial, key, true)).order).toBe(initialOrder.order);
+          await expect(isolated(() => stripeOrder(another, randomUUID()))).rejects.toThrow(
+            "INVALID_BENEFICIARY",
+          );
+          expect(
+            (
+              await db.query(
+                "SELECT id,review_status FROM billing.commerce_orders WHERE package_selection_id IN ($1,$2)",
+                [initial, another],
+              )
+            ).rows,
+          ).toEqual([{ id: initialOrder.order, review_status: "pending" }]);
+          expect(
+            (
+              await db.query(
+                "SELECT source_line FROM billing.package_activations WHERE selection_id IN ($1,$2)",
+                [initial, another],
+              )
+            ).rows,
+          ).toEqual([]);
+        });
         const saved = await save(),
           fresh = await save(),
           request = randomUUID();
@@ -1823,11 +1925,7 @@ FROM billing.package_editor_events WHERE package_id=$1 AND revision=2`,
             "SELECT billing.confirm_package_price($1,$2,'EG',ARRAY[$2::uuid,$3::uuid],$4::jsonb)",
             [fresh, user, child, JSON.stringify(confirmedTerms(result))],
           );
-          await db.query("SELECT public.kids_parent_withdraw_ai_consent($1,$2,$3)", [
-            child,
-            event,
-            randomUUID(),
-          ]);
+          await withdraw();
           await expect(isolated(() => send(fresh, randomUUID()))).rejects.toThrow(
             "PACKAGE_ORDER_UNAVAILABLE",
           );
@@ -1842,11 +1940,7 @@ FROM billing.package_editor_events WHERE package_id=$1 AND revision=2`,
         });
         const id = await send(saved, request);
         expect(id).toBeTruthy();
-        await db.query("SELECT public.kids_parent_withdraw_ai_consent($1,$2,$3)", [
-          child,
-          event,
-          randomUUID(),
-        ]);
+        await withdraw();
         expect(await send(saved, request)).toBe(id);
         await expect(isolated(() => send(fresh, randomUUID()))).rejects.toThrow(
           "INVALID_BENEFICIARY",
