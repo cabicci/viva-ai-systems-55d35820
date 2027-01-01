@@ -5,8 +5,7 @@ import { forgetAttempt } from "@/lib/commerce/catalog/package-attempt";
 import { syncAccessTokenCookie } from "@/lib/auth-access-token-cookie";
 import { captureError, captureWarn } from "@/lib/error-capture";
 import { requestAccountWelcome } from "@/lib/account-welcome.functions";
-
-const DEVICE_KEY = "lovable.device_id";
+import { getDeviceId } from "@/lib/auth-device";
 
 // Silence cosmetic supabase-js refresh-token console noise (e.g. anonymous
 // visitors with a stale local token). Real auth errors still surface via
@@ -38,22 +37,6 @@ if (
     }
     origError(...args);
   };
-}
-
-function getDeviceId(): string {
-  // Called only from client-side effects (signIn/onAuthStateChange), so we
-  // throw on SSR rather than returning "" — an empty id would fail the
-  // server-side length check anyway, but a sentinel here makes the misuse
-  // obvious instead of letting it silently no-op.
-  if (typeof window === "undefined") {
-    throw new Error("getDeviceId called on the server");
-  }
-  let id = localStorage.getItem(DEVICE_KEY);
-  if (!id) {
-    id = crypto.randomUUID?.() ?? Math.random().toString(36).slice(2) + Date.now().toString(36);
-    localStorage.setItem(DEVICE_KEY, id);
-  }
-  return id;
 }
 
 /** Per-provider local equality hint. It is neither a token nor a permission epoch. */

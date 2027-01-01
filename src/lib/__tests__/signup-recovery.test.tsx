@@ -226,6 +226,47 @@ describe("mobile signup recovery and continuation", () => {
     expect(state.signup).not.toHaveBeenCalled();
   });
 
+  it.each([null, "existing-browser"])(
+    "prepares a shared device for the signup and confirmation tabs (previous id: %s)",
+    async (previous) => {
+      const key = "lovable.device_id";
+      localStorage.removeItem(key);
+      if (previous) localStorage.setItem(key, previous);
+      try {
+        const returnTo = "/learn/intro/intro-m1-l2-first-prompt";
+        state.search = { locale: "ar-EG", returnTo };
+        state.signup.mockResolvedValueOnce({
+          data: { user: { id: "synthetic" }, session: null },
+          error: null,
+        });
+        fireEvent.submit(fill());
+        await screen.findByRole("status");
+        expect(state.signup.mock.calls[0][0].options.emailRedirectTo).toBe(
+          window.location.origin + returnTo + "?locale=ar-EG",
+        );
+        const prepared = localStorage.getItem(key);
+        expect(prepared).toBeTruthy();
+        if (previous) expect(prepared).toBe(previous);
+      } finally {
+        localStorage.removeItem(key);
+      }
+    },
+  );
+
+  it("still shows the confirmation when device storage is blocked", async () => {
+    const read = vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+      throw new DOMException("Storage blocked", "SecurityError");
+    });
+    try {
+      state.signup.mockResolvedValueOnce({ data: { user: null, session: null }, error: null });
+      fireEvent.submit(fill());
+      expect(await screen.findByRole("status")).toHaveTextContent("auth.signup.toast.success");
+      expect(read).toHaveBeenCalledWith("lovable.device_id");
+    } finally {
+      read.mockRestore();
+    }
+  });
+
   it("continues an immediately authenticated signup through the validated return", async () => {
     state.signup.mockResolvedValueOnce({
       data: { user: { id: "synthetic" }, session: { user: { id: "synthetic" } } },

@@ -19,6 +19,7 @@ import { kidsSignupRedirect, parseAuthIntentSearch } from "@/lib/kids/auth-inten
 import { buildLocalizedPublicMeta } from "@/lib/locale/build-localized-public-meta";
 import { resolveRouteHeadLocale } from "@/lib/locale/resolve-route-head-locale";
 import { rememberPendingRegistration } from "@/lib/registration-analytics";
+import { getDeviceId } from "@/lib/auth-device";
 import { authReturnNavigation } from "@/lib/auth-return";
 
 export const Route = createFileRoute("/signup")({
@@ -110,6 +111,13 @@ function SignupPage() {
     if (data?.session) {
       navigate(authReturnNavigation({ ...search, locale: search.locale ?? locale }));
     } else {
+      // The email can open in a second tab. Prepare one ID before both tabs
+      // receive the sign-in event and try to claim this browser independently.
+      try {
+        getDeviceId();
+      } catch {
+        // Blocked storage must not hide a successful signup.
+      }
       setSubmitted(true);
     }
   }
