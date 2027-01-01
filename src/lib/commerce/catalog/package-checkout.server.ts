@@ -1,8 +1,12 @@
 import { z } from "zod";
-import { assertLiveCheckoutAllowed } from "../../../../supabase/functions/_shared/stripe-environment";
+import {
+  assertLiveCheckoutAllowed,
+  assertWebhookSecretShape,
+  STRIPE_SECRET_NAMES,
+} from "../../../../supabase/functions/_shared/stripe-environment";
 import { trustedLiveOriginFor } from "../../billing/live/origin";
 import type { LiveDeps } from "../../billing/live/stripe-live";
-import { PAID_PURCHASES_PAUSED } from "../purchase-policy";
+import { PACKAGE_PURCHASES_PAUSED } from "../purchase-policy";
 
 const id = z.string().uuid();
 const checkout = z.string().regex(/^cs_live_[A-Za-z0-9]{1,180}$/);
@@ -21,18 +25,23 @@ function requireMatch(valid: boolean): asserts valid {
 }
 
 async function configuredProduct(request: Request, deps: LiveDeps) {
-  if (PAID_PURCHASES_PAUSED) throw new Error("PACKAGE_SALES_PAUSED");
+  if (PACKAGE_PURCHASES_PAUSED) throw new Error("PACKAGE_SALES_PAUSED");
   requireMatch(!!trustedLiveOriginFor(request));
-  await assertLiveCheckoutAllowed("live", deps);
-  return z
+  const webhook = deps.getEnv(STRIPE_SECRET_NAMES.live.webhook) ?? "";
+  assertWebhookSecretShape(webhook);
+  requireMatch(/^whsec_\S+$/.test(webhook));
+  const product = z
     .string()
     .regex(/^prod_[A-Za-z0-9]{1,180}$/)
     .parse(deps.getEnv("STRIPE_LIVE_PACKAGE_PRODUCT_ID"));
+  await assertLiveCheckoutAllowed("live", deps);
+  return product;
 }
 
-export async function packageCardAvailable(request: Request, deps: LiveDeps) {
+export async function packageCardAvailable(request: Request, deps?: LiveDeps) {
   try {
-    await configuredProduct(request, deps);
+    const runtime = deps ?? (await import("../../billing/live/runtime.server")).liveRuntime();
+    await configuredProduct(request, runtime);
     return true;
   } catch {
     return false;
