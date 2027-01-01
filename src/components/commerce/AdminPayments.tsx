@@ -1,3 +1,4 @@
+import { getUiString } from "@/lib/locale/ui-strings";
 import { isTransfer } from "@/lib/commerce/payment-catalog";
 import { packageOrderName } from "@/lib/commerce/package-order-label";
 import { PackageOrderSummary } from "@/components/commerce/PackageOrderSummary";
@@ -532,7 +533,7 @@ export function AdminPayments({
           </Panel>
         </section>
         <section hidden={task !== "refund"} aria-label={p.refund}>
-          <Refund data={data} run={run} busy={busy} />
+          <Refund data={data} run={run} busy={busy} balancesUnavailable={balancesUnavailable} />
         </section>
       </fieldset>
     </div>
@@ -829,7 +830,50 @@ function Access({
     </article>
   );
 }
-function Refund({ data, run, busy }: { data: AdminData; run: RunCommand; busy: boolean }) {
+
+// A refund is capped per allocation, but the access decision belongs to the entire order.
+function packageRefundBalance(data: AdminData, order: Order, currency: string) {
+  const totals = order.package_summary;
+  if (
+    !totals ||
+    order.currency !== currency ||
+    !Number.isSafeInteger(order.final_minor) ||
+    order.final_minor <= 0
+  )
+    return null;
+  const allocations = data.allocations.filter((a) => a.order_id === order.id);
+  if (
+    allocations.some((a) => data.payments.find((p) => p.id === a.payment_id)?.currency !== currency)
+  )
+    return null;
+  const paid = allocations.reduce((sum, a) => sum + a.amount_minor, 0);
+  const returned = data.refunds
+    .filter((r) => r.order_id === order.id)
+    .reduce((sum, r) => sum + r.amount_minor, 0);
+  if (
+    !Number.isSafeInteger(paid) ||
+    !Number.isSafeInteger(returned) ||
+    paid > order.final_minor ||
+    returned < 0 ||
+    returned >= paid ||
+    paid !== totals.paid_minor ||
+    returned !== totals.refunded_minor ||
+    paid - returned !== totals.net_minor
+  )
+    return null;
+  return { paid, returned, total: order.final_minor };
+}
+function Refund({
+  data,
+  run,
+  busy,
+  balancesUnavailable,
+}: {
+  data: AdminData;
+  run: RunCommand;
+  busy: boolean;
+  balancesUnavailable?: boolean;
+}) {
   const requestKey = useCommandKey();
   const { locale } = useLocale(),
     w = commerceCopy(locale),
@@ -838,6 +882,8 @@ function Refund({ data, run, busy }: { data: AdminData; run: RunCommand; busy: b
     [reference, setReference] = useState(""),
     [reason, setReason] = useState(""),
     [verified, setVerified] = useState(false),
+    [checkedBalance, setCheckedBalance] = useState(""),
+    [scope, setScope] = useState(""),
     [revoke, setRevoke] = useState(false),
     [feedback, setFeedback] = useState(""),
     [failed, setFailed] = useState(false);
@@ -873,16 +919,79 @@ function Refund({ data, run, busy }: { data: AdminData; run: RunCommand; busy: b
   });
   const target = targets.find((item) => item.value === allocation);
   const currency = target?.payment.currency ?? "EGP";
-  const revokeAccess = !!target?.orderId && revoke;
-  const canSubmit =
-    !busy &&
+
+  const order = target?.orderId ? data.orders.find((o) => o.id === target.orderId) : undefined;
+  const catalogue = order?.package === "catalogue";
+  const balance = catalogue ? packageRefundBalance(data, order, currency) : null;
+
+  const multi =
+    catalogue &&
+    order.review_status === "confirmed" &&
+    isTransfer(order.method) &&
+    (order.package_summary?.items.length ?? 0) > 1;
+  const details = multi ? order.package_refund : undefined;
+  const lineMode = details && details.mode !== "general";
+  const entries = details?.lines ?? [];
+  // Never identify a child by position, internal ID, or price.
+  const labelKey = (name: string) =>
+    name.normalize("NFKC").trim().replace(/\s+/g, " ").toLowerCase();
+  const unique = entries.filter(
+    (line) =>
+      labelKey(line.name) !== "" &&
+      order?.package_summary?.items.filter(
+        (other) => other.term === line.term && labelKey(other.name) === labelKey(line.name),
+      ).length === 1,
+  );
+  // Starting a line refund rules out a general refund later. Never strand an ambiguous sibling.
+  const selectableLines =
+    details?.mode === "choose" && unique.length !== entries.length ? [] : unique;
+  const selectedLine = lineMode ? selectableLines.find((item) => item.id === scope) : undefined;
+  const general = scope === "general" && details?.mode === "choose";
+  const incompatible = !!lineMode && !(general || selectedLine);
+  const unavailable =
     !!target &&
-    verified &&
-    Number.isFinite(amountMinor) &&
+    (balancesUnavailable ||
+      (!!target.orderId && !order) ||
+      (catalogue && !balance) ||
+      (multi && !details));
+  const limit = target
+    ? Math.min(
+        target.remaining,
+        selectedLine ? selectedLine.price_minor - selectedLine.returned_minor : target.remaining,
+      )
+    : 0;
+
+  const validAmount =
+    !!target &&
+    Number.isSafeInteger(amountMinor) &&
     amountMinor > 0 &&
-    amountMinor <= target.remaining &&
-    reference.length >= 3 &&
-    !!reason.trim();
+    amountMinor <= limit &&
+    !incompatible;
+  const after = balance && validAmount ? balance.returned + amountMinor : null;
+  const checkKey = catalogue
+    ? JSON.stringify([
+        allocation,
+        order.review_version,
+        order.review_status,
+        scope,
+        details,
+        order.reference,
+        target?.payment.transaction_reference,
+        target?.remaining,
+        currency,
+        balance,
+        amount,
+        reference,
+        reason,
+      ])
+    : "";
+  const checked = verified && !unavailable && checkedBalance === checkKey;
+  // A changed record must be verified afresh, even if its old values return later.
+  if (verified && !checked) setVerified(false);
+  const manualRevoke = !!order && !catalogue;
+  const revokeAccess = !!selectedLine || (manualRevoke && revoke);
+  const canSubmit =
+    !busy && !!target && checked && validAmount && reference.length >= 3 && !!reason.trim();
   return (
     <Panel title={p.refund}>
       <p>{p.refundHint}</p>
@@ -913,7 +1022,15 @@ function Refund({ data, run, busy }: { data: AdminData; run: RunCommand; busy: b
             reason,
             funds_verified: true,
             revoke_access: revokeAccess,
-            key: requestKey({ allocation, amount, reference, reason, revoke: revokeAccess }),
+            ...(selectedLine ? { package_return_line: selectedLine.id } : {}),
+            key: requestKey({
+              allocation,
+              amount,
+              reference,
+              reason,
+              revoke: revokeAccess,
+              line: selectedLine?.id,
+            }),
           });
           setFailed(!result);
           setFeedback(result ? w.saved : p.savedInputs);
@@ -924,6 +1041,7 @@ function Refund({ data, run, busy }: { data: AdminData; run: RunCommand; busy: b
           value={allocation}
           onChange={(value) => {
             setAllocation(value);
+            setScope("");
             setRevoke(false);
             setVerified(false);
           }}
@@ -938,6 +1056,40 @@ function Refund({ data, run, busy }: { data: AdminData; run: RunCommand; busy: b
             ),
           ]}
         />
+        {lineMode && !unavailable && target && (
+          <div className="sm:col-span-2 space-y-2">
+            <Select
+              label={p.refundScope}
+              value={selectedLine?.id ?? (general ? "general" : "")}
+              onChange={(v) => {
+                setScope(v);
+                setVerified(false);
+              }}
+              options={[
+                ["", w.select],
+                ...(details?.mode === "choose" ? [["general", p.refundGeneral] as const] : []),
+                ...selectableLines.map(
+                  (line) =>
+                    [
+                      line.id,
+                      line.name +
+                        " · " +
+                        getUiString(locale, `plans.catalogue.${line.term}`) +
+                        " · " +
+                        formatAmount(line.price_minor - line.returned_minor, currency, locale),
+                    ] as const,
+                ),
+              ]}
+            />
+            <p className="text-sm">{p.refundModeHint}</p>
+            {entries.length !== unique.length && <p role="alert">{p.refundAmbiguous}</p>}
+            {selectedLine && (
+              <p className="text-sm">
+                {p.refundAvailable} · <bdi>{formatAmount(limit, currency, locale)}</bdi>
+              </p>
+            )}
+          </div>
+        )}
         <Field
           label={`${w.amount} (${currency})`}
           value={amount}
@@ -947,8 +1099,40 @@ function Refund({ data, run, busy }: { data: AdminData; run: RunCommand; busy: b
         />
         <Field label={w.transaction} value={reference} onChange={setReference} required />
         <Field label={w.reason} value={reason} onChange={setReason} required />
-        <Check label={w.funds} checked={verified} onChange={setVerified} />
-        {target?.orderId && <Check label={w.refundAccess} checked={revoke} onChange={setRevoke} />}
+
+        {unavailable ? (
+          <p role="alert" className="sm:col-span-2">
+            {p.refundRefresh}
+          </p>
+        ) : (
+          balance &&
+          after !== null && (
+            <div aria-live="polite" className="sm:col-span-2 rounded-lg bg-muted/50 p-3 text-sm">
+              <p>
+                {p.refundAfter} · <bdi>{formatAmount(after, currency, locale)}</bdi>
+              </p>
+              <p>
+                {after === balance.total
+                  ? p.refundWhole
+                  : selectedLine &&
+                      selectedLine.returned_minor + amountMinor === selectedLine.price_minor
+                    ? p.refundOne
+                    : balance.paid < balance.total
+                      ? p.refundUnderpaid
+                      : p.refundPart}
+              </p>
+            </div>
+          )
+        )}
+        <Check
+          label={w.funds}
+          checked={checked}
+          onChange={(value) => {
+            setVerified(value && !unavailable);
+            setCheckedBalance(value ? checkKey : "");
+          }}
+        />
+        {manualRevoke && <Check label={w.refundAccess} checked={revoke} onChange={setRevoke} />}
         <Button type="submit" disabled={!canSubmit}>
           {w.refund}
         </Button>

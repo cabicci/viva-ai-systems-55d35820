@@ -195,3 +195,238 @@ describe("administrator records only the remaining unallocated refund", () => {
     await saved();
   });
 });
+
+describe("general catalogue refunds use the whole order balance", () => {
+  const second = "00000000-0000-4000-8000-000000000003";
+  const key = payment + ":" + order;
+  function split(previous = 0, total = 50000): AdminData {
+    return {
+      ...empty,
+      orders: [
+        {
+          ...sample.orders[0],
+          currency: "EGP",
+          package: "catalogue",
+          review_status: "confirmed",
+          final_minor: total,
+          review_version: 3,
+          package_summary: {
+            items: [],
+            paid_minor: 50000,
+            refunded_minor: previous,
+            net_minor: 50000 - previous,
+          },
+        },
+      ],
+      payments: [
+        { ...sample.payments[0], amount_minor: 30000 },
+        {
+          ...sample.payments[0],
+          id: second,
+          amount_minor: 20000,
+          transaction_reference: "SYNTHETIC-PART2",
+        },
+      ],
+      allocations: [
+        { payment_id: payment, order_id: order, amount_minor: 30000 },
+        { payment_id: second, order_id: order, amount_minor: 20000 },
+      ],
+      refunds: previous
+        ? [{ id: "recorded", payment_id: second, order_id: order, amount_minor: previous }]
+        : [],
+    };
+  }
+  it.each(["en", "ar-EG", "ar-MSA", "ar-Gulf"] as const)(
+    "distinguishes a paid allocation from a complete order refund in %s",
+    async (locale) => {
+      const p = adminPaymentsPresentation(locale);
+      const { run, w, form, fill, saved } = setup(locale, split());
+      fill(key, "300");
+      expect(form.getByText(p.refundPart)).toBeInTheDocument();
+      expect(form.queryByLabelText(w.refundAccess)).toBeNull();
+      expect(form.queryByText(p.refundWhole)).toBeNull();
+      fireEvent.click(form.getByRole("button", { name: w.refund }));
+      expect(run.mock.calls[0]![1]).toMatchObject({
+        order_id: order,
+        payment_id: payment,
+        amount_minor: 30000,
+        revoke_access: false,
+      });
+      expect(run.mock.calls[0]![1]).not.toHaveProperty("package_return_line");
+      await saved();
+    },
+  );
+  it("rechecks the impact when another payment is returned or the amount is edited", async () => {
+    const p = adminPaymentsPresentation("en");
+    const { w, form, fill, rerender, run, saved } = setup("en", split());
+    fill(key, "300");
+    const submit = form.getByRole("button", { name: w.refund });
+    expect(submit).toBeEnabled();
+    rerender(split(20000));
+    expect(form.getByText(p.refundWhole)).toBeInTheDocument();
+    expect(
+      form.getByText(formatAmount(50000, "EGP", "en"), { normalizer: (value) => value }),
+    ).toBeInTheDocument();
+    expect(form.getByLabelText(w.funds)).not.toBeChecked();
+    fireEvent.submit(submit.closest("form")!);
+    expect(run).not.toHaveBeenCalled();
+    fireEvent.click(form.getByLabelText(w.funds));
+    fireEvent.change(form.getByLabelText(w.amount + " (EGP)"), { target: { value: "299.99" } });
+    expect(form.getByText(p.refundPart)).toBeInTheDocument();
+    expect(submit).toBeDisabled();
+    fireEvent.click(form.getByLabelText(w.funds));
+    fireEvent.click(submit);
+    expect(run.mock.calls[0]![1]).toMatchObject({ amount_minor: 29999, revoke_access: false });
+    await saved();
+  });
+  it("discards earlier verification even if the original amount or transfer reference returns", () => {
+    const { w, form, fill, rerender } = setup("en", split());
+    fill(key, "300");
+    const funds = form.getByLabelText(w.funds);
+    const value = form.getByLabelText(w.amount + " (EGP)");
+    fireEvent.change(value, { target: { value: "20" } });
+    fireEvent.change(value, { target: { value: "300" } });
+    expect(funds).not.toBeChecked();
+    fireEvent.click(funds);
+    rerender({
+      ...split(),
+      payments: [
+        { ...split().payments[0], transaction_reference: "NEW-TRANSFER" },
+        split().payments[1],
+      ],
+    });
+    rerender(split());
+    expect(funds).not.toBeChecked();
+    fireEvent.click(funds);
+    rerender({ ...split(), orders: [{ ...split().orders[0], reference: "NEW-ORDER" }] });
+    expect(funds).not.toBeChecked();
+  });
+  it("does not promise cancellation for a fully returned partial payment", () => {
+    const { form, fill } = setup("en", split(20000, 70000));
+    fill(key, "300");
+    expect(form.getByText(adminPaymentsPresentation("en").refundUnderpaid)).toBeInTheDocument();
+  });
+  it("does not submit when a record is missing, stale or in another currency", () => {
+    const { form, fill, w, rerender, run } = setup("en", split());
+    fill(key, "300");
+    const submit = form.getByRole("button", { name: w.refund });
+    for (const data of [
+      { ...split(), orders: [] },
+      { ...split(), payments: [split().payments[0], { ...split().payments[1], currency: "USD" }] },
+      { ...split(), refunds: split(100).refunds },
+      { ...split(), orders: [{ ...split().orders[0], currency: "USD" }] },
+    ]) {
+      rerender(data);
+      expect(submit).toBeDisabled();
+      expect(form.queryByLabelText(w.refundAccess)).toBeNull();
+      expect(form.getByRole("alert")).toHaveTextContent(
+        adminPaymentsPresentation("en").refundRefresh,
+      );
+      fireEvent.submit(submit.closest("form")!);
+    }
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  const lineId = "00000000-0000-4000-8000-000000000004";
+  function bundle(mode: "choose" | "line" | "general" = "choose", same = false): AdminData {
+    const mock = split(mode === "choose" ? 0 : 5000);
+    const ordered = mock.orders[0];
+    ordered.method = "instapay";
+    ordered.package_summary!.items = ["AI", same ? "AI" : "Business"].map((name) => ({
+      name,
+      names: {},
+      term: "month",
+      cancelled: false,
+    }));
+    ordered.package_refund = {
+      mode,
+      lines: [
+        {
+          id: lineId,
+          name: "AI",
+          term: "month",
+          price_minor: 18000,
+          returned_minor: mode === "line" ? 5000 : 0,
+        },
+        {
+          id: "00000000-0000-4000-8000-000000000005",
+          name: same ? "AI" : "Business",
+          term: "month",
+          price_minor: 32000,
+          returned_minor: 0,
+        },
+      ],
+    };
+    return mock;
+  }
+  it.each(["en", "ar-EG", "ar-MSA", "ar-Gulf"] as const)(
+    "requires an explicit target, then records just the selected discounted line in %s",
+    async (locale) => {
+      const { w, form, run, fill, saved } = setup(locale, bundle());
+      const p = adminPaymentsPresentation(locale);
+      fill(key, "180");
+      const submit = form.getByRole("button", { name: w.refund });
+      expect(submit).toBeDisabled();
+      const select = form.getByLabelText(p.refundScope);
+      expect(form.getByRole("option", { name: p.refundGeneral })).toBeInTheDocument();
+      fireEvent.change(select, { target: { value: lineId } });
+      expect(form.getByText(p.refundOne)).toBeInTheDocument();
+      expect(form.queryByLabelText(w.refundAccess)).toBeNull();
+      expect(submit).toBeDisabled();
+      fireEvent.click(form.getByLabelText(w.funds));
+      fireEvent.click(submit);
+      expect(run).toHaveBeenCalledTimes(1);
+      expect(commandSchemas.refund.parse(run.mock.calls[0]![1])).toMatchObject({
+        order_id: order,
+        amount_minor: 18000,
+        package_return_line: lineId,
+        revoke_access: true,
+      });
+      await saved();
+    },
+  );
+  it("caps each line after earlier returns and excludes general refunds once a line is used", () => {
+    const { w, form, fill } = setup("en", bundle("line"));
+    const p = adminPaymentsPresentation("en");
+    fill(key, "130.01");
+    expect(form.queryByRole("option", { name: p.refundGeneral })).toBeNull();
+    fireEvent.change(form.getByLabelText(p.refundScope), { target: { value: lineId } });
+    fireEvent.click(form.getByLabelText(w.funds));
+    expect(form.getByRole("button", { name: w.refund })).toBeDisabled();
+    fireEvent.change(form.getByLabelText(w.amount + " (EGP)"), { target: { value: "129" } });
+    expect(form.getByText(p.refundPart)).toBeInTheDocument();
+    fireEvent.change(form.getByLabelText(w.amount + " (EGP)"), { target: { value: "130" } });
+    expect(form.getByText(p.refundOne)).toBeInTheDocument();
+  });
+  it("prevents switching a general return to a package line", async () => {
+    const { w, form, fill, run, saved } = setup("en", bundle("general"));
+    fill(key, "50");
+    expect(form.queryByLabelText(adminPaymentsPresentation("en").refundScope)).toBeNull();
+    fireEvent.click(form.getByRole("button", { name: w.refund }));
+    expect(run.mock.calls[0]![1]).not.toHaveProperty("package_return_line");
+    await saved();
+  });
+  it("does not let an administrator guess between identical package labels", () => {
+    const data = bundle("choose", true);
+    data.orders[0].package_summary!.items.push({
+      name: "Business",
+      names: {},
+      term: "month",
+      cancelled: false,
+    });
+    data.orders[0].package_refund!.lines[1].price_minor = 20000;
+    data.orders[0].package_refund!.lines.push({
+      id: "00000000-0000-4000-8000-000000000006",
+      name: "Business",
+      term: "month",
+      price_minor: 12000,
+      returned_minor: 0,
+    });
+    const { w, form, fill } = setup("en", data);
+    const p = adminPaymentsPresentation("en");
+    fill(key, "180");
+    expect(form.getByText(p.refundAmbiguous)).toBeInTheDocument();
+    expect(within(form.getByLabelText(p.refundScope)).getAllByRole("option")).toHaveLength(2);
+    expect(form.getByRole("button", { name: w.refund })).toBeDisabled();
+  });
+});

@@ -273,6 +273,17 @@ export interface PackageOrderItem {
   cancelled: boolean;
 }
 export interface Order extends Quote {
+  /** Present only for a verified administrator reviewing a paid multi-package transfer. */
+  package_refund?: {
+    mode: "choose" | "general" | "line";
+    lines: {
+      id: string;
+      name: string;
+      term: PackageOrderItem["term"];
+      price_minor: number;
+      returned_minor: number;
+    }[];
+  };
   package_summary?: {
     items: PackageOrderItem[];
     paid_minor: number;
