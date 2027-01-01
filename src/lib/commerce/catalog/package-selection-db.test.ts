@@ -5,7 +5,8 @@ import {
   runMeteredQuestion,
 } from "../../../../supabase/functions/assistant-runtime/question-metering";
 import { curriculumQuestionRpc } from "../../billing/curriculum-question-rpc";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { parseCommand } from "../contracts";
 import { readFileSync } from "node:fs";
 import { beforeAll, afterAll, describe, it, expect, vi } from "vitest";
 import { cardInstallation, withdrawCardExecution } from "./package-cards.fixture";
@@ -5159,6 +5160,262 @@ FROM billing.package_editor_events WHERE package_id=$1 AND revision=2`,
             { order_id: paid.order, amount: 15000 },
           ]);
         }
+      }),
+    20000,
+  );
+
+  // One in-memory database per suite. No transfer, file upload or gateway request.
+  const transferFixture = async () => {
+    await db.exec(read("month_order"));
+    await db.exec(read("month_refunds"));
+    await db.exec(read("quote_route"));
+    await db.exec(read("stripe_risk"));
+    await db.query(read("account_manage"));
+    await db.exec(read("receipt_review"));
+    await db.exec(`GRANT EXECUTE ON FUNCTION public.package_transfer_order(uuid,text,uuid,jsonb) TO authenticated;
+      UPDATE billing.package_order_control SET enabled=true;
+      UPDATE billing.commerce_methods SET enabled=true,destination='synthetic',instructions='fixture' WHERE code='instapay'`);
+    const act = async (who: string) => {
+      await db.query(
+        "SELECT set_config('request.jwt.claim.sub',$1,true),set_config('request.jwt.claim.role','authenticated',true),set_config('request.jwt.claim.aal',$2,true)",
+        [who, who === admin ? "aal2" : "aal1"],
+      );
+      await db.exec("SET LOCAL ROLE authenticated");
+    };
+    const command = async (action: string, data: Record<string, unknown>) => {
+      const parsed = parseCommand({ action, data });
+      await act(admin);
+      const { rows } = await db.query<{ id: string }>(
+        "SELECT public.commerce_command($1,$2::jsonb)->>'id' AS id",
+        [parsed.action, JSON.stringify(parsed.data)],
+      );
+      await db.exec("RESET ROLE");
+      expect(rows[0].id).toBeTruthy();
+      return rows[0].id;
+    };
+    const fund = async (quoteId: string, amount: number) => {
+      await act(user);
+      const order = (
+        await db.query<{ id: string }>(
+          "SELECT public.package_transfer_order($1,'instapay',$2) AS id",
+          [quoteId, randomUUID()],
+        )
+      ).rows[0].id;
+      await db.exec("RESET ROLE");
+      expect(
+        await asService("SELECT public.commerce_receipt($1,'authorize',$2::jsonb)->>'id' AS v", [
+          user,
+          JSON.stringify({ order_id: order }),
+        ]),
+      ).toBe(order);
+      const receipt = randomUUID();
+      const evidence = {
+        order_id: order,
+        id: receipt,
+        storage_path: order + "/" + receipt,
+        mime: "image/png",
+        size_bytes: 1024,
+        digest: createHash("sha256").update(receipt).digest("hex"),
+      };
+      expect(
+        await asService("SELECT public.commerce_receipt($1,'attach',$2::jsonb)->>'id' AS v", [
+          user,
+          JSON.stringify(evidence),
+        ]),
+      ).toBe(receipt);
+      const {
+        rows: [{ version }],
+      } = await db.query<{ version: number }>(
+        "SELECT review_version AS version FROM billing.commerce_orders WHERE id=$1",
+        [order],
+      );
+      const payment = await command("confirm", {
+        key: randomUUID(),
+        transaction_reference: randomUUID(),
+        funds_verified: true,
+        method: "instapay",
+        currency: "EGP",
+        amount_minor: amount,
+        received_at: new Date().toISOString(),
+        allocations: [{ order_id: order, amount_minor: amount, review_version: version }],
+      });
+      return { order, payment };
+    };
+    return { act, command, fund };
+  };
+
+  it(
+    "retains both purchased courses when a personal path rename fails and accepts a retry",
+    () =>
+      isolated(async () => {
+        const { act, fund } = await transferFixture();
+        const session = quotationsForSession(db, { buyer: user, market: "EG", recipients: [user] });
+        const { quoteId, view } = await session.prepare([
+          await seed([], [car]),
+          await seed([], [tech]),
+        ]);
+        if (!quoteId || !view.ok) throw new Error("Missing course pair");
+        expect(view.totalMinor).toBe(14000);
+        const { order } = await fund(quoteId, 14000);
+        const snapshot = async () =>
+          (
+            await db.query(
+              "SELECT o.id,o.review_status,o.final_minor,a.source_line,a.evidence_id,a.activated_at FROM billing.commerce_orders o JOIN billing.package_activations a ON a.selection_id=o.package_selection_id WHERE o.user_id=$1 ORDER BY a.source_line",
+              [user],
+            )
+          ).rows;
+        const purchased = await snapshot();
+        expect(purchased).toHaveLength(2);
+        const rights = await periods();
+        expect(rights.map((r) => r.scope_key).sort()).toEqual([car, tech].sort());
+        const readAccount = async () => {
+          await act(user);
+          const { rows } = await db.query<{ payload: unknown }>(
+            `SELECT public.package_account_manage('{"action":"read"}'::jsonb) AS payload`,
+          );
+          await db.exec("RESET ROLE");
+          return managedAccountView(rows[0].payload, user, "ar-EG").groups[0].items;
+        };
+        const items = await readAccount();
+        const item = items[0];
+        if (!item.active) throw new Error("Missing paid course");
+        expect(items.map((i) => (i.active ? i.path : undefined))).toEqual([null, null]);
+        const rename = async (title: string) => {
+          await act(user);
+          const result = await db.query("SELECT public.package_account_manage($1::jsonb)", [
+            JSON.stringify({ action: "rename", ref: item.ref, title, expectedPath: null }),
+          ]);
+          await db.exec("RESET ROLE");
+          return result;
+        };
+        await expect(isolated(() => rename("م".repeat(49)))).rejects.toThrow("PATH_UNAVAILABLE");
+        expect((await readAccount()).map((i) => (i.active ? i.path : undefined))).toEqual([
+          null,
+          null,
+        ]);
+        expect(await periods()).toEqual(rights);
+        expect(await snapshot()).toEqual(purchased);
+        await rename("مساري");
+        expect((await readAccount()).map((i) => (i.active ? i.path : undefined))).toEqual([
+          "مساري",
+          "مساري",
+        ]);
+        expect(await periods()).toEqual(rights);
+        expect(await snapshot()).toEqual(purchased);
+        expect(
+          (await db.query("SELECT id FROM billing.commerce_orders WHERE user_id=$1", [user])).rows,
+        ).toEqual([{ id: order }]);
+      }),
+    20000,
+  );
+
+  it(
+    "returns only the named paid line of a joint transfer for two children",
+    () =>
+      isolated(async () => {
+        const { command, fund } = await transferFixture();
+        const first = await setupChild(db, user);
+        const second = (
+          await db.query<{ id: string }>(
+            "SELECT public.kids_parent_create_consented_profile('Second','level-1',id,true) AS id FROM public.kids_consent_policies WHERE country_code='EG' AND version='synthetic'",
+          )
+        ).rows[0].id;
+        const { notice, rows } = await allowAssistant(db, first);
+        await db.query("SELECT public.kids_parent_accept_ai_consent($1,$2,'en',$3,$4,true)", [
+          second,
+          notice,
+          rows[0].hash,
+          randomUUID(),
+        ]);
+        const make = async (id: string, rate: typeof price) => ({
+          ...(await seed([], ["curriculum:kids:K-ONE"], "schedule", [rate])),
+          beneficiaryId: id,
+        });
+        const choices = [
+          await make(first, price),
+          await make(second, packagePrice("EGP", "year", "900")),
+        ];
+        const session = quotationsForSession(db, {
+          buyer: user,
+          recipients: [user, first, second],
+          market: "EG",
+        });
+        const { quoteId, view } = await session.prepare(choices);
+        if (!quoteId || !view.ok) throw new Error("Missing siblings");
+        expect(view.totalMinor).toBe(110000);
+        const open = (id: string) => canRead(user, id, "kids", "K-ONE");
+        const pools = (id: string) => questionSources(user, id, "kids", "K-ONE");
+        expect(await open(first)).toBe(false);
+        expect(await open(second)).toBe(false);
+        const { order, payment } = await fund(quoteId, 110000);
+        expect(await open(first)).toBe(true);
+        expect(await open(second)).toBe(true);
+        const childLine = (
+          await db.query<{ line: string }>(
+            "SELECT source_line AS line FROM billing.package_chosen_terms WHERE selection_id=$1 AND beneficiary=$2",
+            [quoteId, first],
+          )
+        ).rows[0].line;
+        const id = randomUUID();
+        expect(await hold(id, "kids", "K-ONE", "first", second)).toMatchObject({ allowed: true });
+        await simulateAnswer(id);
+        expect(await settle(id)).toMatchObject({ charged_units: 1 });
+        const paid = await periods(user, first);
+        const preserved = await periods(user, second);
+        const available = await pools(second);
+        expect(available).toMatchObject([{ origin: "package", remaining: 19 }]);
+        const check = async () => {
+          expect(await open(second)).toBe(true);
+          expect(await periods(user, second)).toEqual(preserved);
+          expect(await pools(second)).toEqual(available);
+          expect(
+            (
+              await db.query("SELECT review_status FROM billing.commerce_orders WHERE id=$1", [
+                order,
+              ])
+            ).rows,
+          ).toEqual([{ review_status: "confirmed" }]);
+        };
+        const request = (amount: number) => ({
+          payment_id: payment,
+          order_id: order,
+          amount_minor: amount,
+          reference: randomUUID(),
+          reason: "Synthetic return",
+          revoke_access: true,
+          package_return_line: childLine,
+          funds_verified: true,
+          key: randomUUID(),
+        });
+        const returned = async () =>
+          (
+            await db.query(
+              "SELECT source_line FROM billing.package_returned_lines WHERE order_id=$1",
+              [order],
+            )
+          ).rows;
+        await command("refund", request(5000));
+        expect(await returned()).toEqual([]);
+        expect(await open(first)).toBe(true);
+        expect(await periods(user, first)).toEqual(paid);
+        expect(await pools(first)).toMatchObject([{ remaining: 20 }]);
+        await check();
+        const rest = request(15000);
+        const result = await command("refund", rest);
+        expect(await command("refund", rest)).toBe(result);
+        expect(await returned()).toEqual([{ source_line: childLine }]);
+        expect(await open(first)).toBe(false);
+        expect(await periods(user, first)).toEqual([]);
+        expect(await pools(first)).toEqual([]);
+        await check();
+        expect(
+          (
+            await db.query(
+              "SELECT count(*)::int AS n,sum(amount_minor)::int AS total FROM billing.commerce_refunds WHERE order_id=$1",
+              [order],
+            )
+          ).rows,
+        ).toEqual([{ n: 2, total: 20000 }]);
       }),
     20000,
   );
