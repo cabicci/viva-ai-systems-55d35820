@@ -2165,19 +2165,59 @@ FROM billing.package_editor_events WHERE package_id=$1 AND revision=2`,
               (p) => p.scope_key === "questions:assistant",
             );
             expect(unaffected).toHaveLength(1);
-
-            expect(
-              await asService(
-                "SELECT public.package_stripe_adjust($1,$2,'cs_live_terms','evt_termsReturn','pi_terms','ch_terms',$3,'EGP',$4,$5::jsonb) AS v",
+            const adjustTerms = (
+              event: string,
+              state: "refund" | "open" | "lost",
+              amount: number = price,
+            ) =>
+              asService(
+                "SELECT public.package_stripe_adjust($1,$2,'cs_live_terms',$3,'pi_terms','ch_terms',$4,'EGP',$5,$6::jsonb) AS v",
                 [
                   user,
                   order,
+                  event,
                   price,
                   settledAt,
-                  JSON.stringify([{ id: "re_terms", state: "refund", amount: price }]),
+                  JSON.stringify([
+                    {
+                      id: state === "refund" ? "re_terms" : "dp_terms",
+                      state,
+                      amount,
+                    },
+                  ]),
                 ],
-              ),
-            ).toBe("recorded");
+              );
+            const ownDefinition = async () =>
+              (
+                await db.query(
+                  "SELECT pg_get_functiondef(oid) AS body,proacl::text AS acl FROM pg_proc WHERE oid='billing.package_owned(uuid,uuid,text)'::regprocedure",
+                )
+              ).rows;
+            const earlier = await ownDefinition();
+            // Reproduce the historical mismatch, then discard this test transaction.
+            await isolated(async () => {
+              expect(await adjustTerms("evt_baseline", "refund")).toBe("recorded");
+              expect(await canRead()).toBe(false);
+              await expect(review([course])).rejects.toThrow("already_owned");
+            });
+            await db.exec(read("returned_ownership"));
+            await db.exec(read("returned_ownership.rollback"));
+            expect(await ownDefinition()).toEqual(earlier);
+            await db.exec(read("returned_ownership"));
+            await expect(review([course])).rejects.toThrow("already_owned");
+            await isolated(async () => {
+              expect(await adjustTerms("evt_partial", "refund", 100)).toBe("recorded");
+              expect(await canRead()).toBe(true);
+              await expect(review([course])).rejects.toThrow("already_owned");
+            });
+            await isolated(async () => {
+              expect(await adjustTerms("evt_open", "open")).toBe("recorded");
+              expect(await canRead()).toBe(false);
+              await expect(review([course])).rejects.toThrow("already_owned");
+              expect(await adjustTerms("evt_lost", "lost")).toBe("recorded");
+              expect((await review([course])).totalMinor).toBe(7000);
+            });
+            expect(await adjustTerms("evt_termsReturn", "refund")).toBe("recorded");
             expect(await periods()).toEqual(unaffected);
             expect(await canRead()).toBe(false);
             expect(await aiSource()).toEqual([]);
@@ -2191,6 +2231,28 @@ FROM billing.package_editor_events WHERE package_id=$1 AND revision=2`,
             expect(await standalone()).toMatchObject([
               { source_key: separate[0].source_key, remaining: 19 },
             ]);
+            expect(await charged()).toEqual(history);
+            // An independent lifetime purchase is still a valid reason to block duplicate billing.
+            await isolated(async () => {
+              await db.query(
+                "INSERT INTO billing.commercial_purchases(user_id,kind,area,course,wallet_scope,amount_minor,currency,request_id,parameters,paid_at,state) VALUES($1,'lifetime_course','academic','AC-FUTURE','account',0,'EGP',$2,'{}',now(),'fulfilled')",
+                [user, randomUUID()],
+              );
+              await expect(review([course])).rejects.toThrow("already_owned");
+            });
+            const again = await review([course]);
+            expect(again.totalMinor).toBe(7000);
+            const newSelection = randomUUID();
+            expect(await accept(newSelection, confirmedTerms(again))).toBe(7000);
+            await activate(newSelection);
+            expect(await canRead()).toBe(true);
+            expect(await adjustTerms("evt_replay", "refund")).toBe("recorded");
+            expect(await canRead()).toBe(true);
+            expect((await periods()).filter((p) => p.scope_key === car)).toHaveLength(1);
+            await expect(review([course])).rejects.toThrow("already_owned");
+            await expect(
+              isolated(() => accept(randomUUID(), confirmedTerms(again))),
+            ).rejects.toThrow("ALREADY_OWNED");
             expect(await charged()).toEqual(history);
           });
         }
