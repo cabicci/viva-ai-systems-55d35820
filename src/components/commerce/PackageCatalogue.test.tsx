@@ -29,6 +29,7 @@ vi.mock("@/lib/commerce/purchase-policy", () => ({
   },
 }));
 const accountCalls = vi.hoisted(() => ({
+  confirmPackageCountry: vi.fn(),
   readPackageOffers: vi.fn(),
   reviewPackageOffers: vi.fn(),
   preparePackageOffers: vi.fn(),
@@ -48,14 +49,17 @@ it("distinguishes a failed account read from a market with no offers and only re
   const buyer = randomUUID();
   accountCalls.readPackageOffers
     .mockRejectedValueOnce(new Error("unavailable"))
-    .mockResolvedValueOnce({ principal: buyer, source: { rows: [] } });
+    .mockResolvedValueOnce({ principal: buyer, buyerCountry: "FR", source: { rows: [] } });
   try {
     const ui = render(<PersonalOffers buyer={buyer} fallback={<span>Public prices</span>} />);
     await ui.findByText(getUiString("en", "plans.catalogue.personalFailed"));
+    expect(ui.queryByRole("combobox")).toBeNull();
     expect(ui.getByText("Public prices")).toBeTruthy();
     expect(accountCalls.readPackageOffers).toHaveBeenCalledTimes(1);
     fireEvent.click(ui.getByRole("button", { name: getUiString("en", "plans.catalogue.retry") }));
     await ui.findByText(getUiString("en", "plans.catalogue.noMarketOffers"));
+    expect(ui.getByText("France")).toBeTruthy();
+    expect(accountCalls.confirmPackageCountry).not.toHaveBeenCalled();
     expect(accountCalls.readPackageOffers).toHaveBeenCalledTimes(2);
     expect(accountCalls.preparePackageOffers).not.toHaveBeenCalled();
     expect(ui.queryByRole("button")).toBeNull();
@@ -304,6 +308,7 @@ it.each([
   );
   accountCalls.readPackageOffers.mockResolvedValue({
     principal: buyer,
+    buyerCountry: "EG",
     recipients: [{ id: buyer, name: "Student" }],
     snapshot: "current",
     methods,
@@ -318,6 +323,8 @@ it.each([
   try {
     const ui = render(<PersonalOffers buyer={buyer} fallback={null} />);
     const plan = await ui.findByRole("article", { name: draft.name });
+    expect(ui.getByText("Egypt")).toBeTruthy();
+    expect(accountCalls.confirmPackageCountry).not.toHaveBeenCalled();
     const pause = getUiString("en", "plans.catalogue.paused");
     const unavailable = getUiString("en", "pricing.checkout.error");
     expect(!!ui.queryByText(pause)).toBe(paused);

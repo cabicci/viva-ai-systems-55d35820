@@ -2219,6 +2219,38 @@ async function installAccountReader(doc: string) {
 }
 
 // Only for the isolated native fixture. No EXECUTE grants to client roles.
+// A second confirmation started before the first commits must see the winner.
+// These sessions are confined to the same disposable PostgreSQL service.
+async function countryContention(buyer: string, begin: (sql: Sql) => Promise<number>) {
+  await observer
+    .unsafe(readFileSync("drizzle/proposed/package_buyer_country.sql", "utf8"))
+    .simple();
+  async function confirm(sql: Sql, code: string) {
+    await sql`SELECT set_config('request.jwt.claim.role','service_role',true)`;
+    await sql`SET LOCAL ROLE service_role`;
+    const [row] =
+      await sql`SELECT public.package_buyer_country(${buyer}::uuid,${code}::text) AS country`;
+    return row.country as string;
+  }
+  let pending: Promise<string> | undefined;
+  try {
+    const [first, second] = await Promise.all([begin(leader), begin(follower)]);
+    expect(await confirm(leader, "EG")).toBe("EG");
+    pending = confirm(follower, "SA").catch(() => "failed");
+    expect(await workerBlocked(first, second, 5000)).toBe(true);
+    await leader`COMMIT`;
+    expect(await pending).toBe("EG");
+    await follower`COMMIT`;
+    const rows =
+      await observer`SELECT country FROM billing.package_buyer_countries WHERE buyer=${buyer}`;
+    expect(rows.map((r) => r.country)).toEqual(["EG"]);
+  } finally {
+    await leader`ROLLBACK`;
+    await pending;
+    await follower`ROLLBACK`;
+  }
+}
+
 async function cardContention(pkg: string, begin: (sql: Sql) => Promise<number>) {
   const fixture = async (
     name: "discounts" | "checkout" | "checkout.rollback" | "discounts.rollback" | "month_order",
@@ -2833,6 +2865,7 @@ suite("Native monthly transfer serialization", () => {
           await Promise.all([leader`ROLLBACK`, follower`ROLLBACK`]);
         }
         await cardContention(pkg, beginSession);
+        await countryContention(buyer, beginSession);
       }),
     30000,
   );

@@ -5,6 +5,7 @@ import { Input } from "@/components/ui/input";
 import { PasswordInput } from "@/components/auth/PasswordInput";
 import { passwordCopy } from "@/components/auth/password-copy";
 import { Label } from "@/components/ui/label";
+import { ResidenceCountry } from "@/components/ResidenceCountry";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
 import { authFailureKey } from "@/lib/auth-failure-key";
@@ -50,6 +51,7 @@ function SignupPage() {
   const [email, setEmail] = useState(search.email ?? "");
   const [password, setPassword] = useState("");
   const [fullName, setFullName] = useState("");
+  const [country, setCountry] = useState("");
   const [offerEmails, setOfferEmails] = useState(false);
   const [loading, setLoading] = useState(false);
   const submitting = useRef(false);
@@ -86,6 +88,7 @@ function SignupPage() {
           data: {
             full_name: fullName.trim(),
             preferred_locale: locale,
+            ...(country ? { signup_country: country } : {}),
             ...(offerEmails ? { offer_email_consent: "signup-offer-email-v1" } : {}),
           },
         },
@@ -169,6 +172,12 @@ function SignupPage() {
               minLength={6}
             />
           </div>
+          <ResidenceCountry
+            label={t("auth.signup.country")}
+            value={country}
+            onChange={setCountry}
+            disabled={loading}
+          />
           <label className="flex min-h-11 items-start gap-2 text-sm">
             <input
               className="mt-1"
