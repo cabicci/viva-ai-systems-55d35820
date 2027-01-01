@@ -1,5 +1,6 @@
 import { isTransfer } from "@/lib/commerce/payment-catalog";
 import { packageOrderName } from "@/lib/commerce/package-order-label";
+import { CairoInstant } from "@/components/commerce/PackageDates";
 import { PackageOrderSummary } from "@/components/commerce/PackageOrderSummary";
 import { guardPaymentLink, parsePaymentSearch } from "@/lib/commerce/payment-links";
 import { createFileRoute, Link } from "@tanstack/react-router";
@@ -362,6 +363,12 @@ function Payments() {
                 o.review_status,
               ) && (
                 <>
+                  {o.package === "catalogue" && Number.isFinite(Date.parse(o.expires_at)) && (
+                    <p className="text-sm font-medium">
+                      {t("payments.receiptDeadline")} ·{" "}
+                      <CairoInstant ms={Date.parse(o.expires_at)} /> · {t("plans.catalogue.clock")}
+                    </p>
+                  )}
                   <p className="whitespace-pre-wrap">
                     {paymentInstructions(o.instructions_snapshot, locale)}
                   </p>

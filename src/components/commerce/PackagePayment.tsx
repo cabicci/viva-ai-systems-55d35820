@@ -219,8 +219,8 @@ export function PackagePayment({
             })}
           <PriceTotal result={saved.view} />
           <p className="text-sm">
-            {w.paymentExpiry} · <CairoInstant ms={saved.expiresAtMs} /> ·{" "}
-            {getUiString(locale, "plans.catalogue.clock")}
+            {getUiString(locale, "plans.catalogue.quoteExpiry")} ·{" "}
+            <CairoInstant ms={saved.expiresAtMs} /> · {getUiString(locale, "plans.catalogue.clock")}
           </p>
           <fieldset disabled={busy || attempted}>
             <legend className="font-semibold">{w.methods}</legend>

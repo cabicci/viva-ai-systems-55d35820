@@ -259,13 +259,25 @@ it("does not guess the version when a transfer was read without it", () => {
   expect(screen.getByRole("button", { name: commerceCopy("en").cancel })).toBeDisabled();
 });
 
-it.each(["stripe", "bank"])("only requests a receipt for a pending transfer (%s)", (method) => {
-  confirmedOrder({ package: "catalogue", review_status: "pending", method });
+it.each(["stripe", "bank", "instapay"])("receipt deadline for %s", (method) => {
+  confirmedOrder({
+    package: "catalogue",
+    review_status: "pending",
+    method,
+    expires_at: "2028-01-01T23:12:00Z",
+  });
   setup();
   expect(screen.getByText("SAMPLE-MONTH")).toBeInTheDocument();
   expect(!!screen.queryByText(/Awaiting card payment confirmation/)).toBe(method === "stripe");
-  expect(!!screen.queryByText("Transfer upload")).toBe(method === "bank");
-  expect(!!screen.queryByText("Test instructions")).toBe(method === "bank");
+  const transfer = method === "bank" || method === "instapay";
+  expect(!!screen.queryByText("Transfer upload")).toBe(transfer);
+  expect(!!screen.queryByText("Test instructions")).toBe(transfer);
+  const deadline = screen.queryByText(/Receipt upload deadline/);
+  if (transfer) {
+    expect(deadline).toHaveTextContent("Cairo time");
+    expect(deadline?.querySelector("time")).toHaveAttribute("datetime", "2028-01-01T23:12:00.000Z");
+    expect(deadline?.querySelector("time")).toHaveTextContent(/^2 Jan 2028, 0?1:12$/);
+  } else expect(deadline).toBeNull();
   expect(state.command).not.toHaveBeenCalled();
 });
 
