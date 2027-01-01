@@ -408,7 +408,10 @@ it("keeps an uncertain allocation key, then rotates it for an intentional equal 
   data.orders = [{ ...a, review_version: 4, review_status: "confirmed" }];
   data.allocations = [{ order_id: a.id, payment_id: "pay", amount_minor: 9000 }];
   s.rerender(false);
-  expect(form.getByRole("status").textContent).toBe(s.w.paymentRecorded);
+  const statuses = form.getAllByRole("status").map((el) => el.textContent);
+  expect(statuses).toContain(s.w.paymentRecorded);
+  expect(statuses).toContain(s.p.noEligible);
+  expect(form.queryByText(s.w.partialPaymentRecorded)).toBeNull();
 });
 
 it("never silently drops an order from a group or allocates to an unversioned package", async () => {
