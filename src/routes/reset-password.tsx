@@ -1,6 +1,8 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { MIN_PASSWORD_LENGTH, passwordChecks } from "@/components/auth/password-policy";
+import { PasswordRequirements } from "@/components/auth/PasswordRequirements";
 import { PasswordInput } from "@/components/auth/PasswordInput";
 import { passwordCopy } from "@/components/auth/password-copy";
 import { Label } from "@/components/ui/label";
@@ -39,6 +41,7 @@ function ResetPasswordPage() {
   const search = parseRecoveryIntentSearch({ ...rawSearch, locale: rawSearch.locale ?? locale });
   const navigate = useNavigate();
   const [password, setPassword] = useState("");
+  const checks = passwordChecks(password);
   const [confirm, setConfirm] = useState("");
   const [mismatch, setMismatch] = useState(false);
   const submitting = useRef(false);
@@ -70,7 +73,8 @@ function ResetPasswordPage() {
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (submitting.current) return;
-    if (password.length < 6) return toast.error(t("auth.reset.toast.passwordShort"));
+    if (!checks.length) return toast.error(t("auth.reset.toast.passwordShort"));
+    if (!Object.values(checks).every(Boolean)) return toast.error(t("auth.error.weak"));
     if (password !== confirm) {
       setMismatch(true);
       return;
@@ -133,6 +137,8 @@ function ResetPasswordPage() {
             <Label htmlFor="reset-password">{t("auth.field.passwordNew")}</Label>
             <PasswordInput
               id="reset-password"
+              aria-describedby="reset-password-rules"
+              minLength={MIN_PASSWORD_LENGTH}
               autoComplete="new-password"
               showLabel={labels.showNew}
               hideLabel={labels.hideNew}
@@ -144,6 +150,7 @@ function ResetPasswordPage() {
               }}
               required
             />
+            <PasswordRequirements id="reset-password-rules" locale={locale} checks={checks} />
           </div>
           <div className="space-y-2">
             <Label htmlFor="reset-password-confirm">{t("auth.field.passwordConfirm")}</Label>

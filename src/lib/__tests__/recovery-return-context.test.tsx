@@ -145,12 +145,23 @@ it("only the explicit recovery submission calls the mocked email API and retains
   );
   expect(Object.fromEntries(url.searchParams)).toEqual({ locale: "en", returnTo: lesson });
 });
+it("checks the new password before calling the recovery service", async () => {
+  const { container } = page("/reset-password");
+  const send = await screen.findByRole("button", { name: "auth.reset.submit" });
+  const fields = container.querySelectorAll('input[type="password"]');
+  expect(fields[0]).toHaveAccessibleDescription(/At least 8 characters/);
+  expect(fields[1]).not.toHaveAttribute("aria-describedby");
+  for (const field of fields) fireEvent.change(field, { target: { value: "MissingDigits!" } });
+  fireEvent.submit(send.closest("form")!);
+  expect(state.update).not.toHaveBeenCalled();
+  expect(toast.error).toHaveBeenCalledWith("auth.error.weak");
+});
 it("returns to the shared validated lesson only after a successful mocked password update", async () => {
   const { container } = page("/reset-password");
   await screen.findByRole("button", { name: "auth.reset.submit" });
   expect(state.update).not.toHaveBeenCalled();
   const fields = container.querySelectorAll('input[type="password"]');
-  for (const field of fields) fireEvent.change(field, { target: { value: "synthetic-only" } });
+  for (const field of fields) fireEvent.change(field, { target: { value: "Sample-Only1!" } });
   fireEvent.submit(screen.getByRole("button", { name: "auth.reset.submit" }).closest("form")!);
   await waitFor(() =>
     expect(state.navigate).toHaveBeenCalledWith(authReturnNavigation(state.search)),
@@ -162,7 +173,7 @@ it("does not navigate when the mocked password update fails", async () => {
   const { container } = page("/reset-password");
   await screen.findByRole("button", { name: "auth.reset.submit" });
   for (const field of container.querySelectorAll('input[type="password"]'))
-    fireEvent.change(field, { target: { value: "synthetic-only" } });
+    fireEvent.change(field, { target: { value: "Sample-Only1!" } });
   fireEvent.submit(screen.getByRole("button", { name: "auth.reset.submit" }).closest("form")!);
   await waitFor(() => expect(toast.error).toHaveBeenCalledWith("auth.reset.error.failed"));
   expect(state.update).toHaveBeenCalledTimes(1);
@@ -172,8 +183,8 @@ it("does not navigate when the mocked password update fails", async () => {
 });
 
 it.each([
-  { edited: "confirmation", index: 1, final: "synthetic-only" },
-  { edited: "new password", index: 0, final: "different-only" },
+  { edited: "confirmation", index: 1, final: "Sample-Only1!" },
+  { edited: "new password", index: 0, final: "Other-Only2!" },
 ])("keeps a mismatch inline until the $edited is corrected, then updates once", async (row) => {
   const { container } = page("/reset-password");
   const send = await screen.findByRole("button", { name: "auth.reset.submit" });
@@ -183,8 +194,8 @@ it.each([
   expect(fields).toHaveLength(2);
   for (const field of fields) expect(field.getAttribute("autocomplete")).toBe("new-password");
 
-  fireEvent.change(fields[0], { target: { value: "synthetic-only" } });
-  fireEvent.change(fields[1], { target: { value: "different-only" } });
+  fireEvent.change(fields[0], { target: { value: "Sample-Only1!" } });
+  fireEvent.change(fields[1], { target: { value: "Other-Only2!" } });
   fireEvent.click(screen.getByRole("button", { name: "Show new password" }));
   expect(read().map(([type]) => type)).toEqual(["text", "password"]);
   fireEvent.click(screen.getByRole("button", { name: "Show password confirmation" }));
@@ -196,8 +207,8 @@ it.each([
   expect(fields[1].getAttribute("aria-describedby")).toBe(alert.id);
   expect(fields[1].getAttribute("aria-invalid")).toBe("true");
   expect(read()).toEqual([
-    ["password", "synthetic-only"],
-    ["password", "different-only"],
+    ["password", "Sample-Only1!"],
+    ["password", "Other-Only2!"],
   ]);
   expect(state.update).not.toHaveBeenCalled();
 
@@ -359,14 +370,14 @@ describe("announcement and focus", () => {
 
     const field = document.getElementById("reset-password") as HTMLInputElement;
     act(() => field.focus());
-    fireEvent.change(field, { target: { value: "synthetic-only" } });
+    fireEvent.change(field, { target: { value: "Sample-Only1!" } });
     for (const event of ["PASSWORD_RECOVERY", "SIGNED_IN", "PASSWORD_RECOVERY"]) {
       authChange(event);
       await act(async () => {});
     }
     expect(texts).toEqual([announced]);
     expect(document.getElementById("reset-password")).toBe(field);
-    expect(field.value).toBe("synthetic-only");
+    expect(field.value).toBe("Sample-Only1!");
     expect(document.activeElement).toBe(field);
   });
 
@@ -427,7 +438,7 @@ describe("safe account recovery feedback", () => {
     const button = await screen.findByRole("button", { name: label });
     const form = button.closest("form")!;
     const fields = container.querySelectorAll<HTMLInputElement>("input");
-    const value = flow === "reset" ? "synthetic-only" : "synthetic@example.test";
+    const value = flow === "reset" ? "Sample-Only1!" : "synthetic@example.test";
     for (const field of fields) fireEvent.change(field, { target: { value } });
     return { fields, value, button, form };
   }
@@ -521,7 +532,7 @@ describe("safe account recovery feedback", () => {
     await waitFor(() =>
       expect(toast.error).toHaveBeenLastCalledWith("auth.reset.error.possibleSuccess"),
     );
-    for (const field of fields) fireEvent.change(field, { target: { value: "another-test" } });
+    for (const field of fields) fireEvent.change(field, { target: { value: "Change-Only3!" } });
     fireEvent.submit(form);
     await waitFor(() => expect(toast.error).toHaveBeenLastCalledWith("auth.reset.error.same"));
     expect(state.navigate).not.toHaveBeenCalled();

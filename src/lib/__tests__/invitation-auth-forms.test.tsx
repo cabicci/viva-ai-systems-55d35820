@@ -90,7 +90,7 @@ describe("invited recipient auth forms", () => {
       target: { value: "edited@example.test" },
     });
     fireEvent.change(document.querySelector('input[type="password"]')!, {
-      target: { value: "synthetic-test-only" },
+      target: { value: "Example-Only1!" },
     });
     fireEvent.submit(screen.getByRole("button", { name: "auth.signup.submit" }).closest("form")!);
     await waitFor(() =>
