@@ -19,7 +19,7 @@ async function setup() {
       userId: crypto.randomUUID(),
       sessionId: crypto.randomUUID(),
       token: "native-private-session",
-      admin: false,
+      admin: true,
       expires: Math.floor(Date.now() / 1000) + 600,
     };
   await store.create(
@@ -79,6 +79,22 @@ describe("MCP HTTP protocol with the official client", () => {
       await client.close();
     }
   }, 30000);
+  it("retains owner revocation after loss of admin verification", async () => {
+    const f = await setup();
+    f.user.admin = false;
+    const res = await f.handler(
+      new Request(f.config.origin + "/api/mcp/consent", {
+        method: "POST",
+        headers: {
+          Origin: f.config.origin,
+          Authorization: "Bearer " + f.user.token,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ kind: "revoke", id: f.key, approve: true }),
+      }),
+    );
+    expect(await res.json()).toEqual({ revoked: true });
+  });
   it("rejects origin attacks, tokens in query and missing bearer with metadata challenge", async () => {
     const f = await setup();
     expect(

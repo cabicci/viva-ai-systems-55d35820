@@ -23,6 +23,11 @@ describe("MCP connection guide", () => {
     expect(screen.getByText(MCP_CONNECTION_URL)).toBeVisible();
     expect(guide.textContent).toContain("OAuth Redirect URI");
     expect(guide.textContent).toContain("YOUR_CLIENT_ID");
+    expect(guide.textContent).toContain(
+      locale === "en" ? "two-step verification" : "التحقق بخطوتين",
+    );
+    expect(guide.textContent).toContain(locale === "en" ? "same admin account" : "حساب الإدارة");
+    expect(guide.textContent).toContain("QR");
     expect(fetch).not.toHaveBeenCalled();
   });
 

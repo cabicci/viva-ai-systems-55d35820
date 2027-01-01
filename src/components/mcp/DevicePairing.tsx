@@ -1,15 +1,25 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { QRCodeSVG } from "qrcode.react";
+import { supabase } from "@/integrations/supabase/client";
 import { ConnectionManager } from "./ConnectionManager";
 
+const adminRequired =
+  "سجّل الدخول بنفس حساب الإدارة على الكمبيوتر والموبايل وأكمل التحقق بخطوتين قبل الربط.";
 const expired = "انتهت صلاحية الطلب. افتح طلب ربط جديد من Codex.";
 type Pair = { url: string; match: string; expiresAt: string };
 async function device(requestId: string, action: "start" | "poll", signal: AbortSignal) {
+  const {
+    data: { session },
+  } = await supabase.auth.getSession();
+  if (!session) return { status: 401, data: null };
   const response = await fetch("/api/mcp/device", {
     method: "POST",
     cache: "no-store",
     signal,
-    headers: { "Content-Type": "application/json" },
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: "Bearer " + session.access_token,
+    },
     body: JSON.stringify({ action, requestId }),
   });
   return { status: response.status, data: await response.json() };
@@ -27,7 +37,13 @@ export function DesktopPairing({ request }: { request: string }) {
       const first = await device(request, "start", controller.signal);
       if (controller.signal.aborted) return;
       if (first.status !== 200) {
-        setError(first.status === 410 ? expired : "تعذّر بدء الربط. أعد المحاولة من الكمبيوتر.");
+        setError(
+          first.status === 401 || first.status === 403
+            ? adminRequired
+            : first.status === 410
+              ? expired
+              : "تعذّر بدء الربط. أعد المحاولة من الكمبيوتر.",
+        );
         return;
       }
       const issued: Pair = first.data;
@@ -40,6 +56,11 @@ export function DesktopPairing({ request }: { request: string }) {
           if (controller.signal.aborted) return;
           if (status === 200 && data.redirect) {
             window.location.assign(data.redirect);
+            return;
+          }
+          if (status === 401 || status === 403) {
+            setPair(null);
+            setError(adminRequired);
             return;
           }
           if (status === 410 || Date.now() >= deadline) {

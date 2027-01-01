@@ -227,9 +227,12 @@ export function createEndpoint(d: Dependencies) {
         `oauth:${request.headers.get("cf-connecting-ip") ?? "unidentified"}`,
       );
       if (!(await d.store.rate(rateKey, null))) throw new McpFailure("MCP_RATE_LIMIT", 429);
+      const nativeToken = /^Bearer (.+)$/.exec(request.headers.get("authorization") ?? "")?.[1];
       if (path === "/api/mcp/device") {
         if (request.headers.get("origin") !== d.config.origin)
           throw new McpFailure("MCP_ORIGIN_REJECTED", 403);
+        if (!nativeToken) throw new McpFailure("invalid_token", 401);
+        const identity = await d.verifyNative(nativeToken);
         const { action, requestId } = z
           .object({
             action: z.enum(["start", "poll"]),
@@ -239,8 +242,8 @@ export function createEndpoint(d: Dependencies) {
           .parse(JSON.parse(await body(request, 1024)));
         return json(
           action === "start"
-            ? await auth.startPairing(requestId)
-            : await auth.pollPairing(requestId),
+            ? await auth.startPairing(requestId, identity)
+            : await auth.pollPairing(requestId, identity),
         );
       }
       if (path.endsWith("/authorize"))
@@ -264,7 +267,6 @@ export function createEndpoint(d: Dependencies) {
           await d.store.revoke("grant", await hash(data.token), entry.owner);
         return json({});
       }
-      const nativeToken = /^Bearer (.+)$/.exec(request.headers.get("authorization") ?? "")?.[1];
       if (!nativeToken) throw new McpFailure("invalid_token", 401);
       const identity = await d.verifyNative(nativeToken);
       if (request.method === "GET") {
@@ -275,17 +277,16 @@ export function createEndpoint(d: Dependencies) {
           const raw = mobile
             ? await auth.openPairing(mobile, request.headers.get("x-mcp-match"))
             : rid!;
-          const r = await auth.request(raw);
+          const r = identity.admin
+            ? await auth.ownedRequest(raw, identity, !mobile)
+            : await auth.request(raw);
           return json({
             kind: "authorization",
             clientName: r.clientName,
             renewable: !!d.renewal && r.client_id === renewableClient,
             scopes: r.scopes,
             expiresAt: r.expiresAt,
-            needsAdminVerification:
-              !identity.admin &&
-              Array.isArray(r.scopes) &&
-              r.scopes.some((scope) => typeof scope === "string" && scope.startsWith("admin:")),
+            needsAdminVerification: !identity.admin,
             resource: r.resource,
           });
         }
@@ -293,6 +294,7 @@ export function createEndpoint(d: Dependencies) {
           const row = await d.store.read("approval", await hash(aid));
           if (!row || row.owner !== identity.userId || row.consumed)
             throw new McpFailure("MCP_APPROVAL_UNAVAILABLE", 404);
+          if (!identity.admin) throw new McpFailure("MCP_ADMIN_MFA_REQUIRED", 403);
           return json({
             kind: "operation",
             title: row.payload.title,
@@ -345,8 +347,7 @@ export function createEndpoint(d: Dependencies) {
       if (!grant || grant.consumed || grant.owner !== identity.userId)
         throw new McpFailure("invalid_token", 401);
       const operation = ops.operations.find((o) => o.id === entry.payload.operation);
-      if (!operation || (operation.scope.startsWith("admin:") && !identity.admin))
-        throw new McpFailure("MCP_ADMIN_MFA_REQUIRED", 403);
+      if (!operation || !identity.admin) throw new McpFailure("MCP_ADMIN_MFA_REQUIRED", 403);
       return json({
         approved: data.approve
           ? await d.store.approve(approvalKey, identity.userId)
