@@ -117,7 +117,10 @@ beforeEach(() => {
   state.claims.mockImplementation(async () => {
     state.trace.push("server:getClaims");
     return state.verified
-      ? { data: { claims: { sub: session.user.id, exp: Math.floor(Date.now() / 1000) + 600 } }, error: null }
+      ? {
+          data: { claims: { sub: session.user.id, exp: Math.floor(Date.now() / 1000) + 600 } },
+          error: null,
+        }
       : { data: null, error: new Error("synthetic invalid identity") };
   });
   state.rpc.mockResolvedValue({ data: null, error: null });

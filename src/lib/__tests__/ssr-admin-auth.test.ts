@@ -87,7 +87,9 @@ describe("access token cookie / header extraction", () => {
     document.cookie = `${ACCESS_TOKEN_COOKIE_NAME}=; Path=/; Max-Age=0`;
     writeAccessTokenCookie(VALID_JWT, Date.now() / 1000 + 600);
     expect(document.cookie).toContain(ACCESS_TOKEN_COOKIE_NAME);
-    expect(accessTokenCookieWriteDirective(VALID_JWT, Date.now() / 1000 + 600)).toContain("SameSite=Lax");
+    expect(accessTokenCookieWriteDirective(VALID_JWT, Date.now() / 1000 + 600)).toContain(
+      "SameSite=Lax",
+    );
     clearAccessTokenCookie();
     expect(parseAccessTokenCookieHeader(document.cookie)).toBeUndefined();
   });
@@ -115,8 +117,12 @@ describe("access token cookie / header extraction", () => {
     const server = Math.floor(Date.now() / 1000);
     const clock = vi.spyOn(Date, "now").mockReturnValue((server + 7200) * 1000);
     try {
-      expect(accessTokenCookieWriteDirective(VALID_JWT, server + 600, 600)).toContain("Max-Age=600");
-      expect(accessTokenCookieWriteDirective(VALID_JWT, server + 5400, 5400)).toContain("Max-Age=3600");
+      expect(accessTokenCookieWriteDirective(VALID_JWT, server + 600, 600)).toContain(
+        "Max-Age=600",
+      );
+      expect(accessTokenCookieWriteDirective(VALID_JWT, server + 5400, 5400)).toContain(
+        "Max-Age=3600",
+      );
       expect(accessTokenCookieWriteDirective(VALID_JWT, server + 600, -1)).toContain("Max-Age=0");
     } finally {
       clock.mockRestore();

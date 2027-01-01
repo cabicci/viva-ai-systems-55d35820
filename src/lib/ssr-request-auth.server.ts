@@ -49,7 +49,13 @@ export async function resolveVerifiedRequestUser(request: Request = getRequest()
 
   const { data, error } = await supabase.auth.getClaims(token);
   const expiry = data?.claims?.exp;
-  if (error || !data?.claims?.sub || typeof expiry !== "number" || !Number.isFinite(expiry) || expiry <= Date.now() / 1000) {
+  if (
+    error ||
+    !data?.claims?.sub ||
+    typeof expiry !== "number" ||
+    !Number.isFinite(expiry) ||
+    expiry <= Date.now() / 1000
+  ) {
     return null;
   }
 

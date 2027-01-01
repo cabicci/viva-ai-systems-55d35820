@@ -20,7 +20,11 @@ export function accessTokenCookieBaseAttributes(): string {
   return `Path=${COOKIE_PATH}; SameSite=${COOKIE_SAME_SITE}`;
 }
 
-export function accessTokenCookieWriteDirective(token: string, expiresAt: number, expiresIn = 0): string {
+export function accessTokenCookieWriteDirective(
+  token: string,
+  expiresAt: number,
+  expiresIn = 0,
+): string {
   const remaining = Math.floor(expiresAt - Date.now() / 1000);
   // A fast device clock can make a freshly issued token appear expired. The
   // SDK lifetime bounds transport only; verified server expiry governs access.
@@ -72,7 +76,11 @@ export function extractAccessTokenFromHeaders(headers: {
 }
 
 /** Mirror only the access token. The server independently enforces expiration. */
-export function writeAccessTokenCookie(token: string, expiresAt?: number, expiresIn?: number): void {
+export function writeAccessTokenCookie(
+  token: string,
+  expiresAt?: number,
+  expiresIn?: number,
+): void {
   if (typeof document === "undefined") return;
   if (!isCompactJwt(token) || !expiresAt || !Number.isFinite(expiresAt) || expiresAt < 0) {
     clearAccessTokenCookie();
@@ -90,7 +98,11 @@ export function clearAccessTokenCookie(): void {
 }
 
 /** Sync cookie to current session access token (or clear when logged out). */
-export function syncAccessTokenCookie(accessToken: string | null | undefined, expiresAt?: number, expiresIn?: number): void {
+export function syncAccessTokenCookie(
+  accessToken: string | null | undefined,
+  expiresAt?: number,
+  expiresIn?: number,
+): void {
   if (accessToken && isCompactJwt(accessToken)) {
     writeAccessTokenCookie(accessToken, expiresAt, expiresIn);
   } else {

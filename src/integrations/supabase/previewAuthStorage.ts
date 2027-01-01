@@ -79,7 +79,7 @@ function safeLocalStorage(): PreviewAuthStorage | undefined {
 
 /** Shared by the editor broker and the SSR cookie. Never infer trust from framing alone. */
 export function trustedEditorPreview() {
-  if (typeof window === 'undefined' || location.protocol !== 'https:') return undefined;
+  if (typeof window === "undefined" || location.protocol !== "https:") return undefined;
   const host = location.hostname;
   const PREVIEW_ZONES = ['lovableproject.com', 'lovableproject-dev.com', 'lovable.app', 'gpt-eng.com', 'gptengineer.run'];
   const onPreviewZone = PREVIEW_ZONES.some((z) => host === z || host.endsWith('.' + z));
@@ -87,9 +87,12 @@ export function trustedEditorPreview() {
   // preview--<name> host can't smuggle another project's id.
   const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
   const projectId = onPreviewZone
-    ? (new RegExp('^(?:id-preview(?:-[a-z0-9]+)?|project)--(' + UUID + ')(?:-dev)?(?=\\.|$)', 'i').exec(host)?.[1]
-        ?? new RegExp('^live--(' + UUID + ')(?:-thr_[a-z0-9]+)?(?=\\.|$)', 'i').exec(host)?.[1]
-        ?? new RegExp('^(' + UUID + ')(?=[.-])', 'i').exec(host)?.[1])
+    ? (new RegExp(
+        "^(?:id-preview(?:-[a-z0-9]+)?|project)--(" + UUID + ")(?:-dev)?(?=\\.|$)",
+        "i",
+      ).exec(host)?.[1] ??
+      new RegExp("^live--(" + UUID + ")(?:-thr_[a-z0-9]+)?(?=\\.|$)", "i").exec(host)?.[1] ??
+      new RegExp("^(" + UUID + ")(?=[.-])", "i").exec(host)?.[1])
     : undefined;
   // lib.dom types window.parent and location.ancestorOrigins as always set, but a
   // detached frame has no parent and not every browser implements ancestorOrigins.
@@ -100,10 +103,18 @@ export function trustedEditorPreview() {
   const dev = host.endsWith('.lovableproject-dev.com') || host.endsWith('.gpt-eng.com');
   let origin = location.ancestorOrigins?.[0];
   if (!origin && document.referrer) {
-    try { origin = new URL(document.referrer).origin; } catch { return undefined; }
+    try {
+      origin = new URL(document.referrer).origin;
+    } catch {
+      return undefined;
+    }
   }
-  if (origin !== 'https://lovable.dev' && origin !== 'https://gptengineer.app' &&
-      !(dev && origin === 'http://localhost:3000')) return undefined;
+  if (
+    origin !== "https://lovable.dev" &&
+    origin !== "https://gptengineer.app" &&
+    !(dev && origin === "http://localhost:3000")
+  )
+    return undefined;
   return { projectId, parentWindow, origin };
 }
 
