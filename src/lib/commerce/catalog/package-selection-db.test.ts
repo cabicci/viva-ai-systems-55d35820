@@ -1732,6 +1732,136 @@ FROM billing.package_editor_events WHERE package_id=$1 AND revision=2`,
     20000,
   );
   it(
+    "requires current child AI consent for a new question pack but preserves orders and adult access",
+    () =>
+      isolated(async () => {
+        await db.exec(read("month_order"));
+        await db.exec(read("quote_route"));
+        await db.exec(read("discounts"));
+        await db.exec(
+          "GRANT EXECUTE ON FUNCTION public.package_quote_snapshot(uuid,text,jsonb,text), public.package_quote_save(uuid,text,uuid,jsonb,bigint) TO service_role",
+        );
+        await db.exec(
+          "UPDATE billing.package_order_control SET enabled=true; UPDATE billing.commerce_methods SET enabled=true,destination='synthetic',instructions='fixture' WHERE code='instapay'",
+        );
+        const child = await setupChild(db, user);
+        const helper = await seed([]);
+        const row = { ...helper, beneficiaryId: child };
+        const issued = cardReceipt.parse(await cardCommand(issueInput(helper)));
+        const code = cardList
+          .parse(await cardCommand({ action: "list" }))
+          .find((c) => c.id === issued.id)!.code;
+        const parent = async () => {
+          await db.query(
+            "SELECT set_config('request.jwt.claim.sub',$1,true),set_config('request.jwt.claim.role','authenticated',true),set_config('request.jwt.claim.aal','aal1',true)",
+            [user],
+          );
+        };
+        const preview = async (id: string | null) =>
+          (
+            await db.query<{ v: { quoteId: string } }>(
+              "SELECT public.package_discount_prepare($1,$2) as v",
+              [code, id],
+            )
+          ).rows[0].v;
+        const lookup = (choices: PackageChoice[]) =>
+          asService("SELECT public.package_quote_snapshot($1,'EG',$2::jsonb,NULL) AS v", [
+            user,
+            JSON.stringify(choices),
+          ]);
+        const result = selectPackages(await catalog(), [row], {
+          ...ctx,
+          authorizedBeneficiaries: [user, child],
+        });
+        if (!result.ok) throw new Error(result.reason);
+        const save = async () => {
+          const q = randomUUID();
+          await asService("SELECT public.package_quote_save($1,'EG',$2,$3::jsonb,20000) AS v", [
+            user,
+            q,
+            JSON.stringify(confirmedTerms(result)),
+          ]);
+          return q;
+        };
+        const send = async (q: string, key: string) => {
+          await parent();
+          return (
+            await db.query<{ id: string }>(
+              "SELECT public.package_transfer_order($1,'instapay',$2) AS id",
+              [q, key],
+            )
+          ).rows[0].id;
+        };
+        // Before: profile consent alone offered a child who cannot ask a question.
+        await parent();
+        expect(await preview(null)).toMatchObject({ children: [{ id: child }] });
+        await db.exec(read("child_questions"));
+        await db.exec(read("child_questions.rollback"));
+        expect(await preview(null)).toMatchObject({ children: [{ id: child }] });
+        await db.exec(read("child_questions"));
+        expect(await preview(null)).toEqual({ kind: "choose", allowSelf: true, children: [] });
+        await expect(isolated(() => preview(child))).rejects.toThrow("INVALID_BENEFICIARY");
+        expect(await preview(user)).toMatchObject({ beneficiaryId: user });
+        expect(await lookup([])).toMatchObject({
+          children: [{ id: child, assistantAllowed: false }],
+        });
+        await expect(lookup([row])).rejects.toThrow("INVALID_BENEFICIARY");
+        await parent();
+        const { event } = await allowAssistant(db, child);
+        const free = await preview(child);
+        expect(free).toMatchObject({ beneficiaryId: child, totalMinor: 0 });
+        expect(await lookup([])).toMatchObject({
+          children: [{ id: child, assistantAllowed: true }],
+        });
+        const saved = await save(),
+          fresh = await save(),
+          request = randomUUID();
+        // A price pinned before withdrawal still has no payment order to recover.
+        await isolated(async () => {
+          await parent();
+          await db.query(
+            "SELECT billing.confirm_package_price($1,$2,'EG',ARRAY[$2::uuid,$3::uuid],$4::jsonb)",
+            [fresh, user, child, JSON.stringify(confirmedTerms(result))],
+          );
+          await db.query("SELECT public.kids_parent_withdraw_ai_consent($1,$2,$3)", [
+            child,
+            event,
+            randomUUID(),
+          ]);
+          await expect(isolated(() => send(fresh, randomUUID()))).rejects.toThrow(
+            "PACKAGE_ORDER_UNAVAILABLE",
+          );
+          expect(
+            (
+              await db.query(
+                "SELECT id FROM billing.commerce_orders WHERE package_selection_id=$1",
+                [fresh],
+              )
+            ).rows,
+          ).toEqual([]);
+        });
+        const id = await send(saved, request);
+        expect(id).toBeTruthy();
+        await db.query("SELECT public.kids_parent_withdraw_ai_consent($1,$2,$3)", [
+          child,
+          event,
+          randomUUID(),
+        ]);
+        expect(await send(saved, request)).toBe(id);
+        await expect(isolated(() => send(fresh, randomUUID()))).rejects.toThrow(
+          "INVALID_BENEFICIARY",
+        );
+        await expect(
+          isolated(() => db.query("SELECT public.package_discount_confirm($1)", [free.quoteId])),
+        ).rejects.toThrow("INVALID_BENEFICIARY");
+        expect(await selected()).toHaveLength(1);
+        expect(
+          (await db.query("SELECT selection_id FROM billing.package_confirmed_prices")).rows,
+        ).toEqual([{ selection_id: saved }]);
+      }),
+    30000,
+  );
+  it(
     "binds each transfer to the signed-in owner of a private quote and waits for receipt review",
     () =>
       isolated(async () => {

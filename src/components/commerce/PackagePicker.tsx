@@ -16,7 +16,7 @@ import type { PackageReview } from "@/lib/commerce/catalog/package-review";
 import { PackageDates } from "./PackageDates";
 import { PackageCatalogue, type CatalogueLabel } from "./PackageCatalogue";
 
-type Person = { id: string; name: string };
+type Person = { id: string; name: string; assistantAllowed?: boolean };
 type LearningPath = Extract<PackageReview, { ok: true }>["paths"][number];
 const titleKey = (p: LearningPath) => JSON.stringify([p.beneficiaryId, [...p.courses].sort()]);
 export type ReviewedChoices = {
@@ -48,7 +48,11 @@ function eligible(card: DisplayPackage, { principal, recipients }: PickerProps, 
     return recipients.some((p) => p.id === principal)
       ? [{ id: principal, name: t("familyLabel") }]
       : [];
-  return recipients.filter((p) => canReceivePackage(audience, principal, p.id));
+  return recipients.filter(
+    (p) =>
+      canReceivePackage(audience, principal, p.id) &&
+      (audience !== "either" || p.id === principal || p.assistantAllowed === true),
+  );
 }
 const slot = (c: PackageChoice) => c.packageId + "/" + c.beneficiaryId;
 function message(reason: string): CatalogueLabel {
@@ -94,7 +98,23 @@ function OfferButtons({
   t: Translate;
 }) {
   const [recipient, setRecipient] = useState("");
-  const who = people.find((p) => p.id === recipient) ?? people[0];
+  const who = recipient ? people.find((p) => p.id === recipient) : people[0];
+  if (!who && recipient && people.length)
+    return (
+      <label className="block text-sm font-medium">
+        {t("beneficiary")}
+        <select className={field} value="" onChange={(e) => setRecipient(e.target.value)}>
+          <option disabled value="">
+            {t("ineligible")}
+          </option>
+          {people.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.name}
+            </option>
+          ))}
+        </select>
+      </label>
+    );
   if (!who)
     return (
       <p className="text-sm text-muted-foreground">
@@ -567,7 +587,9 @@ function Selection(props: PickerProps) {
       renderChoice={(card) => {
         const people = eligible(card, props, t);
         const forChildren =
-          card.audience === "family" || people.some((p) => p.id !== props.principal);
+          card.audience === "family" ||
+          people.some((p) => p.id !== props.principal) ||
+          (card.audience === "either" && props.recipients.some((p) => p.id !== props.principal));
         return (
           <>
             {card.rights.monthlyQuestions > 0 && forChildren && (

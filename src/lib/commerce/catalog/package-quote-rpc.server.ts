@@ -14,7 +14,13 @@ const snapshot = z.object({
 const pickerData = snapshot.extend({
   catalog: packageCatalogue,
   methods: z.array(z.enum(["stripe", ...transferCodes])),
-  children: z.array(z.object({ id: z.string().uuid(), name: z.string().trim().min(1) })),
+  children: z.array(
+    z.object({
+      id: z.string().uuid(),
+      name: z.string().trim().min(1),
+      assistantAllowed: z.boolean().optional(),
+    }),
+  ),
   courses: z.record(
     z.string(),
     z.object({
