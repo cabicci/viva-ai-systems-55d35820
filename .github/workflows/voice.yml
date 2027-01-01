@@ -1,0 +1,27 @@
+name: Temporary lesson voice
+on:
+  push:
+    branches: ['tmp/lesson-voice-20270101']
+permissions:
+  contents: write
+jobs:
+  voice:
+    if: github.event.created == true && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Generate
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: python3 speak.py
+      - name: Return audio on this temporary branch
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add out && git commit -qm "Lesson voice takes" && git push -q origin HEAD:tmp/lesson-voice-20270101
+      - name: Word timings
+        continue-on-error: true
+        run: |
+          pip install -q faster-whisper && python3 words.py
+          git add out && git commit -qm "Word timings" && git push -q origin HEAD:tmp/lesson-voice-20270101
