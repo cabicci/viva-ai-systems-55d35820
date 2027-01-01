@@ -2244,6 +2244,18 @@ FROM billing.package_editor_events WHERE package_id=$1 AND revision=2`,
             adjustFn +
             " TO service_role",
         );
+        const adjustDefinition = async () =>
+          (
+            await db.query(
+              "SELECT pg_get_functiondef($1::regprocedure) AS definition,proacl::text AS acl FROM pg_proc WHERE oid=$1::regprocedure",
+              [adjustFn],
+            )
+          ).rows;
+        const baseAdjust = await adjustDefinition();
+        await db.exec(read("stripe_return_review"));
+        await db.exec(read("stripe_return_review.rollback"));
+        expect(await adjustDefinition()).toEqual(baseAdjust);
+        await db.exec(read("stripe_return_review"));
         const choice = await seed(["technical"]);
         const session = quotationsForSession(db, { buyer: user, market: "EG", recipients: [user] });
         const { quoteId } = await session.prepare([choice]);
@@ -2401,6 +2413,48 @@ FROM billing.package_editor_events WHERE package_id=$1 AND revision=2`,
             ).rows[0];
           const firstReturn = { id: "re_part", amount: 4000, state: "refund" };
           const objection = { id: "dp_first", amount: 16000, state: "open" };
+          const lateReviews = async () =>
+            (
+              await db.query(
+                "SELECT details->>'refund' AS refund FROM billing.commerce_audit WHERE target_id=$1 AND action='package_stripe_review' AND details->>'reason'='refund_failed_after_success'",
+                [id],
+              )
+            ).rows;
+          for (const [amount, terminal] of [
+            [4000, "refund_failed"],
+            [20000, "refund_canceled"],
+          ] as const) {
+            await isolated(async () => {
+              const failed = { ...firstReturn, amount, state: terminal };
+              expect(await adjust("evt_initialFailure", [failed])).toBe("ignored");
+              expect(await proof()).toEqual(none);
+              expect(await lateReviews()).toEqual([]);
+              expect(await adjust("evt_posted", [{ ...firstReturn, amount }])).toBe("recorded");
+              const paid = await proof();
+              const posted = await state();
+              expect(posted).toMatchObject({
+                returned: amount,
+                lesson: amount < 20000,
+                questions: amount < 20000,
+              });
+              expect(await adjust("evt_unknown", [{ ...failed, id: "re_unknown" }])).toBe(
+                "ignored",
+              );
+              await expect(adjust("evt_different", [{ ...failed, amount: 1 }])).rejects.toThrow(
+                "PACKAGE_RISK_EVIDENCE",
+              );
+              await expect(adjust("evt_mixedFailure", [failed, firstReturn])).rejects.toThrow(
+                "PACKAGE_RISK_EVIDENCE",
+              );
+              expect(await lateReviews()).toEqual([]);
+              expect(await adjust("evt_late", [failed])).toBe("review");
+              expect(await adjust("evt_late", [failed])).toBe("review");
+              expect(await adjust("evt_delayedCopy", [failed])).toBe("review");
+              expect(await lateReviews()).toEqual([{ refund: firstReturn.id }]);
+              expect(await proof()).toEqual(paid);
+              expect(await state()).toEqual(posted);
+            });
+          }
           await isolated(async () => {
             await expect(adjust("evt_bad", [{ ...firstReturn, amount: -1 }])).rejects.toThrow(
               "PACKAGE_RISK_EVIDENCE",
@@ -2538,6 +2592,8 @@ FROM billing.package_editor_events WHERE package_id=$1 AND revision=2`,
             ).rows,
           ).toEqual([{ review_status: "confirmed", instructions_snapshot: {} }]);
         });
+        await db.exec(read("stripe_return_review.rollback"));
+        expect(await adjustDefinition()).toEqual(baseAdjust);
         await db.exec(read("stripe_risk.rollback"));
         await db.exec(read("month_refunds.rollback"));
         await db.exec(read("quote_route.rollback"));

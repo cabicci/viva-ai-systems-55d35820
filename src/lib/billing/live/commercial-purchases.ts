@@ -378,7 +378,8 @@ export async function handleCommercialRiskEvent(
   const refund = event.type.startsWith("refund.")
     ? await stripe<any>(`/refunds/${encodeURIComponent(object.id)}`)
     : null;
-  if (refund && refund.status !== "succeeded") return null;
+  const terminal = refund?.status === "failed" || refund?.status === "canceled";
+  if (refund && refund.status !== "succeeded" && !terminal) return null;
   if (refund && id(refund.payment_intent)) {
     const candidate = await stripe<any>(
       `/payment_intents/${encodeURIComponent(id(refund.payment_intent)!)}`,
@@ -394,10 +395,12 @@ export async function handleCommercialRiskEvent(
         refund.currency !== object.currency
       )
         fail();
-      return handlePackageRisk(event, candidate, stripe, deps.rpc);
+      return handlePackageRisk(event, candidate, stripe, deps.rpc, terminal ? refund : undefined);
     }
     if (!marked(candidate)) return null;
   }
+  // Only package orders record a late refund failure for review.
+  if (terminal) return null;
   if (refund && (refund.object !== "refund" || refund.id !== object.id || refund.livemode !== true))
     fail();
   const chargeId = refund

@@ -187,17 +187,39 @@ async function paymentChanges(
   return changes;
 }
 
+type FailedReturn = { id: string; amount: number; state: "refund_failed" | "refund_canceled" };
+
 export async function handlePackageRisk(
   event: Notice,
   candidate: unknown,
   stripe: LiveDeps["stripe"],
   rpc: LiveDeps["rpc"],
+  terminalRefund?: unknown,
 ): Promise<LiveResult> {
   const intent = payment.parse(candidate);
+  let failed: FailedReturn | undefined;
   const raw = event.data.object;
   const fromRefund = event.type.startsWith("refund.");
   if (fromRefund) {
     const signed = returned.parse(raw);
+    if (terminalRefund !== undefined) {
+      // The trusted current result may be newer than the signed event.
+      const latest = returned.parse(terminalRefund);
+      check(
+        (latest.status === "failed" || latest.status === "canceled") &&
+          latest.id === signed.id &&
+          latest.amount === signed.amount &&
+          latest.currency === signed.currency &&
+          latest.charge === signed.charge &&
+          latest.payment_intent === signed.payment_intent &&
+          latest.amount <= intent.amount,
+      );
+      failed = {
+        id: latest.id,
+        amount: latest.amount,
+        state: latest.status === "failed" ? "refund_failed" : "refund_canceled",
+      };
+    }
     check(
       signed.payment_intent === intent.id &&
         signed.charge === intent.latest_charge &&
@@ -234,7 +256,7 @@ export async function handlePackageRisk(
       current.payment_status === "paid" &&
       current.client_reference_id === intent.metadata.masaarat_package_order,
   );
-  return settlePackage(event, current, intent, stripe, rpc);
+  return settlePackage(event, current, intent, stripe, rpc, failed);
 }
 
 // Called only after the shared webhook has authenticated the original, unmodified body.
@@ -287,6 +309,7 @@ async function settlePackage(
   intent: z.infer<typeof payment>,
   stripe: LiveDeps["stripe"],
   rpc: LiveDeps["rpc"],
+  failed?: FailedReturn,
 ): Promise<LiveResult> {
   const { masaarat_package_order: target, masaarat_package_buyer: buyer } = current.metadata;
   check(
@@ -309,7 +332,8 @@ async function settlePackage(
       paid.currency === intent.currency &&
       paid.created <= event.created,
   );
-  const changes = await paymentChanges(event, paid, stripe);
+  // A terminal failure cannot settle a payment or apply a new refund.
+  const changes = failed ? [failed] : await paymentChanges(event, paid, stripe);
   const status = await rpc<string>(
     changes.length ? "package_stripe_adjust" : "package_stripe_paid",
     {
@@ -325,6 +349,13 @@ async function settlePackage(
       paid_at: new Date(paid.created * 1000).toISOString(),
     },
   );
+  if (failed) {
+    check(status === "review" || status === "ignored");
+    return {
+      status: 200,
+      body: status === "ignored" ? { received: true, ignored: true } : { received: true, status },
+    };
+  }
   check(
     (changes.length ? ["recorded", "review"] : ["confirmed", "duplicate", "review"]).includes(
       status,
