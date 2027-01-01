@@ -28,6 +28,9 @@ describe("MCP connection guide", () => {
     );
     expect(guide.textContent).toContain(locale === "en" ? "same admin account" : "حساب الإدارة");
     expect(guide.textContent).toContain("QR");
+    expect(guide.textContent).toContain(
+      locale === "en" ? "linked session and admin privileges" : "جلسة الربط وصلاحية الإدارة",
+    );
     expect(fetch).not.toHaveBeenCalled();
   });
 

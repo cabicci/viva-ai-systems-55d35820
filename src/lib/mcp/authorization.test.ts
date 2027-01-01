@@ -332,7 +332,9 @@ it("requires fresh consent after a temporary connection expires", async () => {
   expect((await authenticate(oldToken)).grantId).toBe(original.grantId);
 
   expect(await store.grants(verifiedAdmin.userId)).toHaveLength(1);
-  now += 3_600_001;
+  now += 3_599_999;
+  expect((await authenticate(oldToken)).grantId).toBe(original.grantId);
+  now += 1;
   expect(verifiedAdmin.expires).toBeGreaterThan(Math.floor(now / 1000));
   await expect(authenticate(oldToken)).rejects.toThrow("invalid_token");
 

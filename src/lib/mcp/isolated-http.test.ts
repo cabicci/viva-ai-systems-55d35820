@@ -580,6 +580,51 @@ describe("real local HTTP against the MCP review branch", () => {
       ).value,
     ).toHaveProperty("innerWidth");
   });
+  it.each(["admin role removed", "connection revoked"])(
+    "blocks an approved admin operation before execution with %s",
+    async (reason) => {
+      const { client, token } = await connection(["admin:write"]);
+      const input = { parentId: crypto.randomUUID(), reference: "isolated approval check" };
+      const pending = await call(client, "adm_parent_approve", input);
+      expect(pending.status).toBe("confirmation_required");
+      const approvalId = String(pending.approvalId);
+      const key = await hash(approvalId);
+      const confirmation = await consent({ kind: "operation", id: approvalId, approve: true });
+      expect(confirmation.status).toBe(200);
+      expect(await confirmation.json()).toEqual({ approved: true });
+      expect((await store.read("approval", key))?.consumed).toBe(false);
+
+      try {
+        if (reason === "admin role removed") owner.admin = false;
+        else {
+          const revoke = await consent({ kind: "revoke", id: await hash(token), approve: true });
+          expect(revoke.status).toBe(200);
+          expect(await revoke.json()).toEqual({ revoked: true });
+        }
+        const denied = await fetch(config.resource, {
+          method: "POST",
+          headers: {
+            Authorization: "Bearer " + token,
+            Accept: "application/json, text/event-stream",
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "tools/call",
+            params: { name: "adm_parent_approve", arguments: { input, approvalId } },
+          }),
+        });
+        expect(denied.status).toBe(401);
+        expect(await denied.json()).toEqual({ error: "invalid_token" });
+        expect((await store.read("approval", key))?.consumed).toBe(false);
+        expect(dispatch).not.toHaveBeenCalled();
+        expect(forbidden).toEqual([]);
+      } finally {
+        owner.admin = true;
+      }
+    },
+  );
   it("rechecks removed admin rights and ended native sessions", async () => {
     const { client } = await connection();
     owner.admin = false;

@@ -117,6 +117,25 @@ type Props = {
   match?: string;
 };
 
+const cairoExpiry = new Intl.DateTimeFormat("ar-EG", {
+  timeZone: "Africa/Cairo",
+  dateStyle: "long",
+  timeStyle: "short",
+});
+
+function ConnectionLifetime({ expiresAt }: { expiresAt: string }) {
+  if (expiresAt === "infinity")
+    return <p>اتصال متجدد ما دامت جلسة الربط وصلاحية الإدارة ساريتين.</p>;
+  const deadline = Date.parse(expiresAt);
+  if (!Number.isFinite(deadline)) return <p>اتصال مؤقت لمدة ساعة على الأكثر.</p>;
+  return (
+    <p>
+      اتصال مؤقت ينتهي في موعد أقصاه{" "}
+      <time dateTime={expiresAt}>{cairoExpiry.format(deadline)}</time> بتوقيت القاهرة.
+    </p>
+  );
+}
+
 const expiredMessage = "انتهت صلاحية طلب الربط أو سبق استخدامه. افتح طلب ربط جديد من البرنامج.";
 class ConsentRequestError extends Error {
   constructor(
@@ -346,7 +365,7 @@ function ConnectionScreen({
               <RequestDetails view={view} />
               <p>
                 العمليات التي تغيّر بيانات أو تستهلك رصيدًا تطلب تأكيدًا منفصلًا. ينتهي الاتصال
-                المؤقت بانتهاء جلسة الدخول أو خلال ساعة كحد أقصى.
+                المؤقت بانتهاء جلسة الدخول أو بعد ساعة من الموافقة، أيهما أقرب.
               </p>
               {view.needsAdminVerification && (
                 <p role="status">
@@ -407,7 +426,7 @@ function ConnectionScreen({
                     <p className="text-sm text-muted-foreground">
                       معرّف الاتصال: <bdi>{g.id.slice(-8)}</bdi>
                     </p>
-                    <p>{g.expiresAt === "infinity" ? "اتصال متجدد حتى الإلغاء" : "اتصال مؤقت"}</p>
+                    <ConnectionLifetime expiresAt={g.expiresAt} />
                     <p>{g.scopes.map((s) => labels[s] ?? s).join("، ")}</p>
                     <button disabled={busy} onClick={() => void decide(false, g.id)}>
                       إلغاء الاتصال
