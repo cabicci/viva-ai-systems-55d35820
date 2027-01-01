@@ -6,7 +6,7 @@ import { McpFailure, readConfig, type Config, type NativeIdentity, type Store } 
 import { databaseStore, verifyNative, renewNative, changeGrant } from "./runtime.server";
 import { hash } from "./crypto.server";
 import { Operations, authorizeOperation } from "./operations.server";
-import { buildOperations, capabilityCatalog } from "./adapters.server";
+import { buildOperations, capabilityCatalog, hasOperation } from "./adapters.server";
 import type { AppFetch } from "./native-transport.server";
 import { approvalPreview } from "./approval-preview";
 
@@ -71,11 +71,6 @@ type Dependencies = {
 
 export function createEndpoint(d: Dependencies) {
   const auth = new Authorization(d.config, d.store, d.verifyNative, Date.now, d.renewal);
-  const ops = new Operations(
-    buildOperations(d.config.origin, d.dispatch),
-    d.store,
-    d.config.origin,
-  );
   return async (request: Request): Promise<Response> => {
     try {
       const url = new URL(request.url),
@@ -108,6 +103,8 @@ export function createEndpoint(d: Dependencies) {
         const principal = await auth.authenticate(request);
         if (!(await d.store.rate(await hash(`user:${principal.userId}`), principal.userId)))
           throw new McpFailure("MCP_RATE_LIMIT", 429);
+        const operations = buildOperations(d.config.origin, d.dispatch);
+        const ops = new Operations(operations, d.store, d.config.origin);
         const handler = createMcpHandler(
           () => {
             const server = new McpServer(
@@ -163,7 +160,7 @@ export function createEndpoint(d: Dependencies) {
                 };
               },
             );
-            for (const op of ops.operations) {
+            for (const op of operations) {
               try {
                 authorizeOperation(op, principal);
               } catch {
@@ -174,15 +171,7 @@ export function createEndpoint(d: Dependencies) {
                 {
                   title: op.title,
                   description: `${op.id}: ${op.description}${op.write ? " Requires explicit approval at the returned Masaarat URL before execution; then repeat exactly the same input with approvalId." : ""}`,
-                  inputSchema: z
-                    .object({
-                      input: op.input,
-                      approvalId: z
-                        .string()
-                        .regex(/^[A-Za-z0-9_-]{43}$/)
-                        .optional(),
-                    })
-                    .strict(),
+                  inputSchema: op.inputSchema,
                   annotations: {
                     readOnlyHint: !op.write,
                     destructiveHint: op.write,
@@ -352,8 +341,8 @@ export function createEndpoint(d: Dependencies) {
       const grant = await d.store.read("grant", String(entry.payload.grant));
       if (!grant || grant.consumed || grant.owner !== identity.userId)
         throw new McpFailure("invalid_token", 401);
-      const operation = ops.operations.find((o) => o.id === entry.payload.operation);
-      if (!operation || !identity.admin) throw new McpFailure("MCP_ADMIN_MFA_REQUIRED", 403);
+      if (!identity.admin || !hasOperation(entry.payload.operation))
+        throw new McpFailure("MCP_ADMIN_MFA_REQUIRED", 403);
       return json({
         approved: data.approve
           ? await d.store.approve(approvalKey, identity.userId)
