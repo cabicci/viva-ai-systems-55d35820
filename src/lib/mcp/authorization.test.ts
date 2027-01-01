@@ -36,6 +36,7 @@ export async function fixture() {
   };
   const url = await auth.begin(query),
     request = new URL(url).searchParams.get("request")!;
+  await auth.ownedRequest(request, user, true);
   const redirect = await auth.approve(request, user, true),
     code = new URL(redirect).searchParams.get("code")!;
   const exchange = {
@@ -109,6 +110,7 @@ describe("MCP authorization boundaries", () => {
     await expect(f.auth.approve(r, { ...user, admin: false }, true)).rejects.toThrow(
       "MCP_ADMIN_MFA_REQUIRED",
     );
+    await f.auth.ownedRequest(r, user, true);
     const denied = new URL(await f.auth.approve(r, user, false));
     expect(denied.searchParams.get("error")).toBe("access_denied");
     expect(denied.searchParams.has("code")).toBe(false);
@@ -156,6 +158,7 @@ describe("MCP authorization boundaries", () => {
   it("keeps the request usable when the dashboard session must refresh before approval", async () => {
     const f = await fixture();
     const request = new URL(await f.auth.begin(f.query)).searchParams.get("request")!;
+    await f.auth.ownedRequest(request, user, true);
     await expect(
       f.auth.approve(request, { ...user, expires: Math.floor(Date.now() / 1000) + 10 }, true),
     ).rejects.toThrow("MCP_SIGN_IN_AGAIN");
@@ -190,30 +193,55 @@ it("expires pending pairings and relays a refusal without issuing a redeemable c
   };
   const raw = new URL(await auth.begin(query)).searchParams.get("request")!;
   const expired = new URL(await auth.begin(query)).searchParams.get("request")!;
-  const pair = await auth.startPairing(raw);
+  const pair = await auth.startPairing(raw, user);
   const phone = await auth.openPairing(new URL(pair.url).searchParams.get("mobile")!, pair.match);
   await auth.approve(phone, user, false, undefined, true);
-  const denied = new URL((await auth.pollPairing(raw)).redirect!);
+  const denied = new URL((await auth.pollPairing(raw, user)).redirect!);
   expect(denied.searchParams.get("error")).toBe("access_denied");
   expect(denied.searchParams.get("state")).toBe(query.state);
   expect(denied.searchParams.has("code")).toBe(false);
   now += 300_001;
-  await expect(auth.startPairing(expired)).rejects.toThrow("MCP_AUTHORIZATION_UNAVAILABLE");
-  await expect(auth.pollPairing(expired)).rejects.toThrow("MCP_AUTHORIZATION_UNAVAILABLE");
+  await expect(auth.startPairing(expired, user)).rejects.toThrow("MCP_AUTHORIZATION_UNAVAILABLE");
+  await expect(auth.pollPairing(expired, user)).rejects.toThrow("MCP_AUTHORIZATION_UNAVAILABLE");
+});
+
+it("pins a read-only request to one verified admin, including concurrent desktop claims", async () => {
+  const f = await fixture();
+  const url = await f.auth.begin({ ...f.query, scope: "platform:read" });
+  const raw = new URL(url).searchParams.get("request")!;
+  const unverified = { ...user, admin: false };
+  const second = { ...user, userId: crypto.randomUUID(), sessionId: crypto.randomUUID() };
+  await expect(f.auth.ownedRequest(raw, unverified, true)).rejects.toThrow(
+    "MCP_ADMIN_MFA_REQUIRED",
+  );
+  await expect(f.auth.approve(raw, unverified, true)).rejects.toThrow("MCP_ADMIN_MFA_REQUIRED");
+  await expect(f.auth.approve(raw, user, true)).rejects.toThrow("MCP_ACCOUNT_MISMATCH");
+  const results = await Promise.allSettled(
+    [user, second].map((u) => f.auth.ownedRequest(raw, u, true)),
+  );
+  expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+  const [winner, loser] = results[0].status === "fulfilled" ? [user, second] : [second, user];
+  await expect(f.auth.approve(raw, loser, true)).rejects.toThrow("MCP_ACCOUNT_MISMATCH");
+  await expect(f.auth.approve(raw, loser, false)).rejects.toThrow("MCP_ACCOUNT_MISMATCH");
+  const approved = await f.auth.approve(raw, { ...winner, sessionId: crypto.randomUUID() }, true);
+  f.verify.mockResolvedValueOnce({ ...winner, admin: false });
+  await expect(
+    f.auth.exchange({ ...f.exchange, code: new URL(approved).searchParams.get("code") }),
+  ).rejects.toThrow("invalid_grant");
 });
 
 it("requires fresh consent after a temporary connection expires", async () => {
   let now = Date.now();
-  const student: NativeIdentity = {
+  const verifiedAdmin: NativeIdentity = {
     ...user,
-    admin: false,
+    admin: true,
     expires: Math.floor(now / 1000) + 10_800,
   };
   const store = new MemoryStore(() => now);
   const auth = new Authorization(
     config,
     store,
-    async () => student,
+    async () => verifiedAdmin,
     () => now,
   );
   const client_id = "codex";
@@ -235,11 +263,12 @@ it("requires fresh consent after a temporary connection expires", async () => {
     });
     const request = new URL(url).searchParams.get("request");
     if (!request) throw new Error("Missing request");
+    await auth.ownedRequest(request, verifiedAdmin, true);
     return { request, verifier, state };
   }
 
   async function complete({ request, verifier, state }: Awaited<ReturnType<typeof begin>>) {
-    const callback = new URL(await auth.approve(request, student, true));
+    const callback = new URL(await auth.approve(request, verifiedAdmin, true));
     expect(callback.searchParams.get("state")).toBe(state);
     const code = callback.searchParams.get("code");
     if (!code) throw new Error("Missing code");
@@ -261,20 +290,24 @@ it("requires fresh consent after a temporary connection expires", async () => {
   const first = await begin();
   const oldToken = await complete(first);
   const original = await authenticate(oldToken);
-  expect(original.userId).toBe(student.userId);
+  expect(original.userId).toBe(verifiedAdmin.userId);
   expect(original.scopes).toEqual(["platform:read"]);
+  verifiedAdmin.admin = false;
+  await expect(authenticate(oldToken)).rejects.toThrow("invalid_token");
+  verifiedAdmin.admin = true;
+  expect((await authenticate(oldToken)).grantId).toBe(original.grantId);
 
-  expect(await store.grants(student.userId)).toHaveLength(1);
+  expect(await store.grants(verifiedAdmin.userId)).toHaveLength(1);
   now += 3_600_001;
-  expect(student.expires).toBeGreaterThan(Math.floor(now / 1000));
+  expect(verifiedAdmin.expires).toBeGreaterThan(Math.floor(now / 1000));
   await expect(authenticate(oldToken)).rejects.toThrow("invalid_token");
 
   const declined = await begin();
-  const refusal = new URL(await auth.approve(declined.request, student, false));
+  const refusal = new URL(await auth.approve(declined.request, verifiedAdmin, false));
   expect(refusal.searchParams.get("state")).toBe(declined.state);
   expect(refusal.searchParams.get("error")).toBe("access_denied");
   expect(refusal.searchParams.has("code")).toBe(false);
-  expect(await store.grants(student.userId)).toEqual([]);
+  expect(await store.grants(verifiedAdmin.userId)).toEqual([]);
 
   const next = await begin();
   expect(next.request).not.toBe(declined.request);
@@ -282,10 +315,10 @@ it("requires fresh consent after a temporary connection expires", async () => {
   expect(next.state).not.toBe(first.state);
   expect(next.verifier).not.toBe(first.verifier);
   expect((await auth.request(next.request)).scopes).toEqual(["platform:read"]);
-  expect(await store.grants(student.userId)).toEqual([]);
+  expect(await store.grants(verifiedAdmin.userId)).toEqual([]);
 
   const current = await authenticate(await complete(next));
-  expect(current.userId).toBe(student.userId);
+  expect(current.userId).toBe(verifiedAdmin.userId);
   expect(current.scopes).toEqual(["platform:read"]);
   expect(current.grantId).not.toBe(original.grantId);
   await expect(authenticate(oldToken)).rejects.toThrow("invalid_token");

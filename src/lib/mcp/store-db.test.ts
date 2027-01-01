@@ -201,12 +201,12 @@ it("rotates an owner grant beyond the browser expiry and closes only its own fam
   const auth = new Authorization(cfg, store, identity, () => clock, r);
   const selected = "platform:read admin:write";
   const verifier = randomToken();
-  const start = async () =>
+  const start = async (scope = selected) =>
     new URL(
       await auth.begin({
         client_id: renewableClient,
         resource: cfg.resource,
-        scope: selected,
+        scope,
         state: randomToken(),
         redirect_uri: redirect,
         response_type: "code",
@@ -216,17 +216,19 @@ it("rotates an owner grant beyond the browser expiry and closes only its own fam
     ).searchParams.get("request")!;
   const browser = await identity("browser");
   const id = await start();
+  await auth.ownedRequest(id, browser, true);
   await expect(auth.approve(id, browser, true, "shared")).rejects.toThrow("invalid_grant");
   const login = async (id: string, mobile = false) => {
     const currentBrowser = await identity("browser");
     let callback: string;
     if (mobile) {
-      const pair = await auth.startPairing(id);
+      const pair = await auth.startPairing(id, currentBrowser);
       const ticket = new URL(pair.url).searchParams.get("mobile")!;
       const raw = await auth.openPairing(ticket, pair.match);
       await auth.approve(raw, currentBrowser, true, "dedicated", true);
-      callback = (await auth.pollPairing(id)).redirect!;
+      callback = (await auth.pollPairing(id, currentBrowser)).redirect!;
     } else {
+      await auth.ownedRequest(id, currentBrowser, true);
       callback = await auth.approve(id, currentBrowser, true, "dedicated");
     }
     const code = new URL(callback).searchParams.get("code");
@@ -302,8 +304,11 @@ it("rotates an owner grant beyond the browser expiry and closes only its own fam
   expect(await change("close", other.grantId, "00000000-0000-4000-8000-000000000098", 0, {})).toBe(
     false,
   );
+  const readOnly = await login(await start("platform:read"));
   admin = false;
-  expect((await access(sibling.access_token)).admin).toBe(false);
+  await expect(access(readOnly.access_token)).rejects.toThrow("invalid_token");
+  await expect(rotate(readOnly.refresh_token)).rejects.toThrow("invalid_grant");
+  await expect(access(sibling.access_token)).rejects.toThrow("invalid_token");
   await expect(rotate(sibling.refresh_token)).rejects.toThrow("invalid_grant");
   admin = true;
   const third = await login(await start());

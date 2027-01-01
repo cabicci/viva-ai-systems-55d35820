@@ -97,8 +97,35 @@ export class Authorization {
     );
   }
 
-  async startPairing(raw: string) {
+  // The OAuth redirect is anonymous. Only a verified desktop session may
+  // claim the request. The unique key makes simultaneous claims single-owner.
+  async ownedRequest(raw: string, identity: NativeIdentity, claim = false) {
+    if (!identity.admin) throw new McpFailure("MCP_ADMIN_MFA_REQUIRED", 403);
     const request = await this.request(raw);
+    const key = "owner:" + (await hash(raw));
+    let binding = await this.store.read("request", key);
+    if (!binding && claim) {
+      try {
+        await this.store.create(
+          "request",
+          key,
+          identity.userId,
+          {},
+          Date.parse(String(request.expiresAt)),
+        );
+        return request;
+      } catch (error) {
+        binding = await this.store.read("request", key);
+        if (!binding) throw error;
+      }
+    }
+    if (!binding || binding.consumed || binding.owner !== identity.userId)
+      throw new McpFailure("MCP_ACCOUNT_MISMATCH", 403);
+    return request;
+  }
+
+  async startPairing(raw: string, identity: NativeIdentity) {
+    const request = await this.ownedRequest(raw, identity, true);
     if (!this.supportsMobile(request)) throw new McpFailure("invalid_request");
     const digits = crypto.getRandomValues(new Uint32Array(1))[0] % 100_000_000;
     const match = String(digits).padStart(8, "0");
@@ -121,20 +148,22 @@ export class Authorization {
     }
   }
 
-  async pollPairing(raw: string) {
+  async pollPairing(raw: string, identity: NativeIdentity) {
+    if (!identity.admin) throw new McpFailure("MCP_ADMIN_MFA_REQUIRED", 403);
     // The same short-lived code row is the delivery receipt and the single-use
     // PKCE exchange. Polling never consumes it, so a lost response is retryable.
     const code = await hash("mcp-mobile-code-v1:" + raw);
     const entry = await this.store.read("code", await hash(code));
     if (entry && !entry.consumed && typeof entry.payload.mobileState === "string") {
+      if (entry.owner !== identity.userId) throw new McpFailure("MCP_ACCOUNT_MISMATCH", 403);
       const redirect = new URL(String(entry.payload.redirectUri));
       redirect.searchParams.set("state", entry.payload.mobileState);
       if (entry.payload.denied) redirect.searchParams.set("error", "access_denied");
       else redirect.searchParams.set("code", code);
       return { redirect: redirect.href };
     }
-    const pending = await this.store.read("request", await hash(raw));
-    if (!pending || entry?.consumed || !this.supportsMobile(pending.payload))
+    const pending = await this.ownedRequest(raw, identity);
+    if (entry?.consumed || !this.supportsMobile(pending))
       throw new McpFailure("MCP_AUTHORIZATION_UNAVAILABLE", 410);
     return { pending: true };
   }
@@ -156,11 +185,9 @@ export class Authorization {
     dedicatedRefresh?: string,
     mobile = false,
   ): Promise<string> {
-    const request = await this.request(raw);
+    const request = await this.ownedRequest(raw, identity);
     if (mobile && !this.supportsMobile(request)) throw new McpFailure("invalid_request");
     const selected = z.array(z.enum(scopes)).parse(request.scopes);
-    if (allowed && selected.some((s) => s.startsWith("admin:")) && !identity.admin)
-      throw new McpFailure("MCP_ADMIN_MFA_REQUIRED", 403);
     const expires = Math.min(identity.expires * 1000, this.now() + 3_600_000);
     if (allowed && expires < this.now() + 60_000) throw new McpFailure("MCP_SIGN_IN_AGAIN", 401);
     let session = identity;
@@ -171,8 +198,7 @@ export class Authorization {
       const verified = await this.renewal.verifyDedicated(dedicatedRefresh, identity);
       session = verified.native;
       refresh = verified.refresh;
-      if (selected.some((s) => s.startsWith("admin:")) && !session.admin)
-        throw new McpFailure("MCP_ADMIN_MFA_REQUIRED", 403);
+      if (!session.admin) throw new McpFailure("MCP_ADMIN_MFA_REQUIRED", 403);
     }
     // Take once only after validation. Never place a session token in a URL/client response.
     if (!(await this.store.consume("request", await hash(raw), null)))
@@ -186,7 +212,7 @@ export class Authorization {
         await this.store.create(
           "code",
           codeHash,
-          null,
+          identity.userId,
           {
             denied: true,
             mobileState: request.state,
@@ -269,7 +295,8 @@ export class Authorization {
       codeHash,
     );
     const identity = await this.verifyNative(session);
-    if (identity.userId !== taken.userId) throw new McpFailure("invalid_grant");
+    if (!identity.admin || identity.userId !== taken.userId || identity.userId !== entry.owner)
+      throw new McpFailure("invalid_grant");
     if (typeof taken.renewable === "string") {
       if (!this.renewal) throw new McpFailure("invalid_grant");
       return this.renewal.open(
@@ -319,7 +346,7 @@ export class Authorization {
       if (error instanceof McpFailure && error.status === 503) throw error;
       throw new McpFailure("invalid_token", 401);
     }
-    if (native.userId !== g.userId || native.userId !== entry.owner)
+    if (!native.admin || native.userId !== g.userId || native.userId !== entry.owner)
       throw new McpFailure("invalid_token", 401);
     return { ...native, grantId, clientId: g.clientId, scopes: g.scopes };
   }

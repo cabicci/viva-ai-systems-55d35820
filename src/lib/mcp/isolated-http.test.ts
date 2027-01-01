@@ -144,6 +144,10 @@ async function connection(selected: readonly Scope[] = scopes, who = owner) {
   });
   expect(start.status).toBe(302);
   const request = new URL(start.headers.get("location")!).searchParams.get("request")!;
+  const preview = await originalFetch(origin + "/api/mcp/consent?request=" + request, {
+    headers: { Authorization: "Bearer " + who.token },
+  });
+  expect((await preview.json()).needsAdminVerification).toBe(false);
   const approval = await consent({ kind: "authorization", id: request, approve: true }, who);
   expect(approval.status).toBe(200);
   const redirect = new URL(((await approval.json()) as { redirect: string }).redirect);
@@ -331,12 +335,18 @@ describe("real local HTTP against the MCP review branch", () => {
     const desktop = new URL(begin.headers.get("location")!);
     expect(desktop.searchParams.get("pair")).toBe("qr");
     const requestId = desktop.searchParams.get("request")!;
-    const device = (action: string, id = requestId) =>
+    const device = (action: string, id = requestId, token = owner.token) =>
       originalFetch(origin + "/api/mcp/device", {
         method: "POST",
-        headers: { Origin: origin, "Content-Type": "application/json" },
+        headers: {
+          Origin: origin,
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: "Bearer " + token } : {}),
+        },
         body: JSON.stringify({ action, requestId: id }),
       });
+    expect((await device("start", requestId, "")).status).toBe(401);
+    expect((await device("start", requestId, other.token)).status).toBe(403);
     const pairing = await (await device("start")).json();
     const ticket = new URL(pairing.url).searchParams.get("mobile")!;
     expect(pairing.url).not.toContain(requestId);
@@ -360,11 +370,25 @@ describe("real local HTTP against the MCP review branch", () => {
     const wrong = pairing.match === "00000000" ? "00000001" : "00000000";
     expect((await phone(wrong, owner.token)).status).toBe(400);
     expect((await phone(pairing.match, other.token, true)).status).toBe(403);
+    other.admin = true;
+    try {
+      expect((await device("start", requestId, other.token)).status).toBe(403);
+      expect((await phone(pairing.match, other.token)).status).toBe(403);
+      expect((await phone(pairing.match, other.token, true)).status).toBe(403);
+    } finally {
+      other.admin = false;
+    }
     expect((await phone(pairing.match, owner.token)).status).toBe(200);
     expect(await (await phone(pairing.match, owner.token, true)).json()).toEqual({
       mobileComplete: true,
     });
     expect((await phone(pairing.match, owner.token, true)).status).toBe(410);
+    other.admin = true;
+    try {
+      expect((await device("poll", requestId, other.token)).status).toBe(403);
+    } finally {
+      other.admin = false;
+    }
     const { redirect } = await (await device("poll")).json();
     const callback = new URL(redirect);
     expect(callback.origin + callback.pathname).toBe(origin + "/callback");
@@ -482,10 +506,15 @@ describe("real local HTTP against the MCP review branch", () => {
     expect((await call(client, "lrn_note_read", { recordId, lesson: "L1" })).value).toMatchObject({
       content: input.content,
     });
-    const otherConnection = await connection(["learning:read"], other);
-    await expect(
-      call(otherConnection.client, "lrn_note_read", { recordId, lesson: "L1" }),
-    ).rejects.toThrow("MCP_NATIVE_UNAVAILABLE");
+    other.admin = true;
+    try {
+      const otherConnection = await connection(["learning:read"], other);
+      await expect(
+        call(otherConnection.client, "lrn_note_read", { recordId, lesson: "L1" }),
+      ).rejects.toThrow("MCP_NATIVE_UNAVAILABLE");
+    } finally {
+      other.admin = false;
+    }
     // Portable persistence on exFAT: store the real PostgreSQL data image on disk,
     // then initialize a new database from that file, not from cached JS objects.
     const image = path.join(directory, "postgres-data.tar.gz");
@@ -538,7 +567,7 @@ describe("real local HTTP against the MCP review branch", () => {
     const { client } = await connection();
     owner.admin = false;
     try {
-      expect((await client.listTools()).tools.some((t) => t.name.startsWith("adm_"))).toBe(false);
+      await expect(client.listTools()).rejects.toThrow();
     } finally {
       owner.admin = true;
     }

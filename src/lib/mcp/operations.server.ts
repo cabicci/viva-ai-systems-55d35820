@@ -13,8 +13,7 @@ export type Operation = {
 };
 export function authorizeOperation(operation: Operation, principal: Principal) {
   if (!principal.scopes.includes(operation.scope)) throw new McpFailure("insufficient_scope", 403);
-  if (operation.scope.startsWith("admin:") && !principal.admin)
-    throw new McpFailure("MCP_ADMIN_MFA_REQUIRED", 403);
+  if (!principal.admin) throw new McpFailure("MCP_ADMIN_MFA_REQUIRED", 403);
 }
 
 export class Operations {

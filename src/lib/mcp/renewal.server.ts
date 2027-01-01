@@ -99,7 +99,7 @@ export class RenewableGrants {
     if (
       clientId !== renewableClient ||
       !Object.hasOwn(this.config.clients, clientId) ||
-      (selected.some((s) => s.startsWith("admin:")) && !native.admin)
+      !native.admin
     )
       throw invalid();
     const id = randomToken();
@@ -154,11 +154,7 @@ export class RenewableGrants {
       const old = await this.secrets(id, g.secret);
       const next = await this.renew(old.refresh);
       const native = await this.verify(next.access);
-      if (
-        native.userId !== g.owner ||
-        native.sessionId !== g.sessionId ||
-        (g.scopes.some((scope) => scope.startsWith("admin:")) && !native.admin)
-      )
+      if (native.userId !== g.owner || native.sessionId !== g.sessionId || !native.admin)
         throw invalid();
       const secret = await this.seal(id, next.access, next.refresh);
       if (!(await this.change("publish", id, g.owner, generation, { secret, lease })))
@@ -180,7 +176,8 @@ export class RenewableGrants {
       if (generation !== g.generation) throw invalid();
       const { access } = await this.secrets(id, g.secret);
       const native = await this.verify(access);
-      if (native.userId !== g.owner || native.sessionId !== g.sessionId) throw invalid();
+      if (!native.admin || native.userId !== g.owner || native.sessionId !== g.sessionId)
+        throw invalid();
       return { ...native, grantId: id, clientId: g.clientId, scopes: g.scopes };
     } catch (error) {
       if (error instanceof McpFailure && error.status === 503) throw error;

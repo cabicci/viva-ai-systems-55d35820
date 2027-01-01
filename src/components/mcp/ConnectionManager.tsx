@@ -48,6 +48,7 @@ class ConsentRequestError extends Error {
 }
 const consentErrors: Record<string, string> = {
   MCP_AUTHORIZATION_UNAVAILABLE: expiredMessage,
+  MCP_ACCOUNT_MISMATCH: "افتح الطلب بنفس حساب الإدارة اللي بدأت بيه الربط على الكمبيوتر.",
   MCP_PAIR_MISMATCH: "رقم المطابقة غير صحيح أو رمز QR غير صالح. راجع الرقم الظاهر بجوار الرمز.",
   MCP_ADMIN_MFA_REQUIRED: "أكمل التحقق بخطوتين لحساب الإدارة في مسارات ثم ارجع إلى طلب الربط.",
   MCP_AUTH_UNAVAILABLE: "خدمة التحقق غير متاحة مؤقتًا. أعد محاولة الربط بعد قليل.",
@@ -275,7 +276,7 @@ function ConnectionScreen({
               </p>
               {view.needsAdminVerification && (
                 <p role="status">
-                  صلاحيات الإدارة تتطلب حساب مسؤول مع التحقق بخطوتين. افتح{" "}
+                  ربط المساعد متاح لحساب الإدارة فقط بعد التحقق بخطوتين. افتح{" "}
                   <a href="/admin" target="_blank" rel="noreferrer" className="underline">
                     لوحة الإدارة
                   </a>{" "}
@@ -297,7 +298,10 @@ function ConnectionScreen({
               >
                 {view.renewable ? "السماح لهذه الجلسة فقط" : "السماح بالاتصال"}
               </button>{" "}
-              <button disabled={busy} onClick={() => void decide(false)}>
+              <button
+                disabled={busy || view.needsAdminVerification}
+                onClick={() => void decide(false)}
+              >
                 رفض
               </button>
             </>
