@@ -295,16 +295,33 @@ it("allows only catalogue InstaPay starts while preserving retries, waivers and 
     await expect(
       command("confirm", { ...partial, allocations: allocations(4001, 3) }),
     ).rejects.toThrow("COMMERCE_RETRY_CONFLICT");
-    const rest = { key: randomUUID(), payment_id: part.id, allocations: allocations(5000, 2) };
+    const rest = { key: randomUUID(), payment_id: part.id, allocations: allocations(2500, 2) };
     await expect(command("allocate", rest)).rejects.toThrow("PACKAGE_REVIEW_CHANGED");
-    await command("allocate", { ...rest, allocations: allocations(5000, 3) });
+    await command("allocate", { ...rest, allocations: allocations(2500, 3) });
     expect(await currentVersion()).toBe(4);
-    expect(await command("allocate", { ...rest, allocations: allocations(5000, 4) })).toMatchObject(
+    expect(await command("allocate", { ...rest, allocations: allocations(2500, 4) })).toMatchObject(
       { ok: true },
     );
     await expect(
-      command("allocate", { ...rest, allocations: allocations(4999, 4) }),
+      command("allocate", { ...rest, allocations: allocations(2499, 4) }),
     ).rejects.toThrow("COMMERCE_RETRY_CONFLICT");
+    // Replaying the first 25 must not consume the last 25. A fresh
+    // acknowledged allocation of the same sum must complete the order.
+    expect(
+      (
+        await db.query(
+          "SELECT amount_minor::int AS amount FROM billing.commerce_allocations WHERE order_id=$1",
+          [order],
+        )
+      ).rows,
+    ).toEqual([{ amount: 6500 }]);
+    expect((await db.query("SELECT selection_id FROM billing.package_activations")).rows).toEqual(
+      [],
+    );
+    expect(
+      await command("allocate", { ...rest, key: randomUUID(), allocations: allocations(2500, 4) }),
+    ).toMatchObject({ ok: true });
+    expect(await currentVersion()).toBe(5);
     expect((await db.query("SELECT selection_id FROM billing.package_activations")).rows).toEqual([
       { selection_id: quote },
     ]);

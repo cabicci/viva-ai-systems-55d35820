@@ -328,13 +328,30 @@ export function AdminPayments({
                   ...(selection[i].version == null ? {} : { review_version: selection[i].version }),
                 }));
                 if (existingPayment) {
+                  // The same amount may be allocated again on purpose. A lost
+                  // reply still belongs to the original, unacknowledged attempt.
+                  const attempt = {
+                    payment: existingPayment,
+                    lines: allocations.map(({ order_id, amount_minor }) => [
+                      order_id,
+                      amount_minor,
+                    ]),
+                    reuse,
+                  };
+                  const key = requestKey(attempt);
                   const result = await run("allocate", {
                     payment_id: existingPayment,
-                    key: requestKey({ existingPayment, selected, amounts, reuse }),
+                    key,
                     reuse_review: reuse,
                     allocations,
                   });
-                  if (result) {
+                  if (
+                    result &&
+                    typeof result === "object" &&
+                    "ok" in result &&
+                    result.ok === true
+                  ) {
+                    requestKey.settle(attempt, key);
                     setConfirmation(fullyCovered ? w.paymentRecorded : w.partialPaymentRecorded);
                     setSelection([]);
                     setExistingPayment("");

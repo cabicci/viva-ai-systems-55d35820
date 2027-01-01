@@ -315,6 +315,58 @@ it("freezes a package allocation and clears verification on a new revision witho
   ]);
 });
 
+it("keeps an uncertain allocation key, then rotates it for an intentional equal second allocation", async () => {
+  const a = order("same", {
+    package: "catalogue",
+    review_version: 2,
+    original_minor: 9000,
+    final_minor: 9000,
+  });
+  const data: AdminData = {
+    ...empty(),
+    orders: [a],
+    payments: [
+      {
+        id: "pay",
+        amount_minor: 9000,
+        currency: "EGP",
+        method: "bank",
+        user_id: "synthetic-user",
+        transaction_reference: "EXISTING",
+      },
+    ],
+    allocations: [{ order_id: a.id, payment_id: "pay", amount_minor: 4000 }],
+  };
+  const s = setup(data, { initial: a.id });
+  s.choose("record");
+  const form = s.section("record");
+  input(form, s.w.allocateExisting, "pay");
+  input(form, `${s.w.paymentAllocation} (EGP)`, "25.00");
+  fireEvent.click(form.getByLabelText(s.w.funds));
+  s.run.mockResolvedValueOnce(undefined);
+  await submit(form);
+  await submit(form);
+  expect(s.run.mock.calls).toHaveLength(2);
+  expect(s.run.mock.calls[1]).toEqual(s.run.mock.calls[0]);
+  expect(s.run.mock.calls[1][1]).toMatchObject({
+    allocations: [{ order_id: a.id, amount_minor: 2500, review_version: 2 }],
+  });
+  data.orders = [{ ...a, review_version: 3 }];
+  data.allocations = [{ order_id: a.id, payment_id: "pay", amount_minor: 6500 }];
+  s.rerender(false);
+  input(form, s.w.allocateExisting, "pay");
+  fireEvent.click(form.getByRole("checkbox", { name: /REF-same/ }));
+  fireEvent.click(form.getByLabelText(s.w.funds));
+  await submit(form);
+  expect(s.run.mock.calls).toHaveLength(3);
+  const before = s.run.mock.calls[1][1] as { key: string };
+  expect((s.run.mock.calls[2][1] as { key: string }).key).not.toBe(before.key);
+  expect(s.run.mock.calls[2][1]).toMatchObject({
+    key: expect.any(String),
+    allocations: [{ order_id: a.id, amount_minor: 2500, review_version: 3 }],
+  });
+});
+
 it("never silently drops an order from a group or allocates to an unversioned package", async () => {
   const a = order("a", { group_id: "g", package: "catalogue", review_version: 4 });
   const b = order("b", { ...a, id: "b", reference: "REF-b", review_version: 7 });
