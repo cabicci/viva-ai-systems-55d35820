@@ -51,10 +51,50 @@ function fill() {
     target: { value: "learner@example.test" },
   });
   fireEvent.change(screen.getByLabelText("auth.field.password"), {
-    target: { value: "test-password-only" },
+    target: { value: "Example-Only1!" },
   });
   return screen.getByRole("button", { name: "auth.signup.submit" }).closest("form")!;
 }
+it.each(["ar-EG", "ar-MSA", "ar-Gulf", "en"])(
+  "updates the five requirements while typing in %s before submitting",
+  (locale) => {
+    state.search.locale = locale;
+    const Page = Route.options.component!;
+    render(<Page />);
+    const input = screen.getByLabelText("auth.field.password");
+    const rules = document.getElementById(input.getAttribute("aria-describedby")!)!;
+    expect(input).toHaveAttribute("minlength", "8");
+    expect(rules).toBeVisible();
+    expect(rules.querySelectorAll("li")).toHaveLength(5);
+    expect(rules).toHaveTextContent(locale === "en" ? "At least 8" : "٨");
+    const change = (value: string) => {
+      fireEvent.change(input, { target: { value } });
+      return Array.from(rules.querySelectorAll("li"), (item) =>
+        item.textContent?.includes(locale === "en" ? "Met" : "متحقق") ? "1" : "0",
+      ).join("");
+    };
+    expect(change("")).toBe("00000");
+    expect(change("Abc1!xy")).toBe("01111");
+    expect(change("Abc1!xyz")).toBe("11111");
+    expect(change("abc1!xyz")).toBe("10111");
+    expect(change("ABC1!XYZ")).toBe("11011");
+    expect(change("Abcd!xyz")).toBe("11101");
+    expect(change("Abc1 xyz")).toBe("11110");
+    expect(change("Abc1!x🙂")).toBe("01111");
+    expect(change("")).toBe("00000");
+    expect(state.signup).not.toHaveBeenCalled();
+  },
+);
+
+it("blocks an incomplete password before calling signup", () => {
+  const form = fill();
+  fireEvent.change(screen.getByLabelText("auth.field.password"), {
+    target: { value: "MissingDigits!" },
+  });
+  fireEvent.submit(form);
+  expect(state.signup).not.toHaveBeenCalled();
+  expect(toast.error).toHaveBeenCalledWith("auth.error.weak");
+});
 describe("mobile signup recovery and continuation", () => {
   it("does not assume a country from the language and omits a cleared suggestion", async () => {
     state.signup.mockResolvedValueOnce({ data: { user: null, session: null }, error: null });

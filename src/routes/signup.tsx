@@ -2,6 +2,8 @@ import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { MIN_PASSWORD_LENGTH, passwordChecks } from "@/components/auth/password-policy";
+import { PasswordRequirements } from "@/components/auth/PasswordRequirements";
 import { PasswordInput } from "@/components/auth/PasswordInput";
 import { passwordCopy } from "@/components/auth/password-copy";
 import { Label } from "@/components/ui/label";
@@ -50,6 +52,7 @@ function SignupPage() {
   };
   const [email, setEmail] = useState(search.email ?? "");
   const [password, setPassword] = useState("");
+  const checks = passwordChecks(password);
   const [fullName, setFullName] = useState("");
   const [country, setCountry] = useState("");
   const [offerEmails, setOfferEmails] = useState(false);
@@ -74,6 +77,7 @@ function SignupPage() {
     e.preventDefault();
     if (submitting.current) return;
     if (fullName.trim().length < 2) return toast.error(t("auth.signup.nameRequired"));
+    if (!Object.values(checks).every(Boolean)) return toast.error(t("auth.error.weak"));
     submitting.current = true;
     setFailure(null);
     setLoading(true);
@@ -162,6 +166,8 @@ function SignupPage() {
             <Label htmlFor="signup-password">{t("auth.field.password")}</Label>
             <PasswordInput
               id="signup-password"
+              aria-describedby="signup-password-rules"
+              minLength={MIN_PASSWORD_LENGTH}
               name="password"
               showLabel={labels.show}
               hideLabel={labels.hide}
@@ -169,8 +175,8 @@ function SignupPage() {
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               required
-              minLength={6}
             />
+            <PasswordRequirements id="signup-password-rules" locale={locale} checks={checks} />
           </div>
           <ResidenceCountry
             label={t("auth.signup.country")}
