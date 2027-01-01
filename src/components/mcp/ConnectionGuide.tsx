@@ -31,7 +31,7 @@ const copy: Record<SupportedLocale, GuideCopy> = {
     steps: [
       "افتح إعدادات المساعد، واختار إضافة خادم MCP أو اتصال مخصص، وحط الرابط اللي تحت.",
       "قبل أول اتصال، اطلب من إدارة مسارات تسجيل المساعد. ابعت اسم المساعد وعنوان الرجوع OAuth Redirect URI اللي بيطلعه لك. الإدارة هتديك Client ID؛ كل مساعد له تسجيله الخاص، والروابط لازم تتطابق بالكامل.",
-      "اختار Connect أو تسجيل الدخول من المساعد. هتتفتح مسارات: ادخل بحسابك العادي وراجع الصلاحيات المطلوبة قبل الموافقة. ما تحطش كلمة سر مسارات أو مفتاح خدمة في إعدادات المساعد.",
+      "اختار Connect أو تسجيل الدخول من المساعد. لما مسارات تفتح، ادخل بحساب الإدارة وكمّل التحقق بخطوتين، وراجع الصلاحيات المطلوبة قبل الموافقة. ما تحطش كلمة سر مسارات أو مفتاح خدمة في إعدادات المساعد.",
       "ارجع للمساعد وابدأ بطلب قراءة بسيط، زي عرض المناهج المتاحة لحسابك. لو التطبيق ما بيدعمش طريقة الاتصال دي، الرابط لوحده مش هيكفي لتشغيله.",
     ],
     codex: "الربط مع Codex",
@@ -42,7 +42,7 @@ const copy: Record<SupportedLocale, GuideCopy> = {
     ],
     accessTitle: "الصلاحيات وإلغاء الاتصال",
     access: [
-      "المساعد بيستخدم صلاحيات حسابك في حدود اللي وافقت عليه؛ الربط مش بيديه صلاحيات إضافية. إجراءات الإدارة بتحتاج التحقق بخطوتين.",
+      "المساعد بيستخدم صلاحيات حسابك في حدود اللي وافقت عليه؛ الربط مش بيديه صلاحيات إضافية. لو هتستخدم رمز QR، ادخل بنفس حساب الإدارة على الكمبيوتر والموبايل.",
       "أي عملية تغيّر بيانات أو تستهلك رصيد بتطلب موافقة منفصلة داخل مسارات. راجع تفاصيلها قبل الموافقة.",
       "من الاتصالات الحالية في الصفحة دي، تقدر تلغي أي اتصال لوحده من غير ما تلغي باقي المساعدين. اتصال Codex المتجدد يفضل ساري لحد ما تلغيه. الاتصال المؤقت مدته ساعة بحد أقصى.",
     ],
@@ -58,7 +58,7 @@ const copy: Record<SupportedLocale, GuideCopy> = {
     steps: [
       "افتح إعدادات المساعد، واختر إضافة خادم MCP أو اتصال مخصص، ثم أدخل الرابط أدناه.",
       "قبل أول اتصال، اطلب من إدارة مسارات تسجيل المساعد. أرسل اسمه وعنوان الرجوع OAuth Redirect URI الذي يقدّمه لك. ستزوّدك الإدارة بمعرّف Client ID؛ لكل مساعد تسجيل مستقل، ويجب تطابق عناوين الرجوع بالكامل.",
-      "اختر Connect أو تسجيل الدخول من المساعد. عند فتح مسارات، سجّل الدخول بحسابك المعتاد وراجع الصلاحيات المطلوبة قبل الموافقة. لا تضع كلمة مرور مسارات أو مفتاح خدمة في إعدادات المساعد.",
+      "اختر Connect أو تسجيل الدخول من المساعد. عند فتح مسارات، سجّل الدخول بحساب الإدارة وأكمل التحقق بخطوتين، وراجع الصلاحيات المطلوبة قبل الموافقة. لا تضع كلمة مرور مسارات أو مفتاح خدمة في إعدادات المساعد.",
       "عد إلى المساعد وابدأ بطلب قراءة بسيط، مثل عرض المناهج المتاحة لحسابك. إذا لم يدعم التطبيق طريقة الاتصال هذه، فلن يكفي الرابط وحده لتشغيله.",
     ],
     codex: "الربط مع Codex",
@@ -69,7 +69,7 @@ const copy: Record<SupportedLocale, GuideCopy> = {
     ],
     accessTitle: "الصلاحيات وإلغاء الاتصال",
     access: [
-      "يستخدم المساعد صلاحيات حسابك ضمن النطاق الذي وافقت عليه؛ لا يمنحه الربط صلاحيات إضافية. تتطلب إجراءات الإدارة التحقق بخطوتين.",
+      "يستخدم المساعد صلاحيات حسابك ضمن النطاق الذي وافقت عليه؛ لا يمنحه الربط صلاحيات إضافية. عند استخدام رمز QR، سجّل الدخول بحساب الإدارة نفسه على الحاسوب والهاتف.",
       "تتطلب العمليات التي تغيّر البيانات أو تستهلك الرصيد موافقة منفصلة داخل مسارات. راجع تفاصيل العملية قبل الموافقة.",
       "يمكن إلغاء كل اتصال على حدة من الاتصالات الحالية في هذه الصفحة دون إلغاء المساعدين الآخرين. يتجدد اتصال Codex حتى تلغيه. تنتهي الاتصالات المؤقتة خلال ساعة على الأكثر.",
     ],
@@ -85,7 +85,7 @@ const copy: Record<SupportedLocale, GuideCopy> = {
     steps: [
       "افتح إعدادات المساعد، واختر إضافة خادم MCP أو اتصال مخصص، وحط الرابط اللي تحت.",
       "قبل أول اتصال، اطلب من إدارة مسارات تسجيل المساعد. أرسل اسمه وعنوان الرجوع OAuth Redirect URI اللي يعطيك إياه. الإدارة بتعطيك Client ID؛ كل مساعد له تسجيل مستقل، ولازم عناوين الرجوع تتطابق بالكامل.",
-      "اختر Connect أو تسجيل الدخول من المساعد. بتفتح لك مسارات: ادخل بحسابك المعتاد وراجع الصلاحيات المطلوبة قبل الموافقة. لا تحط كلمة مرور مسارات أو مفتاح خدمة في إعدادات المساعد.",
+      "اختر Connect أو تسجيل الدخول من المساعد. إذا فتحت لك مسارات، ادخل بحساب الإدارة وكمّل التحقق بخطوتين، وراجع الصلاحيات المطلوبة قبل الموافقة. لا تحط كلمة مرور مسارات أو مفتاح خدمة في إعدادات المساعد.",
       "ارجع للمساعد وابدأ بطلب قراءة بسيط، مثل عرض المناهج المتاحة لحسابك. إذا التطبيق ما يدعم طريقة الاتصال هذي، الرابط لحاله ما يكفي لتشغيله.",
     ],
     codex: "الربط مع Codex",
@@ -96,7 +96,7 @@ const copy: Record<SupportedLocale, GuideCopy> = {
     ],
     accessTitle: "الصلاحيات وإلغاء الاتصال",
     access: [
-      "المساعد يستخدم صلاحيات حسابك ضمن اللي وافقت عليه؛ الربط ما يعطيه صلاحيات إضافية. إجراءات الإدارة تحتاج التحقق بخطوتين.",
+      "المساعد يستخدم صلاحيات حسابك ضمن اللي وافقت عليه؛ الربط ما يعطيه صلاحيات إضافية. إذا بتستخدم رمز QR، ادخل بنفس حساب الإدارة على الكمبيوتر والجوال.",
       "أي عملية تغيّر بيانات أو تستهلك رصيد تحتاج موافقة منفصلة داخل مسارات. راجع تفاصيلها قبل توافق.",
       "من الاتصالات الحالية في هالصفحة، تقدر تلغي أي اتصال لحاله بدون إلغاء باقي المساعدين. اتصال Codex المتجدد يستمر لين تلغيه. الاتصال المؤقت مدته ساعة كحد أقصى.",
     ],
@@ -112,7 +112,7 @@ const copy: Record<SupportedLocale, GuideCopy> = {
     steps: [
       "Open your assistant’s settings, choose Add MCP server or custom connector, and enter the URL below.",
       "Before connecting for the first time, ask the Masaarat administrator to register the assistant. Provide its name and the OAuth Redirect URI it gives you. The administrator will provide a Client ID. Each assistant has a separate registration, and redirect URLs must match exactly.",
-      "Choose Connect or Sign in in your assistant. When Masaarat opens, sign in normally and review the requested permissions before approving. Do not put your Masaarat password or a service key in the assistant’s settings.",
+      "Choose Connect or Sign in in your assistant. When Masaarat opens, sign in with your admin account, complete two-step verification and review the requested permissions before approving. Do not put your Masaarat password or a service key in the assistant’s settings.",
       "Return to the assistant and start with a simple read request, such as listing courses available to your account. If the app does not support this connection method, the URL alone will not make it work.",
     ],
     codex: "Connect with Codex",
@@ -123,7 +123,7 @@ const copy: Record<SupportedLocale, GuideCopy> = {
     ],
     accessTitle: "Permissions and disconnecting",
     access: [
-      "The assistant uses your account’s permissions within the scopes you approve. Connecting does not grant additional account privileges. Administrative actions require two-factor verification.",
+      "The assistant uses your account’s permissions within the scopes you approve. Connecting does not grant additional account privileges. For QR pairing, use the same admin account on your computer and phone.",
       "Actions that change data or consume credits require a separate approval inside Masaarat. Review the action details before approving.",
       "Revoke any connection individually under Current connections on this page without disconnecting other assistants. A renewable Codex connection remains active until revoked. A temporary connection lasts at most one hour.",
     ],

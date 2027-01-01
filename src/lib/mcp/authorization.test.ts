@@ -3,7 +3,7 @@ import { describe, it, expect, vi } from "vitest";
 import { Authorization } from "./oauth.server";
 import { MemoryStore } from "./test-store";
 import { hash, encrypt, decrypt, randomToken } from "./crypto.server";
-import { emptyInput, readConfig, type Config, type NativeIdentity } from "./contracts";
+import { McpFailure, emptyInput, readConfig, type Config, type NativeIdentity } from "./contracts";
 import { authorizeOperation } from "./operations.server";
 
 export const config: Config = {
@@ -292,6 +292,11 @@ it("requires fresh consent after a temporary connection expires", async () => {
   const original = await authenticate(oldToken);
   expect(original.userId).toBe(verifiedAdmin.userId);
   expect(original.scopes).toEqual(["platform:read"]);
+  const verify = vi.spyOn(auth, "verifyNative");
+  verify.mockRejectedValueOnce(new McpFailure("MCP_ROLE_UNAVAILABLE", 503));
+  await expect(authenticate(oldToken)).rejects.toMatchObject({ status: 503 });
+  expect((await authenticate(oldToken)).grantId).toBe(original.grantId);
+  verify.mockRestore();
   verifiedAdmin.admin = false;
   await expect(authenticate(oldToken)).rejects.toThrow("invalid_token");
   verifiedAdmin.admin = true;
