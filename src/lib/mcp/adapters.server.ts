@@ -12,7 +12,6 @@ import {
   type Principal,
   type Scope,
 } from "./contracts";
-import type { Operation } from "./operations.server";
 import { nativeLoaders } from "./native-loaders.server";
 import { callNative, type AppFetch } from "./native-transport.server";
 import { userClient } from "./runtime.server";
@@ -222,52 +221,88 @@ export function rpcInput(b: Binding, input: JsonObject, principal: Principal): J
   }
 }
 
-export function buildOperations(origin: string, dispatch: AppFetch): Operation[] {
+function buildDefinitions() {
   return capabilityCatalog
     .filter((b) => b.type !== "internal")
-    .map((b) => ({
-      id: b.id,
-      title: b.title,
-      description: b.description,
-      scope: b.scope as Scope,
-      write: b.write,
-      input: schemaFor(b),
-      run: async (input, principal) => {
-        if (b.type === "browser")
-          return {
-            kind: "browser_step",
-            url: new URL(b.path!, origin).href,
-            explanation: b.reason,
-            performed: false,
-          };
-        if (b.type === "native")
-          return callNative(
-            await nativeLoaders[b.target!](),
-            nativeInput(b, input, principal),
-            principal.token,
-            origin,
-            dispatch,
-          );
-        if (b.type === "rpc") {
-          const result = await userClient(principal.token).rpc(
-            b.target!,
-            rpcInput(b, input, principal),
-          );
-          if (result.error) throw new McpFailure("MCP_NATIVE_REJECTED", 409);
-          return result.data;
-        }
-        if (b.type === "edge") {
-          const payload = nativeInput(b, input, principal);
-          const result = await userClient(principal.token).functions.invoke(b.target!, {
-            body: payload,
-            headers: { Authorization: `Bearer ${principal.token}` },
-          });
-          if (result.error) throw new McpFailure("MCP_NATIVE_REJECTED", 409);
-          return result.data;
-        }
-        if (b.type === "custom")
-          return customOperation(b.id).run(input, principal, origin, dispatch);
-        throw new McpFailure("MCP_UNBOUND_OPERATION", 503);
-      },
-    }));
+    .map((binding) => {
+      const input = schemaFor(binding);
+      return {
+        binding,
+        definition: {
+          id: binding.id,
+          title: binding.title,
+          description: binding.description,
+          scope: binding.scope as Scope,
+          write: binding.write,
+          input,
+          inputSchema: z
+            .object({
+              input,
+              approvalId: z
+                .string()
+                .regex(/^[A-Za-z0-9_-]{43}$/)
+                .optional(),
+            })
+            .strict(),
+        },
+      };
+    });
+}
+
+let definitions: ReturnType<typeof buildDefinitions> | undefined;
+
+// Only static metadata and schemas live across requests. Never cache a request's
+// dispatcher: it closes over that Worker's current execution context.
+function getDefinitions() {
+  try {
+    return (definitions ??= buildDefinitions());
+  } catch {
+    throw new McpFailure("MCP_UNAVAILABLE", 503);
+  }
+}
+
+export function hasOperation(id: unknown) {
+  return getDefinitions().some(({ definition }) => definition.id === id);
+}
+
+export function buildOperations(origin: string, dispatch: AppFetch) {
+  return getDefinitions().map(({ binding: b, definition }) => ({
+    ...definition,
+    run: async (input: JsonObject, principal: Principal) => {
+      if (b.type === "browser")
+        return {
+          kind: "browser_step",
+          url: new URL(b.path!, origin).href,
+          explanation: b.reason,
+          performed: false,
+        };
+      if (b.type === "native")
+        return callNative(
+          await nativeLoaders[b.target!](),
+          nativeInput(b, input, principal),
+          principal.token,
+          origin,
+          dispatch,
+        );
+      if (b.type === "rpc") {
+        const result = await userClient(principal.token).rpc(
+          b.target!,
+          rpcInput(b, input, principal),
+        );
+        if (result.error) throw new McpFailure("MCP_NATIVE_REJECTED", 409);
+        return result.data;
+      }
+      if (b.type === "edge") {
+        const payload = nativeInput(b, input, principal);
+        const result = await userClient(principal.token).functions.invoke(b.target!, {
+          body: payload,
+          headers: { Authorization: `Bearer ${principal.token}` },
+        });
+        if (result.error) throw new McpFailure("MCP_NATIVE_REJECTED", 409);
+        return result.data;
+      }
+      if (b.type === "custom") return customOperation(b.id).run(input, principal, origin, dispatch);
+      throw new McpFailure("MCP_UNBOUND_OPERATION", 503);
+    },
+  }));
 }

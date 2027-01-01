@@ -4,11 +4,17 @@ import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/cli
 import { createEndpoint, handleMcp } from "./endpoint.server";
 import { MemoryStore } from "./test-store";
 import { hash, encrypt, randomToken } from "./crypto.server";
-import type { Config, NativeIdentity } from "./contracts";
-async function setup() {
+import type { Config, NativeIdentity, Scope } from "./contracts";
+import * as adapters from "./adapters.server";
+import * as transport from "./native-transport.server";
+import { nativeLoaders } from "./native-loaders.server";
+async function setup(
+  origin = "https://masaarat.ai",
+  scopes: Scope[] = ["platform:read", "learning:read"],
+) {
   const config: Config = {
-    origin: "https://masaarat.ai",
-    resource: "https://masaarat.ai/api/mcp",
+    origin,
+    resource: origin + "/api/mcp",
     encryptionKey: "a".repeat(64),
     clients: { codex: { name: "Codex", redirectUris: ["http://127.0.0.1:1455/callback"] } },
   };
@@ -18,7 +24,7 @@ async function setup() {
     user: NativeIdentity = {
       userId: crypto.randomUUID(),
       sessionId: crypto.randomUUID(),
-      token: "native-private-session",
+      token: randomToken(),
       admin: true,
       expires: Math.floor(Date.now() / 1000) + 600,
     };
@@ -30,7 +36,7 @@ async function setup() {
       userId: user.userId,
       clientId: "codex",
       resource: config.resource,
-      scopes: ["platform:read", "learning:read"],
+      scopes,
       encryptedSession: await encrypt(user.token, config.encryptionKey, key),
       expires: user.expires * 1000,
     },
@@ -44,6 +50,96 @@ async function setup() {
   return { config, store, token, key, user, verify, dispatch, handler };
 }
 describe("MCP HTTP protocol with the official client", () => {
+  it("does not prepare operations for metadata, device polls or unauthenticated requests", async () => {
+    const build = vi.spyOn(adapters, "buildOperations");
+    try {
+      const f = await setup();
+      const meta = await f.handler(
+        new Request(f.config.origin + "/.well-known/oauth-authorization-server"),
+      );
+      expect(meta.status).toBe(200);
+      const poll = await f.handler(
+        new Request(f.config.origin + "/api/mcp/device", {
+          method: "POST",
+          headers: {
+            Origin: f.config.origin,
+            Authorization: "Bearer " + f.user.token,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ action: "poll", requestId: randomToken() }),
+        }),
+      );
+      expect(poll.status).toBe(410);
+      expect((await f.handler(new Request(f.config.resource, { method: "POST" }))).status).toBe(
+        401,
+      );
+      expect(build).not.toHaveBeenCalled();
+    } finally {
+      build.mockRestore();
+    }
+  });
+
+  it("reuses only static schemas across requests with separate origins, scopes and dispatchers", async () => {
+    const [a, b] = await Promise.all([setup(), setup("https://second.example", ["platform:read"])]);
+    const first = adapters.buildOperations(a.config.origin, a.dispatch);
+    const second = adapters.buildOperations(b.config.origin, b.dispatch);
+    expect(first).toHaveLength(228);
+    expect(
+      first.every((op, i) => op.inputSchema === second[i].inputSchema && op.run !== second[i].run),
+    ).toBe(true);
+    const loader = vi
+      .spyOn(nativeLoaders, "assertLearnerSession")
+      .mockResolvedValue({ serverFnMeta: { id: "session" }, method: "GET" });
+    const native = vi.spyOn(transport, "callNative").mockResolvedValue({ ok: true });
+    const request = async (f: typeof a, method: string) => {
+      const handler = createEndpoint({
+        config: f.config,
+        store: f.store,
+        verifyNative: f.verify,
+        dispatch: f.dispatch,
+      });
+      const res = await handler(
+        new Request(f.config.resource, {
+          method: "POST",
+          headers: {
+            Authorization: "Bearer " + f.token,
+            "Content-Type": "application/json",
+            Accept: "application/json, text/event-stream",
+          },
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            method,
+            params:
+              method === "tools/list" ? {} : { name: "auth_session", arguments: { input: {} } },
+          }),
+        }),
+      );
+      expect(res.status).toBe(200);
+      return res.text();
+    };
+    try {
+      const [one, two] = await Promise.all([request(a, "tools/list"), request(b, "tools/list")]);
+      expect(one).toContain("lrn_note_read");
+      expect(two).not.toContain("lrn_note_read");
+      await Promise.all([request(a, "tools/call"), request(b, "tools/call")]);
+      await request(a, "tools/call");
+      expect(native).toHaveBeenCalledTimes(3);
+      for (const f of [a, b]) {
+        expect(native).toHaveBeenCalledWith(
+          expect.anything(),
+          expect.anything(),
+          f.user.token,
+          f.config.origin,
+          f.dispatch,
+        );
+      }
+      expect(native.mock.calls[2][4]).toBe(a.dispatch);
+    } finally {
+      native.mockRestore();
+      loader.mockRestore();
+    }
+  });
   it("negotiates, lists only authorized tools, and executes a pure native calculator without hosted access", async () => {
     const f = await setup();
     const client = new Client({ name: "test-codex", version: "1.0.0" });
