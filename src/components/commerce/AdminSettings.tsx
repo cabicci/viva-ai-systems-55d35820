@@ -53,6 +53,8 @@ function Method({
 }) {
   const egpOnly = limitedToEgp(method.code);
   const [m, set] = useState({ ...method, currencies: egpOnly ? ["EGP"] : method.currencies });
+  // Preserve grouped digits while editing without reversing Arabic words or changing the value.
+  const numberOnly = /^[\p{Nd} +()./-]+$/u.test(m.destination);
   return (
     <form
       className="grid gap-3 rounded-lg border p-3 sm:grid-cols-2"
@@ -62,8 +64,15 @@ function Method({
       }}
     >
       <h3 className="font-bold sm:col-span-2">{w[m.code as "bank"]}</h3>
-      <div className="min-w-0 space-y-2">
+      <div
+        className={
+          numberOnly
+            ? "min-w-0 space-y-2 [&_input]:[unicode-bidi:isolate-override]"
+            : "min-w-0 space-y-2"
+        }
+      >
         <Field
+          dir={numberOnly ? "ltr" : "auto"}
           label={w.destination}
           value={m.destination}
           onChange={(destination) => set({ ...m, destination })}
