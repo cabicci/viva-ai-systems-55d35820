@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { MobilePairing } from "./DevicePairing";
 import { ConnectionManager } from "./ConnectionManager";
 
+vi.mock("@/lib/locale/locale-context", () => ({ useLocale: () => ({ locale: "ar-EG" }) }));
 vi.mock("@/components/mcp/ConnectionGuide", () => ({ ConnectionGuide: () => null }));
 
 const fixture = vi.hoisted(() => ({

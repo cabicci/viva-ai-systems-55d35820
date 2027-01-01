@@ -242,7 +242,7 @@ export function createEndpoint(d: Dependencies) {
           .parse(JSON.parse(await body(request, 1024)));
         return json(
           action === "start"
-            ? await auth.startPairing(requestId, identity)
+            ? await auth.startPairing(requestId, identity, request.headers.get("user-agent"))
             : await auth.pollPairing(requestId, identity),
         );
       }
@@ -278,11 +278,17 @@ export function createEndpoint(d: Dependencies) {
             ? await auth.openPairing(mobile, request.headers.get("x-mcp-match"))
             : rid!;
           const r = identity.admin
-            ? await auth.ownedRequest(raw, identity, !mobile)
+            ? await auth.ownedRequest(
+                raw,
+                identity,
+                !mobile,
+                mobile ? null : request.headers.get("user-agent"),
+              )
             : await auth.request(raw);
           return json({
             kind: "authorization",
             clientName: r.clientName,
+            device: identity.admin ? r.device : undefined,
             renewable: !!d.renewal && r.client_id === renewableClient,
             scopes: r.scopes,
             expiresAt: r.expiresAt,

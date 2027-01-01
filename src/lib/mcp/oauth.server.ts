@@ -12,6 +12,46 @@ import {
 } from "./contracts";
 import { hash, randomToken, encrypt, decrypt } from "./crypto.server";
 
+// A coarse, self-reported description for the consent screen only.
+// Never persist the raw header or use these hints to authorize a request.
+export function pairingDevice(header: string | null) {
+  const ua = header?.slice(0, 512) ?? "";
+  const system = /iPhone|iPad|iPod/.test(ua)
+    ? "iOS"
+    : /Android/.test(ua)
+      ? "Android"
+      : /Windows NT/.test(ua)
+        ? "Windows"
+        : /Macintosh/.test(ua)
+          ? "macOS"
+          : /CrOS/.test(ua)
+            ? "ChromeOS"
+            : /Linux/.test(ua)
+              ? "Linux"
+              : null;
+  const kind = /iPad|Tablet/.test(ua)
+    ? "tablet"
+    : /Mobile|iPhone|iPod/.test(ua)
+      ? "phone"
+      : system === "Android" || !system
+        ? null
+        : "computer";
+  const browser = /Edg(e|A|iOS)?\//.test(ua)
+    ? "Edge"
+    : /Firefox\/|FxiOS\//.test(ua)
+      ? "Firefox"
+      : /OPR\//.test(ua)
+        ? "Opera"
+        : /SamsungBrowser\//.test(ua)
+          ? "Samsung Internet"
+          : /Chrome\/|CriOS\//.test(ua)
+            ? "Chrome"
+            : /Version\/.+Safari\//.test(ua)
+              ? "Safari"
+              : null;
+  return { kind, system, browser } as const;
+}
+
 const authorization = z
   .object({
     response_type: z.literal("code"),
@@ -99,21 +139,27 @@ export class Authorization {
 
   // The OAuth redirect is anonymous. Only a verified desktop session may
   // claim the request. The unique key makes simultaneous claims single-owner.
-  async ownedRequest(raw: string, identity: NativeIdentity, claim = false) {
+  async ownedRequest(
+    raw: string,
+    identity: NativeIdentity,
+    claim = false,
+    userAgent: string | null = null,
+  ): Promise<JsonObject> {
     if (!identity.admin) throw new McpFailure("MCP_ADMIN_MFA_REQUIRED", 403);
     const request = await this.request(raw);
     const key = "owner:" + (await hash(raw));
     let binding = await this.store.read("request", key);
     if (!binding && claim) {
+      const device = pairingDevice(userAgent);
       try {
         await this.store.create(
           "request",
           key,
           identity.userId,
-          {},
+          { device },
           Date.parse(String(request.expiresAt)),
         );
-        return request;
+        return { ...request, device };
       } catch (error) {
         binding = await this.store.read("request", key);
         if (!binding) throw error;
@@ -121,17 +167,19 @@ export class Authorization {
     }
     if (!binding || binding.consumed || binding.owner !== identity.userId)
       throw new McpFailure("MCP_ACCOUNT_MISMATCH", 403);
-    return request;
+    // A phone or a second tab must see the first verified browser, not its own.
+    return { ...request, device: binding.payload.device ?? null };
   }
 
-  async startPairing(raw: string, identity: NativeIdentity) {
-    const request = await this.ownedRequest(raw, identity, true);
+  async startPairing(raw: string, identity: NativeIdentity, userAgent: string | null = null) {
+    const request = await this.ownedRequest(raw, identity, true, userAgent);
     if (!this.supportsMobile(request)) throw new McpFailure("invalid_request");
     const digits = crypto.getRandomValues(new Uint32Array(1))[0] % 100_000_000;
     const match = String(digits).padStart(8, "0");
     // The phone gets a sealed ticket. The matching number stays off the QR.
     const ticket = await encrypt(raw, this.config.encryptionKey, "mcp-mobile-v1:" + match);
     return {
+      clientName: request.clientName,
       url: this.config.origin + "/mcp/connect?mobile=" + ticket,
       match,
       expiresAt: request.expiresAt,

@@ -145,9 +145,13 @@ async function connection(selected: readonly Scope[] = scopes, who = owner) {
   expect(start.status).toBe(302);
   const request = new URL(start.headers.get("location")!).searchParams.get("request")!;
   const preview = await originalFetch(origin + "/api/mcp/consent?request=" + request, {
-    headers: { Authorization: "Bearer " + who.token },
+    headers: { Authorization: "Bearer " + who.token, "User-Agent": "X11 Linux Firefox/123" },
   });
-  expect((await preview.json()).needsAdminVerification).toBe(false);
+  expect(await preview.json()).toMatchObject({
+    needsAdminVerification: false,
+    clientName: "Isolated test",
+    device: { kind: "computer", system: "Linux", browser: "Firefox" },
+  });
   const approval = await consent({ kind: "authorization", id: request, approve: true }, who);
   expect(approval.status).toBe(200);
   const redirect = new URL(((await approval.json()) as { redirect: string }).redirect);
@@ -341,6 +345,7 @@ describe("real local HTTP against the MCP review branch", () => {
         headers: {
           Origin: origin,
           "Content-Type": "application/json",
+          "User-Agent": "Windows NT 10.0 Chrome/120 Edg/120 PrivateString",
           ...(token ? { Authorization: "Bearer " + token } : {}),
         },
         body: JSON.stringify({ action, requestId: id }),
@@ -348,6 +353,8 @@ describe("real local HTTP against the MCP review branch", () => {
     expect((await device("start", requestId, "")).status).toBe(401);
     expect((await device("start", requestId, other.token)).status).toBe(403);
     const pairing = await (await device("start")).json();
+    expect(pairing.clientName).toBe("Codex");
+    expect(JSON.stringify(pairing)).not.toContain("PrivateString");
     const ticket = new URL(pairing.url).searchParams.get("mobile")!;
     expect(pairing.url).not.toContain(requestId);
     expect(pairing.url).not.toContain(pairing.match);
@@ -357,6 +364,7 @@ describe("real local HTTP against the MCP review branch", () => {
         headers: {
           Origin: origin,
           Authorization: "Bearer " + token,
+          "User-Agent": "iPhone Version/17 Mobile Safari/605",
           "X-Mcp-Match": match,
           "Content-Type": "application/json",
         },
@@ -378,7 +386,16 @@ describe("real local HTTP against the MCP review branch", () => {
     } finally {
       other.admin = false;
     }
-    expect((await phone(pairing.match, owner.token)).status).toBe(200);
+    const unverified = await phone(pairing.match, other.token);
+    expect(await unverified.json()).not.toHaveProperty("device");
+    const view = await phone(pairing.match, owner.token);
+    expect(view.status).toBe(200);
+    const details = await view.json();
+    expect(details).toMatchObject({
+      clientName: pairing.clientName,
+      device: { kind: "computer", system: "Windows", browser: "Edge" },
+    });
+    expect(JSON.stringify(details)).not.toContain("PrivateString");
     expect(await (await phone(pairing.match, owner.token, true)).json()).toEqual({
       mobileComplete: true,
     });
