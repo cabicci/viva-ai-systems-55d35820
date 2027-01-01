@@ -91,6 +91,22 @@ afterEach(() => {
 });
 
 describe("actual AuthProvider observation/incarnation fences", () => {
+  it("limits clock-skew fallback to new sign-ins and new refreshes, never restored snapshots", async () => {
+    mount();
+    const expired = { ...session(), expires_at: Math.floor(Date.now() / 1000) - 120 };
+    await settle(boots[0], { data: { session: expired }, error: null });
+    expect(mocks.cookie).toHaveBeenLastCalledWith(expired.access_token, expired.expires_at, undefined);
+    emit("INITIAL_SESSION", expired);
+    expect(mocks.cookie).toHaveBeenLastCalledWith(expired.access_token, expired.expires_at, undefined);
+    emit("SIGNED_IN", expired);
+    expect(mocks.cookie).toHaveBeenLastCalledWith(expired.access_token, expired.expires_at, undefined);
+    const fresh = { ...expired, access_token: session(UID_A, "new").access_token };
+    emit("TOKEN_REFRESHED", fresh);
+    expect(mocks.cookie).toHaveBeenLastCalledWith(fresh.access_token, fresh.expires_at, fresh.expires_in);
+    emit("SIGNED_OUT", null);
+    emit("SIGNED_IN", fresh);
+    expect(mocks.cookie).toHaveBeenLastCalledWith(fresh.access_token, fresh.expires_at, fresh.expires_in);
+  });
   it("initial session preserves API, confirmed welcome and claim-before-device-check without blocking UI", async () => {
     mount(); expect(actor()).toBe("anonymous"); expect(latest.loading).toBe(true);
     const value = session(); await settle(boots[0], { data: { session: value }, error: null });
