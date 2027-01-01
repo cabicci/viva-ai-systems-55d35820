@@ -264,6 +264,38 @@ describe("administrator payment amounts", () => {
     for (const value of ["", "-1", "1.001", "1e3", "10000001"])
       expect(moneyToMinor(value)).toBeNaN();
   });
+  it("keeps grouped transfer digits in order without modifying a mixed Arabic destination", () => {
+    const w = commerceCopy("ar-EG");
+    const run = vi.fn();
+    const method = {
+      code: "instapay",
+      enabled: true,
+      destination: "012 345 678",
+      instructions: "Synthetic",
+      currencies: ["EGP"],
+    };
+    render(
+      <div dir="rtl">
+        <AdminSettings data={{ ...empty, methods: [method] }} w={w} run={run} busy={false} />
+      </div>,
+    );
+    const field = screen.getByLabelText(w.destination);
+    const form = field.closest("form")!;
+    expect(field).toHaveAttribute("dir", "ltr");
+    for (const [destination, numeric] of [
+      ["٠١٢ ٣٤٥ ٦٧٨", true],
+      ["حساب ٠١٢ ٣٤٥", false],
+    ] as const) {
+      fireEvent.change(field, { target: { value: destination } });
+      expect(field).toHaveAttribute("dir", numeric ? "ltr" : "auto");
+      expect(field.closest("div")?.className.includes("isolate-override")).toBe(numeric);
+      fireEvent.submit(form);
+      expect(run).toHaveBeenLastCalledWith(
+        "configure_method",
+        expect.objectContaining({ destination }),
+      );
+    }
+  });
   it.each(["instapay", "wallet"] as const)(
     "restricts %s configuration to EGP in both UI and server validation",
     (code) => {

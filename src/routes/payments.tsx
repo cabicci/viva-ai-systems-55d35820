@@ -376,7 +376,7 @@ function Payments() {
                   {o.instructions_snapshot.qr_url && (
                     <img
                       src={o.instructions_snapshot.qr_url}
-                      alt={`${w.instapay} QR`}
+                      alt={`${w[o.method]} QR`}
                       className="max-h-48"
                     />
                   )}

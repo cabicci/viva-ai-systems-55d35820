@@ -2,6 +2,7 @@ import { z } from "zod";
 import { packageQuotations } from "./package-quotation.server";
 import { coverageTargets, packageCatalogue } from "./package-selection";
 import { currentCoverage, packagePolicy } from "./package-rates";
+import { isTransfer, transferCodes } from "../payment-catalog";
 import { PACKAGE_PURCHASES_PAUSED } from "../purchase-policy";
 import type { DisplayMarket } from "./package-display";
 
@@ -12,7 +13,7 @@ const snapshot = z.object({
 });
 const pickerData = snapshot.extend({
   catalog: packageCatalogue,
-  methods: z.array(z.enum(["stripe", "instapay", "bank", "wallet"])),
+  methods: z.array(z.enum(["stripe", ...transferCodes])),
   children: z.array(z.object({ id: z.string().uuid(), name: z.string().trim().min(1) })),
   courses: z.record(
     z.string(),
@@ -179,8 +180,8 @@ export function accountQuotations(rpc: QuoteCall, buyer: string, market: Display
       const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(signature));
       const methods = PACKAGE_PURCHASES_PAUSED
         ? []
-        : parsed.data.methods.filter(
-            (method) => method === "instapay" || (method === "stripe" && cardReady),
+        : parsed.data.methods.filter((method) =>
+            isTransfer(method) ? market === "EG" : method === "stripe" && cardReady,
           );
       return {
         principal: buyer,

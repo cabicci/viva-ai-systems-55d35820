@@ -42,7 +42,7 @@ it.each([
               recipients: [buyer],
               children: [],
               courses: {},
-              methods: region === "EG" ? ["instapay"] : [],
+              methods: ["bank", "instapay", "wallet", "stripe"],
               pricing: { nowMs: Date.parse(now), policy: emptyPolicy },
             },
             error: null,
@@ -93,7 +93,7 @@ it.each([
     const choices = [{ packageId: plan, revision: 1, beneficiaryId: buyer, term: "month" }];
     const picker = await (await read()).picker();
     expect(picker.source.market).toBe(region);
-    expect(picker.methods).toEqual(region === "EG" ? ["instapay"] : []);
+    expect(picker.methods).toEqual(region === "EG" ? ["bank", "instapay", "wallet"] : []);
     const reviewed = await (await read()).reviewForPicker(choices);
     expect(reviewed).toMatchObject({ ok: true, currency, totalMinor: amount });
     const prepared = await (await read()).prepare(choices);
