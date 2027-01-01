@@ -344,6 +344,8 @@ it.each([
     const dialog = within(await ui.findByRole("dialog"));
     const method = await dialog.findByRole("radio", { name: commerceCopy("en").instapay });
     expect(dialog.getAllByRole("radio")).toHaveLength(1);
+    expect(dialog.getByText(/Price valid until/)).toBeTruthy();
+    expect(dialog.queryByText(/Order expiry/)).toBeNull();
     expect(accountCalls.preparePackageOffers).toHaveBeenCalledTimes(1);
     fireEvent.click(method);
     expect(dialog.getByText(commerceCopy("en").receiptNote)).toBeTruthy();

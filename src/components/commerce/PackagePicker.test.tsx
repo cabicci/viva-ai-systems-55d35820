@@ -741,7 +741,7 @@ it("never prepares another quote while the original card response is uncertain",
     const order = randomUUID();
     expect(rememberAttempt(attempt)).toBe(true);
     accountCalls.recoverPackageOrder
-      .mockResolvedValueOnce({ status: "unknown", order, until: null })
+      .mockResolvedValueOnce({ status: "unknown", order, until: Date.UTC(2028, 0, 1) })
       .mockResolvedValueOnce({ status: "card", order })
       .mockRejectedValueOnce(new Error("offline"))
       .mockResolvedValueOnce({ status: "closed" });
@@ -749,7 +749,9 @@ it("never prepares another quote while the original card response is uncertain",
     const ui = render(<PersonalOffers key={user} buyer={user} fallback={<p>Public prices</p>} />);
     expect(accountCalls.recoverPackageOrder).not.toHaveBeenCalled();
     fireEvent.click(ui.getByRole("button"));
-    await ui.findByRole("alert");
+    const notice = await ui.findByRole("alert");
+    expect(notice.textContent).toContain("Price valid until");
+    expect(notice.textContent).not.toContain("Order expiry");
     expect(ui.getByRole("link").getAttribute("href")).toBe("/payments?locale=en&order=" + order);
     expect(readAttempt(user)).toEqual(attempt);
     fireEvent.click(ui.getByRole("button"));

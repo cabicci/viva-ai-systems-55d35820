@@ -77,7 +77,7 @@ export function RecoverPackageOrder({
         <p role="alert">
           {until ? (
             <>
-              {w.paymentExpiry} · <CairoInstant ms={until} /> ·{" "}
+              {getUiString(locale, "plans.catalogue.quoteExpiry")} · <CairoInstant ms={until} /> ·{" "}
               {getUiString(locale, "plans.catalogue.clock")}
             </>
           ) : (
