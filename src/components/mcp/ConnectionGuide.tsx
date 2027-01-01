@@ -44,7 +44,7 @@ const copy: Record<SupportedLocale, GuideCopy> = {
     access: [
       "المساعد بيستخدم صلاحيات حسابك في حدود اللي وافقت عليه؛ الربط مش بيديه صلاحيات إضافية. راجع وصف الجهاز والصلاحيات قبل الموافقة. لو هتستخدم رمز QR، ادخل بنفس حساب الإدارة على الكمبيوتر والموبايل.",
       "أي عملية تغيّر بيانات أو تستهلك رصيد بتطلب موافقة منفصلة داخل مسارات. راجع تفاصيلها قبل الموافقة.",
-      "من الاتصالات الحالية في الصفحة دي، تقدر تلغي أي اتصال لوحده من غير ما تلغي باقي المساعدين. اتصال Codex المتجدد يفضل ساري لحد ما تلغيه. الاتصال المؤقت مدته ساعة بحد أقصى.",
+      "من الاتصالات الحالية في الصفحة دي، تقدر تلغي أي اتصال لوحده من غير ما تلغي باقي المساعدين. اتصال Codex بيتجدد طول ما جلسة الربط وصلاحية الإدارة ساريين. الاتصال المؤقت مدته ساعة بحد أقصى.",
     ],
   },
   "ar-MSA": {
@@ -71,7 +71,7 @@ const copy: Record<SupportedLocale, GuideCopy> = {
     access: [
       "يستخدم المساعد صلاحيات حسابك ضمن النطاق الذي وافقت عليه؛ لا يمنحه الربط صلاحيات إضافية. راجع وصف الجهاز والصلاحيات قبل الموافقة. عند استخدام رمز QR، سجّل الدخول بحساب الإدارة نفسه على الحاسوب والهاتف.",
       "تتطلب العمليات التي تغيّر البيانات أو تستهلك الرصيد موافقة منفصلة داخل مسارات. راجع تفاصيل العملية قبل الموافقة.",
-      "يمكن إلغاء كل اتصال على حدة من الاتصالات الحالية في هذه الصفحة دون إلغاء المساعدين الآخرين. يتجدد اتصال Codex حتى تلغيه. تنتهي الاتصالات المؤقتة خلال ساعة على الأكثر.",
+      "يمكن إلغاء كل اتصال على حدة من الاتصالات الحالية في هذه الصفحة دون إلغاء المساعدين الآخرين. يتجدد اتصال Codex ما دامت جلسة الربط وصلاحية الإدارة ساريتين. تنتهي الاتصالات المؤقتة خلال ساعة على الأكثر.",
     ],
   },
   "ar-Gulf": {
@@ -98,7 +98,7 @@ const copy: Record<SupportedLocale, GuideCopy> = {
     access: [
       "المساعد يستخدم صلاحيات حسابك ضمن اللي وافقت عليه؛ الربط ما يعطيه صلاحيات إضافية. راجع وصف الجهاز والصلاحيات قبل الموافقة. إذا بتستخدم رمز QR، ادخل بنفس حساب الإدارة على الكمبيوتر والجوال.",
       "أي عملية تغيّر بيانات أو تستهلك رصيد تحتاج موافقة منفصلة داخل مسارات. راجع تفاصيلها قبل توافق.",
-      "من الاتصالات الحالية في هالصفحة، تقدر تلغي أي اتصال لحاله بدون إلغاء باقي المساعدين. اتصال Codex المتجدد يستمر لين تلغيه. الاتصال المؤقت مدته ساعة كحد أقصى.",
+      "من الاتصالات الحالية في هالصفحة، تقدر تلغي أي اتصال لحاله بدون إلغاء باقي المساعدين. اتصال Codex يتجدد دام جلسة الربط وصلاحية الإدارة ساريتين. الاتصال المؤقت مدته ساعة كحد أقصى.",
     ],
   },
   en: {
@@ -125,7 +125,7 @@ const copy: Record<SupportedLocale, GuideCopy> = {
     access: [
       "The assistant uses your account’s permissions within the scopes you approve. Connecting does not grant additional account privileges. Check the device description and permissions before you approve. For QR pairing, use the same admin account on your computer and phone.",
       "Actions that change data or consume credits require a separate approval inside Masaarat. Review the action details before approving.",
-      "Revoke any connection individually under Current connections on this page without disconnecting other assistants. A renewable Codex connection remains active until revoked. A temporary connection lasts at most one hour.",
+      "Revoke any connection individually under Current connections on this page without disconnecting other assistants. Codex can renew its connection while the linked session and admin privileges remain valid. A temporary connection lasts at most one hour.",
     ],
   },
 };

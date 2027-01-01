@@ -580,6 +580,35 @@ describe("real local HTTP against the MCP review branch", () => {
       ).value,
     ).toHaveProperty("innerWidth");
   });
+  it.each(["admin role removed", "connection revoked"])(
+    "blocks an approved admin operation before execution with %s",
+    async (reason) => {
+      const { client, token } = await connection(["admin:write"]);
+      const input = { parentId: crypto.randomUUID(), reference: "isolated approval check" };
+      const pending = await call(client, "adm_parent_approve", input);
+      expect(pending.status).toBe("confirmation_required");
+      const approvalId = String(pending.approvalId);
+      const key = await hash(approvalId);
+      expect((await consent({ kind: "operation", id: approvalId, approve: true })).status).toBe(
+        200,
+      );
+      expect((await store.read("approval", key))?.consumed).toBe(false);
+
+      try {
+        if (reason === "admin role removed") owner.admin = false;
+        else
+          expect(
+            (await consent({ kind: "revoke", id: await hash(token), approve: true })).status,
+          ).toBe(200);
+        await expect(call(client, "adm_parent_approve", input, approvalId)).rejects.toThrow();
+        expect((await store.read("approval", key))?.consumed).toBe(false);
+        expect(dispatch).not.toHaveBeenCalled();
+        expect(forbidden).toEqual([]);
+      } finally {
+        owner.admin = true;
+      }
+    },
+  );
   it("rechecks removed admin rights and ended native sessions", async () => {
     const { client } = await connection();
     owner.admin = false;

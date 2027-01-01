@@ -35,7 +35,7 @@ it("shows the owner's scopes and revokes only the chosen connection", async () =
   const second = {
     id: "b".repeat(43),
     client: "second",
-    expiresAt: "2026-12-12",
+    expiresAt: "2032-01-15T10:30:00Z",
     scopes: ["platform:read"],
   };
   const fetch = vi
@@ -47,7 +47,12 @@ it("shows the owner's scopes and revokes only the chosen connection", async () =
   render(<ConnectionManager administration />);
   const codex = (await screen.findByText("Codex")).closest("article")!;
   expect(within(codex).getByText("إجراءات الإدارة")).toBeVisible();
-  expect(within(codex).getByText("اتصال متجدد حتى الإلغاء")).toBeVisible();
+  expect(within(codex).getByText(/اتصال متجدد.*جلسة الربط وصلاحية الإدارة/)).toBeVisible();
+  const temporary = screen.getByText("second").closest("article")!;
+  const expiry = within(temporary).getByText(/١٥ يناير ٢٠٣٢.*١٢:٣٠/);
+  expect(expiry).toHaveAttribute("datetime", second.expiresAt);
+  expect(temporary).toHaveTextContent("بتوقيت القاهرة");
+  expect(codex.querySelector("time")).toBeNull();
   fireEvent.click(within(codex).getByRole("button", { name: "إلغاء الاتصال" }));
   await waitFor(() => expect(screen.queryByText("Codex")).toBeNull());
   expect(screen.getByText("second")).toBeVisible();
