@@ -1756,6 +1756,49 @@ async function packageOrderTrial(buyer: string, doc: string, proof: string) {
       WHERE t.selection_id=${joint} AND p.starts_at<=clock_timestamp()`;
     expect(started.n).toBe(1);
     expect(await accountLines()).toBe(3);
+    const projectRefundLines = async (suffix = "") =>
+      sql
+        .unsafe(
+          readFileSync("drizzle/proposed/package_refund_details" + suffix + ".sql", "utf8").replace(
+            /\r\n/g,
+            "\n",
+          ),
+        )
+        .simple();
+    const summaryDefinition = async () =>
+      (
+        await sql`SELECT pg_get_functiondef('billing.package_order_summary(uuid)'::regprocedure) AS definition`
+      )[0].definition;
+    const originalSummary = await summaryDefinition();
+    await projectRefundLines();
+    const refundOptions = async (expectedMode: string, returned: number | null) => {
+      await actor(sql, admins[0]);
+      const result = await command<{ orders: Order[] }>(sql, "admin_list", {});
+      await sql`SET LOCAL ROLE NONE`;
+      const options = result.orders.find((item) => item.id === pair)?.package_refund;
+      expect(options?.mode).toEqual(expectedMode);
+      const option = options?.lines.find((item) => item.id === selected.target);
+      if (returned === null) expect(option).toBeUndefined();
+      else
+        expect(option).toEqual({
+          id: selected.target,
+          name: "Test technical",
+          term: "month",
+          price_minor: 14400,
+          returned_minor: returned,
+        });
+      expect(options?.lines.map((x) => x.price_minor).sort((a, b) => a - b)).toEqual(
+        returned === null ? [21600] : [14400, 21600],
+      );
+    };
+    await refundOptions("choose", 0);
+    // A downgraded session must not receive private line identifiers, even for a buyer with the admin role.
+    await actor(sql, admins[0]);
+    await sql`SET LOCAL ROLE NONE`;
+    await sql`SELECT set_config('request.jwt.claim.aal','aal1',true)`;
+    const [downgraded] =
+      await sql`SELECT billing.package_order_summary(${pair}) ? 'package_refund' AS leaked`;
+    expect(downgraded.leaked).toBe(false);
     const checkDisplayed = async (refunded: number, cancelled: string[]) => {
       const expected = {
         paid_minor: 36000,
@@ -1768,7 +1811,7 @@ async function packageOrderTrial(buyer: string, doc: string, proof: string) {
           cancelled: cancelled.includes(name),
         })),
       };
-      type ShownOrder = { id: string; package_summary?: typeof expected };
+      type ShownOrder = { id: string; package_summary?: typeof expected; package_refund?: unknown };
       for (const action of ["order", "my_list", "admin_list"] as const) {
         await actor(sql, action === "admin_list" ? admins[0] : buyer);
         const response = await command<ShownOrder & { orders?: ShownOrder[] }>(
@@ -1776,9 +1819,9 @@ async function packageOrderTrial(buyer: string, doc: string, proof: string) {
           action,
           action === "order" ? { id: pair } : {},
         );
-        const displayed = (
-          action === "order" ? response : response.orders?.find((x) => x.id === pair)
-        )?.package_summary;
+        const shown = action === "order" ? response : response.orders?.find((x) => x.id === pair);
+        if (action !== "admin_list") expect(shown).not.toHaveProperty("package_refund");
+        const displayed = shown?.package_summary;
         expect(displayed).toBeDefined();
         expect({
           ...displayed,
@@ -1831,6 +1874,7 @@ async function packageOrderTrial(buyer: string, doc: string, proof: string) {
     await returnFunds(refund(balance, 14400, pair));
     expect(await usesNow()).toBe(1);
     await checkDisplayed(14400, []);
+    await refundOptions("general", 0);
     expect(await periods()).toEqual(originalPair);
     expect(await accountLines()).toBe(3);
     await invalid(
@@ -1850,9 +1894,11 @@ async function packageOrderTrial(buyer: string, doc: string, proof: string) {
       "PACKAGE_RETURN_LINE",
     );
     const split = refund(deposit, 7000, pair);
-    const partReceipt = await requestLine(split);
+    const upperLine = String(selected.target).toUpperCase();
+    const partReceipt = await requestLine(split, upperLine);
     expect(typeof partReceipt).toBe("string");
-    expect(await requestLine(split)).toBe(partReceipt);
+    expect(await requestLine(split, upperLine)).toBe(partReceipt);
+    await refundOptions("line", 7000);
     await invalid(() => requestLine(split, closed.target), "P0001", "COMMERCE_RETRY_CONFLICT");
     expect(await periods()).toEqual(originalPair);
     await requestLine(refund(balance, 7400, pair));
@@ -1863,6 +1909,7 @@ async function packageOrderTrial(buyer: string, doc: string, proof: string) {
       WHERE o.id=${pair} GROUP BY o.id,o.final_minor`;
     expect(left.net).toBe(21600);
     await checkDisplayed(14400, ["Test technical"]);
+    await refundOptions("line", null);
     await invalid(() => requestLine(refund(balance, 1, pair)), "P0001", "PACKAGE_RETURN_LINE");
     await invalid(
       () => returnFunds(refund(balance, 21600, pair)),
@@ -1873,11 +1920,14 @@ async function packageOrderTrial(buyer: string, doc: string, proof: string) {
         WHERE selection_id=${joint} AND package_id=${parts[1].tag}`;
     await requestLine(refund(balance, 21600, pair), other.target);
     const [done] = await sql`SELECT o.review_status AS status,sum(r.amount_minor)::int AS total,
-       count(*) FILTER(WHERE r.parameters->>'package_return_line'=${selected.target}::text)::int AS tagged
+       count(*) FILTER(WHERE (r.parameters->>'package_return_line')::uuid=${selected.target}::uuid)::int AS tagged
        FROM billing.commerce_orders o JOIN billing.commerce_refunds r ON r.order_id=o.id
        WHERE o.id=${pair} GROUP BY o.id,o.review_status`;
     expect(done).toEqual({ status: "refunded", total: 36000, tagged: 2 });
     expect(await usesNow()).toBe(1);
+    await checkDisplayed(36000, ["Test technical", "Test academic"]);
+    await projectRefundLines(".rollback");
+    expect(await summaryDefinition()).toBe(originalSummary);
     await checkDisplayed(36000, ["Test technical", "Test academic"]);
     expect(await periods()).toEqual(fresh);
     expect(await accountLines()).toBe(1);
