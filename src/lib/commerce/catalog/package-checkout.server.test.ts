@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { LiveDeps } from "../../billing/live/stripe-live";
-import { packageMarket, withPackageMarket } from "./package-market.server";
+import { buyerCountry, packageMarket, suggestedCountry } from "./package-market.server";
 import {
   expiredWithoutPayment,
   recordExpiredPackage,
@@ -86,45 +86,61 @@ function fixture() {
   return { config, order, session, prepare, bind, create, run, deps };
 }
 describe("package checkout, with a simulated provider only", () => {
-  it("prices by the worker country independently of a chosen language and browser country headers", () => {
-    const request = new Request("https://masaarat.ai/pricing?locale=ar-EG", {
-      headers: { "cf-ipcountry": "EG", "x-country-code": "EG", cookie: "masaarat_locale=ar-EG" },
-    });
-    expect(packageMarket(request)).toBeNull();
-    const withCountry = (country: string | null) =>
-      Object.assign(new Request(request), { cf: { country } });
-    for (const country of ["SA", "AE", "GB", "US"])
-      expect(packageMarket(withCountry(country))).toBe("INTL");
-    for (const country of ["XX", "ZZ", "T1", "", null, "EG,SA", "XX1"])
-      expect(packageMarket(withCountry(country))).toBeNull();
-    expect(
-      packageMarket(
-        Object.assign(new Request("https://masaarat.ai/pricing?locale=en"), {
-          cf: { country: "EG" },
-        }),
-      ),
-    ).toBe("EG");
+  it("derives the market from the confirmed buyer alone, not request hints or signup data", async () => {
+    const missing = vi.fn(async () => ({ data: null, error: null }));
+    const browserHints = {
+      "cf-ipcountry": "EG",
+      "x-country-code": "EG",
+      country: "EG",
+      preferred_locale: "ar-EG",
+    };
+    expect(suggestedCountry(browserHints)).toBeNull();
+    expect(suggestedCountry({ signup_country: "EG" })).toBe("EG");
+    expect(await packageMarket(buyer, buyer, missing)).toBeNull();
+    expect(missing).toHaveBeenCalledWith(buyer, null);
+    for (const code of ["SA", "GB", "US", "AE", "EG"]) {
+      const rpc = vi.fn(async () => ({ data: code, error: null }));
+      expect(await packageMarket(buyer, buyer, rpc)).toEqual({
+        country: code,
+        market: code === "EG" ? "EG" : "INTL",
+      });
+    }
   });
 
-  it("keeps each worker market when the framework reconstructs concurrent requests", async () => {
-    const downstream = new Request("https://masaarat.ai/pricing?locale=en", {
-      headers: { "cf-ipcountry": "EG", "x-country-code": "EG" },
-    });
-    const read = async () => {
-      await Promise.resolve();
-      return packageMarket(downstream);
-    };
-    const fromWorker = (country: string) =>
-      Object.assign(new Request(downstream), { cf: { country } });
+  it("isolates simultaneous buyers and rejects a switched account before lookup or confirmation", async () => {
+    const other = target;
+    const rpc = vi.fn(async (id: string) => ({ data: id === buyer ? "EG" : "SA", error: null }));
     expect(
-      await Promise.all([
-        withPackageMarket(fromWorker("EG"), read),
-        withPackageMarket(fromWorker("SA"), read),
-        withPackageMarket(downstream, read),
-        withPackageMarket(fromWorker("XX"), async () => packageMarket(fromWorker("EG"))),
-      ]),
-    ).toEqual(["EG", "INTL", null, null]);
-    expect(packageMarket(downstream)).toBeNull();
+      await Promise.all([packageMarket(buyer, buyer, rpc), packageMarket(other, other, rpc)]),
+    ).toEqual([
+      { country: "EG", market: "EG" },
+      { country: "SA", market: "INTL" },
+    ]);
+    rpc.mockClear();
+    await expect(packageMarket(other, buyer, rpc)).rejects.toThrow("PACKAGE_ACCOUNT_CHANGED");
+    await expect(buyerCountry(buyer, other, "SA", rpc)).rejects.toThrow("PACKAGE_ACCOUNT_CHANGED");
+    await expect(buyerCountry("", "", "EG", rpc)).rejects.toThrow("PACKAGE_ACCOUNT_CHANGED");
+    expect(rpc).not.toHaveBeenCalled();
+  });
+
+  it("does not convert invalid or failed lookups into international prices or overwrite a country", async () => {
+    const rpc = vi.fn(async () => ({ data: "EG", error: null }));
+    for (const code of ["XX", "ZZ", "T1", "", "EG,SA", "EG1", "eg", " EG", "AA"]) {
+      expect(suggestedCountry({ signup_country: code })).toBeNull();
+      await expect(buyerCountry(buyer, buyer, code, rpc)).rejects.toThrow(
+        "PACKAGE_INVALID_COUNTRY",
+      );
+      await expect(
+        packageMarket(buyer, buyer, async () => ({ data: code, error: null })),
+      ).rejects.toThrow("PACKAGE_COUNTRY_UNAVAILABLE");
+    }
+    expect(rpc).not.toHaveBeenCalled();
+    await expect(
+      packageMarket(buyer, buyer, async () => ({ data: null, error: {} })),
+    ).rejects.toThrow("PACKAGE_COUNTRY_UNAVAILABLE");
+    expect(await buyerCountry(buyer, buyer, "SA", rpc)).toBe("EG");
+    expect(await buyerCountry(buyer, buyer, "EG", rpc)).toBe("EG");
+    expect(rpc).toHaveBeenLastCalledWith(buyer, "EG");
   });
   it("only releases a verified expired unpaid card, including a declined or cancelled attempt", async () => {
     const f = fixture();

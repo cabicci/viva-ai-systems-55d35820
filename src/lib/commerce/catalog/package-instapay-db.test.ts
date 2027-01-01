@@ -176,6 +176,14 @@ it("allows only catalogue InstaPay starts while preserving retries, waivers and 
       call("authenticated", "SELECT public.package_stripe_order($1,$2) AS value", [quote, key]),
     ).rejects.toThrow("COMMERCE_METHOD_UNAVAILABLE");
     expect((await db.query("SELECT id FROM billing.package_selections")).rows).toEqual([]);
+    const revisions = sql("proposed/package_receipt_review");
+    const undoRevisions = sql("proposed/package_receipt_review.rollback");
+    // Round-trip before any package order exists. Existing transfers and the
+    // previous InstaPay install must keep their original command definitions.
+    const installed = await definitions();
+    await db.query(revisions);
+    await db.query(undoRevisions);
+    expect(await definitions()).toEqual(installed);
     const order = await transfer("instapay");
     if (typeof order !== "string") throw new Error("Missing package order");
     expect(await command("order", { id: order })).toMatchObject({
@@ -230,6 +238,102 @@ it("allows only catalogue InstaPay starts while preserving retries, waivers and 
       funds_verified: true,
       allocations: [{ order_id: order, amount_minor: 9000 }],
     };
+    // Model an upgrade with a pending transfer. Rewind only this isolated
+    // subcase so the original settlement and rollback checks still run.
+    await db.exec("SAVEPOINT review_upgrade");
+    await db.query(revisions);
+    await db.exec("SAVEPOINT refuse_drop");
+    await expect(db.query(undoRevisions)).rejects.toThrow("PACKAGE_REVIEW_ORDERS_EXIST");
+    await db.exec("ROLLBACK TO SAVEPOINT refuse_drop; RELEASE SAVEPOINT refuse_drop");
+    const currentVersion = async () => {
+      const result = await command<Order>("order", { id: order });
+      expect(result.review_version).toBeTypeOf("number");
+      return result.review_version!;
+    };
+    expect(await currentVersion()).toBe(0);
+    const review = { id: order, status: "rejected", reason: "Synthetic review" };
+    await expect(command("review", review)).rejects.toThrow("PACKAGE_REVIEW_CHANGED");
+    await lab.actor(user);
+    const replacement = randomUUID();
+    await lab.receipt("attach", {
+      id: replacement,
+      order_id: order,
+      storage_path: order + "/" + replacement,
+      digest: createHash("sha256").update(replacement).digest("hex"),
+      mime: "image/png",
+      size_bytes: 1024,
+    });
+    expect(await currentVersion()).toBe(1);
+    await expect(command("cancel_order", { id: order, review_version: 0 })).rejects.toThrow(
+      "PACKAGE_REVIEW_CHANGED",
+    );
+    await lab.receipt("discard", { id: replacement, order_id: order });
+    expect(await currentVersion()).toBe(2);
+    await lab.actor(admin);
+    const allocations = (amount_minor: number, review_version: number) => [
+      { order_id: order, amount_minor, review_version },
+    ];
+    await expect(command("review", { ...review, review_version: 1 })).rejects.toThrow(
+      "PACKAGE_REVIEW_CHANGED",
+    );
+    await expect(command("confirm", funds)).rejects.toThrow("PACKAGE_REVIEW_CHANGED");
+    const partial = { ...funds, allocations: allocations(4000, 2) };
+    const part = await command<{ id: string }>("confirm", partial);
+    expect(await currentVersion()).toBe(3);
+    await expect(command("review", { ...review, review_version: 3 })).rejects.toThrow(
+      "PACKAGE_REVIEW_HAS_FUNDS",
+    );
+    await expect(command("cancel_order", { id: order, review_version: 3 })).rejects.toThrow(
+      "COMMERCE_CANCEL_PAID_ORDER",
+    );
+    expect((await db.query("SELECT selection_id FROM billing.package_activations")).rows).toEqual(
+      [],
+    );
+    expect(
+      await command("confirm", { ...partial, allocations: allocations(4000, 3) }),
+    ).toMatchObject({ id: part.id });
+    await expect(
+      command("confirm", { ...partial, allocations: allocations(4001, 3) }),
+    ).rejects.toThrow("COMMERCE_RETRY_CONFLICT");
+    const rest = { key: randomUUID(), payment_id: part.id, allocations: allocations(2500, 2) };
+    await expect(command("allocate", rest)).rejects.toThrow("PACKAGE_REVIEW_CHANGED");
+    await command("allocate", { ...rest, allocations: allocations(2500, 3) });
+    expect(await currentVersion()).toBe(4);
+    expect(await command("allocate", { ...rest, allocations: allocations(2500, 4) })).toMatchObject(
+      { ok: true },
+    );
+    await expect(
+      command("allocate", { ...rest, allocations: allocations(2499, 4) }),
+    ).rejects.toThrow("COMMERCE_RETRY_CONFLICT");
+    // Replaying the first 25 must not consume the last 25. A fresh
+    // acknowledged allocation of the same sum must complete the order.
+    expect(
+      (
+        await db.query(
+          "SELECT amount_minor::int AS amount FROM billing.commerce_allocations WHERE order_id=$1",
+          [order],
+        )
+      ).rows,
+    ).toEqual([{ amount: 6500 }]);
+    expect((await db.query("SELECT selection_id FROM billing.package_activations")).rows).toEqual(
+      [],
+    );
+    expect(
+      await command("allocate", { ...rest, key: randomUUID(), allocations: allocations(2500, 4) }),
+    ).toMatchObject({ ok: true });
+    expect(await currentVersion()).toBe(5);
+    expect((await db.query("SELECT selection_id FROM billing.package_activations")).rows).toEqual([
+      { selection_id: quote },
+    ]);
+    expect(
+      (
+        await db.query(
+          "SELECT amount_minor::int AS amount FROM billing.commerce_allocations WHERE order_id=$1",
+          [order],
+        )
+      ).rows,
+    ).toEqual([{ amount: 9000 }]);
+    await db.exec("ROLLBACK TO SAVEPOINT review_upgrade; RELEASE SAVEPOINT review_upgrade");
     const payment = await command<{ id: string }>("confirm", funds);
     expect(await command("confirm", funds)).toMatchObject({ id: payment.id });
     expect((await db.query("SELECT selection_id FROM billing.package_activations")).rows).toEqual([

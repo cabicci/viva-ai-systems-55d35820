@@ -100,37 +100,53 @@ describe("administrator payment amounts", () => {
     initialOrderId?: string,
   ) {
     const run = vi.fn().mockResolvedValue({ id: "synthetic-payment" });
-    render(
-      <QueryClientProvider
-        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
-      >
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const view = (current: Order, amount?: number) => (
+      <QueryClientProvider client={client}>
         <LocaleProvider initialLocale={locale}>
           <AdminPayments
             initialOrderId={initialOrderId}
-            data={{ ...empty, orders: [sample] }}
-            orders={[sample]}
+            data={{
+              ...empty,
+              orders: [current],
+              allocations: amount
+                ? [{ order_id: current.id, payment_id: "synthetic-payment", amount_minor: amount }]
+                : [],
+            }}
+            orders={[current]}
             access={[]}
             run={run}
             busy={false}
           />
         </LocaleProvider>
-      </QueryClientProvider>,
+      </QueryClientProvider>
     );
+    const rendered = render(view(sample));
+    const refresh = (amount: number) =>
+      rendered.rerender(
+        view(
+          {
+            ...sample,
+            review_status: amount === sample.final_minor ? "confirmed" : "pending",
+          },
+          amount,
+        ),
+      );
     const w = commerceCopy(locale);
     fireEvent.click(screen.getByRole("button", { name: adminPaymentsPresentation(locale).record }));
     const form = within(screen.getByRole("button", { name: w.confirm }).closest("form")!);
-    if (initialOrderId) return { run, form, w };
+    if (initialOrderId) return { run, form, w, refresh };
     fireEvent.click(form.getByRole("checkbox", { name: /SYNTHETIC-ORDER/ }));
     fireEvent.change(form.getByLabelText(w.transaction), {
       target: { value: "synthetic-transfer" },
     });
     fireEvent.click(form.getByRole("checkbox", { name: w.funds }));
-    return { run, form, w };
+    return { run, form, w, refresh };
   }
   it.each(["ar-EG", "ar-MSA", "ar-Gulf", "en"] as const)(
     "records 169 EGP as 16900 minor units and displays confirmation in %s",
     async (locale) => {
-      const { run, form, w } = setup(locale);
+      const { run, form, w, refresh } = setup(locale);
       expect(form.getByLabelText(`${w.paymentAllocation} (EGP)`)).toHaveValue(169);
       fireEvent.change(form.getByLabelText(`${w.received} (EGP)`), { target: { value: "169" } });
       fireEvent.click(form.getByRole("button", { name: w.confirm }));
@@ -143,9 +159,53 @@ describe("administrator payment amounts", () => {
           }),
         ),
       );
+      refresh(16900);
       expect(await form.findByText(w.paymentRecorded)).toBeInTheDocument();
     },
   );
+  it("reads receipts again when a pending package changes without a status change", async () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+    });
+    const run = vi.fn().mockResolvedValue({ ok: true });
+    const w = commerceCopy("en");
+    const p = adminPaymentsPresentation("en");
+    const view = (review_version: number) => {
+      const current: Order = { ...order, package: "catalogue", review_version };
+      mock.command.mockResolvedValue({ ...current, receipts: [] });
+      return (
+        <QueryClientProvider client={client}>
+          <LocaleProvider initialLocale="en">
+            <AdminPayments
+              data={{ ...empty, orders: [current] }}
+              orders={[current]}
+              access={[]}
+              run={run}
+              busy={false}
+            />
+          </LocaleProvider>
+        </QueryClientProvider>
+      );
+    };
+    const ui = render(view(0));
+    const card = within(screen.getByRole("article"));
+    await card.findByText(p.receiptEmpty);
+    fireEvent.change(card.getByLabelText(w.reason), { target: { value: "Receipt unclear" } });
+    ui.rerender(view(1));
+    await waitFor(() => expect(mock.command).toHaveBeenCalledTimes(2));
+    expect(card.getByRole("button", { name: w.reject })).toBeDisabled();
+    fireEvent.click(await card.findByRole("button", { name: p.reviewed }));
+    fireEvent.click(card.getByRole("button", { name: w.reject }));
+    await waitFor(() =>
+      expect(run).toHaveBeenCalledWith("review", {
+        id: order.id,
+        reason: "Receipt unclear",
+        status: "rejected",
+        review_version: 1,
+      }),
+    );
+    await card.findByText(w.saved);
+  });
   it("opens an emailed pending order with its allocation ready but still requires funds verification", () => {
     const { form, w } = setup("en", order, order.id);
     expect(form.getByLabelText(`${w.paymentAllocation} (EGP)`)).toHaveValue(169);
@@ -172,13 +232,15 @@ describe("administrator payment amounts", () => {
     );
   });
   it("explains partial allocations before and after saving", async () => {
-    const { run, form, w } = setup("en");
+    const { run, form, w, refresh } = setup("en");
     fireEvent.change(form.getByLabelText(`${w.received} (EGP)`), { target: { value: "1.69" } });
     fireEvent.change(form.getByLabelText(`${w.paymentAllocation} (EGP)`), {
       target: { value: "1.69" },
     });
     expect(form.getByText(w.partialPaymentWarning)).toBeInTheDocument();
     fireEvent.click(form.getByRole("button", { name: w.confirm }));
+    await waitFor(() => expect(run).toHaveBeenCalledTimes(1));
+    refresh(169);
     expect(await form.findByText(w.partialPaymentRecorded)).toBeInTheDocument();
     expect(run).toHaveBeenCalledWith("confirm", expect.objectContaining({ amount_minor: 169 }));
     expect(form.queryByText(w.paymentRecorded)).toBeNull();

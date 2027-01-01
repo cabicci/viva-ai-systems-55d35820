@@ -18,6 +18,21 @@ import { Button } from "@/components/ui/button";
 import { ReceiptUpload, ReceiptView } from "./ReceiptUpload";
 import { Field, Select, Panel, Check, type RunCommand } from "./AdminShared";
 
+// null means the legacy contract. A missing package revision must never become zero.
+function reviewVersion(o: Order) {
+  if (o.package !== "catalogue" || !isTransfer(o.method)) return null;
+  const n = o.review_version;
+  return typeof n === "number" && Number.isSafeInteger(n) && n >= 0 ? n : undefined;
+}
+function selectable(o: Order) {
+  return (
+    isTransfer(o.method) &&
+    ["awaiting_receipt", "pending", "more_info"].includes(o.review_status) &&
+    new Date(o.expires_at) > new Date()
+  );
+}
+const selectionOf = (o: Order) => ({ id: o.id, version: reviewVersion(o) });
+
 export function AdminPayments({
   actorId,
   initialOrderId,
@@ -26,6 +41,7 @@ export function AdminPayments({
   access,
   run: commandRun,
   busy: parentBusy,
+  balancesUnavailable,
 }: {
   actorId?: string;
   initialOrderId?: string;
@@ -34,6 +50,7 @@ export function AdminPayments({
   access: Entitlement[];
   run: RunCommand;
   busy: boolean;
+  balancesUnavailable?: boolean;
 }) {
   const requestKey = useCommandKey();
   const { locale } = useLocale(),
@@ -43,7 +60,7 @@ export function AdminPayments({
   const [saving, setSaving] = useState(false);
   const actionLock = useRef(false);
   const busy = parentBusy || saving;
-  // Presentation lock only: command names, payloads and request keys stay unchanged.
+  // A local lock also protects programmatic submissions while a request is pending.
   const run: RunCommand = async (action, payload) => {
     if (parentBusy || actionLock.current) return;
     actionLock.current = true;
@@ -57,39 +74,73 @@ export function AdminPayments({
       setSaving(false);
     }
   };
-  const [selected, setSelected] = useState<string[]>(
-      initialOrderId &&
-        orders.some(
-          (o) =>
-            o.id === initialOrderId &&
-            isTransfer(o.method) &&
-            ["awaiting_receipt", "pending", "more_info"].includes(o.review_status) &&
-            new Date(o.expires_at) > new Date(),
-        )
-        ? [initialOrderId]
-        : [],
-    ),
-    [existingPayment, setExistingPayment] = useState(""),
-    [amounts, setAmounts] = useState<Record<string, string>>({}),
-    [received, setReceived] = useState(""),
-    [reference, setReference] = useState(""),
-    [date, setDate] = useState(dayInput(0)),
-    [verified, setVerified] = useState(false),
-    [reuse, setReuse] = useState(""),
-    [confirmation, setConfirmation] = useState(""),
-    [confirmationError, setConfirmationError] = useState("");
-  const pending = orders.filter(
-    (o) =>
-      isTransfer(o.method) &&
-      ["awaiting_receipt", "pending", "more_info"].includes(o.review_status) &&
-      new Date(o.expires_at) > new Date(),
-  );
-  const picked = data.orders.filter((o) => isTransfer(o.method) && selected.includes(o.id));
   const remaining = (order: Order) =>
     order.final_minor -
     data.allocations
       .filter((a) => a.order_id === order.id)
       .reduce((sum, a) => sum + a.amount_minor, 0);
+  const initial = orders.find((o) => o.id === initialOrderId && selectable(o));
+  const [selection, setSelection] = useState(() => (initial ? [selectionOf(initial)] : [])),
+    [conflict, setConflict] = useState(false),
+    [existingPayment, setExistingPayment] = useState(""),
+    [amounts, setAmounts] = useState<Record<string, string>>(() =>
+      initial && reviewVersion(initial) !== null
+        ? { [initial.id]: (remaining(initial) / 100).toFixed(2) }
+        : {},
+    ),
+    [received, setReceived] = useState(""),
+    [reference, setReference] = useState(""),
+    [date, setDate] = useState(dayInput(0)),
+    [verified, setVerified] = useState(false),
+    [reuse, setReuse] = useState(""),
+    [recordedIds, setRecordedIds] = useState<string[]>([]),
+    [confirmationError, setConfirmationError] = useState("");
+  // A retry can acknowledge an earlier payment without adding money.
+  // Read the refreshed ledger, never the amounts from the submitted form.
+  function paymentFeedback() {
+    if (balancesUnavailable) return w.saved;
+    let partial = false;
+    for (const id of recordedIds) {
+      const order = data.orders.find((o) => o.id === id);
+      if (!order) return w.saved;
+      const due = remaining(order);
+      if (order.review_status === "confirmed" && due === 0) continue;
+      if (order.review_status !== "pending" || due <= 0 || due >= order.final_minor) return w.saved;
+      partial = true;
+    }
+    return partial ? w.partialPaymentRecorded : w.paymentRecorded;
+  }
+  const pending = orders.filter(selectable);
+  const selected = selection.map((item) => item.id);
+  // Keep the allocation order and retry key stable across list refreshes.
+  const picked = selected
+    .map((id) => data.orders.find((o) => o.id === id))
+    .filter((o): o is Order => !!o && isTransfer(o.method));
+  const changed =
+    conflict ||
+    picked.length !== selected.length ||
+    picked.some(
+      (o, i) =>
+        selection[i].version === undefined ||
+        selection[i].version !== reviewVersion(o) ||
+        (selection[i].version !== null && !selectable(o)),
+    );
+  if (changed && verified) setVerified(false);
+  function chooseOrder(order: Order, yes: boolean) {
+    if (!yes && selected.length === 1) setConflict(false);
+    setSelection((current) =>
+      yes ? [...current, selectionOf(order)] : current.filter((s) => s.id !== order.id),
+    );
+    if (yes && reviewVersion(order) !== null && amounts[order.id] === undefined) {
+      setAmounts({ ...amounts, [order.id]: (remaining(order) / 100).toFixed(2) });
+    }
+    setVerified(false);
+    setConfirmationError("");
+  }
+  function reportFailure(result: unknown) {
+    if (result === false) setConflict(true);
+    else setConfirmationError(p.savedInputs);
+  }
   const compatible =
     picked.length > 0 &&
     picked.every(
@@ -217,6 +268,7 @@ export function AdminPayments({
               <OrderCard
                 key={order.id}
                 order={order}
+                hasFunds={data.allocations.some((a) => a.order_id === order.id)}
                 actorId={actorId}
                 showReceipts={task === "review"}
                 run={run}
@@ -231,9 +283,10 @@ export function AdminPayments({
             <p>{w.paymentAmountUnits}</p>
             <section aria-label={p.selection} className="space-y-2 rounded-lg border p-3">
               <h3 className="font-semibold">
-                {p.selection} ({picked.length})
+                {p.selection} ({selected.length})
               </h3>
-              {!picked.length && <p>{p.noSelection}</p>}
+              {!selected.length && <p>{p.noSelection}</p>}
+              {changed && <p role="alert">{p.reselect}</p>}
               {picked.map((o) => (
                 <p key={o.id}>
                   <bdi>{o.reference}</bdi> · <bdi>{o.recipient_email}</bdi> ·{" "}
@@ -241,14 +294,16 @@ export function AdminPayments({
                   {w[o.method as "bank"] ?? o.method}
                 </p>
               ))}
-              {picked.length > 0 && (
+              {selected.length > 0 && (
                 <Button
                   type="button"
                   variant="outline"
                   disabled={busy}
                   onClick={() => {
-                    setSelected([]);
+                    setSelection([]);
+                    setConflict(false);
                     setVerified(false);
+                    setConfirmationError("");
                   }}
                 >
                   {p.clearSelection}
@@ -272,10 +327,11 @@ export function AdminPayments({
               className="space-y-3"
               onSubmit={async (e) => {
                 e.preventDefault();
-                setConfirmation("");
+                setRecordedIds([]);
                 setConfirmationError("");
                 if (
                   busy ||
+                  changed ||
                   !compatible ||
                   !sourceCompatible ||
                   !verified ||
@@ -283,22 +339,42 @@ export function AdminPayments({
                   balanceAfter < 0
                 )
                   return;
+                const allocations = picked.map((o, i) => ({
+                  order_id: o.id,
+                  amount_minor: allocationMinor(o),
+                  ...(selection[i].version == null ? {} : { review_version: selection[i].version }),
+                }));
                 if (existingPayment) {
+                  // The same amount may be allocated again on purpose. A lost
+                  // reply still belongs to the original, unacknowledged attempt.
+                  const attempt = {
+                    payment: existingPayment,
+                    lines: allocations.map(({ order_id, amount_minor }) => [
+                      order_id,
+                      amount_minor,
+                    ]),
+                    reuse,
+                  };
+                  const key = requestKey(attempt);
                   const result = await run("allocate", {
                     payment_id: existingPayment,
-                    key: requestKey({ existingPayment, selected, amounts, reuse }),
+                    key,
                     reuse_review: reuse,
-                    allocations: picked.map((o) => ({
-                      order_id: o.id,
-                      amount_minor: allocationMinor(o),
-                    })),
+                    allocations,
                   });
-                  if (result) {
-                    setConfirmation(fullyCovered ? w.paymentRecorded : w.partialPaymentRecorded);
-                    setSelected([]);
+                  if (
+                    result &&
+                    typeof result === "object" &&
+                    "ok" in result &&
+                    result.ok === true
+                  ) {
+                    requestKey.settle(attempt, key);
+                    setRecordedIds(selected);
+                    setSelection([]);
                     setExistingPayment("");
+                    setAmounts({});
                     setVerified(false);
-                  } else setConfirmationError(p.savedInputs);
+                  } else reportFailure(result);
                   return;
                 }
                 const result = await run("confirm", {
@@ -311,19 +387,16 @@ export function AdminPayments({
                   received_at: instant(date),
                   funds_verified: true,
                   reuse_review: reuse,
-                  allocations: picked.map((o) => ({
-                    order_id: o.id,
-                    amount_minor: allocationMinor(o),
-                  })),
+                  allocations,
                 });
                 if (result) {
-                  setConfirmation(fullyCovered ? w.paymentRecorded : w.partialPaymentRecorded);
-                  setSelected([]);
+                  setRecordedIds(selected);
+                  setSelection([]);
                   setVerified(false);
                   setReference("");
                   setReceived("");
                   setAmounts({});
-                } else setConfirmationError(p.savedInputs);
+                } else reportFailure(result);
               }}
             >
               <Select
@@ -354,11 +427,7 @@ export function AdminPayments({
                       <Check
                         label={`${o.reference} · ${o.recipient_email} · ${packageOrderName(o, locale)}`}
                         checked={selected.includes(o.id)}
-                        onChange={(yes) =>
-                          setSelected((current) =>
-                            yes ? [...current, o.id] : current.filter((x) => x !== o.id),
-                          )
-                        }
+                        onChange={(yes) => chooseOrder(o, yes)}
                       />
                     </div>
                     {selected.includes(o.id) && (
@@ -419,11 +488,14 @@ export function AdminPayments({
                 <p>{p.invalidAmounts}</p>
               )}
               {picked.length > 0 && !verified && <p>{p.verificationNeeded}</p>}
-              <Check label={w.funds} checked={verified} onChange={setVerified} />
+              <fieldset disabled={changed}>
+                <Check label={w.funds} checked={verified} onChange={setVerified} />
+              </fieldset>
               <Button
                 type="submit"
                 disabled={
                   busy ||
+                  changed ||
                   !compatible ||
                   !sourceCompatible ||
                   !verified ||
@@ -435,8 +507,8 @@ export function AdminPayments({
               >
                 {existingPayment ? w.allocateExisting : w.confirm}
               </Button>
-              {confirmation && <p role="status">{confirmation}</p>}
-              {confirmationError && (
+              {recordedIds.length > 0 && <p role="status">{paymentFeedback()}</p>}
+              {confirmationError && !changed && (
                 <p role="alert" className="text-destructive">
                   {confirmationError}
                 </p>
@@ -468,18 +540,21 @@ export function AdminPayments({
 }
 function OrderCard({
   order: o,
+  hasFunds,
   actorId,
   showReceipts,
   run,
   busy,
 }: {
   order: Order;
+  hasFunds: boolean;
   actorId?: string;
   showReceipts: boolean;
   run: RunCommand;
   busy: boolean;
 }) {
-  const requestKey = useCommandKey();
+  const version = reviewVersion(o);
+  const [reviewed, setReviewed] = useState(version);
   const { locale } = useLocale(),
     w = commerceCopy(locale),
     [reason, setReason] = useState(""),
@@ -489,17 +564,32 @@ function OrderCard({
     command = useServerFn(commerceCommand);
   const transfer = isTransfer(o.method);
   const detail = useQuery({
-    queryKey: ["commerce-admin-order", actorId, o.id, o.review_status],
+    queryKey: ["commerce-admin-order", actorId, o.id, o.review_status, version],
     enabled: showReceipts && transfer,
     queryFn: async () =>
       (await command({ data: { action: "order", data: { id: o.id } } })) as unknown as Order,
   });
   const p = adminPaymentsPresentation(locale);
-  async function review(action: string, payload: unknown) {
+  const matches =
+    version === null ||
+    (version !== undefined &&
+      !detail.error &&
+      !detail.isPending &&
+      detail.data?.id === o.id &&
+      detail.data.review_version === version);
+  const stale = !matches || reviewed !== version;
+  const funded = version !== null && (hasFunds || (o.package_summary?.paid_minor ?? 0) > 0);
+  async function review(action: "review" | "cancel_order", status?: "rejected" | "more_info") {
+    if (stale || (funded && status !== "more_info")) return;
     setReviewFeedback("");
-    const result = await run(action, payload);
+    const result = await run(action, {
+      id: o.id,
+      ...(status ? { status, reason } : {}),
+      ...(reviewed == null ? {} : { review_version: reviewed }),
+    });
     setReviewFailed(!result);
-    setReviewFeedback(result ? w.saved : p.savedInputs);
+    if (result === false && version !== null) setReviewed(undefined);
+    setReviewFeedback(result ? w.saved : result === false ? p.changed : p.savedInputs);
   }
   const closed =
     ["confirmed", "refunded", "expired", "cancelled"].includes(o.review_status) ||
@@ -543,12 +633,14 @@ function OrderCard({
         </div>
       )}
       {transfer &&
+        matches &&
         !detail.isPending &&
         !detail.error &&
         detail.data &&
         !detail.data.receipts?.length && <p className="text-sm">{p.receiptEmpty}</p>}
       <div className="flex flex-wrap gap-2">
         {transfer &&
+          matches &&
           !detail.error &&
           detail.data?.receipts?.map((r) => (
             <div key={r.id}>
@@ -593,32 +685,53 @@ function OrderCard({
         <>
           <ReceiptUpload orderId={o.id} onUploaded={() => void detail.refetch()} />
           <Field label={w.reason} value={reason} onChange={setReason} />
+          {stale && !detail.isPending && !detail.error && (
+            <div role="alert" className="space-y-2">
+              <p>{p.changed}</p>
+              {matches && (
+                <Button
+                  type="button"
+                  disabled={busy}
+                  variant="outline"
+                  onClick={() => {
+                    setReviewed(version);
+                    setReviewFeedback("");
+                  }}
+                >
+                  {p.reviewed}
+                </Button>
+              )}
+            </div>
+          )}
+          {funded && <p role="status">{p.hasFunds}</p>}
           <div className="flex flex-wrap gap-2">
             <Button
               variant="outline"
-              disabled={busy || !reason.trim()}
-              onClick={() => void review("review", { id: o.id, status: "rejected", reason })}
+              disabled={busy || stale || funded || !reason.trim()}
+              onClick={() => void review("review", "rejected")}
             >
               {w.reject}
             </Button>
             <Button
               variant="outline"
-              disabled={busy || !reason.trim()}
-              onClick={() => void review("review", { id: o.id, status: "more_info", reason })}
+              disabled={busy || stale || !reason.trim()}
+              onClick={() => void review("review", "more_info")}
             >
               {w.moreInfo}
             </Button>
             <Button
               variant="outline"
-              disabled={busy}
-              onClick={() => void review("cancel_order", { id: o.id })}
+              disabled={busy || stale || funded}
+              onClick={() => void review("cancel_order")}
             >
               {w.cancel}
             </Button>
           </div>
         </>
       )}
-      {reviewFeedback && <p role={reviewFailed ? "alert" : "status"}>{reviewFeedback}</p>}
+      {reviewFeedback && (!reviewFailed || (!stale && !closed)) && (
+        <p role={reviewFailed ? "alert" : "status"}>{reviewFeedback}</p>
+      )}
     </article>
   );
 }

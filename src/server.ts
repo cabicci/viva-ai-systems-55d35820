@@ -4,7 +4,6 @@ import "./lib/error-capture";
 
 import { brandedErrorResponse } from "./lib/error-page";
 import { collectReport, monitorHtml, reportPath } from "./lib/content-security-monitor.server";
-import { withPackageMarket } from "./lib/commerce/catalog/package-market.server";
 import { withPageNonce } from "./lib/page-nonce.server";
 
 type ServerEntry = {
@@ -204,7 +203,7 @@ export default {
       }
       const handler = await getServerEntry();
       return await withPageNonce(async (nonce) => {
-        const response = await withPackageMarket(request, () => handler.fetch(request, env, ctx));
+        const response = await handler.fetch(request, env, ctx);
         if (
           isRestrictedSearchPath(pathname) &&
           response.headers.get("content-type")?.includes("text/html")

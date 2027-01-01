@@ -19,6 +19,7 @@ import {
 import { recoverAttempt } from "@/lib/commerce/catalog/package-recovery.server";
 import PersonalOffers from "./PersonalOffers";
 const accountCalls = vi.hoisted(() => ({
+  confirmPackageCountry: vi.fn(),
   preparePackageOffers: vi.fn(),
   recoverPackageOrder: vi.fn(),
   readPackageOffers: vi.fn(),
@@ -40,6 +41,7 @@ afterEach(() => {
   cleanup();
   settings.locale = "en";
   accountCalls.readPackageOffers.mockReset();
+  accountCalls.confirmPackageCountry.mockReset();
   accountCalls.reviewPackageOffers.mockReset();
   accountCalls.preparePackageOffers.mockReset();
   accountCalls.recoverPackageOrder.mockReset();
@@ -343,7 +345,7 @@ it("keeps the public view for an absent market, no offers or a failed account re
   const readOffers = accountCalls.readPackageOffers;
   readOffers
     .mockResolvedValueOnce(null)
-    .mockResolvedValueOnce({ principal: user, source: { rows: [] } })
+    .mockResolvedValueOnce({ principal: user, buyerCountry: "EG", source: { rows: [] } })
     .mockRejectedValueOnce(new Error("offline"));
   for (let attempt = 1; attempt <= 3; attempt++) {
     const ui = render(<PersonalOffers buyer={user} fallback={<p>Public prices</p>} />);
@@ -354,8 +356,136 @@ it("keeps the public view for an absent market, no offers or a failed account re
   }
   expect(accountCalls.reviewPackageOffers).not.toHaveBeenCalled();
 });
+const countryRequired = (suggestedCountry: string | null) => ({
+  kind: "country_required",
+  principal: user,
+  suggestedCountry,
+});
+const confirmedOffers = {
+  principal: user,
+  buyerCountry: "EG",
+  source,
+  recipients,
+  methods: ["instapay"],
+  snapshot: "confirmed",
+};
+
+it.each(SUPPORTED_LOCALES)("waits for an explicit residence choice in %s", async (locale) => {
+  settings.locale = locale;
+  accountCalls.readPackageOffers.mockResolvedValueOnce(countryRequired(null));
+  const ui = render(<PersonalOffers buyer={user} fallback={<p>Public prices</p>} />);
+  const select = await ui.findByRole("combobox", {
+    name: getUiString(locale, "plans.catalogue.countryLabel"),
+  });
+  expect((select as HTMLSelectElement).value).toBe("");
+  expect(ui.getByText(getUiString(locale, "plans.catalogue.countryHint"))).toBeTruthy();
+  const button = ui.getByRole("button", {
+    name: getUiString(locale, "plans.catalogue.countryConfirm"),
+  });
+  expect(button.hasAttribute("disabled")).toBe(true);
+  expect(ui.getByText("Public prices")).toBeTruthy();
+  expect(ui.queryByRole("article")).toBeNull();
+  fireEvent.change(select, { target: { value: "EG" } });
+  expect(button.hasAttribute("disabled")).toBe(false);
+  expect(accountCalls.confirmPackageCountry).not.toHaveBeenCalled();
+  expect(accountCalls.reviewPackageOffers).not.toHaveBeenCalled();
+});
+
+it("reviews the signup suggestion, confirms once and displays the country saved in another tab", async () => {
+  accountCalls.readPackageOffers
+    .mockResolvedValueOnce(countryRequired("GB"))
+    .mockResolvedValueOnce(confirmedOffers);
+  let deliver!: (result: { principal: string; country: string }) => void;
+  accountCalls.confirmPackageCountry.mockReturnValueOnce(
+    new Promise((resolve) => {
+      deliver = resolve;
+    }),
+  );
+  const ui = render(<PersonalOffers buyer={user} fallback={null} />);
+  const select = await ui.findByRole("combobox");
+  expect((select as HTMLSelectElement).value).toBe("GB");
+  expect(accountCalls.confirmPackageCountry).not.toHaveBeenCalled();
+  fireEvent.change(select, { target: { value: "FR" } });
+  const button = ui.getByRole("button", {
+    name: getUiString("en", "plans.catalogue.countryConfirm"),
+  });
+  fireEvent.click(button);
+  fireEvent.click(button);
+  expect(accountCalls.confirmPackageCountry).toHaveBeenCalledTimes(1);
+  expect(accountCalls.confirmPackageCountry).toHaveBeenCalledWith({
+    data: { expectedAccountId: user, country: "FR" },
+  });
+  expect(accountCalls.readPackageOffers).toHaveBeenCalledTimes(1);
+  expect(ui.queryByRole("article")).toBeNull();
+  deliver({ principal: user, country: "EG" });
+  await ui.findByRole("article", { name: "Skills" });
+  expect(accountCalls.readPackageOffers).toHaveBeenCalledTimes(2);
+  expect(accountCalls.readPackageOffers).toHaveBeenLastCalledWith({
+    data: { expectedAccountId: user },
+  });
+  expect(ui.getByText("Egypt")).toBeTruthy();
+  expect(ui.queryByText("France")).toBeNull();
+  expect(ui.queryByLabelText(getUiString("en", "plans.catalogue.countryLabel"))).toBeNull();
+});
+
+it("rechecks the saved country after a lost response without confirming again", async () => {
+  accountCalls.readPackageOffers
+    .mockResolvedValueOnce(countryRequired("ZZ"))
+    .mockResolvedValueOnce(confirmedOffers);
+  accountCalls.confirmPackageCountry.mockRejectedValueOnce(new Error("offline"));
+  const ui = render(<PersonalOffers buyer={user} fallback={null} />);
+  const select = await ui.findByRole("combobox");
+  expect((select as HTMLSelectElement).value).toBe("");
+  fireEvent.change(select, { target: { value: "EG" } });
+  fireEvent.click(ui.getByRole("button"));
+  await ui.findByText(getUiString("en", "plans.catalogue.countryUnknown"));
+  expect(ui.queryByRole("combobox")).toBeNull();
+  expect(accountCalls.readPackageOffers).toHaveBeenCalledTimes(1);
+  fireEvent.click(ui.getByRole("button", { name: getUiString("en", "plans.catalogue.retry") }));
+  await ui.findByRole("article", { name: "Skills" });
+  expect(accountCalls.confirmPackageCountry).toHaveBeenCalledTimes(1);
+  expect(ui.getByText("Egypt")).toBeTruthy();
+});
+
+it("drops the suggested country and a late confirmation when the buyer changes", async () => {
+  accountCalls.readPackageOffers
+    .mockResolvedValueOnce(countryRequired("EG"))
+    .mockResolvedValueOnce({
+      kind: "country_required",
+      principal: other,
+      suggestedCountry: null,
+    });
+  let deliver!: (result: { principal: string; country: string }) => void;
+  const pending = new Promise((resolve) => {
+    deliver = resolve;
+  });
+  accountCalls.confirmPackageCountry.mockReturnValueOnce(pending);
+  const ui = render(<PersonalOffers buyer={user} fallback={null} />);
+  fireEvent.click(await ui.findByRole("button"));
+  ui.rerender(<PersonalOffers buyer={other} fallback={null} />);
+  const select = await ui.findByRole("combobox");
+  await act(async () => {
+    deliver({ principal: user, country: "EG" });
+    await pending;
+  });
+  expect((select as HTMLSelectElement).value).toBe("");
+  expect(ui.getByRole("button").hasAttribute("disabled")).toBe(true);
+  expect(accountCalls.readPackageOffers).toHaveBeenCalledTimes(2);
+  expect(accountCalls.readPackageOffers).toHaveBeenLastCalledWith({
+    data: { expectedAccountId: other },
+  });
+  expect(ui.queryByRole("article")).toBeNull();
+});
+
 it("embeds the authenticated choices without a second main and discards late results on account change", async () => {
-  const data = { source, principal: user, recipients, snapshot: "first", methods: [] };
+  const data = {
+    source,
+    principal: user,
+    buyerCountry: "EG",
+    recipients,
+    snapshot: "first",
+    methods: [],
+  };
   let deliver!: (value: typeof data) => void;
   const pending = new Promise<typeof data>((resolve) => {
     deliver = resolve;
@@ -402,6 +532,7 @@ it.each(["market", "consent"])(
       .mockResolvedValueOnce({
         source,
         principal: user,
+        buyerCountry: "EG",
         recipients,
         snapshot: "original",
         methods: [],
@@ -430,6 +561,7 @@ it("retains selections through a network interruption without keeping an old pri
   accountCalls.readPackageOffers.mockResolvedValueOnce({
     source,
     principal: user,
+    buyerCountry: "EG",
     recipients,
     snapshot: "original",
     methods: [],

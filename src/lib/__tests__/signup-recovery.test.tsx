@@ -56,6 +56,44 @@ function fill() {
   return screen.getByRole("button", { name: "auth.signup.submit" }).closest("form")!;
 }
 describe("mobile signup recovery and continuation", () => {
+  it("does not assume a country from the language and omits a cleared suggestion", async () => {
+    state.signup.mockResolvedValueOnce({ data: { user: null, session: null }, error: null });
+    const form = fill();
+    const select = screen.getByRole("combobox", { name: "auth.signup.country" });
+    expect(select).not.toBeRequired();
+    expect(select).toHaveValue("");
+    fireEvent.change(select, { target: { value: "EG" } });
+    fireEvent.change(select, { target: { value: "" } });
+    fireEvent.submit(form);
+    await screen.findByRole("status");
+    expect(state.signup.mock.calls[0][0].options.data).not.toHaveProperty("signup_country");
+  });
+
+  it("passes the selected country only in signup metadata and keeps the invitation return", async () => {
+    const returnTo = "/invitations/11111111-1111-4111-8111-111111111111";
+    state.search = { locale: "en", returnTo };
+    state.signup.mockResolvedValueOnce({ data: { user: null, session: null }, error: null });
+    const form = fill();
+    const select = screen.getByRole("combobox", { name: "auth.signup.country" });
+    expect(screen.getByText("Egypt")).toHaveAttribute("value", "EG");
+    fireEvent.change(select, { target: { value: "EG" } });
+    fireEvent.submit(form);
+    await screen.findByRole("status");
+    const { options } = state.signup.mock.calls[0][0];
+    expect(options.data).toEqual({
+      full_name: "Test Learner",
+      preferred_locale: "en",
+      signup_country: "EG",
+    });
+    expect(options.emailRedirectTo).not.toContain("signup_country");
+    for (const link of screen.getAllByRole("link", { name: "auth.link.login" })) {
+      expect(Object.fromEntries(new URL((link as HTMLAnchorElement).href).searchParams)).toEqual({
+        locale: "en",
+        returnTo,
+      });
+    }
+  });
+
   it("recovers after a rejected network request and permits a successful retry", async () => {
     state.signup
       .mockRejectedValueOnce(new TypeError("Failed to fetch"))

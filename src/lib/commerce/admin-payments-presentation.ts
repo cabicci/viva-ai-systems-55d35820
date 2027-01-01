@@ -31,6 +31,13 @@ const english = {
   incompatibleSource:
     "This recorded payment does not match the selected orders. Choose a compatible payment or record received funds.",
   verificationNeeded: "Confirm that the funds have actually been received before saving.",
+  changed:
+    "The order changed or its latest details could not be verified. Review it again before deciding.",
+  reselect:
+    "Check the latest orders and receipts. Clear the selection, select the orders again and verify the amounts.",
+  hasFunds:
+    "Funds are already assigned to this order. You can request more information, but you cannot reject or cancel it.",
+  reviewed: "I have reviewed the updated order",
   invalidAmounts: "Check the allocation amounts and available balance before saving.",
   savedInputs:
     "Could not confirm the result. Your entries are still here; retry with the same details.",
@@ -75,6 +82,11 @@ const arabic: typeof english = {
   incompatibleSource:
     "الدفعة المسجلة لا تطابق الطلبات المحددة. اختر دفعة متوافقة أو سجّل مبلغًا مستلمًا.",
   verificationNeeded: "أكّد استلام الأموال فعليًا قبل الحفظ.",
+  changed: "تغيّر الطلب أو تعذّر التحقق من آخر تفاصيله. راجعه مجددًا قبل اتخاذ القرار.",
+  reselect:
+    "راجع أحدث الطلبات والإيصالات. امسح الاختيار، ثم حدّد الطلبات مجددًا وتحقّق من المبالغ.",
+  hasFunds: "سُجّل مبلغ لهذا الطلب. يمكنك طلب معلومات إضافية، ولا يمكنك رفض الطلب أو إلغاؤه.",
+  reviewed: "راجعت الطلب بعد التحديث",
   invalidAmounts: "راجع مبالغ التوزيع والرصيد المتاح قبل الحفظ.",
   savedInputs: "تعذر التأكد من نتيجة الحفظ. بياناتك ما زالت موجودة؛ أعد المحاولة بنفس البيانات.",
   saving: "جارٍ حفظ الإجراء. انتظر النتيجة قبل مغادرة هذه المهمة.",
@@ -97,6 +109,9 @@ const localized: Record<SupportedLocale, typeof english> = {
   "ar-MSA": arabic,
   "ar-EG": {
     ...arabic,
+    changed: "الطلب اتغيّر أو مقدرناش نتأكد من آخر تفاصيله. راجعه تاني قبل القرار.",
+    reselect: "راجع آخر الطلبات والإيصالات. امسح الاختيار، وحدّد الطلبات تاني واتأكد من المبالغ.",
+    hasFunds: "اتسجّل مبلغ للطلب ده. تقدر تطلب معلومات أكتر، لكن مش هينفع ترفض الطلب أو تلغيه.",
     recordHint:
       "اختار الطلبات المؤهلة، وبعدها سجّل المبلغ اللي استلمته أو وزّع رصيد دفعة مسجلة. اتأكد من وصول الفلوس قبل الحفظ.",
     savedInputs: "ما قدرناش نتأكد من نتيجة الحفظ. بياناتك لسه موجودة؛ جرّب تاني بنفس البيانات.",
@@ -104,6 +119,10 @@ const localized: Record<SupportedLocale, typeof english> = {
   },
   "ar-Gulf": {
     ...arabic,
+    changed: "تغيّر الطلب أو ما قدرنا نتحقّق من آخر تفاصيله. راجعه مرة ثانية قبل القرار.",
+    reselect:
+      "راجع آخر الطلبات والإيصالات. امسح الاختيار، ثم حدّد الطلبات مرة ثانية وتأكّد من المبالغ.",
+    hasFunds: "تسجّل مبلغ لهذا الطلب. تقدر تطلب معلومات إضافية، لكن ما تقدر ترفض الطلب أو تلغيه.",
     recordHint:
       "اختر الطلبات المؤهلة، وبعدها سجّل المبلغ المستلم أو وزّع رصيد دفعة مسجلة. تأكّد من وصول المبلغ قبل الحفظ.",
     savedInputs: "ما قدرنا نتأكد من نتيجة الحفظ. بياناتك موجودة؛ حاول مرة ثانية بنفس البيانات.",

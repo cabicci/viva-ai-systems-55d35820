@@ -12,6 +12,7 @@ import { useLocale } from "@/lib/locale/locale-context";
 import { useAuth } from "@/lib/auth-context";
 import { Button } from "@/components/ui/button";
 import { AdminPayments } from "@/components/commerce/AdminPayments";
+import { adminPaymentsPresentation } from "@/lib/commerce/admin-payments-presentation";
 import { AdminSettings } from "@/components/commerce/AdminSettings";
 import { AdminOffers } from "@/components/commerce/AdminOffers";
 import { AdminLiveOffers } from "@/components/commerce/AdminLiveOffers";
@@ -91,6 +92,10 @@ function CommerceAdmin({ actorId, targetOrderId }: { actorId: string; targetOrde
       (await command({ data: { action: "admin_list", data: {} } })) as unknown as AdminData,
   });
   const running = useRef(false);
+  async function refreshPayments() {
+    await qc.invalidateQueries({ queryKey: ["commerce-admin", actorId] });
+    await qc.invalidateQueries({ queryKey: ["commerce-admin-order", actorId] });
+  }
   async function run(action: string, data: unknown) {
     if (running.current || result.error) return;
     running.current = true;
@@ -99,11 +104,23 @@ function CommerceAdmin({ actorId, targetOrderId }: { actorId: string; targetOrde
     setNotice("");
     try {
       const response = await command({ data: { action, data } });
-      await qc.invalidateQueries({ queryKey: ["commerce-admin", actorId] });
-      await qc.invalidateQueries({ queryKey: ["commerce-admin-order", actorId] });
+      await refreshPayments();
       setNotice(w.saved);
       return response;
     } catch (err) {
+      if (["confirm", "allocate", "review", "cancel_order"].includes(action)) {
+        // Transport errors can hide the server code, or arrive after commit. Read only.
+        await refreshPayments();
+        const message = err instanceof Error ? err.message : "";
+        const p = adminPaymentsPresentation(locale);
+        if (
+          message.includes("PACKAGE_REVIEW_CHANGED") ||
+          message.includes("PACKAGE_REVIEW_HAS_FUNDS")
+        ) {
+          setError(message.includes("PACKAGE_REVIEW_HAS_FUNDS") ? p.hasFunds : p.changed);
+          return false;
+        }
+      }
       setError(offerError(err, locale, w.error));
     } finally {
       setBusy(false);
@@ -273,6 +290,7 @@ function CommerceAdmin({ actorId, targetOrderId }: { actorId: string; targetOrde
               <AdminPayments
                 actorId={actorId}
                 initialOrderId={targetOrderId}
+                balancesUnavailable={!!result.error || result.isFetching}
                 data={data}
                 orders={orders.slice(page * 25, (page + 1) * 25)}
                 access={access.slice(page * 25, (page + 1) * 25)}
