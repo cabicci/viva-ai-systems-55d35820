@@ -2127,6 +2127,45 @@ FROM billing.package_editor_events WHERE package_id=$1 AND revision=2`,
             );
             expect(rights.filter((r) => r.questions > 0)).toHaveLength(13);
             expect(await canRead()).toBe(true);
+
+            // Spend from this order before buying the separate assistant plan.
+            const {
+              rows: [lesson],
+            } = await db.query<{ lesson_id: string }>(
+              "SELECT lesson_id FROM billing.commerce_lesson_catalog WHERE NOT billing.assistant_free_lesson(lesson_id) ORDER BY lesson_id LIMIT 1",
+            );
+            const question = randomUUID();
+            const aiSource = () => questionSources(user, user, "ai", "ai", lesson.lesson_id);
+            const [included] = await aiSource();
+            expect(included).toMatchObject({ origin: "package", remaining: 20 });
+            expect(await hold(question, "ai", "ai", lesson.lesson_id)).toMatchObject({
+              allowed: true,
+            });
+            await simulateAnswer(question);
+            const answer = { ...validAnswer, proof: [{ lessonId: lesson.lesson_id }] };
+            expect(await settle(question, "answered", answer)).toMatchObject({ charged_units: 1 });
+            expect(await receive(question)).toEqual(answer);
+            const charged = async () =>
+              (
+                await db.query(
+                  "SELECT r.id,r.charged_units,p.id AS pool,p.source_key,p.used,p.reserved FROM billing.assistant_requests r JOIN billing.assistant_allowance_periods p ON p.id=r.allowance_id WHERE r.user_id=$1 AND r.request_id=$2",
+                  [user, question],
+                )
+              ).rows;
+            const history = await charged();
+            expect(history).toMatchObject([
+              { source_key: included.source_key, charged_units: 1, used: 1, reserved: 0 },
+            ]);
+            await activate(await confirm([await seed([])]));
+            const standalone = () => questionSources(user, user, "general", null, null);
+            const separate = await standalone();
+            expect(separate).toMatchObject([{ origin: "package", remaining: 20 }]);
+            expect(separate[0].source_key).not.toBe(included.source_key);
+            const unaffected = (await periods()).filter(
+              (p) => p.scope_key === "questions:assistant",
+            );
+            expect(unaffected).toHaveLength(1);
+
             expect(
               await asService(
                 "SELECT public.package_stripe_adjust($1,$2,'cs_live_terms','evt_termsReturn','pi_terms','ch_terms',$3,'EGP',$4,$5::jsonb) AS v",
@@ -2139,8 +2178,20 @@ FROM billing.package_editor_events WHERE package_id=$1 AND revision=2`,
                 ],
               ),
             ).toBe("recorded");
-            expect(await periods()).toEqual([]);
+            expect(await periods()).toEqual(unaffected);
             expect(await canRead()).toBe(false);
+            expect(await aiSource()).toEqual([]);
+            await expect(receive(question)).rejects.toThrow("ASSISTANT_ACCESS_DENIED");
+            expect(await charged()).toEqual(history);
+            expect(await standalone()).toEqual(separate);
+            const fresh = randomUUID();
+            expect(await hold(fresh, "general", null, null)).toMatchObject({ allowed: true });
+            await simulateAnswer(fresh);
+            expect(await settle(fresh)).toMatchObject({ charged_units: 1 });
+            expect(await standalone()).toMatchObject([
+              { source_key: separate[0].source_key, remaining: 19 },
+            ]);
+            expect(await charged()).toEqual(history);
           });
         }
       }),
