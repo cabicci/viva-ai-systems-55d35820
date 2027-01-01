@@ -15,7 +15,7 @@ export async function recoverAttempt(
   buyer: string,
   attempt: PackageAttempt,
   rpc: ReadOrder,
-  allowCard: boolean,
+  cardAvailable: () => Promise<boolean>,
   continueCard?: (order: unknown) => Promise<string>,
   verifyExpiry?: (order: unknown) => Promise<boolean>,
 ) {
@@ -61,9 +61,9 @@ export async function recoverAttempt(
   }
   const statusPage = { status: "order" as const, order: order.data, url: null };
   if (!row?.success || !row.data.amount) return statusPage;
-  if (!allowCard) return unresolved;
-  if (!continueCard) return { status: "card" as const, order: order.data };
   try {
+    if (!(await cardAvailable())) return unresolved;
+    if (!continueCard) return { status: "card" as const, order: order.data };
     const url = await continueCard(data);
     return { ...statusPage, url };
   } catch {

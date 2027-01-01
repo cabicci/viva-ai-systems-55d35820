@@ -127,7 +127,10 @@ it("allows only catalogue InstaPay starts while preserving retries, waivers and 
       lines: ["technical"],
       courses: [],
       rights: { videos: true, reviews: false, monthlyQuestions: 0 },
-      prices: [{ market: "EG", term: "month", currency: "EGP", amountMinor: 9000 }],
+      prices: [
+        { market: "EG", term: "month", currency: "EGP", amountMinor: 9000 },
+        { market: "INTL", term: "month", currency: "USD", amountMinor: 1700 },
+      ],
     });
     await db.query(
       `INSERT INTO billing.package_editor_events
@@ -263,6 +266,67 @@ it("allows only catalogue InstaPay starts while preserving retries, waivers and 
       expect(await transfer("instapay")).toBe(order);
       await db.exec("ROLLBACK TO SAVEPOINT transfer_case; RELEASE SAVEPOINT transfer_case");
     }
+    // The future card cutover is separate from 0109. Exercise it only in this transaction.
+    const cards = sql("proposed/package_cards_ready");
+    const transfersOnly = sql("proposed/package_cards_ready.rollback");
+    const transferDefinitions = await definitions();
+    const cardRequest = randomUUID();
+    const card = () =>
+      call("authenticated", "SELECT public.package_stripe_order($1,$2) AS value", [
+        pending,
+        cardRequest,
+      ]);
+    await expect(card()).rejects.toThrow("COMMERCE_METHOD_UNAVAILABLE");
+    await db.exec("SAVEPOINT not_ready");
+    await db.exec("UPDATE billing.commerce_methods SET enabled=false WHERE code='stripe'");
+    await expect(db.query(cards)).rejects.toThrow("PACKAGE_CARD_GATE_CHANNEL");
+    await db.exec("ROLLBACK TO SAVEPOINT not_ready; RELEASE SAVEPOINT not_ready");
+    await db.query(cards);
+    expect(await methods("EG")).toEqual(["instapay", "stripe"]);
+    expect(await methods("INTL")).toEqual(["stripe"]);
+    await db.exec("UPDATE billing.commerce_methods SET enabled=false WHERE code='stripe'");
+    expect(await methods("EG")).toEqual(["instapay"]);
+    await expect(card()).rejects.toThrow("COMMERCE_METHOD_UNAVAILABLE");
+    await db.exec(
+      "UPDATE billing.commerce_methods SET enabled=true,currencies=ARRAY['USD'] WHERE code='stripe'",
+    );
+    expect(await methods("EG")).toEqual(["instapay"]);
+    expect(await methods("INTL")).toEqual(["stripe"]);
+    await expect(card()).rejects.toThrow("COMMERCE_METHOD_UNAVAILABLE");
+    await db.exec(
+      "UPDATE billing.commerce_methods SET currencies=ARRAY['EGP','USD'] WHERE code='stripe'",
+    );
+    await db.exec("SAVEPOINT international_card");
+    const international = randomUUID();
+    const foreignTerms = [
+      { ...JSON.parse(terms)[0], original: 1700, final: 1700, renewal: 1700, afterCoupon: 1700 },
+    ];
+    await call(
+      "service_role",
+      "SELECT public.package_quote_save($1,'INTL',$2,$3::jsonb,1700) AS value",
+      [user, international, JSON.stringify(foreignTerms)],
+    );
+    expect(
+      await call("authenticated", "SELECT public.package_stripe_order($1,$2) AS value", [
+        international,
+        randomUUID(),
+      ]),
+    ).toMatchObject({ currency: "USD", amount: 1700, session: null });
+    await db.exec("ROLLBACK TO SAVEPOINT international_card; RELEASE SAVEPOINT international_card");
+    const opened = await card();
+    expect(opened).toMatchObject({ currency: "EGP", amount: 9000, session: null });
+    expect(await card()).toEqual(opened);
+    await db.query(transfersOnly);
+    expect(await definitions()).toEqual(transferDefinitions);
+    expect(await methods("EG")).toEqual(["instapay"]);
+    expect(await methods("INTL")).toEqual([]);
+    const history = await call(
+      "authenticated",
+      "SELECT public.package_stripe_order($1,$2,NULL) AS value",
+      [pending, cardRequest],
+    );
+    expect(history).toEqual({ order: (opened as { order: string }).order });
+    expect(await transfer("instapay")).toBe(order);
     await db.exec("ROLLBACK TO SAVEPOINT transfer_extension; RELEASE SAVEPOINT transfer_extension");
 
     await db.exec("UPDATE billing.package_order_control SET enabled=false WHERE singleton");

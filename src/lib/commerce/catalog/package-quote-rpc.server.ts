@@ -135,7 +135,7 @@ export function accountQuotations(rpc: QuoteCall, buyer: string, market: Display
         throw error;
       }
     },
-    async picker(cardReady = false) {
+    async picker(cardAvailable?: () => Promise<boolean>) {
       const { data, error } = await rpc("package_quote_snapshot", {
         ...identity,
         choices: [],
@@ -178,6 +178,11 @@ export function accountQuotations(rpc: QuoteCall, buyer: string, market: Display
         policy.familyActive,
       ]);
       const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(signature));
+      // A transfer-only market must not depend on Stripe availability.
+      const cardReady =
+        !PACKAGE_PURCHASES_PAUSED &&
+        parsed.data.methods.includes("stripe") &&
+        (await cardAvailable?.().catch(() => false));
       const methods = PACKAGE_PURCHASES_PAUSED
         ? []
         : parsed.data.methods.filter((method) =>

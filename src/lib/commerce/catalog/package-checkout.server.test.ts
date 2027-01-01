@@ -10,7 +10,8 @@ import {
 
 const flags = vi.hoisted(() => ({ paused: false }));
 vi.mock("../purchase-policy", () => ({
-  get PAID_PURCHASES_PAUSED() {
+  PAID_PURCHASES_PAUSED: true,
+  get PACKAGE_PURCHASES_PAUSED() {
     return flags.paused;
   },
 }));
@@ -32,6 +33,7 @@ function fixture() {
     STRIPE_BILLING_MODE: "live",
     STRIPE_LIVE_SECRET_KEY: ["sk", "live", "synthetic"].join("_"),
     STRIPE_LIVE_PACKAGE_PRODUCT_ID: "prod_Fixture",
+    STRIPE_LIVE_WEBHOOK_SECRET: ["whsec", "fixture"].join("_"),
   };
   const order = {
     order: target,
@@ -274,6 +276,34 @@ describe("package checkout, with a simulated provider only", () => {
     expect(f.prepare).not.toHaveBeenCalled();
     expect(f.create).not.toHaveBeenCalled();
     expect(f.bind).not.toHaveBeenCalled();
+  });
+  it.each([
+    "STRIPE_LIVE_PACKAGE_PRODUCT_ID",
+    "STRIPE_LIVE_WEBHOOK_SECRET",
+    "STRIPE_LIVE_SECRET_KEY",
+    "STRIPE_LIVE_ENABLED",
+    "STRIPE_BILLING_MODE",
+  ])("does not advertise or reserve a card order without %s", async (key) => {
+    const f = fixture();
+    const request = new Request("https://masaarat.ai/", {
+      headers: { Origin: "https://masaarat.ai" },
+    });
+    delete f.config[key];
+    expect(await packageCardAvailable(request, f.deps)).toBe(false);
+    await expect(f.run()).rejects.toThrow();
+    expect(f.prepare).not.toHaveBeenCalled();
+    expect(f.create).not.toHaveBeenCalled();
+    expect(f.bind).not.toHaveBeenCalled();
+  });
+  it("keeps a malformed webhook configuration out of the picker and checkout", async () => {
+    const f = fixture();
+    f.config.STRIPE_LIVE_WEBHOOK_SECRET = "invalid";
+    const request = new Request("https://masaarat.ai/", {
+      headers: { Origin: "https://masaarat.ai" },
+    });
+    expect(await packageCardAvailable(request, f.deps)).toBe(false);
+    await expect(f.run()).rejects.toThrow();
+    expect(f.prepare).not.toHaveBeenCalled();
   });
   it("uses a fixed server product, exact total and order references and binds before release", async () => {
     const f = fixture();

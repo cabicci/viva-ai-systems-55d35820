@@ -2,7 +2,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { getRequest } from "@tanstack/react-start/server";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
-import { PAID_PURCHASES_PAUSED, PACKAGE_PURCHASES_PAUSED } from "../purchase-policy";
+import { PACKAGE_PURCHASES_PAUSED } from "../purchase-policy";
 import { requestedDiscount } from "./package-rates";
 import { packageChoices } from "./package-selection";
 
@@ -37,13 +37,12 @@ export const readPackageOffers = createServerFn({ method: "POST" })
         suggestedCountry: suggestedCountry(context.claims.user_metadata),
       };
     }
-    let cardReady = false;
-    if (!PACKAGE_PURCHASES_PAUSED && !PAID_PURCHASES_PAUSED) {
+    const request = getRequest();
+    const picker = await account.picker(async () => {
       const { packageCardAvailable } = await import("./package-checkout.server");
-      const { liveRuntime } = await import("../../billing/live/runtime.server");
-      cardReady = await packageCardAvailable(getRequest(), liveRuntime());
-    }
-    return { ...(await account.picker(cardReady)), buyerCountry: account.buyerCountry };
+      return packageCardAvailable(request);
+    });
+    return { ...picker, buyerCountry: account.buyerCountry };
   });
 
 export const reviewPackageOffers = createServerFn({ method: "POST" })

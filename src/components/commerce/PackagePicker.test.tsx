@@ -624,13 +624,17 @@ it("looks up the exact transfer even when sales are paused and never substitutes
   };
   const order = randomUUID();
   const rpc = vi.fn(async () => ({ data: order, error: null }));
-  expect(await recoverAttempt(other, attempt, rpc, true)).toMatchObject({ status: "unknown" });
+  expect(await recoverAttempt(other, attempt, rpc, async () => true)).toMatchObject({
+    status: "unknown",
+  });
   expect(rpc).not.toHaveBeenCalled();
-  expect(await recoverAttempt(user, attempt, rpc, false)).toEqual({
+  const checkCard = vi.fn(async () => false);
+  expect(await recoverAttempt(user, attempt, rpc, checkCard)).toEqual({
     status: "order",
     order,
     url: null,
   });
+  expect(checkCard).not.toHaveBeenCalled();
   expect(rpc).toHaveBeenCalledWith("package_transfer_order", {
     rail: "bank",
     quote_id: attempt.quoteId,
@@ -638,7 +642,12 @@ it("looks up the exact transfer even when sales are paused and never substitutes
     path_titles: null,
   });
   const failed = (message: string, details?: string) =>
-    recoverAttempt(user, attempt, async () => ({ data: null, error: { message, details } }), false);
+    recoverAttempt(
+      user,
+      attempt,
+      async () => ({ data: null, error: { message, details } }),
+      async () => false,
+    );
   expect(await failed("PACKAGE_ATTEMPT_PENDING", "1800000000000")).toMatchObject({
     status: "unknown",
     until: 1800000000000,
@@ -662,13 +671,16 @@ it("preserves a linked card after expiry or a missing reply and only continues o
   const redirect = vi.fn(async () => "https://checkout.stripe.com/c/pay/example");
   const row = { order, amount: 14000 };
   const lookup = vi.fn(async () => ({ data: row, error: null }));
-  expect(await recoverAttempt(user, attempt, lookup, true)).toEqual({ status: "card", order });
+  expect(await recoverAttempt(user, attempt, lookup, async () => true)).toEqual({
+    status: "card",
+    order,
+  });
   expect(lookup).toHaveBeenCalledWith("package_stripe_order", {
     quote_id: attempt.quoteId,
     request_id: attempt.requestId,
     path_titles: null,
   });
-  expect(await recoverAttempt(user, attempt, lookup, false, redirect)).toMatchObject({
+  expect(await recoverAttempt(user, attempt, lookup, async () => false, redirect)).toMatchObject({
     status: "unknown",
     order,
   });
@@ -677,7 +689,7 @@ it("preserves a linked card after expiry or a missing reply and only continues o
       user,
       attempt,
       async () => ({ data: { order, unresolved: true }, error: null }),
-      true,
+      async () => true,
       redirect,
     ),
   ).toMatchObject({ status: "unknown", order });
@@ -686,13 +698,14 @@ it("preserves a linked card after expiry or a missing reply and only continues o
       user,
       attempt,
       async () => ({ data: { order }, error: null }),
-      true,
+      async () => true,
       redirect,
     ),
   ).toEqual({ status: "order", order, url: null });
   const pending = async () => ({ data: { order, unresolved: true, amount: 14000 }, error: null });
+  const paused = vi.fn(async () => false);
   const expired = vi.fn(async () => true);
-  expect(await recoverAttempt(other, attempt, pending, false, redirect, expired)).toMatchObject({
+  expect(await recoverAttempt(other, attempt, pending, paused, redirect, expired)).toMatchObject({
     status: "unknown",
   });
   expect(
@@ -700,28 +713,35 @@ it("preserves a linked card after expiry or a missing reply and only continues o
       user,
       attempt,
       async () => ({ data: { order }, error: null }),
-      false,
+      async () => false,
       redirect,
       expired,
     ),
   ).toMatchObject({ status: "order" });
   expect(expired).not.toHaveBeenCalled();
-  expect(await recoverAttempt(user, attempt, pending, false, redirect, expired)).toEqual({
+  expect(await recoverAttempt(user, attempt, pending, paused, redirect, expired)).toEqual({
     status: "closed",
   });
   expect(expired).toHaveBeenCalledTimes(1);
+  expect(paused).not.toHaveBeenCalled();
   expect(
-    await recoverAttempt(user, attempt, pending, false, redirect, async () => {
+    await recoverAttempt(user, attempt, pending, paused, redirect, async () => {
       throw new Error("offline");
     }),
   ).toMatchObject({ status: "unknown", order });
   expect(redirect).not.toHaveBeenCalled();
   expect(
-    await recoverAttempt(user, attempt, lookup, true, async () => {
-      throw new Error("lost");
-    }),
+    await recoverAttempt(
+      user,
+      attempt,
+      lookup,
+      async () => true,
+      async () => {
+        throw new Error("lost");
+      },
+    ),
   ).toMatchObject({ status: "unknown", order });
-  expect(await recoverAttempt(user, attempt, lookup, true, redirect)).toMatchObject({
+  expect(await recoverAttempt(user, attempt, lookup, async () => true, redirect)).toMatchObject({
     status: "order",
     order,
     url: "https://checkout.stripe.com/c/pay/example",

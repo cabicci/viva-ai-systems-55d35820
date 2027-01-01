@@ -19,6 +19,7 @@ it.each([
       plan = crypto.randomUUID();
     let saved: string | null = null;
     const now = "2027-01-01T00:00:00Z";
+    const methods = ["bank", "instapay", "wallet", "stripe"];
     const draft = {
       name: "Pricing fixture",
       description: "Synthetic monthly access",
@@ -42,7 +43,7 @@ it.each([
               recipients: [buyer],
               children: [],
               courses: {},
-              methods: ["bank", "instapay", "wallet", "stripe"],
+              methods,
               pricing: { nowMs: Date.parse(now), policy: emptyPolicy },
             },
             error: null,
@@ -94,6 +95,19 @@ it.each([
     const picker = await (await read()).picker();
     expect(picker.source.market).toBe(region);
     expect(picker.methods).toEqual(region === "EG" ? ["bank", "instapay", "wallet"] : []);
+    const ready = vi.fn(async () => true);
+    const available = await (await read()).picker(ready);
+    expect(available.methods).toEqual([...picker.methods, "stripe"]);
+    expect(ready).toHaveBeenCalledTimes(1);
+    const offline = await (
+      await read()
+    ).picker(async () => {
+      throw new Error("unavailable");
+    });
+    expect(offline.methods).toEqual(picker.methods);
+    methods.pop();
+    expect((await (await read()).picker(ready)).methods).toEqual(picker.methods);
+    expect(ready).toHaveBeenCalledTimes(1);
     const reviewed = await (await read()).reviewForPicker(choices);
     expect(reviewed).toMatchObject({ ok: true, currency, totalMinor: amount });
     const prepared = await (await read()).prepare(choices);
