@@ -15,6 +15,10 @@ vi.mock("@tanstack/react-start", () => ({
     let validate = (value: unknown) => value;
     const chain = {
       middleware: () => chain,
+      inputValidator: (fn: typeof validate) => {
+        validate = fn;
+        return chain;
+      },
       validator: (fn: typeof validate) => {
         validate = fn;
         return chain;
@@ -66,6 +70,8 @@ vi.mock("@/integrations/supabase/client.server", () => ({
     },
   },
 }));
+import { commandSchemas } from "./contracts";
+import { submitPackageTransfer } from "./catalog/package-transfer.functions";
 import { commerceCommand } from "./commerce.functions";
 const quote = {
   original_minor: 19900,
@@ -435,4 +441,54 @@ it.each(["invitation", "accept"])(
 it("does not advertise a new card purchase when the credential is not live", async () => {
   state.key = "sk_test_fixture";
   expect((await run()).live_stripe_available).toBe(false);
+});
+
+it("preserves optional transfer translations without requiring a QR image", () => {
+  const method = {
+    code: "wallet",
+    enabled: false,
+    destination: "Sample",
+    instructions: "Default",
+    currencies: ["EGP"],
+    qr_url: "",
+  };
+  const schema = commandSchemas.configure_method;
+  for (const translations of [{}, { en: "One" }, { "ar-EG": "نص", en: "Two" }]) {
+    expect(
+      schema.parse({ ...method, instructions_localized: translations }).instructions_localized,
+    ).toEqual(translations);
+  }
+  for (const invalid of [{ fr: "Other" }, { en: " " }]) {
+    expect(schema.safeParse({ ...method, instructions_localized: invalid }).success).toBe(false);
+  }
+  expect(schema.safeParse({ ...method, qr_url: "http://example.invalid" }).success).toBe(false);
+  expect(schema.safeParse({ ...method, currencies: ["USD"] }).success).toBe(false);
+});
+
+it("passes only the three transfer codes to the same package order command", async () => {
+  const order = crypto.randomUUID();
+  const rpc = vi.fn().mockResolvedValue({ data: order, error: null });
+  const invoke = submitPackageTransfer as unknown as (input: {
+    data: unknown;
+    context: { supabase: { rpc: typeof rpc } };
+  }) => Promise<string>;
+  const run = async (method: string) => {
+    const quoteId = crypto.randomUUID(),
+      requestId = crypto.randomUUID();
+    const result = await invoke({
+      data: { quoteId, method, requestId },
+      context: { supabase: { rpc } },
+    });
+    expect(rpc).toHaveBeenLastCalledWith("package_transfer_order", {
+      quote_id: quoteId,
+      rail: method,
+      path_titles: [],
+      request_id: requestId,
+    });
+    return result;
+  };
+  for (const method of ["instapay", "wallet", "bank"])
+    await expect(run(method)).resolves.toBe(order);
+  for (const method of ["stripe", "paymob", "admin"]) await expect(run(method)).rejects.toThrow();
+  expect(rpc).toHaveBeenCalledTimes(3);
 });

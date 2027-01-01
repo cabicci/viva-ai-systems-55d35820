@@ -193,6 +193,78 @@ it("allows only catalogue InstaPay starts while preserving retries, waivers and 
       review_status: "awaiting_receipt",
     });
 
+    // The extension upgrades only method eligibility, without touching an open order.
+    await db.exec("SAVEPOINT transfer_extension");
+    await db.query(revisions);
+    const enableConfigured = sql("proposed/package_transfers");
+    const restrictAgain = sql("proposed/package_transfers.rollback");
+    await db.exec("SAVEPOINT existing_methods");
+    await expect(db.query(enableConfigured)).rejects.toThrow("PACKAGE_PAUSE_SECONDARY_TRANSFERS");
+    await db.exec("ROLLBACK TO SAVEPOINT existing_methods; RELEASE SAVEPOINT existing_methods");
+    await db.exec(
+      "UPDATE billing.commerce_methods SET enabled=false WHERE code IN ('bank','wallet')",
+    );
+    const restricted = await definitions();
+    await db.query(enableConfigured);
+    expect(await methods("EG")).toEqual(["instapay"]);
+    expect(await methods("INTL")).toEqual([]);
+    expect(await transfer("instapay")).toBe(order);
+    for (const rail of ["bank", "wallet"]) {
+      await db.exec("SAVEPOINT transfer_case");
+      const id = randomUUID();
+      const submit = () =>
+        call("authenticated", "SELECT public.package_transfer_order($1,$2,$3) AS value", [
+          pending,
+          rail,
+          id,
+        ]);
+      await expect(submit()).rejects.toThrow("COMMERCE_METHOD_UNAVAILABLE");
+      await db.query(
+        "UPDATE billing.commerce_methods SET enabled=true,destination=' ' WHERE code=$1",
+        [rail],
+      );
+      expect(await methods("EG")).toEqual(["instapay"]);
+      await expect(submit()).rejects.toThrow("COMMERCE_METHOD_UNAVAILABLE");
+      await db.query(
+        "UPDATE billing.commerce_methods SET destination='Fixture',instructions=' ' WHERE code=$1",
+        [rail],
+      );
+      await expect(submit()).rejects.toThrow("COMMERCE_METHOD_UNAVAILABLE");
+      await db.query("UPDATE billing.commerce_methods SET instructions='Fixture' WHERE code=$1", [
+        rail,
+      ]);
+      expect(await methods("EG")).toEqual(["instapay", rail].sort());
+      expect(await methods("INTL")).toEqual([]);
+      await expect(
+        call("authenticated", "SELECT public.package_stripe_order($1,$2) AS value", [pending, id]),
+      ).rejects.toThrow("COMMERCE_METHOD_UNAVAILABLE");
+      await expect(
+        command("create_order", { ...plan, method: rail, key: randomUUID() }),
+      ).rejects.toThrow("LEGACY_SALES_PAUSED");
+      const created = await submit();
+      expect(await command("order", { id: created })).toMatchObject({
+        package: "catalogue",
+        method: rail,
+        final_minor: 9000,
+        review_status: "awaiting_receipt",
+        instructions_snapshot: { destination: "Fixture" },
+      });
+      await db.query("UPDATE billing.commerce_methods SET enabled=false WHERE code=$1", [rail]);
+      expect(await submit()).toBe(created);
+      await db.query(restrictAgain);
+      expect(await definitions()).toEqual(restricted);
+      expect(
+        await call(
+          "authenticated",
+          "SELECT public.package_transfer_order($1,$2,$3,NULL) AS value",
+          [pending, rail, id],
+        ),
+      ).toBe(created);
+      expect(await transfer("instapay")).toBe(order);
+      await db.exec("ROLLBACK TO SAVEPOINT transfer_case; RELEASE SAVEPOINT transfer_case");
+    }
+    await db.exec("ROLLBACK TO SAVEPOINT transfer_extension; RELEASE SAVEPOINT transfer_extension");
+
     await db.exec("UPDATE billing.package_order_control SET enabled=false WHERE singleton");
     await denyRollback("PACKAGE_CLOSE_TRANSFERS_FIRST");
     await expect(save(randomUUID())).rejects.toThrow("PACKAGE_SALES_PAUSED");

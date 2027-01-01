@@ -58,7 +58,7 @@ function Method({
       className="grid gap-3 rounded-lg border p-3 sm:grid-cols-2"
       onSubmit={(e) => {
         e.preventDefault();
-        void run("configure_method", m);
+        void run("configure_method", { ...m, qr_url: m.qr_url ?? "" });
       }}
     >
       <h3 className="font-bold sm:col-span-2">{w[m.code as "bank"]}</h3>

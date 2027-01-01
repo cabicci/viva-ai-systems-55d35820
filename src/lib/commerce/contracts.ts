@@ -113,7 +113,9 @@ export const commandSchemas = {
       code: methodSchema,
       enabled: z.boolean(),
       instructions: z.string().max(4000),
-      instructions_localized: z.record(localeSchema, z.string().trim().min(1).max(4000)).optional(),
+      instructions_localized: z
+        .partialRecord(localeSchema, z.string().trim().min(1).max(4000))
+        .optional(),
       destination: z.string().max(1000),
       qr_url: z.string().url().startsWith("https://").optional().or(z.literal("")),
       currencies: z.array(currencySchema).min(1).max(2),

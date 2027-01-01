@@ -259,25 +259,37 @@ it("does not guess the version when a transfer was read without it", () => {
   expect(screen.getByRole("button", { name: commerceCopy("en").cancel })).toBeDisabled();
 });
 
-it.each(["stripe", "bank", "instapay"])("receipt deadline for %s", (method) => {
+it.each(["stripe", "bank", "instapay", "wallet"] as const)("receipt deadline for %s", (method) => {
   confirmedOrder({
     package: "catalogue",
     review_status: "pending",
     method,
     expires_at: "2028-01-01T23:12:00Z",
+    instructions_snapshot: {
+      code: method,
+      enabled: true,
+      currencies: ["EGP"],
+      instructions: "Test instructions",
+      destination: "Test only",
+      qr_url: "https://example.invalid/qr.png",
+    },
   });
   setup();
   expect(screen.getByText("SAMPLE-MONTH")).toBeInTheDocument();
   expect(!!screen.queryByText(/Awaiting card payment confirmation/)).toBe(method === "stripe");
-  const transfer = method === "bank" || method === "instapay";
+  const transfer = method !== "stripe";
   expect(!!screen.queryByText("Transfer upload")).toBe(transfer);
   expect(!!screen.queryByText("Test instructions")).toBe(transfer);
   const deadline = screen.queryByText(/Receipt upload deadline/);
   if (transfer) {
+    expect(screen.getByRole("img", { name: commerceCopy("en")[method] + " QR" })).toBeVisible();
     expect(deadline).toHaveTextContent("Cairo time");
     expect(deadline?.querySelector("time")).toHaveAttribute("datetime", "2028-01-01T23:12:00.000Z");
     expect(deadline?.querySelector("time")).toHaveTextContent(/^2 Jan 2028, 0?1:12$/);
-  } else expect(deadline).toBeNull();
+  } else {
+    expect(deadline).toBeNull();
+    expect(screen.queryByRole("img", { name: / QR$/ })).toBeNull();
+  }
   expect(state.command).not.toHaveBeenCalled();
 });
 

@@ -18,8 +18,7 @@ export const submitPackageTransfer = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input: unknown) => transfer.parse(input))
   .handler(async ({ data, context }) => {
-    if (PACKAGE_PURCHASES_PAUSED || data.method !== "instapay")
-      throw new Error("PACKAGE_SALES_PAUSED");
+    if (PACKAGE_PURCHASES_PAUSED) throw new Error("PACKAGE_SALES_PAUSED");
     const { data: order, error } = await context.supabase.rpc(
       "package_transfer_order" as never,
       {

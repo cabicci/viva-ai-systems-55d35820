@@ -260,6 +260,7 @@ it.each([
   { state: "paused", paused: true, methods: ["instapay"] },
   { state: "unavailable", paused: false, methods: [] },
   { state: "open", paused: false, methods: ["instapay"] },
+  { state: "all transfers", paused: false, methods: ["bank", "instapay", "wallet"] },
 ])("reviews choices with checkout $state", async ({ paused, methods }) => {
   settings.locale = "en";
   settings.paused = paused;
@@ -343,7 +344,12 @@ it.each([
     fireEvent.click(ui.getByRole("button", buy));
     const dialog = within(await ui.findByRole("dialog"));
     const method = await dialog.findByRole("radio", { name: commerceCopy("en").instapay });
-    expect(dialog.getAllByRole("radio")).toHaveLength(1);
+    expect(dialog.getAllByRole("radio")).toHaveLength(methods.length);
+    for (const code of ["bank", "wallet"] as const) {
+      expect(!!dialog.queryByRole("radio", { name: commerceCopy("en")[code] })).toBe(
+        methods.includes(code),
+      );
+    }
     expect(dialog.getByText(/Price valid until/)).toBeTruthy();
     expect(dialog.queryByText(/Order expiry/)).toBeNull();
     expect(accountCalls.preparePackageOffers).toHaveBeenCalledTimes(1);
