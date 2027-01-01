@@ -181,8 +181,18 @@ function Payments() {
       const r = await command({ data: { action, data } });
       refresh();
       return r;
-    } catch {
-      setError(w.error);
+    } catch (cause) {
+      if (action === "cancel_order") refresh();
+      setError(
+        cause instanceof Error && cause.message.includes("PACKAGE_REVIEW_CHANGED")
+          ? {
+              "ar-EG": "حالة الطلب اتغيّرت. راجع آخر حالة قبل ما تلغيه.",
+              "ar-Gulf": "تغيّرت حالة الطلب. راجع آخر حالة قبل الإلغاء.",
+              "ar-MSA": "تغيّرت حالة الطلب. راجع آخر حالة قبل الإلغاء.",
+              en: "The order changed. Check its latest status before cancelling.",
+            }[locale]
+          : w.error,
+      );
     } finally {
       setBusy(false);
     }
@@ -366,8 +376,13 @@ function Payments() {
                   <ReceiptUpload orderId={o.id} onUploaded={refresh} />
                   <Button
                     variant="outline"
-                    disabled={busy}
-                    onClick={() => void run("cancel_order", { id: o.id })}
+                    disabled={busy || (o.package === "catalogue" && o.review_version == null)}
+                    onClick={() =>
+                      void run("cancel_order", {
+                        id: o.id,
+                        ...(o.package === "catalogue" ? { review_version: o.review_version } : {}),
+                      })
+                    }
                   >
                     {w.cancel}
                   </Button>

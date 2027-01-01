@@ -278,6 +278,99 @@ it("keeps confirmation inputs and the exact request key through a failed result 
   expect(s.run.mock.calls[1]).toEqual(first);
   expect(form.getByRole("status").textContent).toBe(s.w.paymentRecorded);
 });
+it("freezes a package allocation and clears verification on a new revision without changing the retry key", async () => {
+  const a = order("a", { package: "catalogue", review_version: 0 });
+  const data: AdminData = { ...empty(), orders: [a] };
+  const s = setup(data, { initial: a.id });
+  const form = paymentInputs(s);
+  s.run.mockRejectedValueOnce(new Error("offline"));
+  await submit(form);
+  const first = s.run.mock.calls[0][1] as { key: string };
+  expect(first).toMatchObject({
+    allocations: [{ order_id: a.id, amount_minor: 10000, review_version: 0 }],
+  });
+  data.orders = [{ ...a, review_version: 1 }];
+  data.allocations = [{ order_id: a.id, payment_id: "other", amount_minor: 1000 }];
+  s.rerender(false);
+  expect(form.getByText(s.p.reselect)).toBeTruthy();
+  expect(form.getByLabelText(s.w.funds)).not.toBeChecked();
+  expect(form.getByLabelText(s.w.funds)).toBeDisabled();
+  expect(form.getByLabelText(s.w.transaction)).toHaveValue("TRANSFER-100");
+  expect(form.getByLabelText(`${s.w.paymentAllocation} (EGP)`)).toHaveValue(100);
+  await submit(form);
+  expect(s.run).toHaveBeenCalledTimes(1);
+  data.allocations = [];
+  data.orders = [{ ...a, review_version: 2 }];
+  s.rerender(false);
+  fireEvent.click(form.getByRole("button", { name: s.p.clearSelection }));
+  fireEvent.click(form.getByRole("checkbox", { name: /REF-a/ }));
+  fireEvent.click(form.getByLabelText(s.w.funds));
+  await submit(form);
+  expect(s.run.mock.calls[1]).toEqual([
+    "confirm",
+    {
+      ...first,
+      allocations: [{ order_id: a.id, amount_minor: 10000, review_version: 2 }],
+    },
+  ]);
+});
+
+it("never silently drops an order from a group or allocates to an unversioned package", async () => {
+  const a = order("a", { group_id: "g", package: "catalogue", review_version: 4 });
+  const b = order("b", { ...a, id: "b", reference: "REF-b", review_version: 7 });
+  const data: AdminData = {
+    ...empty(),
+    orders: [a, b],
+    payments: [
+      {
+        id: "pay",
+        method: "bank",
+        group_id: "g",
+        currency: "EGP",
+        transaction_reference: "EXISTING",
+        amount_minor: 20000,
+      },
+    ],
+  };
+  const s = setup(data, { initial: a.id });
+  s.choose("record");
+  const form = s.section("record");
+  input(form, s.w.allocateExisting, "pay");
+  fireEvent.click(form.getByRole("checkbox", { name: /REF-b/ }));
+  fireEvent.click(form.getByLabelText(s.w.funds));
+  data.orders = [a];
+  s.rerender(false);
+  await submit(form);
+  expect(s.run).not.toHaveBeenCalled();
+  expect(form.getByText(s.p.reselect)).toBeTruthy();
+  data.orders = [{ ...a, review_version: undefined }, b];
+  s.rerender(false);
+  fireEvent.click(form.getByRole("button", { name: s.p.clearSelection }));
+  fireEvent.click(form.getByRole("checkbox", { name: /REF-a/ }));
+  expect(form.getByLabelText(s.w.funds)).toBeDisabled();
+  await submit(form);
+  expect(s.run).not.toHaveBeenCalled();
+  data.orders = [a, b];
+  s.rerender(false);
+  fireEvent.click(form.getByRole("button", { name: s.p.clearSelection }));
+  fireEvent.click(form.getByRole("checkbox", { name: /REF-a/ }));
+  fireEvent.click(form.getByRole("checkbox", { name: /REF-b/ }));
+  fireEvent.click(form.getByLabelText(s.w.funds));
+  data.orders = [b, a];
+  s.rerender(false);
+  await submit(form);
+  expect(s.run).toHaveBeenCalledTimes(1);
+  expect(s.run).toHaveBeenCalledWith(
+    "allocate",
+    expect.objectContaining({
+      allocations: [
+        { order_id: "a", amount_minor: 10000, review_version: 4 },
+        { order_id: "b", amount_minor: 10000, review_version: 7 },
+      ],
+    }),
+  );
+});
+
 it("blocks direct form submission when funds are unverified or the parent is busy", async () => {
   const s = setup(undefined, { initial: "order-a" });
   const form = paymentInputs(s, false);
@@ -460,6 +553,40 @@ it("keeps allocated refund target/revocation arguments and blocks over-cap or un
     },
   ]);
 });
+it("requires fresh receipt details and protects partial funds without blocking requests for information", async () => {
+  const a = order("a", { package: "catalogue", review_version: 0 });
+  const data: AdminData = { ...empty(), orders: [a] };
+  h.detail = { ...a, receipts: [{ id: "first" }] };
+  const s = setup(data);
+  const card = within(s.section("review").getByRole("article"));
+  const button = (name: string) => card.getByRole("button", { name });
+  input(card, s.w.reason, "Please clarify");
+  s.run.mockResolvedValueOnce(false);
+  await act(async () => fireEvent.click(button(s.w.cancel)));
+  expect(s.run).toHaveBeenCalledWith("cancel_order", { id: a.id, review_version: 0 });
+  data.orders = [{ ...a, review_version: 1 }];
+  data.allocations = [{ payment_id: "pay", order_id: a.id, amount_minor: 1000 }];
+  s.rerender(false);
+  expect(card.queryByText("Receipt view boundary")).toBeNull();
+  expect(button(s.w.moreInfo)).toBeDisabled();
+  h.detail = { ...data.orders[0], receipts: [{ id: "new" }] };
+  s.rerender(false);
+  expect(card.getByText("Receipt view boundary")).toBeTruthy();
+  expect(button(s.w.moreInfo)).toBeDisabled();
+  fireEvent.click(button(s.p.reviewed));
+  expect(card.getByText(s.p.hasFunds)).toBeTruthy();
+  expect(button(s.w.reject)).toBeDisabled();
+  expect(button(s.w.cancel)).toBeDisabled();
+  expect(card.getByLabelText(s.w.reason)).toHaveValue("Please clarify");
+  await act(async () => fireEvent.click(button(s.w.moreInfo)));
+  expect(s.run).toHaveBeenLastCalledWith("review", {
+    id: a.id,
+    status: "more_info",
+    reason: "Please clarify",
+    review_version: 1,
+  });
+});
+
 it("keeps order review failure beside the order and preserves its reason and exact action", async () => {
   const s = setup();
   s.run.mockResolvedValueOnce(undefined);

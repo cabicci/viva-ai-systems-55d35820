@@ -2221,6 +2221,129 @@ async function installAccountReader(doc: string) {
 // Only for the isolated native fixture. No EXECUTE grants to client roles.
 // A second confirmation started before the first commits must see the winner.
 // These sessions are confined to the same disposable PostgreSQL service.
+// Exercise two different administrators on one receipt, including a rollback.
+// The request that waited must compare the version after acquiring the row.
+async function receiptContention(pkg: string, begin: (sql: Sql) => Promise<number>) {
+  await observer
+    .unsafe(readFileSync("drizzle/proposed/package_receipt_review.sql", "utf8"))
+    .simple();
+  await observer`UPDATE billing.package_order_control SET enabled=true WHERE singleton`;
+  try {
+    for (const scenario of ["confirm", "reject", "more_info", "partial", "rollback"] as const) {
+      const buyer = randomUUID(),
+        key = randomUUID(),
+        receipt = randomUUID();
+      await observer`INSERT INTO auth.users(id,email,created_at,email_confirmed_at)
+        VALUES (${buyer},${buyer + "@example.test"},now()-interval '30 days',now()-interval '29 days')`;
+      const { quoteId, view } = await nativeQuotation(observer, buyer).prepare([
+        { packageId: pkg, revision: 2, term: "month", beneficiaryId: buyer },
+      ]);
+      if (!quoteId || !view.ok) throw new Error("Expected transfer quote");
+      expect(view.totalMinor).toBe(9000);
+      let id: string;
+      try {
+        await begin(leader);
+        await actor(leader, buyer);
+        await leader`SET LOCAL ROLE NONE`;
+        const [order] =
+          await leader`SELECT billing.prepare_package_month_order(${quoteId},'instapay',${key}) AS id`;
+        id = String(order.id);
+        const proof = {
+          id: receipt,
+          order_id: id,
+          storage_path: id + "/" + receipt,
+          digest: createHash("sha256").update(receipt).digest("hex"),
+          mime: "image/png",
+          size_bytes: 1024,
+        };
+        await leader`SELECT set_config('request.jwt.claim.role','service_role',true)`;
+        await leader`SET LOCAL ROLE service_role`;
+        await leader`SELECT public.commerce_receipt(${buyer},'attach',${JSON.stringify(proof)}::text::jsonb)`;
+        await leader`COMMIT`;
+      } finally {
+        await leader`ROLLBACK`;
+      }
+      let waiting: Promise<string> | undefined;
+      try {
+        const [first, second] = await Promise.all([begin(leader), begin(follower)]);
+        await actor(leader, admins[0]);
+        await actor(follower, admins[1]);
+        const read = async (db: Sql) => command<Order>(db, "order", { id });
+        const seen = await Promise.all([read(leader), read(follower)]);
+        const version = seen[0].review_version;
+        expect(version).toBeGreaterThan(0);
+        for (const row of seen) {
+          expect(row).toMatchObject({
+            review_status: "pending",
+            review_version: version,
+            receipts: [{ id: receipt }],
+          });
+        }
+        const review = (db: Sql, status: string) =>
+          command(db, "review", {
+            id,
+            status,
+            reason: "Synthetic " + status,
+            review_version: version,
+          });
+        const pay = (db: Sql, amount: number) =>
+          command(db, "confirm", {
+            key: randomUUID(),
+            transaction_reference: randomUUID(),
+            funds_verified: true,
+            method: "instapay",
+            currency: "EGP",
+            amount_minor: amount,
+            received_at: new Date().toISOString(),
+            allocations: [{ order_id: id, amount_minor: amount, review_version: version }],
+          });
+        if (scenario === "confirm" || scenario === "partial")
+          await pay(leader, scenario === "partial" ? 4000 : 9000);
+        else await review(leader, scenario === "more_info" ? "more_info" : "rejected");
+        waiting = (
+          scenario === "reject" || scenario === "rollback"
+            ? pay(follower, 9000)
+            : review(follower, "rejected")
+        ).then(
+          () => "accepted",
+          (e: unknown) =>
+            e instanceof Error && e.message === "PACKAGE_REVIEW_CHANGED" ? "changed" : "unexpected",
+        );
+        expect(await workerBlocked(first, second, 5000)).toBe(true);
+        if (scenario === "rollback") await leader`ROLLBACK`;
+        else await leader`COMMIT`;
+        expect(await waiting).toBe(scenario === "rollback" ? "accepted" : "changed");
+        if (scenario === "rollback") await follower`COMMIT`;
+        else await follower`ROLLBACK`;
+        const [row] = await observer`SELECT review_version,review_status,review_reason,
+          (SELECT coalesce(sum(amount_minor),0)::int FROM billing.commerce_allocations WHERE order_id=o.id) AS amount,
+          (SELECT count(*)::int FROM billing.package_activations WHERE selection_id=o.package_selection_id) AS grants
+          FROM billing.commerce_orders o WHERE o.id=${id}`;
+        const full = scenario === "confirm" || scenario === "rollback";
+        expect(row).toMatchObject({
+          review_version: Number(version) + 1,
+          review_status: full
+            ? "confirmed"
+            : scenario === "partial"
+              ? "pending"
+              : scenario === "reject"
+                ? "rejected"
+                : "more_info",
+          amount: full ? 9000 : scenario === "partial" ? 4000 : 0,
+          grants: full ? 1 : 0,
+        });
+        if (scenario === "more_info") expect(row.review_reason).toBe("Synthetic more_info");
+      } finally {
+        await leader`ROLLBACK`;
+        await waiting;
+        await follower`ROLLBACK`;
+      }
+    }
+  } finally {
+    await observer`UPDATE billing.package_order_control SET enabled=false WHERE singleton`;
+  }
+}
+
 async function countryContention(buyer: string, begin: (sql: Sql) => Promise<number>) {
   await observer
     .unsafe(readFileSync("drizzle/proposed/package_buyer_country.sql", "utf8"))
@@ -2866,6 +2989,7 @@ suite("Native monthly transfer serialization", () => {
         }
         await cardContention(pkg, beginSession);
         await countryContention(buyer, beginSession);
+        await checked("receipt contention", () => receiptContention(pkg, beginSession));
       }),
     30000,
   );

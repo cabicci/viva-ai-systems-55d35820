@@ -19,6 +19,14 @@ export const methodSchema = z.enum(transferCodes);
 const uuid = z.string().uuid();
 const key = z.string().min(8).max(100);
 const amount = z.number().int().min(0).max(1_000_000_000);
+// Optional for older order types. The database requires an exact version for
+// catalogue transfers after locking the order, including when it is zero.
+const reviewVersion = z.number().int().nonnegative().max(2147483647).optional();
+const allocation = z.object({
+  order_id: uuid,
+  amount_minor: amount.positive(),
+  review_version: reviewVersion,
+});
 const days = z.number().int().min(1).max(1095);
 const date = z.string().datetime({ offset: true });
 const reason = z.string().trim().min(1).max(2000);
@@ -99,7 +107,7 @@ export const commandSchemas = {
   my_list: z.object({}),
   order: z.object({ id: uuid }),
   email_confirmation: z.object({ id: uuid }),
-  cancel_order: z.object({ id: uuid }),
+  cancel_order: z.object({ id: uuid, review_version: reviewVersion }),
   configure_method: z
     .object({
       code: methodSchema,
@@ -134,7 +142,12 @@ export const commandSchemas = {
   }),
   my_mail_preferences: z.object({ marketing_opt_out: z.boolean().optional() }),
   group_state: z.object({ id: uuid, state: z.enum(["ready", "paused"]) }),
-  review: z.object({ id: uuid, status: z.enum(["rejected", "more_info"]), reason }),
+  review: z.object({
+    id: uuid,
+    review_version: reviewVersion,
+    status: z.enum(["rejected", "more_info"]),
+    reason,
+  }),
   confirm: z.object({
     key,
     method: methodSchema,
@@ -145,10 +158,7 @@ export const commandSchemas = {
     funds_verified: z.literal(true),
     reuse_review: z.string().max(2000).optional(),
     group_id: uuid.optional(),
-    allocations: z
-      .array(z.object({ order_id: uuid, amount_minor: amount.positive() }))
-      .min(1)
-      .max(1000),
+    allocations: z.array(allocation).min(1).max(1000),
   }),
   create_offer: z.object({
     code: z.string().regex(/^[A-Z0-9_-]{3,64}$/),
@@ -187,10 +197,7 @@ export const commandSchemas = {
   allocate: z.object({
     payment_id: uuid,
     key,
-    allocations: z
-      .array(z.object({ order_id: uuid, amount_minor: amount.positive() }))
-      .min(1)
-      .max(1000),
+    allocations: z.array(allocation).min(1).max(1000),
     reuse_review: z.string().max(2000).optional(),
   }),
   refund: z.object({
@@ -279,6 +286,7 @@ export interface Order extends Quote {
   commercial_purchase_id?: string | null;
   commercial_purchase?: OneTimeSelection & { state: "pending" | "fulfilled" | "expired" | "held" };
   review_status: string;
+  review_version?: number;
   review_reason?: string;
   method: string;
   expires_at: string;

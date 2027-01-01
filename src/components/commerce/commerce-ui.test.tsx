@@ -146,6 +146,49 @@ describe("administrator payment amounts", () => {
       expect(await form.findByText(w.paymentRecorded)).toBeInTheDocument();
     },
   );
+  it("reads receipts again when a pending package changes without a status change", async () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+    });
+    const run = vi.fn().mockResolvedValue({ ok: true });
+    const w = commerceCopy("en");
+    const p = adminPaymentsPresentation("en");
+    const view = (review_version: number) => {
+      const current: Order = { ...order, package: "catalogue", review_version };
+      mock.command.mockResolvedValue({ ...current, receipts: [] });
+      return (
+        <QueryClientProvider client={client}>
+          <LocaleProvider initialLocale="en">
+            <AdminPayments
+              data={{ ...empty, orders: [current] }}
+              orders={[current]}
+              access={[]}
+              run={run}
+              busy={false}
+            />
+          </LocaleProvider>
+        </QueryClientProvider>
+      );
+    };
+    const ui = render(view(0));
+    const card = within(screen.getByRole("article"));
+    await card.findByText(p.receiptEmpty);
+    fireEvent.change(card.getByLabelText(w.reason), { target: { value: "Receipt unclear" } });
+    ui.rerender(view(1));
+    await waitFor(() => expect(mock.command).toHaveBeenCalledTimes(2));
+    expect(card.getByRole("button", { name: w.reject })).toBeDisabled();
+    fireEvent.click(await card.findByRole("button", { name: p.reviewed }));
+    fireEvent.click(card.getByRole("button", { name: w.reject }));
+    await waitFor(() =>
+      expect(run).toHaveBeenCalledWith("review", {
+        id: order.id,
+        reason: "Receipt unclear",
+        status: "rejected",
+        review_version: 1,
+      }),
+    );
+    await card.findByText(w.saved);
+  });
   it("opens an emailed pending order with its allocation ready but still requires funds verification", () => {
     const { form, w } = setup("en", order, order.id);
     expect(form.getByLabelText(`${w.paymentAllocation} (EGP)`)).toHaveValue(169);

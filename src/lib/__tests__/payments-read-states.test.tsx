@@ -16,6 +16,7 @@ const state = vi.hoisted(() => ({
   command: vi.fn(),
   refetch: vi.fn(),
   targetRefetch: vi.fn(),
+  invalidate: vi.fn(),
   rows: {} as Record<string, unknown>,
   target: {} as Record<string, unknown>,
 }));
@@ -34,7 +35,7 @@ vi.mock("@tanstack/react-query", () => ({
       : queryKey[0] === "commerce-order"
         ? state.target
         : {},
-  useQueryClient: () => ({ invalidateQueries: vi.fn() }),
+  useQueryClient: () => ({ invalidateQueries: state.invalidate }),
 }));
 vi.mock("@tanstack/react-start", () => ({ useServerFn: () => state.command }));
 vi.mock("@/lib/commerce/purchase-policy", () => ({
@@ -234,6 +235,29 @@ function freezeMidMonth() {
   vi.useFakeTimers();
   vi.setSystemTime(new Date("2027-01-15T12:00:00Z"));
 }
+
+it.each([0, 4])(
+  "cancels only the displayed transfer revision %i and refreshes on conflict",
+  async (review_version) => {
+    confirmedOrder({ package: "catalogue", review_status: "pending", review_version });
+    state.command.mockRejectedValueOnce(new Error("PACKAGE_REVIEW_CHANGED"));
+    setup();
+    fireEvent.click(screen.getByRole("button", { name: commerceCopy("en").cancel }));
+    expect(await screen.findByText(/The order changed/)).toBeInTheDocument();
+    expect(state.command).toHaveBeenCalledExactlyOnceWith({
+      data: { action: "cancel_order", data: { id: "monthly-order", review_version } },
+    });
+    expect(state.invalidate).toHaveBeenCalledWith({
+      queryKey: ["commerce-order", "synthetic-user"],
+    });
+    expect(state.invalidate).toHaveBeenCalledWith({ queryKey: ["commerce-my", "synthetic-user"] });
+  },
+);
+it("does not guess the version when a transfer was read without it", () => {
+  confirmedOrder({ package: "catalogue", review_status: "pending" });
+  setup();
+  expect(screen.getByRole("button", { name: commerceCopy("en").cancel })).toBeDisabled();
+});
 
 it.each(["stripe", "bank"])("only requests a receipt for a pending transfer (%s)", (method) => {
   confirmedOrder({ package: "catalogue", review_status: "pending", method });
