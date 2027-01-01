@@ -4953,6 +4953,10 @@ export type Database = {
         }
         Returns: boolean
       }
+      package_buyer_country: {
+        Args: { principal: string; selected_country: string }
+        Returns: string
+      }
       package_discount_command: { Args: { cmd: Json }; Returns: Json }
       package_discount_confirm: { Args: { quote_id: string }; Returns: string }
       package_discount_prepare: {
