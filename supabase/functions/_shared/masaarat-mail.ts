@@ -313,14 +313,22 @@ export function accessNoticeContent(notice: AccessNotice, localeInput: unknown) 
   } else if (notice.kind === "campaign_extended") {
     subject = copy.extended;
     body = copy.extension(date(notice.ends_at));
-  } else {
-    const ending = notice.kind === "campaign_end";
+  } else if (notice.kind === "campaign_end") {
+    subject = copy.ending;
     const scope = notice.catalogues.join(english ? ", " : "، ");
-    subject = ending ? copy.ending : copy.opening;
+    const end = date(notice.ends_at);
+    body = english
+      ? `Free access to ${scope} ends on ${end} (Cairo time). Your progress is saved.`
+      : locale === "ar-EG"
+        ? `الفترة المجانية لـ${scope} هتخلص يوم ${end} بتوقيت القاهرة. تقدّمك محفوظ.`
+        : `تنتهي الإتاحة المجانية لـ${scope} يوم ${end} بتوقيت القاهرة. تقدّمك محفوظ.`;
+  } else {
+    const scope = notice.catalogues.join(english ? ", " : "، ");
+    subject = copy.opening;
     const time = `${date(notice.starts_at)} — ${date(notice.ends_at)}`;
     body = english
-      ? `${notice.title}: ${scope}. Free access: ${time} (Cairo time).${notice.questions ? ` The campaign includes ${notice.questions} extra AI questions through its end.` : ""}${ending ? " Your progress is saved when free access ends." : ""}`
-      : `${notice.title}: ${scope}. فترة الإتاحة ${time} بتوقيت القاهرة.${notice.questions ? ` تشمل الفترة ${notice.questions} سؤالًا إضافيًا للمساعد حتى انتهائها.` : ""}${ending ? " تقدمك محفوظ بعد انتهاء الإتاحة." : ""}`;
+      ? `${notice.title}: ${scope}. Free access: ${time} (Cairo time).${notice.questions ? ` The campaign includes ${notice.questions} extra AI questions through its end.` : ""}`
+      : `${notice.title}: ${scope}. فترة الإتاحة ${time} بتوقيت القاهرة.${notice.questions ? ` تشمل الفترة ${notice.questions} سؤالًا إضافيًا للمساعد حتى انتهائها.` : ""}`;
   }
   return {
     subject,

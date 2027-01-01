@@ -1,11 +1,15 @@
 import { expect, it, vi } from "vitest";
 import { runAccessNoticeMailJob } from "../../../supabase/functions/_shared/access-notice-mail-worker";
 
-it.each(["ar-EG", "ar-Gulf", "ar-MSA", "en"])(
-  "announces only the updated free deadline in Cairo time for %s",
-  async (locale) => {
+it.each(
+  ["ar-EG", "ar-Gulf", "ar-MSA", "en"].flatMap((locale) =>
+    ["campaign_extended", "campaign_end"].map((kind) => ({ locale, kind })),
+  ),
+)(
+  "announces only the updated free deadline in Cairo time for $locale ($kind)",
+  async ({ locale, kind }) => {
     const payload = {
-      kind: "campaign_extended",
+      kind,
       title: "مسارات مجانًا لمدة ١٤ يوم",
       starts_at: "2026-11-11T11:26:00Z",
       ends_at: "2027-02-10T11:26:00Z",
@@ -29,7 +33,12 @@ it.each(["ar-EG", "ar-Gulf", "ar-MSA", "en"])(
     expect(send).toHaveBeenCalledTimes(1);
     const message = send.mock.calls[0][0];
     expect(message.idempotencyKey).toBe("access-notice/extension");
-    expect(message.subject).toContain(locale === "en" ? "extended" : "مدّدنا");
+    if (kind === "campaign_extended") {
+      expect(message.subject).toContain(locale === "en" ? "extended" : "مدّدنا");
+    } else {
+      expect(message.text).toContain("Entire platform");
+      expect(message.text).toContain(locale === "en" ? "progress" : "محفوظ");
+    }
     const when = new Intl.DateTimeFormat(locale === "en" ? "en-GB" : "ar-EG", {
       dateStyle: "long",
       timeStyle: "short",

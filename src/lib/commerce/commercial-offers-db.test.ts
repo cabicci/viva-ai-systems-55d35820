@@ -632,9 +632,11 @@ describe("campaign access, questions and email notices", () => {
         expect(await notices("result", { id, lease, provider_id: "sent-" + id })).toBe(true);
       }
 
-      async function extend() {
+      async function extend(hours = 72) {
         await installLineAccess(db);
-        await db.exec(sql("drizzle/proposed/package_campaign_extension.sql"));
+        const migration = sql("drizzle/migrations/0112_package_campaign_extension.sql");
+        expect(migration).toBe(sql("drizzle/proposed/package_campaign_extension.sql"));
+        await db.exec(migration);
         const now = Number(
           await value("SELECT floor(extract(epoch FROM now())*1000)::bigint AS v"),
         );
@@ -663,7 +665,7 @@ describe("campaign access, questions and email notices", () => {
           id: created.id,
           expected_version: created.version,
           key: randomUUID(),
-          ends_at: at(72),
+          ends_at: at(hours),
         };
         const revised = await free("update", update);
         await free("update", update);
@@ -709,6 +711,24 @@ describe("campaign access, questions and email notices", () => {
           "campaign_extended",
           "campaign_start",
         ]);
+      });
+
+      it("announces a short extension without a second email in the same final day", async () => {
+        const { letter } = await extend(12);
+        await accept(letter);
+        expect(await notices("claim", capable)).toEqual([]);
+      });
+
+      it("restores the prior worker without losing delivery evidence", async () => {
+        const { letter } = await extend();
+        await accept(letter);
+        await db.exec(sql("drizzle/proposed/package_campaign_extension.rollback.sql"));
+        expect(await notices("claim")).toEqual([]);
+        expect(
+          await value("SELECT provider_id v FROM billing.access_notice_outbox WHERE id=$1", [
+            letter.id,
+          ]),
+        ).toBe("sent-" + letter.id);
       });
 
       it("checks consent again before sending a queued extension", async () => {
