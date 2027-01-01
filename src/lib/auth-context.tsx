@@ -181,6 +181,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (!live() || observation.current !== seen) return;
       const invalid = !!nextSession?.access_token && nextSession.access_token.split(".").length !== 3;
       const nextSessionValue = invalid ? null : nextSession;
+      // Never extend a stored session using the lifetime it had when first issued.
+      const newlyIssued =
+        (event === "SIGNED_IN" || event === "TOKEN_REFRESHED") &&
+        nextSessionValue?.access_token !== currentSession.current?.access_token;
       const previousId = currentSession.current?.user.id;
       const nextId = nextSessionValue?.user.id;
       // SIGNED_IN may be repeated by the SDK. Rotate a conservative LOCAL hint;
@@ -197,7 +201,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       logoutIntent = invalid ? captured : null;
       const frame = () => current(captured) && observation.current === seen;
       if (nextId && frame()) registerClaim(nextId, captured);
-      if (frame()) syncAccessTokenCookie(nextSessionValue?.access_token ?? null);
+      if (frame()) {
+        syncAccessTokenCookie(
+          nextSessionValue?.access_token ?? null,
+          nextSessionValue?.expires_at,
+          newlyIssued ? nextSessionValue?.expires_in : undefined,
+        );
+      }
       if (frame()) setSession(nextSessionValue);
       if (frame()) setLoading(false);
       if (frame()) setAuthError(invalid ? "invalid_session" : error);

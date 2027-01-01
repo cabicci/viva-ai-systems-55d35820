@@ -85,15 +85,52 @@ describe("access token cookie / header extraction", () => {
 
   it("writes and clears document cookie with SameSite=Lax", () => {
     document.cookie = `${ACCESS_TOKEN_COOKIE_NAME}=; Path=/; Max-Age=0`;
-    writeAccessTokenCookie(VALID_JWT);
+    writeAccessTokenCookie(VALID_JWT, Date.now() / 1000 + 600);
     expect(document.cookie).toContain(ACCESS_TOKEN_COOKIE_NAME);
-    expect(accessTokenCookieWriteDirective(VALID_JWT)).toContain("SameSite=Lax");
+    expect(accessTokenCookieWriteDirective(VALID_JWT, Date.now() / 1000 + 600)).toContain(
+      "SameSite=Lax",
+    );
     clearAccessTokenCookie();
     expect(parseAccessTokenCookieHeader(document.cookie)).toBeUndefined();
   });
 
+  it("caps the mirror, shortens it on reload and clears expired or undated sessions", () => {
+    const start = Math.floor(Date.now() / 1000);
+    const now = vi.spyOn(Date, "now").mockReturnValue(start * 1000);
+    try {
+      expect(accessTokenCookieWriteDirective(VALID_JWT, start + 8000)).toContain("Max-Age=3600");
+      expect(accessTokenCookieWriteDirective(VALID_JWT, start + 30)).toContain("Max-Age=30");
+      now.mockReturnValue((start + 21) * 1000);
+      expect(accessTokenCookieWriteDirective(VALID_JWT, start + 30)).toContain("Max-Age=9");
+    } finally {
+      now.mockRestore();
+    }
+    for (const expiry of [start, start - 1, undefined, NaN]) {
+      syncAccessTokenCookie(VALID_JWT, start + 300);
+      expect(parseAccessTokenCookieHeader(document.cookie)).toBe(VALID_JWT);
+      syncAccessTokenCookie(VALID_JWT, expiry);
+      expect(parseAccessTokenCookieHeader(document.cookie)).toBeUndefined();
+    }
+  });
+
+  it("keeps a freshly issued mirror with a device clock two hours fast, bounded by the SDK and one hour", () => {
+    const server = Math.floor(Date.now() / 1000);
+    const clock = vi.spyOn(Date, "now").mockReturnValue((server + 7200) * 1000);
+    try {
+      expect(accessTokenCookieWriteDirective(VALID_JWT, server + 600, 600)).toContain(
+        "Max-Age=600",
+      );
+      expect(accessTokenCookieWriteDirective(VALID_JWT, server + 5400, 5400)).toContain(
+        "Max-Age=3600",
+      );
+      expect(accessTokenCookieWriteDirective(VALID_JWT, server + 600, -1)).toContain("Max-Age=0");
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it("syncAccessTokenCookie clears on null", () => {
-    writeAccessTokenCookie(VALID_JWT);
+    writeAccessTokenCookie(VALID_JWT, Date.now() / 1000 + 600);
     syncAccessTokenCookie(null);
     expect(parseAccessTokenCookieHeader(document.cookie)).toBeUndefined();
   });

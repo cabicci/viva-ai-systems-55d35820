@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { brokeredPreviewStorage } from "@/integrations/supabase/previewAuthStorage";
+import { writeAccessTokenCookie } from "@/lib/auth-access-token-cookie";
 import { createClient } from "@supabase/supabase-js";
 
 // Synthetic strings only. No browser sessions, credentials, external sends or
@@ -31,13 +32,14 @@ function surface(host: string, framed = false, ancestor = "https://lovable.dev")
           events.get("message")?.forEach((listener) =>
             listener({
               origin,
+              source: parent,
               data: {
                 type: "lovable-preview-auth:result",
                 requestId: message.requestId,
                 ok: true,
                 value,
               },
-            } as MessageEvent),
+            } as unknown as MessageEvent),
           ),
         );
       }
@@ -55,7 +57,7 @@ function surface(host: string, framed = false, ancestor = "https://lovable.dev")
   };
   windowFixture.parent = framed ? parent : windowFixture;
   vi.stubGlobal("window", windowFixture);
-  vi.stubGlobal("location", { hostname: host, ancestorOrigins: [ancestor] });
+  vi.stubGlobal("location", { protocol: "https:", hostname: host, ancestorOrigins: [ancestor] });
   vi.stubGlobal("document", { referrer: "" });
 }
 
@@ -69,6 +71,41 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+});
+
+describe("editor and document cookies share the same trust boundary", () => {
+  const host = `id-preview--${project}.lovable.app`;
+  it.each([
+    [host, true, "https://lovable.dev", true],
+    [host, true, "https://gptengineer.app", true],
+    [host, true, "https://other.lovable.dev", false],
+    [host, true, "https://other.gptengineer.app", false],
+    [host, true, "http://localhost:3000", false],
+    [host, true, "", false],
+    [host, false, "https://lovable.dev", false],
+    ["masaarat.ai", true, "https://lovable.dev", false],
+  ] as const)(
+    "applies the editor policy on %s, framed %s, parent %s",
+    async (domain, framed, origin, allowed) => {
+      surface(domain, framed, origin);
+      vi.stubGlobal("localStorage", storage());
+      reply = () => null;
+      await brokeredPreviewStorage()?.setItem("key", "fixture");
+      expect(messages.map((m) => m.origin)).toEqual(allowed ? [origin] : []);
+      writeAccessTokenCookie("test.data.only", Math.floor(Date.now() / 1000) + 300);
+      expect(document.cookie).toContain(
+        allowed ? "SameSite=None; Secure; Partitioned" : "SameSite=Lax; Secure",
+      );
+      expect(document.cookie.includes("Partitioned")).toBe(allowed);
+    },
+  );
+  it("uses the exact referrer origin when ancestorOrigins is unavailable", async () => {
+    surface(host, true, "");
+    vi.stubGlobal("document", { referrer: "https://lovable.dev/projects/fixture" });
+    reply = () => null;
+    await brokeredPreviewStorage()?.setItem("key", "fixture");
+    expect(messages.map((m) => m.origin)).toEqual(["https://lovable.dev"]);
+  });
 });
 
 describe("saved preview storage safe-localStorage regression", () => {
@@ -257,29 +294,36 @@ describe("saved preview storage safe-localStorage regression", () => {
     const broker = brokeredPreviewStorage();
     if (!broker) throw new Error("Expected broker");
     await broker.setItem("fixture", "synthetic-session");
-    expect(messages.map(({ origin }) => origin)).toEqual(["https://lovable.dev"]);
+    expect(messages).toHaveLength(0);
   });
-  it("ignores a forged reply from an untrusted origin even with a matching request id", async () => {
-    surface(`id-preview--${project}.lovable.app`, true);
-    vi.stubGlobal("localStorage", undefined);
-    const broker = brokeredPreviewStorage();
-    if (!broker) throw new Error("Expected broker");
-    const read = broker.getItem("fixture");
-    const first = messages[0];
-    if (!first) throw new Error("Expected request");
-    events.get("message")?.forEach((listener) =>
-      listener({
-        origin: "https://untrusted.example",
-        data: {
-          type: "lovable-preview-auth:result",
-          requestId: first.message.requestId,
-          ok: true,
-          value: "forged-synthetic-session",
-        },
-      } as MessageEvent),
-    );
-    await vi.advanceTimersByTimeAsync(4250);
-    expect(await read).toBeNull();
-    expect(messages).toHaveLength(2);
-  });
+  it.each([
+    ["https://untrusted.example", true],
+    ["https://lovable.dev", false],
+  ] as const)(
+    "rejects mismatched origin or parent (%s, from parent: %s)",
+    async (origin, fromParent) => {
+      surface(`id-preview--${project}.lovable.app`, true);
+      vi.stubGlobal("localStorage", undefined);
+      const broker = brokeredPreviewStorage();
+      if (!broker) throw new Error("Expected broker");
+      const read = broker.getItem("fixture");
+      const first = messages[0];
+      if (!first) throw new Error("Expected request");
+      events.get("message")?.forEach((listener) =>
+        listener({
+          origin,
+          source: fromParent ? window.parent : window,
+          data: {
+            type: "lovable-preview-auth:result",
+            requestId: first.message.requestId,
+            ok: true,
+            value: "forged-synthetic-session",
+          },
+        } as MessageEvent),
+      );
+      await vi.advanceTimersByTimeAsync(4250);
+      expect(await read).toBeNull();
+      expect(messages).toHaveLength(2);
+    },
+  );
 });
