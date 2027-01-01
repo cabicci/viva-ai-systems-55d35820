@@ -111,6 +111,18 @@ describe("access token cookie / header extraction", () => {
     }
   });
 
+  it("keeps a freshly issued mirror with a device clock two hours fast, bounded by the SDK and one hour", () => {
+    const server = Math.floor(Date.now() / 1000);
+    const clock = vi.spyOn(Date, "now").mockReturnValue((server + 7200) * 1000);
+    try {
+      expect(accessTokenCookieWriteDirective(VALID_JWT, server + 600, 600)).toContain("Max-Age=600");
+      expect(accessTokenCookieWriteDirective(VALID_JWT, server + 5400, 5400)).toContain("Max-Age=3600");
+      expect(accessTokenCookieWriteDirective(VALID_JWT, server + 600, -1)).toContain("Max-Age=0");
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it("syncAccessTokenCookie clears on null", () => {
     writeAccessTokenCookie(VALID_JWT, Date.now() / 1000 + 600);
     syncAccessTokenCookie(null);

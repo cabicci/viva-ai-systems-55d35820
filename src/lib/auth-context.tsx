@@ -197,7 +197,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       logoutIntent = invalid ? captured : null;
       const frame = () => current(captured) && observation.current === seen;
       if (nextId && frame()) registerClaim(nextId, captured);
-      if (frame()) syncAccessTokenCookie(nextSessionValue?.access_token ?? null, nextSessionValue?.expires_at);
+      if (frame()) {
+        syncAccessTokenCookie(
+          nextSessionValue?.access_token ?? null,
+          nextSessionValue?.expires_at,
+          nextSessionValue?.expires_in,
+        );
+      }
       if (frame()) setSession(nextSessionValue);
       if (frame()) setLoading(false);
       if (frame()) setAuthError(invalid ? "invalid_session" : error);
