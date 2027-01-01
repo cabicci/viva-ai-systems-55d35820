@@ -1386,6 +1386,40 @@ async function packageOrderTrial(buyer: string, doc: string, proof: string) {
       actionKey: initial.approval,
       requestId: randomUUID(),
     };
+    // An opt-in and its replay must remain non-financial even when sales are open.
+    await sql`SAVEPOINT renewal_while_selling`;
+    await sql`SET LOCAL ROLE NONE`;
+    await sql`UPDATE billing.package_order_control SET enabled=true WHERE singleton`;
+    const activityWithRights = async () =>
+      (
+        await sql`SELECT
+          (SELECT count(*)::int FROM billing.commerce_orders) AS orders,
+          (SELECT count(*)::int FROM billing.commerce_payments) AS payments,
+          (SELECT count(*)::int FROM billing.commerce_allocations) AS allocations,
+          (SELECT count(*)::int FROM billing.commerce_provider_references) AS references_count,
+          (SELECT count(*)::int FROM billing.commerce_entitlements) AS entitlements,
+          (SELECT count(*)::int FROM billing.package_activations) AS activations,
+          (SELECT count(*)::int FROM billing.package_term_promises) AS promises,
+          (SELECT count(*)::int FROM billing.package_renewal_events) AS events,
+          (SELECT enabled FROM billing.package_order_control WHERE singleton) AS selling`
+      )[0];
+    const openSales = await activityWithRights();
+    expect(openSales.selling).toBe(true);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await actor(sql, buyer);
+      await decide(approval);
+      expect((await readActions()).withdrawal).toMatch(/^[a-f0-9]{64}$/);
+      await sql`SET LOCAL ROLE NONE`;
+      expect(await activityWithRights()).toEqual({ ...openSales, events: openSales.events + 1 });
+      expect(await periods()).toEqual(paidParts);
+    }
+    await sql`ROLLBACK TO SAVEPOINT renewal_while_selling`;
+    await sql`RELEASE SAVEPOINT renewal_while_selling`;
+    await sql`SET LOCAL ROLE NONE`;
+    expect(await activityWithRights()).toEqual({ ...openSales, selling: false });
+    await actor(sql, buyer);
+    expect(await readActions()).toEqual(initial);
+
     await decide(approval);
     await decide(approval);
     const confirmedRenewal = await readActions();

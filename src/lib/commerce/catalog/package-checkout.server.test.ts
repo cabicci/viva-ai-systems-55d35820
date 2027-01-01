@@ -311,7 +311,10 @@ describe("package checkout, with a simulated provider only", () => {
     const options = f.create.mock.calls[0][0]!;
     expect(options.idempotencyKey).toBe("package-live-" + target);
     const payload = Object.fromEntries(options.params!);
-    expect(payload).toMatchObject({
+    expect(options.params!.size).toBe(Object.keys(payload).length);
+    expect(payload).toStrictEqual({
+      mode: "payment",
+      "automatic_tax[enabled]": "false",
       "line_items[0][price_data][unit_amount]": "12345",
       "line_items[0][price_data][currency]": "egp",
       "line_items[0][price_data][product]": "prod_Fixture",

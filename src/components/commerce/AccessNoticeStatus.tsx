@@ -5,7 +5,7 @@ import { useAuth } from "@/lib/auth-context";
 import { useLocale } from "@/lib/locale/locale-context";
 import { accessNoticeCommand } from "@/lib/commerce/access-notice.functions";
 
-type Notice = { kind: string; recipient: string; status: string };
+type Notice = { id?: string; kind: string; recipient: string; status: string };
 
 export function AccessNoticeStatus({ id }: { id: string }) {
   const [open, setOpen] = useState(false);
@@ -25,6 +25,7 @@ export function AccessNoticeStatus({ id }: { id: string }) {
   const kinds: Record<string, string> = {
     campaign_start: en ? "Campaign announcement" : "إعلان الحملة",
     campaign_signup: en ? "Signup notice" : "إشعار التسجيل",
+    campaign_extended: en ? "Free access extended" : "تمديد المجانية",
     campaign_end: en ? "End reminder" : "تنبيه الانتهاء",
     coupon: en ? "Coupon" : "كوبون",
     grant: en ? "Access granted" : "منح الإتاحة",
@@ -54,7 +55,7 @@ export function AccessNoticeStatus({ id }: { id: string }) {
       {result.data?.length === 0 && <p>{en ? "No emails recorded." : "مفيش رسائل مسجّلة."}</p>}
       <ul>
         {result.data?.map((item) => (
-          <li key={item.kind + ":" + item.recipient}>
+          <li key={item.id ?? item.kind + ":" + item.recipient}>
             <bdi>{item.recipient}</bdi> · {kinds[item.kind]} ·{" "}
             {statuses[item.status] ?? item.status}
           </li>
