@@ -296,8 +296,25 @@ describe("signed package adjustments", () => {
     const f = adjustment();
     f.refund.status = "failed";
     Object.assign(f.intent, { metadata: { product_scope: "question_topup" } });
-    expect((await f.send({ type: "refund.failed", data: f.refund })).body.ignored).toBe(true);
+    // A Masaarat payment without invoice proof must remain retryable.
+    expect(await f.send({ type: "refund.failed", data: f.refund })).toMatchObject({
+      status: 500,
+      body: { error: "WEBHOOK_PROCESSING_FAILED" },
+    });
+    expect(f.stripe).toHaveBeenCalledWith(expect.stringMatching(/^\/invoice_payments\?/));
     expect(f.rpc).not.toHaveBeenCalled();
+
+    // An unrelated payment on the same account has no such obligation.
+    const other = adjustment();
+    other.refund.status = "failed";
+    Object.assign(other.intent, { metadata: {} });
+    expect(await other.send({ type: "refund.failed", data: other.refund })).toMatchObject({
+      status: 200,
+      body: { received: true, ignored: true },
+    });
+    expect(other.stripe).toHaveBeenCalledWith(expect.stringMatching(/^\/invoice_payments\?/));
+    expect(other.stripe.mock.calls).toEqual(f.stripe.mock.calls);
+    expect(other.rpc).not.toHaveBeenCalled();
   });
   it.each([
     ["charge.dispute.created", "needs_response", "open"],
