@@ -243,7 +243,7 @@ describe("signed package adjustments", () => {
       expect(f.settled).not.toHaveBeenCalled();
     },
   );
-  it.each(["pending", "failed", "canceled"])(
+  it.each(["pending", "requires_action"])(
     "does not issue a credit for a %s refund",
     async (status) => {
       const f = adjustment();
@@ -252,6 +252,70 @@ describe("signed package adjustments", () => {
       expect(f.rpc).not.toHaveBeenCalled();
     },
   );
+  it.each(["failed", "canceled"])("checks %s against existing refunds only", async (status) => {
+    const f = adjustment();
+    f.refund.status = status;
+    f.charge.amount_refunded = 0;
+    f.adjusted.mockResolvedValueOnce("ignored");
+    expect((await f.send({ type: "refund.updated", data: f.refund })).body.ignored).toBe(true);
+    expect(f.adjusted).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        changes: [{ id: f.refund.id, amount: f.refund.amount, state: "refund_" + status }],
+      }),
+    );
+    expect(f.settled).not.toHaveBeenCalled();
+  });
+  it("uses the current failure on a delayed successful refund event", async () => {
+    const f = adjustment();
+    const stale = { ...f.refund };
+    f.refund.status = "failed";
+    f.charge.amount_refunded = 0;
+    f.adjusted.mockResolvedValue("review");
+    expect((await f.send({ type: "refund.updated", data: stale })).body.status).toBe("review");
+    expect(
+      (await f.send({ id: "evt_retry", type: "refund.failed", data: f.refund })).body.status,
+    ).toBe("review");
+    expect(f.adjusted).toHaveBeenCalledTimes(2);
+    for (const [entry] of f.adjusted.mock.calls)
+      expect(entry.changes).toEqual([
+        { id: f.refund.id, amount: f.refund.amount, state: "refund_failed" },
+      ]);
+    expect(f.settled).not.toHaveBeenCalled();
+    expect(f.stripe).not.toHaveBeenCalledWith("/refunds?charge=ch_package&limit=100");
+  });
+  it("rejects a different failed refund amount before review", async () => {
+    const f = adjustment();
+    f.refund.status = "failed";
+    expect((await f.send({ type: "refund.failed", data: { ...f.refund, amount: 1 } })).status).toBe(
+      500,
+    );
+    expect(f.adjusted).not.toHaveBeenCalled();
+    expect(f.settled).not.toHaveBeenCalled();
+  });
+  it("keeps non-package failed refunds out of the package flow", async () => {
+    const f = adjustment();
+    f.refund.status = "failed";
+    Object.assign(f.intent, { metadata: { product_scope: "question_topup" } });
+    // A Masaarat payment without invoice proof must remain retryable.
+    expect(await f.send({ type: "refund.failed", data: f.refund })).toMatchObject({
+      status: 500,
+      body: { error: "WEBHOOK_PROCESSING_FAILED" },
+    });
+    expect(f.stripe).toHaveBeenCalledWith(expect.stringMatching(/^\/invoice_payments\?/));
+    expect(f.rpc).not.toHaveBeenCalled();
+
+    // An unrelated payment on the same account has no such obligation.
+    const other = adjustment();
+    other.refund.status = "failed";
+    Object.assign(other.intent, { metadata: {} });
+    expect(await other.send({ type: "refund.failed", data: other.refund })).toMatchObject({
+      status: 200,
+      body: { received: true, ignored: true },
+    });
+    expect(other.stripe).toHaveBeenCalledWith(expect.stringMatching(/^\/invoice_payments\?/));
+    expect(other.stripe.mock.calls).toEqual(f.stripe.mock.calls);
+    expect(other.rpc).not.toHaveBeenCalled();
+  });
   it.each([
     ["charge.dispute.created", "needs_response", "open"],
     ["charge.dispute.updated", "under_review", "open"],

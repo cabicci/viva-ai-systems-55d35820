@@ -130,6 +130,27 @@ function mount(props: PickerProps) {
       ),
   };
 }
+it("keeps the adult and lessons available without offering unusable child questions or changing the buyer", () => {
+  const helper = offer("Questions", []);
+  helper.draft.rights.monthlyQuestions = 100;
+  helper.draft.prices = [packagePrice("EGP", "month", "50")];
+  const props = {
+    ...base,
+    source: { ...source, rows: [helper, junior] },
+    recipients: recipients.map((p) => ({ ...p, assistantAllowed: p.id === child })),
+  };
+  const { card, refresh } = mount(props);
+  const pick = () => card("Questions").getByRole("combobox");
+  expect(within(pick()).queryByText("Omar")).toBeNull();
+  expect(within(pick()).getByText("Myself")).toBeTruthy();
+  expect(within(card("Junior").getByRole("combobox")).getByText("Omar")).toBeTruthy();
+  fireEvent.change(pick(), { target: { value: child } });
+  refresh({ ...props, recipients, snapshot: "withdrawn" });
+  expect((pick() as HTMLSelectElement).value).toBe("");
+  expect(card("Questions").queryByRole("button", { name: /Add to my choices/ })).toBeNull();
+  fireEvent.change(pick(), { target: { value: user } });
+  expect(card("Questions").getByRole("button", { name: /Add to my choices/ })).toBeTruthy();
+});
 it("replaces the term, changes a child, keeps the other rows and removes exactly one choice", async () => {
   const review = vi.fn(base.review);
   const { ui, add, cart, card } = mount({ ...base, review });
