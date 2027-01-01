@@ -4993,4 +4993,173 @@ FROM billing.package_editor_events WHERE package_id=$1 AND revision=2`,
       }),
     20000,
   );
+
+  it(
+    "returns only the billed child's course and keeps the sibling's paid term intact on replay",
+    () =>
+      isolated(async () => {
+        await db.exec(read("month_order"));
+        await db.exec(read("quote_route"));
+        await db.exec(read("month_refunds"));
+        await db.exec(read("stripe_risk"));
+        await db.exec(read("stripe_return_review"));
+        await db.exec(`GRANT EXECUTE ON FUNCTION
+          public.package_bind_stripe(uuid,uuid,text,bigint,text),
+          public.package_stripe_paid(uuid,uuid,text,text,text,text,bigint,text,timestamptz),
+          public.package_stripe_adjust(uuid,uuid,text,text,text,text,bigint,text,timestamptz,jsonb)
+          TO service_role;
+          UPDATE billing.package_order_control SET enabled=true`);
+        const first = await setupChild(db, user);
+        const second = (
+          await db.query<{ id: string }>(
+            "SELECT public.kids_parent_create_consented_profile('Second','level-1',id,true) AS id FROM public.kids_consent_policies WHERE country_code='EG' AND version='synthetic'",
+          )
+        ).rows[0].id;
+        const row = await seed([], ["curriculum:kids:K-ONE"], "schedule", [price]);
+        const session = quotationsForSession(db, {
+          buyer: user,
+          recipients: [user, first, second],
+          market: "EG",
+        });
+        const open = (id: string) => canRead(user, id, "kids", "K-ONE");
+        const purchase = async (child: string, tag: string) => {
+          const { quoteId, view } = await session.prepare([{ ...row, beneficiaryId: child }]);
+          if (!view.ok || !quoteId) throw new Error("Expected a child course");
+          expect(view.totalMinor).toBe(20000);
+          await db.query(
+            "SELECT set_config('request.jwt.claim.sub',$1,true),set_config('request.jwt.claim.role','authenticated',true),set_config('request.jwt.claim.aal','aal1',true)",
+            [user],
+          );
+          const order = (
+            await db.query<{ id: string }>(
+              "SELECT billing.prepare_package_month_order($1,'stripe',$2) AS id",
+              [quoteId, randomUUID()],
+            )
+          ).rows[0].id;
+          const at = (
+            await db.query<{ t: string }>(
+              "SELECT date_trunc('second',clock_timestamp())::text AS t",
+            )
+          ).rows[0].t;
+          const checkout = "cs_live_" + tag;
+          const sources = ["pi_" + tag, "ch_" + tag, view.totalMinor, at];
+          expect(
+            await asService("SELECT public.package_bind_stripe($1,$2,$3,$4,'EGP') AS v", [
+              user,
+              order,
+              checkout,
+              view.totalMinor,
+            ]),
+          ).toBe(true);
+          expect(
+            await asService(
+              "SELECT public.package_stripe_paid($1,$2,$3,$4,$5,$6,$7,'EGP',$8) AS v",
+              [user, order, checkout, "evt_" + tag, ...sources],
+            ),
+          ).toBe("confirmed");
+          return { order, checkout, sources };
+        };
+        expect(await open(first)).toBe(false);
+        expect(await open(second)).toBe(false);
+        const paid = await purchase(first, "first");
+        expect(await open(first)).toBe(true);
+        expect(await open(second)).toBe(false);
+        const siblingOrder = await purchase(second, "second");
+        expect(siblingOrder.order).not.toBe(paid.order);
+        await db.query("SELECT set_config('request.jwt.claim.role','authenticated',true)");
+        const { notice, rows: policyRows } = await allowAssistant(db, first);
+        await db.query("SELECT public.kids_parent_accept_ai_consent($1,$2,'en',$3,$4,true)", [
+          second,
+          notice,
+          policyRows[0].hash,
+          randomUUID(),
+        ]);
+        const credits = (id: string) => questionSources(user, id, "kids", "K-ONE");
+        const question = randomUUID();
+        expect(await hold(question, "kids", "K-ONE", "first", second)).toMatchObject({
+          allowed: true,
+        });
+        await simulateAnswer(question);
+        expect(await settle(question)).toMatchObject({ charged_units: 1 });
+        const firstPool = await credits(first);
+        const secondPool = await credits(second);
+        expect(firstPool).toMatchObject([{ origin: "package", remaining: 20 }]);
+        expect(secondPool).toMatchObject([{ origin: "package", remaining: 19 }]);
+        expect(firstPool[0].source_key).not.toBe(secondPool[0].source_key);
+        const original = await periods(user, first);
+        const preserved = await periods(user, second);
+        for (const rows of [original, preserved]) {
+          expect(rows.some((r) => r.questions === 20)).toBe(true);
+          expect(rows.some((r) => r.scope_key === "curriculum:kids:K-ONE")).toBe(true);
+        }
+        const checkSibling = async () => {
+          expect(await open(second)).toBe(true);
+          expect(await periods(user, second)).toEqual(preserved);
+          expect(await credits(second)).toEqual(secondPool);
+          expect(
+            (
+              await db.query(
+                "SELECT source_line FROM billing.package_returned_lines WHERE order_id=$1",
+                [siblingOrder.order],
+              )
+            ).rows,
+          ).toEqual([]);
+        };
+        await checkSibling();
+        const adjust = async (event: string, changes: { id: string; amount: number }[]) =>
+          asService(
+            "SELECT public.package_stripe_adjust($1,$2,$3,$4,$5,$6,$7,'EGP',$8,$9::jsonb) AS v",
+            [
+              user,
+              paid.order,
+              paid.checkout,
+              event,
+              ...paid.sources,
+              JSON.stringify(changes.map((c) => ({ ...c, state: "refund" }))),
+            ],
+          );
+        const part = { id: "re_part", amount: 5000 };
+        expect(await adjust("evt_part", [part])).toBe("recorded");
+        expect(await periods(user, first)).toEqual(original);
+        expect(await credits(first)).toEqual(firstPool);
+        expect(
+          (
+            await db.query(
+              "SELECT source_line FROM billing.package_returned_lines WHERE order_id=$1",
+              [paid.order],
+            )
+          ).rows,
+        ).toEqual([]);
+        expect(await open(first)).toBe(true);
+        await checkSibling();
+        const full = [part, { id: "re_rest", amount: 15000 }];
+        for (const evt of ["evt_full", "evt_full", "evt_copy"]) {
+          expect(await adjust(evt, full)).toBe("recorded");
+          expect(await periods(user, first)).toEqual([]);
+          expect(await credits(first)).toEqual([]);
+          expect(
+            (
+              await db.query(
+                "SELECT t.beneficiary FROM billing.package_returned_lines r JOIN billing.package_chosen_terms t USING (source_line) WHERE r.order_id=$1",
+                [paid.order],
+              )
+            ).rows,
+          ).toEqual([{ beneficiary: first }]);
+          expect(await open(first)).toBe(false);
+          await checkSibling();
+          expect(
+            (
+              await db.query(
+                "SELECT order_id,amount_minor::int AS amount FROM billing.commerce_refunds WHERE order_id IN ($1,$2) ORDER BY amount_minor",
+                [paid.order, siblingOrder.order],
+              )
+            ).rows,
+          ).toEqual([
+            { order_id: paid.order, amount: 5000 },
+            { order_id: paid.order, amount: 15000 },
+          ]);
+        }
+      }),
+    20000,
+  );
 });
