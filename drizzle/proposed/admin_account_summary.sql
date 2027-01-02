@@ -61,6 +61,10 @@ BEGIN
   RETURN jsonb_build_object('email',account.email,
     'status',CASE WHEN account.banned_until>now() THEN 'blocked'
       WHEN account.email_confirmed_at IS NULL THEN 'unconfirmed' ELSE 'registered' END,
+    'packagesLimited',coalesce(account.banned_until>now(),false)
+      OR billing.commercial_account_allowed(account.id) IS NOT TRUE
+      OR EXISTS(SELECT FROM public.kids_profiles k WHERE k.parent_id=account.id
+        AND curriculum_private.child_allowed(account.id,k.id) IS NOT TRUE),
     'sources',packages||existing);
 END;
 $summary$;

@@ -14,6 +14,7 @@ const email = "member@example.test";
 const card = {
   email,
   status: "registered",
+  packagesLimited: false,
   sources: [
     {
       kind: "discount_card",
@@ -44,6 +45,22 @@ const card = {
     },
   ],
 };
+it.each(["ar-EG", "ar-MSA", "ar-Gulf", "en"] as const)(
+  "identifies limited visibility without denying existing rights (%s)",
+  async (locale) => {
+    find.mockResolvedValueOnce({ ...card, status: "blocked", packagesLimited: true, sources: [] });
+    render(
+      <LocaleProvider initialLocale={locale}>
+        <CustomerLookup admin="admin" />
+      </LocaleProvider>,
+    );
+    submit();
+    expect(
+      await screen.findByText(/package details are unavailable|بعض بيانات الباقات/),
+    ).toBeVisible();
+    expect(screen.queryByText(/No access records|لا توجد حقوق/)).toBeNull();
+  },
+);
 function submit() {
   fireEvent.change(screen.getByRole("textbox"), { target: { value: email } });
   fireEvent.click(screen.getByRole("button"));

@@ -4877,6 +4877,12 @@ FROM billing.package_editor_events WHERE package_id=$1 AND revision=2`,
         expect(resultCard.sources).toContainEqual(
           expect.objectContaining({ kind: "package", targets: ["questions:assistant"] }),
         );
+        expect(resultCard.packagesLimited).toBe(false);
+        await db.query("UPDATE auth.users SET banned_until=now()+interval '1 day' WHERE id=$1", [
+          user,
+        ]);
+        expect(await lookup(email)).toMatchObject({ status: "blocked", packagesLimited: true });
+        await db.query("UPDATE auth.users SET banned_until=NULL WHERE id=$1", [user]);
         await db.exec(rollback);
         await db.exec(install);
         expect(await lookup(email)).toEqual(result);

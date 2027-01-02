@@ -12,6 +12,7 @@ export const accountSummary = z
   .object({
     email: z.string(),
     status: z.enum(["registered", "blocked", "unconfirmed"]),
+    packagesLimited: z.boolean(),
     sources: z.array(
       z
         .object({

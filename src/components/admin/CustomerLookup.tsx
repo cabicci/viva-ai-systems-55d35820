@@ -58,11 +58,19 @@ function AccountResult({ card, en }: { card: AccountSummary; en: boolean }) {
         <bdi>{card.email}</bdi>
         <span>{labels[card.status][lang]}</span>
       </div>
-      {card.sources.length === 0 ? (
+      {card.packagesLimited && (
+        <p>
+          {en
+            ? "Some package details are unavailable due to the account or beneficiary status."
+            : "بعض بيانات الباقات غير متاحة بسبب حالة الحساب أو المستفيد."}
+        </p>
+      )}
+      {!card.packagesLimited && card.sources.length === 0 && (
         <p>
           {en ? "No access records for this account." : "لا توجد حقوق وصول مسجّلة لهذا الحساب."}
         </p>
-      ) : (
+      )}
+      {card.sources.length > 0 && (
         <>
           <p className="text-xs text-muted-foreground">
             {en ? "Access records · Cairo time" : "حقوق الوصول بتوقيت القاهرة"}
