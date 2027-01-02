@@ -90,6 +90,21 @@ describe("MCP authorization boundaries", () => {
     expect(p.userId).toBe(user.userId);
     expect(p.token).toBe(user.token);
     await expect(f.auth.exchange(f.exchange)).rejects.toThrow("invalid_grant");
+    const events = [...f.store.entries].filter(([key]) => key.startsWith("audit:"));
+    expect(events).toHaveLength(1);
+    const [key, record] = events[0];
+    expect(key).not.toContain(p.grantId);
+    expect(record.owner).toBe(user.userId);
+    expect(record.payload).toEqual({
+      event: "connection.linked",
+      client: "codex",
+      scopes: p.scopes,
+      via: "authorization",
+      occurredAt: expect.any(String),
+    });
+    expect(Date.parse(record.expiresAt) - Date.parse(String(record.payload.occurredAt))).toBe(
+      30 * 86400_000,
+    );
     await f.store.revoke("grant", p.grantId, user.userId);
     await expect(
       f.auth.authenticate(

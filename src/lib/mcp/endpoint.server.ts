@@ -1,3 +1,4 @@
+import { recordConnection } from "./connection-audit.server";
 import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { RenewableGrants, renewableClient } from "./renewal.server";
@@ -294,9 +295,16 @@ export function createEndpoint(d: Dependencies) {
           await d.renewal.revokeToken(data.token, data.client_id);
           return json({});
         }
-        const entry = await d.store.read("grant", await hash(data.token ?? ""));
-        if (entry?.owner && entry.payload.clientId === data.client_id)
-          await d.store.revoke("grant", await hash(data.token), entry.owner);
+        const id = await hash(data.token ?? "");
+        const entry = await d.store.read("grant", id);
+        if (entry?.owner && entry.payload.clientId === data.client_id) {
+          const revoked = await d.store.revoke("grant", id, entry.owner);
+          if (revoked && !entry.consumed)
+            await recordConnection(d.store, id, entry.owner, entry.payload, {
+              event: "connection.revoked",
+              via: "client",
+            });
+        }
         return json({});
       }
       if (!nativeToken) throw new McpFailure("invalid_token", 401);
@@ -378,6 +386,11 @@ export function createEndpoint(d: Dependencies) {
           d.renewal && typeof owned.payload.generation === "number"
             ? await d.renewal.change("close", data.id, identity.userId, 0, {})
             : await d.store.revoke("grant", data.id, identity.userId);
+        if (revoked && !owned.consumed)
+          await recordConnection(d.store, data.id, identity.userId, owned.payload, {
+            event: "connection.revoked",
+            via: "account",
+          });
         return json({ revoked });
       }
       const approvalKey = await hash(data.id),

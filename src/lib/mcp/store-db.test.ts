@@ -313,6 +313,15 @@ it("rotates an owner grant beyond the browser expiry and closes only its own fam
   admin = true;
   const third = await login(await start());
   await r.revokeToken(third.refresh_token, renewableClient);
+  await r.revokeToken(third.refresh_token, renewableClient);
+  const lifecycle = await db.query<{ event: string; via: string }>(
+    "select payload->>'event' as event, payload->>'via' as via from mcp_private.entries where namespace='audit' and user_id=$1 and payload ? 'event' order by event",
+    [owner],
+  );
+  expect(lifecycle.rows).toEqual([
+    ...Array.from({ length: 4 }, () => ({ event: "connection.linked", via: "authorization" })),
+    { event: "connection.revoked", via: "client" },
+  ]);
   await expect(access(third.access_token)).rejects.toThrow("invalid_token");
   await expect(rotate(third.refresh_token)).rejects.toThrow("invalid_grant");
 });
