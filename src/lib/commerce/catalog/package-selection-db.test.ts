@@ -4827,6 +4827,63 @@ FROM billing.package_editor_events WHERE package_id=$1 AND revision=2`,
     20000,
   );
   it(
+    "shows only the requested account summary and reverses its reader without losing rights",
+    () =>
+      isolated(async () => {
+        const install = readFileSync("drizzle/proposed/admin_account_summary.sql", "utf8");
+        const rollback = readFileSync(
+          "drizzle/proposed/admin_account_summary.rollback.sql",
+          "utf8",
+        );
+        await db.exec(
+          "ALTER TABLE auth.users ADD COLUMN IF NOT EXISTS banned_until timestamptz, ADD COLUMN IF NOT EXISTS deleted_at timestamptz",
+        );
+        await db.exec(install);
+        const lookup = async (email: string, actor = admin, aal = "aal2") => {
+          await db.exec("SAVEPOINT summary_read");
+          try {
+            await db.query(
+              "SELECT set_config('request.jwt.claim.sub',$1,true),set_config('request.jwt.claim.role','authenticated',true),set_config('request.jwt.claim.aal',$2,true)",
+              [actor, aal],
+            );
+            await db.exec("SET LOCAL ROLE authenticated");
+            const r = await db.query<{ summary: unknown }>(
+              "SELECT public.admin_account_summary($1) AS summary",
+              [email],
+            );
+            return r.rows[0].summary;
+          } finally {
+            await db.exec("ROLLBACK TO SAVEPOINT summary_read; RELEASE SAVEPOINT summary_read");
+          }
+        };
+        const email = "member@example.test";
+        expect(await lookup("missing@example.test")).toBeNull();
+        await expect(lookup(email, admin, "aal1")).rejects.toThrow("ADMIN_REQUIRED");
+        await expect(lookup(email, user)).rejects.toThrow("ADMIN_REQUIRED");
+        const before = await lookup(email);
+        expect(before).toMatchObject({ email, status: "registered", sources: expect.any(Array) });
+        await activate(await confirm([await seed(["ai"])]));
+        const result = await lookup(" MEMBER@example.test ");
+        const { accountSummary } = await import("../../admin-account-summary.functions");
+        const resultCard = accountSummary.parse(result);
+        expect(resultCard.sources).toContainEqual(
+          expect.objectContaining({
+            kind: "package",
+            product: "Selection",
+            targets: ["ai"],
+            child: false,
+          }),
+        );
+        expect(resultCard.sources).toContainEqual(
+          expect.objectContaining({ kind: "package", targets: ["questions:assistant"] }),
+        );
+        await db.exec(rollback);
+        await db.exec(install);
+        expect(await lookup(email)).toEqual(result);
+      }),
+    30000,
+  );
+  it(
     "reads only activated memberships for the session and refuses guests and raw access",
     () =>
       isolated(async () => {

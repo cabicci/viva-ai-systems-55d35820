@@ -1,5 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
+import { assertVerifiedAdmin } from "@/lib/admin-role.server";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { quoteDecision } from "./quote-decision";
 import { parseCommand } from "./contracts";
@@ -40,6 +41,7 @@ export const commerceCommand = createServerFn({ method: "POST" })
     ) {
       throw new Error("ACCOUNT_CHANGED");
     }
+    if (data.action === "admin_list") await assertVerifiedAdmin(context);
     if (data.action === "email_confirmation") {
       const orderId = (data.data as { id: string }).id;
       const queued = (await context.supabase.rpc(
@@ -259,6 +261,7 @@ export const previewCommerceInvitation = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((input: unknown) => z.object({ id: z.string().uuid() }).parse(input))
   .handler(async ({ data, context }) => {
+    await assertVerifiedAdmin(context);
     const response = await context.supabase.rpc(
       "commerce_command" as never,
       { p_action: "admin_list", p_data: {} } as never,
@@ -275,6 +278,7 @@ export const dispatchCommerceInvitations = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((input: unknown) => z.object({ groupId: z.string().uuid() }).parse(input))
   .handler(async ({ data, context }) => {
+    await assertVerifiedAdmin(context);
     // Invoke the new explicit batch endpoint using the verified caller JWT.
     // Mail credentials remain in the existing Supabase mail environment.
     const response = await context.supabase.functions.invoke("commerce-invitations", {

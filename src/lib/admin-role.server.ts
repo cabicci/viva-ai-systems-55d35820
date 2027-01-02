@@ -17,3 +17,18 @@ export async function assertAdminRole(context: AdminRoleContext): Promise<void> 
   if (error) throw new Error("Authorization check failed");
   if (data !== true) throw new Error("Forbidden: admin role required");
 }
+
+/** Only accepts server context from requireSupabaseAuth, never a request field. */
+export async function assertVerifiedAdmin(
+  context: AdminRoleContext & { claims: { aal?: unknown } },
+  denial?: string,
+): Promise<void> {
+  if (context.claims?.aal !== "aal2")
+    throw new Error(denial ?? "Forbidden: admin verification required");
+  try {
+    await assertAdminRole(context);
+  } catch (error) {
+    if (denial) throw new Error(denial);
+    throw error;
+  }
+}

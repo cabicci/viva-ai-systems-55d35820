@@ -19,7 +19,7 @@ import { retryCloudSync } from "@/lib/cloud-sync";
 
 /**
  * Pulls cloud-persisted state (build logs + mission state) into the
- * local stores once after sign-in. Keeps the existing local-first
+ * local stores when the protected history view opens. Keeps the existing local-first
  * runtime APIs (`useBuildLogs`, `useMissionState`) working unchanged
  * while giving cross-device continuity.
  *
@@ -160,7 +160,7 @@ async function hydrateMissionState(userId: string, isCurrent: () => boolean) {
   }
 }
 
-export function CloudHydration() {
+export function CloudHydration({ restoreHistory = true }: { restoreHistory?: boolean }) {
   const auth = useAuth();
   const { locale } = useLocale();
   const { user, loading, authGeneration } = auth;
@@ -187,7 +187,7 @@ export function CloudHydration() {
     void (async () => {
       try {
         await retryCloudSync();
-        if (!current()) return;
+        if (!restoreHistory || !current()) return;
         await Promise.all([
           hydrateBuildLogs(userId, current),
           hydrateMissionState(userId, current),
@@ -201,7 +201,7 @@ export function CloudHydration() {
     return () => {
       active = false;
     };
-  }, [user?.id, loading, authGeneration, attempt]);
+  }, [user?.id, loading, authGeneration, attempt, restoreHistory]);
 
   if (loading || !user || failedGeneration !== authGeneration) return null;
   const copy = {

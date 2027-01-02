@@ -1,3 +1,4 @@
+import { CustomerLookup } from "@/components/admin/CustomerLookup";
 import { AccountBlockControl } from "@/components/admin/AccountBlockControl";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState } from "react";
@@ -114,6 +115,7 @@ function AdminDashboard() {
   const insightsFn = useServerFn(getAdminInsights);
   const listUsersFn = useServerFn(listUsers);
   const [usersPage, setUsersPage] = useState(1);
+  const [lookupVersion, resetLookup] = useState(0);
   const usersPageSize = 25;
 
   const overview = useQuery({
@@ -378,6 +380,7 @@ function AdminDashboard() {
               : ""
           }`}
         >
+          {userId && <CustomerLookup key={userId + ":" + lookupVersion} admin={userId} />}
           <ReportSection query={users}>
             {users.isLoading && !users.data ? (
               <SkeletonRows />
@@ -400,7 +403,10 @@ function AdminDashboard() {
                       <AccountBlockControl
                         key={`${userId}-${u.id}-${u.bannedUntil ?? ""}`}
                         row={u}
-                        refresh={users.refetch}
+                        refresh={() => {
+                          resetLookup((v) => v + 1);
+                          return users.refetch();
+                        }}
                       />
                     )}
                   </li>

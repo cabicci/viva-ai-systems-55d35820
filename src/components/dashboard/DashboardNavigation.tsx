@@ -2,7 +2,7 @@ import { Link } from "@tanstack/react-router";
 import { ChevronDown, LogOut } from "lucide-react";
 import { useState } from "react";
 import { useAuth } from "@/lib/auth-context";
-import { useEntitlement } from "@/lib/entitlements";
+import { useAdminRole } from "@/lib/use-admin-role";
 import { useLocaleLinkSearch } from "@/lib/locale/use-locale-link-search";
 import { useLocale } from "@/lib/locale/locale-context";
 import { useUiString } from "@/lib/locale/use-ui-strings";
@@ -30,8 +30,8 @@ const adminLinks: { to: string; key: UiStringKey }[] = [
 
 export function DashboardNavigation({ mobile = false }: { mobile?: boolean }) {
   const t = useUiString();
-  const { signOut } = useAuth();
-  const { isAdmin } = useEntitlement();
+  const { user, signOut } = useAuth();
+  const { isAdmin } = useAdminRole(user?.id ?? null);
   const localeSearch = useLocaleLinkSearch();
   const { locale } = useLocale();
   const copy = getLineCopy(locale);

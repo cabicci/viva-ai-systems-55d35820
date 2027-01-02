@@ -1,4 +1,5 @@
 import { createServerFn } from "@tanstack/react-start";
+import { assertVerifiedAdmin } from "@/lib/admin-role.server";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { liveOfferAdminSchema } from "./admin-offer-contracts";
 import { terminalOfferRelease } from "./offer-operations";
@@ -9,11 +10,7 @@ export const liveOfferAdmin = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input: unknown) => liveOfferAdminSchema.parse(input))
   .handler(async ({ data, context }) => {
-    const role = await context.supabase.rpc("has_role", {
-      _user_id: context.userId,
-      _role: "admin",
-    });
-    if (role.error || role.data !== true) throw new Error("ADMIN_REQUIRED");
+    await assertVerifiedAdmin(context, "ADMIN_REQUIRED");
     const { liveRuntime } = await import("./runtime.server");
     const runtime = liveRuntime();
     if (data.action === "reconcile") {

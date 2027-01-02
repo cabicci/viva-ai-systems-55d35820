@@ -1,6 +1,7 @@
 import type { SeoStatus } from "@/lib/seo/verification";
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
+import { assertVerifiedAdmin } from "@/lib/admin-role.server";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { COURSE_AREAS } from "../contract";
 import { hasSubmittedInitialDecision, initialDecisionForUpdate } from "./management-case-update";
@@ -142,11 +143,7 @@ export const uploadCurriculumAsset = createServerFn({ method: "POST" })
   })
   .handler(async ({ data, context }) => {
     if (data.get("account") !== context.userId) throw new Error("CURRICULUM_ACCOUNT_CHANGED");
-    const role = await context.supabase.rpc("has_role", {
-      _user_id: context.userId,
-      _role: "admin",
-    });
-    if (role.error || role.data !== true) throw new Error("CURRICULUM_ADMIN_REQUIRED");
+    await assertVerifiedAdmin(context, "CURRICULUM_ADMIN_REQUIRED");
     const file = data.get("file");
     if (!(file instanceof Blob) || !file.size || file.size > 10_485_760)
       throw new Error("CURRICULUM_ASSET_UNAVAILABLE");
@@ -202,11 +199,7 @@ export const curriculumAdmin = createServerFn({ method: "POST" })
       .parse(input),
   )
   .handler(async ({ data, context }) => {
-    const role = await context.supabase.rpc("has_role", {
-      _user_id: context.userId,
-      _role: "admin",
-    });
-    if (role.error || role.data !== true) throw new Error("CURRICULUM_ADMIN_REQUIRED");
+    await assertVerifiedAdmin(context, "CURRICULUM_ADMIN_REQUIRED");
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const p_data =
       data.action === "stage"

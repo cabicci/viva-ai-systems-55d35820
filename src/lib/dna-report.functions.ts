@@ -1,4 +1,4 @@
-import { assertAdminRole as assertAdmin } from "@/lib/admin-role.server";
+import { assertVerifiedAdmin as assertAdmin } from "@/lib/admin-role.server";
 import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { z } from "zod";
@@ -21,6 +21,7 @@ function encodeStoragePath(path: string) {
 }
 
 type DnaStorageObject = {
+  id?: string | null;
   name?: string;
   created_at?: string | null;
   metadata?: { size?: number } | null;
@@ -462,11 +463,12 @@ export const generateDnaReport = createServerFn({ method: "POST" })
 
     // Archive a copy to private Storage bucket (admins only).
     const pad = (n: number) => String(n).padStart(2, "0");
-    const fileName = `dna-report-${now.getUTCFullYear()}-${pad(now.getUTCMonth() + 1)}-${pad(now.getUTCDate())}-${pad(now.getUTCHours())}${pad(now.getUTCMinutes())}.md`;
+    const fileName = `dna-report-${now.getUTCFullYear()}-${pad(now.getUTCMonth() + 1)}-${pad(now.getUTCDate())}-${pad(now.getUTCHours())}${pad(now.getUTCMinutes())}-${crypto.randomUUID()}.md`;
     let storagePath: string | null = null;
     let storageError: string | null = null;
     try {
-      const upRes = await storageFetch(`object/${DNA_REPORTS_BUCKET}/${encodeStoragePath(fileName)}`, {
+      const key = encodeStoragePath(`${context.userId}/${fileName}`);
+      const upRes = await storageFetch(`object/${DNA_REPORTS_BUCKET}/${key}`, {
         method: "POST",
         headers: {
           "content-type": "text/markdown;charset=utf-8",
@@ -484,35 +486,60 @@ export const generateDnaReport = createServerFn({ method: "POST" })
     return { markdown, generatedAt: stamp, storagePath, storageError };
   });
 
+// The public handle remains a filename for both the dashboard and the MCP tools.
+// Storage keys always include the verified caller's folder. The old flat archive
+// has no recorded creator and must not be assigned to the current administrator.
+const reportName = z.string().regex(/^dna-report-\d{4}-\d{2}-\d{2}-\d{4}-[a-f0-9-]{36}\.md$/);
+const reportInput = z.object({ path: reportName });
+
+async function listArchive(userId: string, name?: string) {
+  const res = await storageFetch(`object/list/${DNA_REPORTS_BUCKET}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      prefix: userId,
+      search: name,
+      limit: 100,
+      offset: 0,
+      sortBy: { column: "created_at", order: "desc" },
+    }),
+  });
+  if (!res.ok) throw new Error(await storageErrorMessage(res));
+  const rows = (await res.json()) as DnaStorageObject[];
+  return rows.filter(
+    (file): file is DnaStorageObject & { name: string } =>
+      !!file.id && reportName.safeParse(file.name).success,
+  );
+}
+
+async function archivedPath(userId: string, name: string) {
+  const reports = await listArchive(userId, name);
+  if (!reports.some((report) => report.name === name)) throw new Error("التقرير غير متاح");
+  return `${userId}/${name}`;
+}
+
 export const listDnaReports = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
     await assertAdmin(context);
-    const res = await storageFetch(`object/list/${DNA_REPORTS_BUCKET}`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ limit: 100, offset: 0, prefix: "", sortBy: { column: "created_at", order: "desc" } }),
-    });
-    if (!res.ok) throw new Error(await storageErrorMessage(res));
-    const data = (await res.json()) as DnaStorageObject[];
+    const files = await listArchive(context.userId);
     return {
-      reports: (data ?? [])
-        .filter((f: DnaStorageObject): f is DnaStorageObject & { name: string } => !!f.name && f.name.endsWith(".md"))
-        .map((f) => ({
-          path: f.name,
-          name: f.name,
-          size: (f.metadata as any)?.size ?? null,
-          createdAt: f.created_at ?? null,
-        })),
+      reports: files.map((file) => ({
+        path: file.name,
+        name: file.name,
+        size: file.metadata?.size ?? null,
+        createdAt: file.created_at ?? null,
+      })),
     };
   });
 
 export const downloadDnaReport = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((i) => z.object({ path: z.string().min(1).max(200) }).parse(i))
+  .inputValidator((i) => reportInput.parse(i))
   .handler(async ({ data, context }) => {
     await assertAdmin(context);
-    const res = await storageFetch(`object/${DNA_REPORTS_BUCKET}/${encodeStoragePath(data.path)}`);
+    const key = await archivedPath(context.userId, data.path);
+    const res = await storageFetch(`object/${DNA_REPORTS_BUCKET}/${encodeStoragePath(key)}`);
     if (!res.ok) throw new Error(await storageErrorMessage(res));
     const markdown = await res.text();
     return { markdown, path: data.path };
@@ -520,13 +547,14 @@ export const downloadDnaReport = createServerFn({ method: "POST" })
 
 export const deleteDnaReport = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((i) => z.object({ path: z.string().min(1).max(200) }).parse(i))
+  .inputValidator((i) => reportInput.parse(i))
   .handler(async ({ data, context }) => {
     await assertAdmin(context);
+    const key = await archivedPath(context.userId, data.path);
     const res = await storageFetch(`object/${DNA_REPORTS_BUCKET}`, {
       method: "DELETE",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ prefixes: [data.path] }),
+      body: JSON.stringify({ prefixes: [key] }),
     });
     if (!res.ok) throw new Error(await storageErrorMessage(res));
     return { ok: true };

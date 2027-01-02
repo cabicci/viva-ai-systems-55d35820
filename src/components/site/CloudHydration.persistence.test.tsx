@@ -6,6 +6,7 @@ const f = vi.hoisted(() => ({
   userId: "A",
   generation: { value: 1 },
   read: vi.fn(),
+  retry: vi.fn(),
 }));
 vi.mock("@/lib/auth-context", () => ({
   useAuth: () => ({
@@ -16,7 +17,7 @@ vi.mock("@/lib/auth-context", () => ({
   }),
 }));
 vi.mock("@/lib/locale/locale-context", () => ({ useLocale: () => ({ locale: "en" }) }));
-vi.mock("@/lib/cloud-sync", () => ({ retryCloudSync: async () => {} }));
+vi.mock("@/lib/cloud-sync", () => ({ retryCloudSync: () => f.retry() }));
 vi.mock("@/lib/error-capture", () => ({ captureWarn: vi.fn() }));
 vi.mock("@/integrations/supabase/client", () => ({
   supabase: {
@@ -45,6 +46,16 @@ beforeEach(() => {
   f.read.mockResolvedValue({ data: [], error: null });
 });
 afterEach(cleanup);
+
+it("retries pending writes without reading admin history during normal browsing", async () => {
+  const root = render(<CloudHydration restoreHistory={false} />);
+  await waitFor(() => expect(f.retry).toHaveBeenCalledTimes(1));
+  fireEvent(window, new Event("online"));
+  await waitFor(() => expect(f.retry).toHaveBeenCalledTimes(2));
+  expect(f.read).not.toHaveBeenCalled();
+  root.rerender(<CloudHydration />);
+  await waitFor(() => expect(f.read).toHaveBeenCalledTimes(2));
+});
 
 it("restores missions into the same per-account bucket read by the runtime", async () => {
   f.read.mockImplementation(async (table: string) => ({

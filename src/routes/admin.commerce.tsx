@@ -27,7 +27,7 @@ import {
   type CommerceAdminView,
 } from "@/lib/commerce/admin-navigation";
 import { Select } from "@/components/commerce/AdminShared";
-import { exportCommerce } from "@/lib/commerce/report";
+import { adminCommerceView } from "@/lib/commerce/admin-views.functions";
 const AdminPackages = lazy(async () => ({
   default: (await import("@/components/commerce/AdminPackages")).AdminPackages,
 }));
@@ -64,7 +64,9 @@ function CommerceAdminRoute() {
   );
 }
 function CommerceAdmin({ actorId, targetOrderId }: { actorId: string; targetOrderId?: string }) {
+  const { authGeneration, isAuthGenerationCurrent } = useAuth();
   const { locale } = useLocale(),
+    readView = useServerFn(adminCommerceView),
     w = commerceCopy(locale),
     command = useServerFn(commerceCommand),
     qc = useQueryClient();
@@ -86,12 +88,45 @@ function CommerceAdmin({ actorId, targetOrderId }: { actorId: string; targetOrde
     setError("");
     setNotice("");
   }
+  const view =
+    tab === "payments" ||
+    tab === "offers" ||
+    tab === "settings" ||
+    tab === "groups" ||
+    tab === "audit"
+      ? tab
+      : null;
   const result = useQuery({
-    queryKey: ["commerce-admin", actorId],
-    queryFn: async () =>
-      (await command({ data: { action: "admin_list", data: {} } })) as unknown as AdminData,
+    queryKey: ["commerce-admin", actorId, view],
+    enabled: view !== null,
+    gcTime: 0,
+    queryFn: async (): Promise<AdminData> => {
+      if (!view) throw new Error("COMMERCE_VIEW_REQUIRED");
+      const rows = await readView({ data: { view, expectedAccountId: actorId } });
+      if (typeof rows === "string") throw new Error("COMMERCE_VIEW_REQUIRED");
+      return rows;
+    },
   });
   const running = useRef(false);
+  async function downloadReport() {
+    if (running.current || result.error || !result.data || view !== "payments") return;
+    running.current = true;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const csv = await readView({ data: { view: "export", expectedAccountId: actorId } });
+      if (typeof csv !== "string") throw new Error("COMMERCE_EXPORT_UNAVAILABLE");
+      if (isAuthGenerationCurrent(authGeneration)) {
+        download("Masaarat_Commerce_Export.csv", csv);
+      }
+    } catch {
+      setError(navigation.loadFailed);
+    } finally {
+      running.current = false;
+      setBusy(false);
+    }
+  }
   async function refreshPayments() {
     await qc.invalidateQueries({ queryKey: ["commerce-admin", actorId] });
     await qc.invalidateQueries({ queryKey: ["commerce-admin-order", actorId] });
@@ -202,8 +237,8 @@ function CommerceAdmin({ actorId, targetOrderId }: { actorId: string; targetOrde
             <h2 className="text-lg font-semibold">{selectedView.title}</h2>
             <p className="max-w-3xl text-sm text-muted-foreground">{selectedView.description}</p>
           </div>
-          {tab !== "email-access" && tab !== "free-access" && tab !== "packages" && (
-            <Button variant="outline" onClick={() => void result.refetch()}>
+          {view && (
+            <Button variant="outline" disabled={busy} onClick={() => void result.refetch()}>
               {w.refresh}
             </Button>
           )}
@@ -237,31 +272,24 @@ function CommerceAdmin({ actorId, targetOrderId }: { actorId: string; targetOrde
             {tab === "payments" && (
               <Button
                 variant="outline"
-                disabled={!data || !!result.error}
-                onClick={() =>
-                  data && download("Masaarat_Commerce_Export.csv", exportCommerce(data))
-                }
+                disabled={busy || !data || !!result.error}
+                onClick={() => void downloadReport()}
               >
                 {navigation.exportAvailable}
               </Button>
             )}
           </div>
         )}
-        {tab !== "email-access" &&
-          tab !== "free-access" &&
-          tab !== "packages" &&
-          (error || result.error) && (
-            <p role="alert" className="text-destructive">
-              {error || navigation.loadFailed}
-            </p>
-          )}
+        {view && (error || result.error) && (
+          <p role="alert" className="text-destructive">
+            {error || navigation.loadFailed}
+          </p>
+        )}
         {notice && <p role="status">{notice}</p>}
-        {tab !== "email-access" &&
-          tab !== "free-access" &&
-          tab !== "packages" &&
-          result.isPending && <p role="status">{navigation.loading}</p>}
+        {view && result.isPending && <p role="status">{navigation.loading}</p>}
         {tab === "email-access" && <AdminEmailAccess />}
         {tab === "free-access" && <AdminFreeAccess />}
+        {tab === "card-offers" && <AdminLiveOffers />}
         {PACKAGE_EDITOR_ENABLED && tab === "packages" && (
           <Suspense fallback={<p role="status">{navigation.loading}</p>}>
             <AdminPackages key={actorId} actorId={actorId} />
@@ -306,7 +334,6 @@ function CommerceAdmin({ actorId, targetOrderId }: { actorId: string; targetOrde
                 onInvitations={() => selectView("email-access")}
               />
             )}
-            {tab === "card-offers" && <AdminLiveOffers />}
             {tab === "groups" && (
               <AdminGroups
                 onInvitations={() => selectView("email-access")}

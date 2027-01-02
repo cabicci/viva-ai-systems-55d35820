@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
-import { listUsers } from "@/lib/admin.functions";
+import { listRegisteredEmails } from "@/lib/admin-account-summary.functions";
 import { useAuth } from "@/lib/auth-context";
 import { useLocale } from "@/lib/locale/locale-context";
 import { Button } from "@/components/ui/button";
@@ -17,7 +17,7 @@ export function RegisteredEmailPicker({
 }) {
   const { locale } = useLocale();
   const { user, loading } = useAuth();
-  const list = useServerFn(listUsers);
+  const list = useServerFn(listRegisteredEmails);
   const [search, setSearch] = useState("");
   const w =
     locale === "en"

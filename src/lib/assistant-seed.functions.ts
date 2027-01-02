@@ -1,4 +1,4 @@
-import { assertAdminRole as assertAdmin } from "@/lib/admin-role.server";
+import { assertVerifiedAdmin as assertAdmin } from "@/lib/admin-role.server";
 /**
  * Admin-only knowledge_chunks seed flow for the Assistant runtime.
  *

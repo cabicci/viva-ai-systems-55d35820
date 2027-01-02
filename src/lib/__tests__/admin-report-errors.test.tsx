@@ -12,6 +12,7 @@ const state = vi.hoisted(() => ({
   loaded: true,
   accountId: "00000000-0000-4000-8000-000000000001",
   authError: false,
+  assurance: "aal2" as string | undefined,
   reads: {} as Record<string, any>,
   rejected: new Set<string>(),
   userPages: [] as any[],
@@ -40,6 +41,7 @@ vi.mock("@tanstack/react-start", () => ({
             data: validate ? validate(args.data) : args.data,
             context: {
               userId: "00000000-0000-4000-8000-000000000001",
+              claims: { aal: state.assurance },
               supabase: { rpc: state.rpc },
             },
           }),
@@ -116,6 +118,7 @@ beforeEach(() => {
   state.admin = true;
   state.loaded = true;
   state.authError = false;
+  state.assurance = "aal2";
   state.locale = "en";
   state.accountId = "00000000-0000-4000-8000-000000000001";
   state.rejected.clear();
@@ -449,6 +452,18 @@ describe("server read failures and preserved authorization/caps", () => {
       expect(state.rpc).toHaveBeenCalledTimes(1);
     },
   );
+  it.each(["aal1", undefined])(
+    "requires a verified session for account lists (%s)",
+    async (aal) => {
+      state.assurance = aal;
+      await expect(listUsers({ data: { page: 1, pageSize: 25 } })).rejects.toThrow(
+        "admin verification required",
+      );
+      expect(state.list).not.toHaveBeenCalled();
+      expect(state.rpc).not.toHaveBeenCalled();
+    },
+  );
+
   it("fails closed when the admin role check returns an error", async () => {
     state.authError = true;
     await expect((getAdminActivity as any)()).rejects.toThrow("Authorization check failed");
@@ -495,6 +510,8 @@ it("requires an explicit confirmation, refreshes the same list and supports unbl
   });
   mount();
   const trigger = await screen.findByRole("button", { name: "Block account" });
+  const search = screen.getByRole("textbox", { name: "Find an account by full email" });
+  fireEvent.change(search, { target: { value: "synthetic@example.test" } });
   fireEvent.click(trigger);
   const confirm = await screen.findByRole("dialog");
   expect(within(confirm).getByText("synthetic@example.test")).toBeVisible();
@@ -505,6 +522,7 @@ it("requires an explicit confirmation, refreshes the same list and supports unbl
     within(await screen.findByRole("dialog")).getByRole("button", { name: "Confirm" }),
   );
   expect(await screen.findByRole("button", { name: "Unblock account" })).toBeVisible();
+  expect(screen.getByRole("textbox", { name: "Find an account by full email" })).toHaveValue("");
   expect(state.change).toHaveBeenCalledExactlyOnceWith({
     data: { action: "ban", target: user.id, expectedUntil: null },
   });
