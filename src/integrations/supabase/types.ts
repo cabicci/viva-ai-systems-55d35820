@@ -3496,6 +3496,7 @@ export type Database = {
         Args: { p_action: string; p_actor: string; p_data?: Json }
         Returns: Json
       }
+      admin_account_summary: { Args: { p_email: string }; Returns: Json }
       admin_contact_automation_command: {
         Args: {
           p_action: string
