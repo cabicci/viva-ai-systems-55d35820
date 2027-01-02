@@ -73,7 +73,7 @@ export async function authenticateBearer(request: Request): Promise<LiveUser | n
     new URL("/rest/v1/rpc/masaarat_account_access", required("SUPABASE_URL")),
     {
       method: "POST",
-      redirect: "error",
+      redirect: "manual",
       headers: {
         apikey: required("SUPABASE_PUBLISHABLE_KEY"),
         Authorization: auth,
