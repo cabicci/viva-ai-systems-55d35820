@@ -1,3 +1,4 @@
+import { recordConnection } from "./connection-audit.server";
 import { RenewableGrants, renewableClient } from "./renewal.server";
 import { z } from "zod";
 import {
@@ -361,6 +362,14 @@ export class Authorization {
       encryptedSession: await encrypt(session, this.config.encryptionKey, key),
     };
     await this.store.create("grant", key, identity.userId, grant, grant.expires);
+    await recordConnection(
+      this.store,
+      key,
+      identity.userId,
+      grant,
+      { event: "connection.linked", via: "authorization" },
+      this.now(),
+    );
     return {
       access_token: token,
       token_type: "Bearer",

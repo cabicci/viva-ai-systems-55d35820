@@ -1,3 +1,4 @@
+import { recordConnection } from "./connection-audit.server";
 import { z } from "zod";
 import {
   McpFailure,
@@ -112,7 +113,16 @@ export class RenewableGrants {
       generation: 0,
     };
     if (!(await this.change("open", id, native.userId, 0, payload))) throw invalid();
-    return this.issue(id, 0, native, selected);
+    const issued = await this.issue(id, 0, native, selected);
+    await recordConnection(
+      this.store,
+      id,
+      native.userId,
+      payload,
+      { event: "connection.linked", via: "authorization" },
+      this.now(),
+    );
+    return issued;
   }
 
   private async load(id: string) {
@@ -193,7 +203,17 @@ export class RenewableGrants {
       return;
     }
     const row = await this.store.read("grant", id);
-    if (row?.owner && row.payload.clientId === client)
-      await this.change("close", id, row.owner, 0, {});
+    if (row?.owner && row.payload.clientId === client) {
+      const closed = await this.change("close", id, row.owner, 0, {});
+      if (closed && !row.consumed)
+        await recordConnection(
+          this.store,
+          id,
+          row.owner,
+          row.payload,
+          { event: "connection.revoked", via: "client" },
+          this.now(),
+        );
+    }
   }
 }

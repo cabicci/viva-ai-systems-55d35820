@@ -384,6 +384,61 @@ describe("MCP HTTP protocol with the official client", () => {
     expect(write.status).toBe(404);
     expect((await f.store.read("approval", key))?.payload.approved).toBe(false);
   });
+  it.each(["account", "client"] as const)(
+    "records one successful disconnection via %s",
+    async (via) => {
+      const f = await setup();
+      const revoke = () =>
+        f.handler(
+          via === "account"
+            ? new Request(f.config.origin + "/api/mcp/consent", {
+                method: "POST",
+                headers: {
+                  Authorization: "Bearer " + f.user.token,
+                  Origin: f.config.origin,
+                  "Content-Type": "application/json",
+                },
+                body: JSON.stringify({ kind: "revoke", id: f.key, approve: true }),
+              })
+            : new Request(f.config.origin + "/api/mcp/oauth/revoke", {
+                method: "POST",
+                body: new URLSearchParams({ token: f.token, client_id: "codex" }),
+              }),
+        );
+      const events = () => [...f.store.entries].filter(([k]) => k.startsWith("audit:"));
+      vi.spyOn(f.store, "revoke").mockResolvedValueOnce(false);
+      await revoke();
+      expect(events()).toHaveLength(0);
+      const responses = await Promise.all([revoke(), revoke()]);
+      expect(responses.map((r) => r.status)).toEqual([200, 200]);
+      await revoke();
+      expect((await f.store.read("grant", f.key))?.consumed).toBe(true);
+      expect(events()).toHaveLength(1);
+      const [key, record] = events()[0];
+      expect(key).not.toContain(f.key);
+      expect(record.owner).toBe(f.user.userId);
+      expect(record.payload).toEqual({
+        event: "connection.revoked",
+        client: "codex",
+        scopes: ["platform:read", "learning:read"],
+        via,
+        occurredAt: expect.any(String),
+      });
+    },
+  );
+  it("keeps revocation effective when audit storage fails", async () => {
+    const f = await setup();
+    const log = vi.spyOn(f.store, "create").mockRejectedValue(new Error("audit unavailable"));
+    const response = await f.handler(
+      new Request(f.config.origin + "/api/mcp/oauth/revoke", {
+        method: "POST",
+        body: new URLSearchParams({ token: f.token, client_id: "codex" }),
+      }),
+    );
+    expect(response.status).toBe(200);
+    expect(log.mock.calls.some(([ns]) => ns === "audit")).toBe(true);
+    expect((await f.store.read("grant", f.key))?.consumed).toBe(true);
+  });
   it("refuses approval after connection revocation", async () => {
     const f = await setup(),
       approval = randomToken(),
