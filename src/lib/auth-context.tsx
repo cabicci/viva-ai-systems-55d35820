@@ -54,6 +54,7 @@ export type AuthGeneration = Readonly<{ value: number }>;
 /** Local uninterrupted-principal observation for UI text only, never async authority or server-session identity. */
 export type AuthContinuity = Readonly<{ continuity: number }>;
 type AuthCtx = {
+  accessClosed?: boolean;
   user: User | null;
   session: Session | null;
   loading: boolean;
@@ -82,6 +83,7 @@ type AuthControl = {
 };
 
 export function AuthProvider({ children }: { children: ReactNode }) {
+  const [accessClosed, setAccessClosed] = useState(false);
   const [exitNotice, setExitNotice] = useState<"slow" | "failed" | null>(null);
   const [session, setSession] = useState<Session | null>(null);
   const [loading, setLoading] = useState(true);
@@ -282,6 +284,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           newlyIssued ? nextSessionValue?.expires_in : undefined,
         );
       }
+      if (frame() && nextSessionValue) setAccessClosed(false);
       if (frame()) setSession(nextSessionValue);
       if (frame()) setLoading(false);
       if (frame()) setAuthError(invalid ? "invalid_session" : error);
@@ -478,7 +481,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           .select("device_id")
           .eq("user_id", userId)
           .maybeSingle();
-        if (!error && current()) enforce(data?.device_id);
+        if (!current()) return;
+        if (error?.code === "PT403" && error.message === "ACCOUNT_ACCESS_CLOSED") {
+          setAccessClosed(true);
+          void control.current?.signOut(captured, "local").catch(() => {
+            /* SignOutNotice owns retry */
+          });
+          return;
+        }
+        if (!error) enforce(data?.device_id);
       } catch {
         // A disconnected device has no authoritative mismatch to act on.
       } finally {
@@ -495,7 +506,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       void checkDevice();
     });
     // The realtime channel may connect even when the table isn't in its publication.
-    const recheck = window.setInterval(checkVisibleDevice, 60_000);
+    const recheck = window.setInterval(checkVisibleDevice, 15_000);
     document.addEventListener("visibilitychange", checkVisibleDevice);
     window.addEventListener("focus", checkVisibleDevice);
     window.addEventListener("online", checkVisibleDevice);
@@ -504,20 +515,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       try {
         if (current()) channel = supabase.channel(`uad:${userId}`);
         if (current() && channel)
-          channel.on(
-            "postgres_changes",
-            {
-              event: "*",
-              schema: "public",
-              table: "user_active_device",
-              filter: `user_id=eq.${userId}`,
-            },
-            (payload) => {
-              if (!current()) return;
-              const row = (payload.new ?? payload.old) as { device_id?: string } | null;
-              enforce(row?.device_id);
-            },
-          );
+          channel
+            .on("broadcast", { event: "account-access-changed" }, () => {
+              if (current() && performance.now() - lastStarted >= 1000) void checkDevice();
+            })
+            .on(
+              "postgres_changes",
+              {
+                event: "*",
+                schema: "public",
+                table: "user_active_device",
+                filter: `user_id=eq.${userId}`,
+              },
+              (payload) => {
+                if (!current()) return;
+                const row = (payload.new ?? payload.old) as { device_id?: string } | null;
+                enforce(row?.device_id);
+              },
+            );
         if (current() && channel) channel.subscribe();
       } catch {
         /* No signout or authority inference from subscription failure. */
@@ -548,6 +563,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   return (
     <Ctx.Provider
       value={{
+        accessClosed,
         user: session?.user ?? null,
         session,
         loading,

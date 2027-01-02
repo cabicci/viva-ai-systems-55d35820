@@ -4,7 +4,10 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/integrations/supabase/types";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { z } from "zod";
-import { adminSubscriptionSchema, type AdminSubscriptionSnapshot } from "@/lib/billing/subscription-display";
+import {
+  adminSubscriptionSchema,
+  type AdminSubscriptionSnapshot,
+} from "@/lib/billing/subscription-display";
 import { assertReportRead } from "@/lib/reporting/read-result";
 
 // IMPORTANT: do NOT import `@/integrations/supabase/client.server` at the top
@@ -21,7 +24,6 @@ async function loadSupabaseAdmin() {
  *  2. Verifies the user has role = 'admin' via has_role() RPC
  *  3. Uses supabaseAdmin to bypass RLS for aggregate reads
  */
-
 
 /* -------------------------------------------------------------- */
 /* Server-side gate for /admin route (beforeLoad)                 */
@@ -47,8 +49,12 @@ export const assertAdminAccess = createServerFn({ method: "GET" }).handler(
     if (!auth.verifiedSecondFactor) {
       // RLS exposes only this caller's own role. This read can direct them to
       // the challenge but can never authorize access to administrative data.
-      const { data, error } = await auth.supabase.from("user_roles")
-        .select("role").eq("user_id", auth.userId).eq("role", "admin").maybeSingle();
+      const { data, error } = await auth.supabase
+        .from("user_roles")
+        .select("role")
+        .eq("user_id", auth.userId)
+        .eq("role", "admin")
+        .maybeSingle();
       if (error) throw new Error("Authorization check failed");
       return { userId: auth.userId, isAdmin: false, needsVerification: !!data };
     }
@@ -79,10 +85,13 @@ async function readSubscriptionSummary(context: {
   userId: string;
 }): Promise<AdminSubscriptionSnapshot | null> {
   try {
-    const { data, error } = await context.supabase.rpc("commerce_command" as never, {
-      p_action: "admin_subscription_display",
-      p_data: {},
-    } as never);
+    const { data, error } = await context.supabase.rpc(
+      "commerce_command" as never,
+      {
+        p_action: "admin_subscription_display",
+        p_data: {},
+      } as never,
+    );
     if (error) return null;
     const parsed = adminSubscriptionSchema.safeParse(data);
     return parsed.success && parsed.data.actorUserId === context.userId ? parsed.data : null;
@@ -163,10 +172,13 @@ export const getAdminActivity = createServerFn({ method: "GET" })
     // but we re-sort defensively before slicing.
     const collected: Array<{ id: string; email?: string | null; created_at: string }> = [];
     for (let page = 1; page <= 5; page++) {
-      const { data: usersPage } = assertReportRead("recent signups", await supabaseAdmin.auth.admin.listUsers({
-        page,
-        perPage: 100,
-      }));
+      const { data: usersPage } = assertReportRead(
+        "recent signups",
+        await supabaseAdmin.auth.admin.listUsers({
+          page,
+          perPage: 100,
+        }),
+      );
       const batch = usersPage?.users ?? [];
       if (batch.length === 0) break;
       collected.push(...batch);
@@ -181,11 +193,14 @@ export const getAdminActivity = createServerFn({ method: "GET" })
         createdAt: u.created_at,
       }));
 
-    const { data: lessonRows } = assertReportRead("recent lessons", await supabaseAdmin
-      .from("user_lesson_status")
-      .select("user_id, lesson_id, status, updated_at")
-      .order("updated_at", { ascending: false })
-      .limit(20));
+    const { data: lessonRows } = assertReportRead(
+      "recent lessons",
+      await supabaseAdmin
+        .from("user_lesson_status")
+        .select("user_id, lesson_id, status, updated_at")
+        .order("updated_at", { ascending: false })
+        .limit(20),
+    );
     const lessons: RecentLesson[] = (lessonRows ?? []).map((r) => ({
       userId: r.user_id,
       lessonId: r.lesson_id,
@@ -193,11 +208,16 @@ export const getAdminActivity = createServerFn({ method: "GET" })
       updatedAt: r.updated_at,
     }));
 
-    const { data: missionRows } = assertReportRead("recent missions", await supabaseAdmin
-      .from("mission_submissions")
-      .select("user_id, mission_id, lesson_id, status, score, submitted_at, updated_at, skipped:submission_metadata->skipped")
-      .order("updated_at", { ascending: false })
-      .limit(10));
+    const { data: missionRows } = assertReportRead(
+      "recent missions",
+      await supabaseAdmin
+        .from("mission_submissions")
+        .select(
+          "user_id, mission_id, lesson_id, status, score, submitted_at, updated_at, skipped:submission_metadata->skipped",
+        )
+        .order("updated_at", { ascending: false })
+        .limit(10),
+    );
     const missions: RecentMission[] = (missionRows ?? []).map((r) => ({
       userId: r.user_id,
       missionId: r.mission_id,
@@ -219,6 +239,7 @@ export type AdminUserRow = {
   email: string | null;
   createdAt: string;
   lastSignInAt: string | null;
+  bannedUntil?: string | null;
 };
 
 export type AdminUsersPage = {
@@ -253,6 +274,7 @@ export const listUsers = createServerFn({ method: "GET" })
       email: u.email ?? null,
       createdAt: u.created_at,
       lastSignInAt: u.last_sign_in_at ?? null,
+      bannedUntil: u.banned_until ?? null,
     }));
 
     const totalRaw = (res as unknown as { total?: number })?.total;

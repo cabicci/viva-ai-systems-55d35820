@@ -492,6 +492,7 @@
   "auth.login.subtitle": "Sign in and pick up where you left off.",
   "auth.login.submit": "Sign in",
   "auth.login.submitting": "Signing in...",
+  "auth.login.error.accessClosed": "Access is paused. Sign in again once the restriction is lifted, or contact the administrator for help.",
   "auth.login.failedMessage": "We couldn't sign you in. Please try again later.",
   "auth.login.error.credentials": "We couldn't sign you in. Check that your email and password are correct. If you haven’t confirmed your email yet, look for the confirmation message in your inbox or spam folder.",
   "auth.login.error.connection": "We couldn't connect to the sign-in service. Check your connection and try again.",

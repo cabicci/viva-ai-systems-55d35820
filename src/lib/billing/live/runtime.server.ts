@@ -69,6 +69,20 @@ export async function authenticateBearer(request: Request): Promise<LiveUser | n
     headers: { apikey: serviceHeaders().apikey, Authorization: auth },
   });
   if (!response.ok) return null;
+  const allowed = await fetch(
+    new URL("/rest/v1/rpc/masaarat_account_access", required("SUPABASE_URL")),
+    {
+      method: "POST",
+      redirect: "manual",
+      headers: {
+        apikey: required("SUPABASE_PUBLISHABLE_KEY"),
+        Authorization: auth,
+        "Content-Type": "application/json",
+      },
+      body: "{}",
+    },
+  );
+  if (!allowed.ok) return null;
   const user = (await response.json()) as { id?: string; email?: string };
   return user.id && user.email ? { id: user.id, email: user.email } : null;
 }

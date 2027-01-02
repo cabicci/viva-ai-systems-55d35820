@@ -825,3 +825,62 @@ describe("actual AuthProvider observation/incarnation fences", () => {
     expect(mocks.signOut).not.toHaveBeenCalled();
   });
 });
+
+describe("account status on an open learner page", () => {
+  it("keeps an anonymous sign-in response neutral", async () => {
+    const { loginErrorPresentation } = await import("../login-error");
+    expect(loginErrorPresentation({ code: "user_banned" })).toEqual(
+      loginErrorPresentation({ code: "invalid_credentials" }),
+    );
+  });
+  it("closes the current page only on a confirmed suspension", async () => {
+    mount();
+    await login();
+    await settle(claims[0], { error: null });
+    await settle(queries[0].result, {
+      data: null,
+      error: { code: "PT403", message: "ACCOUNT_ACCESS_CLOSED" },
+    });
+    expect(actor()).toBe("anonymous");
+    expect(latest.accessClosed).toBe(true);
+    await jobs();
+    expect(mocks.signOut).toHaveBeenCalledExactlyOnceWith({ scope: "local" });
+    await settle(signouts[0], { error: null });
+    expect(latest.loading).toBe(false);
+  });
+  it("does not treat unrelated denials or a broadcast as evidence", async () => {
+    mount();
+    await login();
+    await settle(claims[0], { error: null });
+    await settle(queries[0].result, { data: null, error: { code: "PT403", message: "OTHER" } });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000);
+    });
+    const notify = channels[0].on.mock.calls.find((call) => call[0] === "broadcast")?.[2];
+    expect(notify).toBeTypeOf("function");
+    act(() => notify());
+    expect(queries).toHaveLength(2);
+    await settle(queries[1].result, {
+      data: null,
+      error: { code: "PT403", message: "ACCOUNT_ACCESS_CLOSED" },
+    });
+    expect(actor()).toBe("anonymous");
+    await jobs();
+    expect(mocks.signOut).toHaveBeenCalledExactlyOnceWith({ scope: "local" });
+    await settle(signouts[0], { error: null });
+  });
+  it("ignores a closed-session response after the same learner signs in again", async () => {
+    mount();
+    await login();
+    await settle(claims[0], { error: null });
+    const old = queries[0];
+    emit("SIGNED_OUT", null);
+    await login(session(UID_A, "fresh"));
+    await settle(old.result, {
+      data: null,
+      error: { code: "PT403", message: "ACCOUNT_ACCESS_CLOSED" },
+    });
+    expect(actor()).toBe(UID_A);
+    expect(mocks.signOut).not.toHaveBeenCalled();
+  });
+});

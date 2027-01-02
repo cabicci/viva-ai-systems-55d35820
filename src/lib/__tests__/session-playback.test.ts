@@ -30,14 +30,16 @@ beforeEach(() => {
   rpc.mockImplementation(async (name: string) => ({
     error: null,
     data:
-      name === "get_my_billing_access_tier"
-        ? "free"
-        : {
-            server_time: new Date(now * 1000).toISOString(),
-            valid_until: new Date((now + 10) * 1000).toISOString(),
-            targets: ["ai"],
-            lesson_ids: [lesson],
-          },
+      name === "masaarat_account_access"
+        ? new Date(now * 1000).toISOString()
+        : name === "get_my_billing_access_tier"
+          ? "free"
+          : {
+              server_time: new Date(now * 1000).toISOString(),
+              valid_until: new Date((now + 10) * 1000).toISOString(),
+              targets: ["ai"],
+              lesson_ids: [lesson],
+            },
   }));
 });
 afterEach(() => {
@@ -63,4 +65,13 @@ it("requires both verified identity and current lesson access", async () => {
   expect(getClaims).toHaveBeenCalledWith("synthetic.session.only");
   vi.mocked(Date.now).mockReturnValue((now + 10) * 1000);
   expect((await read()).status).toBe(403);
+});
+
+it("stops a blocked account before lesson lookup", async () => {
+  rpc.mockResolvedValueOnce({
+    data: null,
+    error: { code: "PT403", message: "ACCOUNT_ACCESS_CLOSED" },
+  });
+  expect((await read()).status).toBe(401);
+  expect(rpc).toHaveBeenCalledExactlyOnceWith("masaarat_account_access");
 });

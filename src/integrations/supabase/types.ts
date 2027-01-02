@@ -4829,6 +4829,10 @@ export type Database = {
         Returns: Json
       }
       mark_roadmap_done: { Args: { p_item_id: string }; Returns: undefined }
+      masaarat_account_access: {
+        Args: Record<PropertyKey, never>
+        Returns: string
+      }
       match_knowledge_chunks: {
         Args: {
           match_count?: number

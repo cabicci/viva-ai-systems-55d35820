@@ -29,6 +29,13 @@ async function verifyJwt(req: Request): Promise<{ ok: true; userId: string } | {
       headers: { Authorization: authHeader, apikey: ANON },
     });
     if (!res.ok) return { ok: false };
+    const allowed = await fetch(new URL("/rest/v1/rpc/masaarat_account_access", SUPABASE_URL), {
+      method: "POST",
+      redirect: "error",
+      headers: { Authorization: authHeader, apikey: ANON, "Content-Type": "application/json" },
+      body: "{}",
+    });
+    if (!allowed.ok) return { ok: false };
     const user = await res.json();
     if (!user?.id) return { ok: false };
     return { ok: true, userId: user.id as string };

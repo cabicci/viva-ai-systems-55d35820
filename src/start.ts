@@ -21,7 +21,14 @@ const errorMiddleware = createMiddleware().server(async ({ request, next }) => {
   }
 });
 
+// Check authenticated calls before any handler can switch to service context.
+const accountAccess = createMiddleware({ type: "function" }).server(async ({ next }) => {
+  const { requireActiveCaller } = await import("@/lib/ssr-request-auth.server");
+  await requireActiveCaller();
+  return next();
+});
+
 export const startInstance = createStart(() => ({
   requestMiddleware: [errorMiddleware],
-  functionMiddleware: [attachSupabaseAuth],
+  functionMiddleware: [attachSupabaseAuth, accountAccess],
 }));
