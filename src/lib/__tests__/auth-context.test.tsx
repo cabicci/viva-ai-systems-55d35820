@@ -827,6 +827,12 @@ describe("actual AuthProvider observation/incarnation fences", () => {
 });
 
 describe("account status on an open learner page", () => {
+  it("keeps an anonymous sign-in response neutral", async () => {
+    const { loginErrorPresentation } = await import("../login-error");
+    expect(loginErrorPresentation({ code: "user_banned" })).toEqual(
+      loginErrorPresentation({ code: "invalid_credentials" }),
+    );
+  });
   it("closes the current page only on a confirmed suspension", async () => {
     mount();
     await login();
@@ -836,6 +842,7 @@ describe("account status on an open learner page", () => {
       error: { code: "PT403", message: "ACCOUNT_ACCESS_CLOSED" },
     });
     expect(actor()).toBe("anonymous");
+    expect(latest.accessClosed).toBe(true);
     await jobs();
     expect(mocks.signOut).toHaveBeenCalledExactlyOnceWith({ scope: "local" });
     await settle(signouts[0], { error: null });

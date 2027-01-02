@@ -115,7 +115,7 @@ export function AccountBlockControl({
           dir={locale === "en" ? "ltr" : "rtl"}
           className="max-w-[min(92vw,28rem)] rounded-2xl"
         >
-          <DialogTitle>{label}</DialogTitle>
+          <DialogTitle className="pr-8">{label}</DialogTitle>
           <DialogDescription className="break-words">
             <bdi dir="ltr" className="block break-all font-semibold text-foreground mb-3">
               {row.email || row.id}

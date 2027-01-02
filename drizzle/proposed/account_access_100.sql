@@ -1,6 +1,5 @@
 -- Item 100. Apply only through the managed project after review.
 -- No writes to auth tables. Supabase Auth owns banned_until and session creation.
-BEGIN;
 DO $guard$
 BEGIN
   IF EXISTS (
@@ -47,4 +46,3 @@ GRANT EXECUTE ON FUNCTION public.masaarat_account_access() TO authenticated, ano
 ALTER ROLE authenticator SET pgrst.db_pre_request = 'public.masaarat_account_access';
 NOTIFY pgrst, 'reload schema';
 NOTIFY pgrst, 'reload config';
-COMMIT;
