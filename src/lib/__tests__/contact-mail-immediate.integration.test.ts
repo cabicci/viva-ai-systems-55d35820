@@ -114,3 +114,144 @@ describe("immediate contact attempt with existing durable retry and deletion pol
     expect((await claim(other)).rows).toHaveLength(1);
   });
 });
+
+describe("rolling acknowledgement allowance, independent of contact intake", () => {
+  const owner = "owner@example.test";
+  const address = "client@example.test";
+  const one = async <T>(sql: string, params: string[] = []) =>
+    (await db.query<{ result: T }>(sql, params)).rows[0]?.result;
+  const accept = async (email = address) => {
+    const id = randomUUID();
+    const intake = await one<{ state: string; claim: string }>(
+      "SELECT public.reserve_contact_intake($1,$2,'en','support','Reply','text','html',true,'Review','body','html',$3,$4) result",
+      [id, email, "a".repeat(64), "b".repeat(64)],
+    );
+    expect(intake.state).toBe("dispatch");
+    expect(await one("SELECT public.begin_contact_intake($1,$2) result", [id, intake.claim])).toBe(
+      true,
+    );
+    expect(
+      await one("SELECT public.complete_contact_intake($1,$2,true) result", [id, intake.claim]),
+    ).toBe(true);
+    return id;
+  };
+  const take = (id: string) =>
+    one<string>("SELECT claim_token result FROM public.claim_contact_automation($1,$2)", [
+      owner,
+      id,
+    ]);
+  const begin = (id: string, token: string) =>
+    one<boolean>("SELECT public.begin_contact_mail_send($1,$2,$3) result", [id, token, owner]);
+  async function deliver(id: string) {
+    const token = await take(id);
+    expect(token).toBeTruthy();
+    if (!(await begin(id, token))) return false;
+    expect(
+      await one("SELECT public.complete_contact_acknowledgement($1,$2,$3,false) result", [
+        id,
+        token,
+        randomUUID(),
+      ]),
+    ).toBe(true);
+    return true;
+  }
+  beforeAll(async () => {
+    db = await accountDeletionTestDb(true);
+    for (const filename of [
+      "supabase/migrations/20261003070000_contact_immediate_claim.sql",
+      "drizzle/migrations/0048_account_phone_verification.sql",
+      "drizzle/migrations/0049_phone_administration.sql",
+      "drizzle/migrations/0050_contact_automation.sql",
+      "drizzle/migrations/0051_communications_drain_gate.sql",
+      "drizzle/proposed/contact_ack_limits_105.sql",
+    ])
+      await db.exec(readFileSync(filename, "utf8"));
+  }, 30000);
+  afterAll(async () => db?.close());
+  beforeEach(async () => {
+    await db.exec("BEGIN; SET request.jwt.claim.role='service_role'");
+  });
+  afterEach(async () => {
+    await db.exec("ROLLBACK");
+  });
+  it("keeps all three enquiries and all owner copies but only starts two customer replies", async () => {
+    const ids = [await accept(), await accept(address.toUpperCase()), await accept()];
+    expect(await deliver(ids[0])).toBe(true);
+    expect(await deliver(ids[1])).toBe(true);
+    expect(await deliver(ids[2])).toBe(false);
+    expect(await take(ids[2])).toBeUndefined();
+    expect(
+      await one("SELECT public.read_contact_intake_state($1,$2) result", [ids[2], "b".repeat(64)]),
+    ).toBe("accepted");
+    expect(
+      await one(
+        "SELECT billing.contact_automation_row_state(o,$1,now()) result FROM public.contact_acknowledgement_outbox o WHERE id=$2",
+        [owner, ids[2]],
+      ),
+    ).toBe("blocked");
+    expect(
+      await one(
+        "SELECT public.record_contact_mail_receipt('unrelated','absent',$1,'email.delivered',now()) result",
+        [address],
+      ),
+    ).toBe("ignored");
+    expect(
+      await one<{ scheduled: number }>("SELECT public.prepare_contact_automation($1,NULL) result", [
+        owner,
+      ]),
+    ).toMatchObject({ scheduled: 3 });
+    await db.exec(
+      "CREATE OR REPLACE FUNCTION billing.contact_automation_business_hours(p_at timestamptz) RETURNS boolean LANGUAGE sql STABLE SET search_path='' AS $$ SELECT true $$; UPDATE public.contact_acknowledgement_outbox SET automation_due_at=now()-interval '1 minute' WHERE automation_action='owner_review'",
+    );
+    for (const parent of ids) {
+      const child = await one<string>(
+        "SELECT id result FROM public.contact_acknowledgement_outbox WHERE automation_parent_id=$1",
+        [parent],
+      );
+      expect(await deliver(child)).toBe(true);
+    }
+    expect(await deliver(await accept("different@example.test"))).toBe(true);
+  });
+  it("retains one reservation per retry, rolls off after 24h, never queues a late reply", async () => {
+    const id = await accept();
+    expect(await begin(id, await take(id))).toBe(true);
+    const time = () =>
+      one<string>(
+        "SELECT ack_reserved_at::text result FROM public.contact_acknowledgement_outbox WHERE id=$1",
+        [id],
+      );
+    const first = await time();
+    await db.query(
+      "UPDATE public.contact_acknowledgement_outbox SET lease_until=now()-interval '1 minute' WHERE id=$1",
+      [id],
+    );
+    expect(await deliver(await accept())).toBe(true);
+    expect(await deliver(id)).toBe(true);
+    expect(await time()).toBe(first);
+    await db.query(
+      "UPDATE public.contact_acknowledgement_outbox SET ack_reserved_at=now()-interval '23 hours 59 minutes' WHERE id=$1",
+      [id],
+    );
+    const limited = await accept();
+    expect(await deliver(limited)).toBe(false);
+    await db.query(
+      "UPDATE public.contact_acknowledgement_outbox SET ack_reserved_at=now()-interval '24 hours' WHERE id=$1",
+      [id],
+    );
+    expect(await deliver(await accept())).toBe(true);
+    expect(await take(limited)).toBeUndefined();
+  });
+  it("counts earlier sends but not unused claims and checks each row in a batch", async () => {
+    expect(await deliver(await accept())).toBe(true);
+    await db.exec("UPDATE public.contact_acknowledgement_outbox SET ack_reserved_at=NULL");
+    await accept();
+    await accept();
+    const claims = await db.query<{ id: string; claim_token: string }>(
+      "SELECT * FROM public.claim_contact_automation(NULL,NULL)",
+    );
+    expect(claims.rows).toHaveLength(2);
+    const results = [];
+    for (const row of claims.rows) results.push(await begin(row.id, row.claim_token));
+    expect(results).toEqual([true, false]);
+  });
+});
