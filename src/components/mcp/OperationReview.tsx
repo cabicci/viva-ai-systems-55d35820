@@ -100,8 +100,8 @@ function effect(view: OperationView, en: boolean) {
         : "رفع ملف خاص للدرس المحدد. لن يحلّ محل ملف موجود.";
     case "PAY-RECEIPT-UP":
       return en
-        ? "Attach the receipt to this order for review. This does not confirm payment."
-        : "إرفاق الإيصال بالطلب للمراجعة. الإرفاق لا يؤكد استلام المبلغ.";
+        ? "The receipt will be stored privately and attached to the order for review. A notification may be sent. This does not confirm payment."
+        : "سيُحفظ الإيصال بشكل خاص ويُرفق بالطلب للمراجعة. قد يُرسل إشعار. الإرفاق لا يؤكد استلام المبلغ.";
     case "COM-REVIEW-REJECT":
       return en
         ? "Reject the payment proof and record the reason."

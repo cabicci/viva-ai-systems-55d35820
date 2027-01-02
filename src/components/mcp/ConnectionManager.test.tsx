@@ -273,7 +273,7 @@ it.each([true, false])(
         <ConnectionManager administration params={{ approval: "receipt-review" }} />
       </LocaleProvider>,
     );
-    expect(await screen.findByText(/لا يؤكد استلام المبلغ/)).toBeVisible();
+    expect(await screen.findByText(/قد يُرسل إشعار.*لا يؤكد استلام المبلغ/)).toBeVisible();
     expect(screen.getByText("رقم الطلب")).toBeVisible();
     expect(screen.getByText("order-77")).toBeVisible();
     expect(screen.queryByText("اسم الملف")).toBeNull();
