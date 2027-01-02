@@ -243,6 +243,22 @@ describe("actual AuthProvider observation/incarnation fences", () => {
     expect(actor()).toBe("anonymous");
     expect(latest.loading).toBe(false);
   });
+  it.each(["queued", "failed"])("keeps a fresh sign-in for the same learner after a %s logout", async phase => {
+    mount(); await login();
+    act(() => { void latest.signOut(); });
+    if (phase === "failed") {
+      await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+      await settle(signouts[0], { error: new Error("synthetic failure") });
+      expect(screen.getByRole("alert")).toBeVisible();
+    }
+    const fresh = session(UID_A, "new");
+    emit("SIGNED_IN", fresh);
+    await jobs();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(latest.session).toBe(fresh);
+    expect(latest.loading).toBe(false);
+    expect(mocks.signOut).toHaveBeenCalledTimes(phase === "failed" ? 1 : 0);
+  });
   it.each(["returned", "rejected"])("offers a single retry after a %s sign-out failure", async mode => {
     mount(); await login();
     act(() => { void latest.signOut(); });

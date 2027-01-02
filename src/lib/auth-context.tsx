@@ -124,7 +124,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setAuthError(null);
     let nonInitialObserved = false;
     let logoutIntent: AuthGeneration | null = null;
-    let leaving: { userId?: string; scope?: "local"; pending?: Promise<void> } | null = null;
+    let leaving: { session: Session | null; scope?: "local"; pending?: Promise<void> } | null = null;
     let slowExit: ReturnType<typeof setTimeout> | undefined;
     const finishExit = () => {
       clearTimeout(slowExit);
@@ -234,7 +234,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       signOut: (expected, scope) => {
         if (!current(expected)) return Promise.resolve();
         if (leaving?.pending) return leaving.pending;
-        const exit: NonNullable<typeof leaving> = leaving ?? { userId: currentSession.current?.user.id, scope };
+        const exit: NonNullable<typeof leaving> = leaving ?? { session: currentSession.current, scope };
         leaving = exit;
         setExitNotice(null);
         const seen = ++observation.current;
@@ -281,8 +281,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // The initial SDK notification is another bootstrap source, never a rollback after a later event.
       if (event === "INITIAL_SESSION" && nonInitialObserved) return;
       if (event !== "INITIAL_SESSION") nonInitialObserved = true;
-      // The SDK can re-announce the same user on focus while sign-out is pending.
-      if (leaving && nextSession && nextSession.user.id === leaving.userId) return;
+      // A focus replay is not a new sign-in. A different session may belong to the same user.
+      if (leaving && nextSession && nextSession.access_token === leaving.session?.access_token) return;
       // A refresh/initial snapshot cannot silently undo a local logout intent. Explicit sign-in is fresh.
       if (logoutIntent && nextSession && event !== "SIGNED_IN") return;
       publish(event === "SIGNED_OUT" ? null : nextSession, event, seen);
