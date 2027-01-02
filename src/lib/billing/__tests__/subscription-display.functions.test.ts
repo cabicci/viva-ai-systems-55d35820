@@ -44,9 +44,12 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllEnvs());
 const invokeAdmin = getAdminOverview as unknown as (input: {
-  context: { userId: string; supabase: { rpc: typeof state.rpc } };
+  context: { userId: string; claims: { aal: string }; supabase: { rpc: typeof state.rpc } };
 }) => Promise<AdminOverview>;
-const callAdmin = () => invokeAdmin({ context: { userId: owner, supabase: { rpc: state.rpc } } });
+const callAdmin = () =>
+  invokeAdmin({
+    context: { userId: owner, claims: { aal: "aal2" }, supabase: { rpc: state.rpc } },
+  });
 const emptySummary = {
   activePaidAccounts: 0,
   activePaidSources: 0,

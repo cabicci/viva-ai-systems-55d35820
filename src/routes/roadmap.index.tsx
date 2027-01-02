@@ -163,22 +163,21 @@ function DnaReportButton({ onGenerated }: { onGenerated: () => void }) {
   );
 }
 
-function DnaReportsArchive() {
-  const { user } = useAuth();
+function DnaReportsArchive({ owner }: { owner: string }) {
   const list = useServerFn(listDnaReports);
   const dl = useServerFn(downloadDnaReport);
   const rm = useServerFn(deleteDnaReport);
   const qc = useQueryClient();
-  const { data, isLoading } = useQuery({
-    queryKey: ["dna-reports"],
+  const { data, isLoading, isError } = useQuery({
+    queryKey: ["dna-reports", owner],
     queryFn: () => list(),
-    enabled: !!user,
+    gcTime: 0,
   });
   const [busyPath, setBusyPath] = useState<string | null>(null);
   const [preview, setPreview] = useState<{ markdown: string; filename: string } | null>(null);
 
   const reports = data?.reports ?? [];
-  const refresh = () => qc.invalidateQueries({ queryKey: ["dna-reports"] });
+  const refresh = () => qc.invalidateQueries({ queryKey: ["dna-reports", owner] });
 
   return (
     <section className="mb-8">
@@ -186,7 +185,12 @@ function DnaReportsArchive() {
         <h2 className="font-bold text-base md:text-lg">📂 أرشيف الـ DNA Reports</h2>
         <span className="text-xs font-mono text-muted-foreground">{reports.length}</span>
       </div>
-      {isLoading ? (
+      <p className="mb-3 text-xs text-muted-foreground">
+        هنا تقارير حسابك فقط. التقارير القديمة من غير صاحب مسجّل محفوظة خارج القائمة.
+      </p>
+      {isError ? (
+        <p role="alert">تعذّر تحميل التقارير.</p>
+      ) : isLoading ? (
         <div className="grid place-items-center py-6">
           <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
         </div>
@@ -319,6 +323,7 @@ function RoadmapPage() {
 }
 
 function RoadmapView() {
+  const { user } = useAuth();
   const list = useServerFn(listRoadmapItems);
   const qc = useQueryClient();
   const { data, isLoading } = useQuery({
@@ -372,10 +377,15 @@ function RoadmapView() {
           </DialogTrigger>
           <AddDialogContent onClose={() => setOpen(false)} qc={qc} />
         </Dialog>
-        <DnaReportButton onGenerated={() => qc.invalidateQueries({ queryKey: ["dna-reports"] })} />
+        {user && (
+          <DnaReportButton
+            key={user.id}
+            onGenerated={() => qc.invalidateQueries({ queryKey: ["dna-reports", user.id] })}
+          />
+        )}
       </header>
 
-      <DnaReportsArchive />
+      {user && <DnaReportsArchive key={user.id} owner={user.id} />}
 
       <div className="flex gap-2 mb-6 flex-wrap text-xs">
         {(["all", "todo", "in_progress", "done", "deferred", "ai"] as const).map((s) => (

@@ -465,10 +465,17 @@ describe("settled localized page-view metadata", () => {
 
     it("has its host right after the page content in both app root layouts", () => {
       const root = readFileSync("src/routes/__root.tsx", "utf8");
-      const order =
-        /<AnalyticsConsentGate \/>\s*<Outlet \/>\s*<div id="privacy-settings-controls" \/>/g;
-      expect(root.match(order)).toHaveLength(2);
-      expect(root.match(/<AnalyticsConsentGate \/>/g)).toHaveLength(2);
+      // Both layouts must mount the shared block with the privacy controls after the page.
+      expect(root).toMatch(
+        /const content = \(\s*<>\s*<AnalyticsConsentGate \/>\s*<Outlet \/>\s*<div id="privacy-settings-controls" \/>/,
+      );
+      expect(root.match(/<AnalyticsConsentGate \/>/g)).toHaveLength(1);
+      expect(root.match(/<div id="privacy-settings-controls" \/>/g)).toHaveLength(1);
+      expect(root.match(/\{content\}/g)).toHaveLength(2);
+      expect(root).toMatch(/<CloudHydration [^>]+\/>\s*\{content\}\s*<\/>/);
+      expect(root).toMatch(
+        /<OwnedJourneyReadBoundary [^>]+>\s*\{content\}\s*<\/OwnedJourneyReadBoundary>/,
+      );
     });
 
     it.each(["/account", "/account/", "/account?locale=ar-EG", "/account/?locale=ar-EG"])(

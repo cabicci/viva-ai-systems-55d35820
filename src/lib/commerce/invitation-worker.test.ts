@@ -1,6 +1,9 @@
 // @vitest-environment node
 import { describe, it, expect, vi } from "vitest";
-import { handleCommerceInvitations } from "../../../supabase/functions/commerce-invitations/handler";
+import {
+  handleCommerceInvitations,
+  invitationClients,
+} from "../../../supabase/functions/commerce-invitations/handler";
 import { purgeLiveFinancialAccount } from "../../../supabase/functions/_shared/account-lifecycle-live";
 import { harness, user } from "../__tests__/account-lifecycle-fixture";
 const actor = "00000000-0000-4000-8000-000000000001",
@@ -11,24 +14,67 @@ const request = () =>
     headers: { Authorization: "Bearer synthetic" },
     body: JSON.stringify({ group_id: group }),
   });
+type Service = ReturnType<ReturnType<typeof invitationClients>["service"]>;
+function makeClients(
+  rpc: Service["rpc"],
+  {
+    valid = true,
+    sub = actor,
+    aal = "aal2",
+    role = true,
+    error = null,
+  }: { valid?: boolean; sub?: string; aal?: string; role?: boolean; error?: unknown } = {},
+) {
+  const auth = {
+    getUser: vi.fn(async () =>
+      valid
+        ? { data: { user: { id: actor } }, error: null }
+        : { data: { user: null }, error: new Error("Invalid") },
+    ),
+    getClaims: vi.fn(async () => ({ data: { claims: { sub, aal } }, error: null })),
+  };
+  const check = vi.fn(async () => ({ data: role, error }));
+  const create = vi.fn<Parameters<typeof invitationClients>[1]>((_url, key) => ({
+    auth,
+    rpc: key === "public" ? check : rpc,
+  }));
+  const clients = invitationClients(
+    { url: "https://synthetic.test", anonKey: "public", serviceKey: "service" },
+    create,
+  );
+  return { clients, check, create, auth };
+}
 describe("explicit invitation dispatch and receipt custody", () => {
   it("authenticates before claiming and never accepts a client supplied actor", async () => {
     const rpc = vi.fn(),
       send = vi.fn();
     const response = await handleCommerceInvitations(
       request(),
-      {
-        auth: {
-          getUser: vi.fn(async () => ({ data: { user: null }, error: new Error("Invalid") })),
-        },
-        rpc,
-      },
+      makeClients(rpc, { valid: false }).clients,
       send,
     );
     expect(response.status).toBe(401);
     expect(rpc).not.toHaveBeenCalled();
     expect(send).not.toHaveBeenCalled();
   });
+  it.each([
+    [{ sub: group }, 401],
+    [{ aal: "aal1" }, 403],
+    [{ role: false }, 403],
+    [{ error: new Error("unavailable") }, 503],
+  ] as const)(
+    "requires a matching verified administrator before any outbox work (%o)",
+    async (options, status) => {
+      const rpc = vi.fn(),
+        send = vi.fn();
+      const { clients, create } = makeClients(rpc, options);
+      const response = await handleCommerceInvitations(request(), clients, send);
+      expect(response.status).toBe(status);
+      expect(create).toHaveBeenCalledTimes(1);
+      expect(rpc).not.toHaveBeenCalled();
+      expect(send).not.toHaveBeenCalled();
+    },
+  );
   it("uses a stable per-recipient key and tracks provider acceptance separately", async () => {
     const send = vi.fn(async (_message: { to: string; idempotencyKey: string }) => ({
       ok: true as const,
@@ -56,14 +102,15 @@ describe("explicit invitation dispatch and receipt custody", () => {
             ? true
             : { ok: true },
     }));
-    const response = await handleCommerceInvitations(
-      request(),
-      {
-        auth: { getUser: vi.fn(async () => ({ data: { user: { id: actor } }, error: null })) },
-        rpc,
-      },
-      send,
-    );
+    const { clients, create, auth, check } = makeClients(rpc);
+    const response = await handleCommerceInvitations(request(), clients, send);
+    expect(auth.getUser).toHaveBeenCalledWith("synthetic");
+    expect(auth.getClaims).toHaveBeenCalledWith("synthetic");
+    expect(check).toHaveBeenCalledWith("has_role", { _role: "admin", _user_id: actor });
+    expect(create.mock.calls[0][1]).toBe("public");
+    expect(create.mock.calls[0][2].global?.headers.Authorization).toBe("Bearer synthetic");
+    expect(create.mock.calls[1][1]).toBe("service");
+    expect(create.mock.calls[1][2].global).toBeUndefined();
     expect(await response.json()).toEqual({ accepted: 1, pending: 0, claimed: 1 });
     expect(send.mock.calls[0][0]).toMatchObject({
       to: "member@example.test",
@@ -77,14 +124,7 @@ describe("explicit invitation dispatch and receipt custody", () => {
       error: null,
       data: args.p_action === "claim" ? [{ id: "outbox1" }] : false,
     }));
-    await handleCommerceInvitations(
-      request(),
-      {
-        auth: { getUser: vi.fn(async () => ({ data: { user: { id: actor } }, error: null })) },
-        rpc,
-      },
-      send,
-    );
+    await handleCommerceInvitations(request(), makeClients(rpc).clients, send);
     expect(send).not.toHaveBeenCalled();
   });
   it("removes retained private receipt objects before marking financial erasure complete", async () => {

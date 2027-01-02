@@ -24,9 +24,9 @@ vi.mock("@/lib/auth-context", () => ({
       generation === mock.auth.authGeneration && !!mock.auth.user,
   }),
 }));
-vi.mock("@/lib/admin.functions", () => ({
-  listUsers: async () => ({
-    users: [{ id: "registered", email: "registered@example.test" }],
+vi.mock("@/lib/admin-account-summary.functions", () => ({
+  listRegisteredEmails: async () => ({
+    users: [{ email: "registered@example.test" }],
     page: 1,
     hasMore: false,
   }),

@@ -32,7 +32,10 @@ type RootLoaderData = {
   keepDefault?: boolean;
 };
 
-export const Route = createRootRouteWithContext<{ queryClient: QueryClient; journeyReadMode?: "legacy" | "read-only-shadow" }>()({
+export const Route = createRootRouteWithContext<{
+  queryClient: QueryClient;
+  journeyReadMode?: "legacy" | "read-only-shadow";
+}>()({
   validateSearch: (raw: Record<string, unknown>) => parseLocaleSearchParam(raw),
   head: async ({ match }) => {
     const locale = await resolveRouteHeadLocale({
@@ -145,6 +148,15 @@ function RootComponent() {
   const { effectiveLocale, serverCountryCode, serverCookieLocale, serverUrlLocale } =
     useRootLoaderDataSafe();
 
+  const content = (
+    <>
+      <AnalyticsConsentGate />
+      <Outlet />
+      <div id="privacy-settings-controls" />
+      <BackToDashboard />
+      <LocaleToaster />
+    </>
+  );
   return (
     <QueryClientProvider client={queryClient}>
       <LocaleRouterProvider
@@ -157,20 +169,13 @@ function RootComponent() {
           <CardOutcomeProvider>
             {journeyReadMode === undefined || journeyReadMode === "legacy" ? (
               <>
-                <CloudHydration />
-                <AnalyticsConsentGate />
-                <Outlet />
-                <div id="privacy-settings-controls" />
-                <BackToDashboard />
-                <LocaleToaster />
+                {/* Keep pending writes moving without reading the admin history on every visit. */}
+                <CloudHydration restoreHistory={false} />
+                {content}
               </>
             ) : (
               <OwnedJourneyReadBoundary enabled={journeyReadMode === "read-only-shadow"}>
-                <AnalyticsConsentGate />
-                <Outlet />
-                <div id="privacy-settings-controls" />
-                <BackToDashboard />
-                <LocaleToaster />
+                {content}
               </OwnedJourneyReadBoundary>
             )}
           </CardOutcomeProvider>

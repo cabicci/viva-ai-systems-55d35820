@@ -9,7 +9,7 @@ const mock = vi.hoisted(() => ({
   user: { id: "admin-a" } as { id: string } | null,
 }));
 vi.mock("@tanstack/react-start", () => ({ useServerFn: (fn: unknown) => fn }));
-vi.mock("@/lib/admin.functions", () => ({ listUsers: mock.list }));
+vi.mock("@/lib/admin-account-summary.functions", () => ({ listRegisteredEmails: mock.list }));
 vi.mock("@/lib/auth-context", () => ({ useAuth: () => ({ user: mock.user, loading: false }) }));
 beforeEach(() => {
   vi.clearAllMocks();

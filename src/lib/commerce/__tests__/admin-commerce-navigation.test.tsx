@@ -2,42 +2,62 @@ import React from "react";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import { render, screen, fireEvent, cleanup, act } from "@testing-library/react";
 
+type TestRoute = {
+  component: React.ComponentType;
+  beforeLoad: (options: { search: { order?: string; locale?: string } }) => unknown;
+};
+
 const h = vi.hoisted(() => ({
-  component: null as any,
-  beforeLoad: null as any,
-  data: undefined as any,
+  component: (() => null) as TestRoute["component"],
+  beforeLoad: (() => undefined) as TestRoute["beforeLoad"],
+  data: undefined as Record<string, unknown[]> | undefined,
   error: null as unknown,
   pending: false,
   locale: "en",
   target: undefined as string | undefined,
   command: vi.fn(),
+  download: vi.fn(),
+  query: vi.fn(),
+  current: true,
   refetch: vi.fn(),
   invalidate: vi.fn(),
   guard: vi.fn(),
 }));
 vi.mock("@tanstack/react-router", () => ({
-  createFileRoute: () => (config: any) => {
+  createFileRoute: () => (config: TestRoute) => {
     h.component = config.component;
     h.beforeLoad = config.beforeLoad;
     return { useSearch: () => ({ order: h.target }) };
   },
-  Link: ({ children }: any) => <a href="/admin">{children}</a>,
+  Link: ({ children }: React.PropsWithChildren) => <a href="/admin">{children}</a>,
 }));
 vi.mock("@tanstack/react-query", () => ({
-  useQuery: () => ({ data: h.data, error: h.error, isPending: h.pending, refetch: h.refetch }),
+  useQuery: (options: { enabled: boolean }) => {
+    h.query(options);
+    return {
+      data: options.enabled ? h.data : undefined,
+      error: h.error,
+      isPending: h.pending,
+      refetch: h.refetch,
+    };
+  },
   useQueryClient: () => ({ invalidateQueries: h.invalidate }),
 }));
 vi.mock("@tanstack/react-start", () => ({ useServerFn: () => h.command }));
 vi.mock("@/lib/admin-route-guard", () => ({
-  requireAdminBeforeLoad: (...args: any[]) => h.guard(...args),
+  requireAdminBeforeLoad: (...args: unknown[]) => h.guard(...args),
 }));
 vi.mock("@/lib/commerce/payment-links", () => ({
   parsePaymentSearch: (x: unknown) => x,
-  guardPaymentLink: (guard: any, order: unknown, audience: unknown, locale?: string) =>
-    guard(order, audience, locale),
+  guardPaymentLink: (
+    guard: (...args: unknown[]) => unknown,
+    order: unknown,
+    audience: unknown,
+    locale?: string,
+  ) => guard(order, audience, locale),
 }));
-vi.mock("@/lib/commerce/admin-ui", () => ({ download: vi.fn() }));
-vi.mock("@/lib/commerce/report", () => ({ exportCommerce: () => "synthetic-export" }));
+vi.mock("@/lib/commerce/admin-ui", () => ({ download: h.download }));
+vi.mock("@/lib/commerce/admin-views.functions", () => ({ adminCommerceView: h.command }));
 vi.mock("@/lib/commerce/commerce.functions", () => ({
   commerceCommand: () => {
     throw Error("REAL_SERVER_BOUNDARY");
@@ -47,14 +67,29 @@ vi.mock("@/lib/commerce/admin-offer-copy", () => ({
   offerError: () => "Synthetic command failure",
 }));
 vi.mock("@/lib/locale/locale-context", () => ({ useLocale: () => ({ locale: h.locale }) }));
-vi.mock("@/lib/auth-context", () => ({ useAuth: () => ({ user: { id: "synthetic-admin" } }) }));
+vi.mock("@/lib/auth-context", () => ({
+  useAuth: () => ({ user: { id: "synthetic-admin" }, isAuthGenerationCurrent: () => h.current }),
+}));
 vi.mock("@/components/ui/button", () => ({
-  Button: ({ variant, ...props }: any) => <button {...props} />,
+  Button: ({
+    variant,
+    ...props
+  }: React.ButtonHTMLAttributes<HTMLButtonElement> & { variant?: string }) => <button {...props} />,
 }));
 vi.mock("@/components/commerce/AdminShared", () => ({
-  Select: ({ label, options, onChange, value }: any) => (
+  Select: ({
+    label,
+    options,
+    onChange,
+    value,
+  }: {
+    label: string;
+    options: [string, string][];
+    onChange: (value: string) => void;
+    value: string;
+  }) => (
     <select aria-label={label} value={value} onChange={(e) => onChange(e.target.value)}>
-      {options.map(([v, t]: any) => (
+      {options.map(([v, t]) => (
         <option key={v} value={v}>
           {t}
         </option>
@@ -63,15 +98,29 @@ vi.mock("@/components/commerce/AdminShared", () => ({
   ),
 }));
 vi.mock("@/components/commerce/AdminPayments", () => ({
-  AdminPayments: ({ orders, access, initialOrderId }: any) => (
+  AdminPayments: ({
+    orders,
+    access,
+    initialOrderId,
+  }: {
+    orders: unknown[];
+    access: { id: string }[];
+    initialOrderId?: string;
+  }) => (
     <div data-testid="payments">
       Payments rows:{orders.length}; target:{initialOrderId ?? ""}; access:
-      {access.map((row: any) => row.id).join(",")}
+      {access.map((row) => row.id).join(",")}
     </div>
   ),
 }));
 vi.mock("@/components/commerce/AdminOffers", () => ({
-  AdminOffers: ({ run, onInvitations }: any) => (
+  AdminOffers: ({
+    run,
+    onInvitations,
+  }: {
+    run: (action: string, payload: unknown) => unknown;
+    onInvitations: () => void;
+  }) => (
     <div data-testid="offers">
       <button onClick={() => void run("synthetic-offer", {})}>Synthetic command</button>
       <button onClick={onInvitations}>Open invitations</button>
@@ -82,7 +131,7 @@ vi.mock("@/components/commerce/AdminLiveOffers", () => ({
   AdminLiveOffers: () => <div data-testid="card-offers">Card offers</div>,
 }));
 vi.mock("@/components/commerce/AdminGroups", () => ({
-  AdminGroups: ({ data }: any) => (
+  AdminGroups: ({ data }: { data: { invitations: unknown[] } }) => (
     <div data-testid="groups">Group invitations:{data.invitations.length}</div>
   ),
 }));
@@ -103,6 +152,7 @@ import "@/routes/admin.commerce";
 beforeEach(() => {
   vi.clearAllMocks();
   h.locale = "en";
+  h.current = true;
   h.target = undefined;
   h.error = null;
   h.pending = false;
@@ -130,6 +180,73 @@ function show() {
   return render(<Page />);
 }
 const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+
+it("loads only the active shared view and skips sections with their own data", async () => {
+  const options = () => h.query.mock.calls.at(-1)?.[0];
+  show();
+  expect(options().queryKey).toEqual(["commerce-admin", "synthetic-admin", "payments"]);
+  await options().queryFn();
+  expect(h.command).toHaveBeenCalledWith({
+    data: { view: "payments", expectedAccountId: "synthetic-admin" },
+  });
+  for (const [label, view] of [
+    ["Offers and groups", "offers"],
+    ["Group history", "groups"],
+    ["Settings and history", "settings"],
+    ["Administrator action history", "audit"],
+  ]) {
+    click(label);
+    expect(options().queryKey).toEqual(["commerce-admin", "synthetic-admin", view]);
+    await options().queryFn();
+    expect(h.command).toHaveBeenLastCalledWith({
+      data: { view, expectedAccountId: "synthetic-admin" },
+    });
+  }
+  click("Packages");
+  expect(options().enabled).toBe(false);
+  await screen.findByTestId("packages");
+  click("Access");
+  expect(options().enabled).toBe(false);
+  click("Access grants");
+  expect(options().enabled).toBe(false);
+  click("Offers and groups");
+  click("Card-payment discounts");
+  expect(options().enabled).toBe(false);
+  expect(h.command).toHaveBeenCalledTimes(5);
+});
+
+it.each([true, false])(
+  "requests CSV on demand only and checks the same account before downloading (%s)",
+  async (current) => {
+    let resolve!: (response: string) => void;
+    h.command.mockReturnValueOnce(
+      new Promise<string>((ok) => {
+        resolve = ok;
+      }),
+    );
+    show();
+    expect(h.command).not.toHaveBeenCalled();
+    click("Export available records");
+    expect(h.command).toHaveBeenCalledWith({
+      data: { view: "export", expectedAccountId: "synthetic-admin" },
+    });
+    expect(screen.getByRole("button", { name: "Export available records" })).toBeDisabled();
+    expect(h.download).not.toHaveBeenCalled();
+    h.current = current;
+    await act(async () => resolve("synthetic-report"));
+    if (current)
+      expect(h.download).toHaveBeenCalledWith("Masaarat_Commerce_Export.csv", "synthetic-report");
+    else expect(h.download).not.toHaveBeenCalled();
+  },
+);
+
+it("does not export stale local records if verification fails", async () => {
+  h.command.mockRejectedValueOnce(new Error("ADMIN_VERIFICATION_REQUIRED"));
+  show();
+  await act(async () => click("Export available records"));
+  expect(h.download).not.toHaveBeenCalled();
+  expect(screen.getByRole("alert")).toBeVisible();
+});
 
 it("opens packages only when selected and passes the current administrator", async () => {
   show();
@@ -203,7 +320,7 @@ it("retains the scheduled entitlement filter and forwards only future access", (
     ends_at: new Date(Date.now() + end).toISOString(),
     revoked_at: null,
   });
-  h.data.entitlements = [
+  h.data!.entitlements = [
     make("future-access", 86400000, 172800000),
     make("active-access", -86400000, 86400000),
     make("expired-access", -172800000, -86400000),

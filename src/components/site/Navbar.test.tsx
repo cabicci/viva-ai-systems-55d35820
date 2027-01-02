@@ -49,7 +49,14 @@ vi.mock("@tanstack/react-router", () => ({
 vi.mock("@/lib/auth-context", () => ({
   useAuth: () => ({ user: state.user, signOut: state.signOut }),
 }));
-vi.mock("@/lib/entitlements", () => ({ useEntitlement: () => ({ isAdmin: state.admin }) }));
+vi.mock("@/lib/entitlements", () => ({
+  useEntitlement: () => {
+    throw new Error("Navigation must not fetch subscription data");
+  },
+}));
+vi.mock("@/lib/use-admin-role", () => ({
+  useAdminRole: (id: string | null) => ({ isAdmin: !!id && id === state.user?.id && state.admin }),
+}));
 vi.mock("@/lib/locale/locale-context", () => ({
   useLocale: () => ({ dir: state.locale === "en" ? "ltr" : "rtl", locale: state.locale }),
 }));

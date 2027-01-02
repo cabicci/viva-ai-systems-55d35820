@@ -1,4 +1,4 @@
-import { assertAdminRole as assertAdmin } from "@/lib/admin-role.server";
+import { assertVerifiedAdmin as assertAdmin } from "@/lib/admin-role.server";
 import { createServerFn } from "@tanstack/react-start";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/integrations/supabase/types";

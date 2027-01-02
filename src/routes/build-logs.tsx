@@ -11,13 +11,10 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { AdminGate } from "@/components/AdminGate";
+import { CloudHydration } from "@/components/site/CloudHydration";
 import { Button } from "@/components/ui/button";
 import { Sidebar } from "@/components/dashboard/Sidebar";
-import {
-  useBuildLogs,
-  type BuildLog,
-  type BuildLogType,
-} from "@/lib/build-logs";
+import { useBuildLogs, type BuildLog, type BuildLogType } from "@/lib/build-logs";
 import { findLessonRoute } from "@/lib/curriculum-data";
 import { requireAdminBeforeLoad } from "@/lib/admin-route-guard";
 
@@ -28,13 +25,13 @@ export const Route = createFileRoute("/build-logs")({
       { title: "سجل البناء — Build Logs" },
       {
         name: "description",
-        content:
-          "سجل تحوّلك من متعلم إلى Builder يبني أنظمة حقيقية داخل المنصة.",
+        content: "سجل تحوّلك من متعلم إلى Builder يبني أنظمة حقيقية داخل المنصة.",
       },
     ],
   }),
   component: () => (
     <AdminGate>
+      <CloudHydration />
       <BuildLogsPage />
     </AdminGate>
   ),
@@ -133,12 +130,9 @@ function BuildLogsPage() {
                   BUILD LOGS RUNTIME
                 </p>
               </div>
-              <h1 className="text-3xl md:text-4xl font-black leading-tight">
-                سجل البناء
-              </h1>
+              <h1 className="text-3xl md:text-4xl font-black leading-tight">سجل البناء</h1>
               <p className="text-muted-foreground mt-3 max-w-2xl leading-loose">
-                هذا ليس سجل دراسة فقط — بل سجل تحولك من متعلم إلى Builder يبني
-                أنظمة حقيقية.
+                هذا ليس سجل دراسة فقط — بل سجل تحولك من متعلم إلى Builder يبني أنظمة حقيقية.
               </p>
             </div>
           </header>
@@ -149,12 +143,9 @@ function BuildLogsPage() {
               <div className="grid h-14 w-14 mx-auto place-items-center rounded-2xl bg-primary/10 border border-primary/20 mb-4">
                 <Sparkles className="h-6 w-6 text-primary" />
               </div>
-              <h2 className="text-xl md:text-2xl font-bold mb-2">
-                رحلة البناء لم تبدأ بعد
-              </h2>
+              <h2 className="text-xl md:text-2xl font-bold mb-2">رحلة البناء لم تبدأ بعد</h2>
               <p className="text-muted-foreground max-w-md mx-auto leading-loose mb-6">
-                كل خطوة بناء، تجربة، أو مهمة ستتحول لاحقًا إلى سجل حي لتطورك
-                داخل المنصة.
+                كل خطوة بناء، تجربة، أو مهمة ستتحول لاحقًا إلى سجل حي لتطورك داخل المنصة.
               </p>
               <Button asChild variant="hero">
                 <Link to="/curriculum">
@@ -212,22 +203,21 @@ function TimelineItem({ log }: { log: BuildLog }) {
           </span>
         </div>
         <h3 className="text-base md:text-lg font-bold mb-1">{log.title}</h3>
-        <p className="text-sm text-muted-foreground leading-relaxed">
-          {log.shortDescription}
-        </p>
-        {log.lessonId && (() => {
-          const r = findLessonRoute(log.lessonId);
-          if (!r) return null;
-          return (
-            <Link
-              to="/learn/$pathId/$lessonId"
-              params={{ pathId: r.pathId, lessonId: r.slug }}
-              className="inline-flex items-center gap-1 text-xs text-primary hover:underline mt-3"
-            >
-              افتح الدرس <ArrowRight className="h-3 w-3 rotate-180" />
-            </Link>
-          );
-        })()}
+        <p className="text-sm text-muted-foreground leading-relaxed">{log.shortDescription}</p>
+        {log.lessonId &&
+          (() => {
+            const r = findLessonRoute(log.lessonId);
+            if (!r) return null;
+            return (
+              <Link
+                to="/learn/$pathId/$lessonId"
+                params={{ pathId: r.pathId, lessonId: r.slug }}
+                className="inline-flex items-center gap-1 text-xs text-primary hover:underline mt-3"
+              >
+                افتح الدرس <ArrowRight className="h-3 w-3 rotate-180" />
+              </Link>
+            );
+          })()}
       </div>
     </li>
   );

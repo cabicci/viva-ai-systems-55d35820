@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const state = vi.hoisted(() => ({
   admin: true,
+  owner: "synthetic-admin",
+  aal: "aal2",
   authError: false,
   results: {} as Record<string, any>,
   rejected: new Set<string>(),
@@ -13,11 +15,22 @@ const state = vi.hoisted(() => ({
 }));
 vi.mock("@tanstack/react-start", () => ({
   createServerFn: () => {
+    let validate: ((value: unknown) => unknown) | undefined;
     const chain = {
       middleware: () => chain,
-      inputValidator: () => chain,
-      handler: (fn: any) => () =>
-        fn({ context: { userId: "synthetic-admin", supabase: { rpc: state.rpc } } }),
+      inputValidator: (fn: (value: unknown) => unknown) => {
+        validate = fn;
+        return chain;
+      },
+      handler: (fn: any) => async (args?: { data?: unknown }) =>
+        fn({
+          data: validate?.(args?.data),
+          context: {
+            userId: state.owner,
+            claims: { aal: state.aal },
+            supabase: { rpc: state.rpc },
+          },
+        }),
     };
     return chain;
   },
@@ -30,7 +43,12 @@ vi.mock("@/lib/curriculum-data", () => ({
   totalLessons: () => 0,
   totalAvailableLessons: () => 0,
 }));
-import { generateDnaReport } from "@/lib/dna-report.functions";
+import {
+  generateDnaReport,
+  listDnaReports,
+  downloadDnaReport,
+  deleteDnaReport,
+} from "@/lib/dna-report.functions";
 
 const tables = [
   "user_active_device",
@@ -48,6 +66,8 @@ const tables = [
 ];
 beforeEach(() => {
   vi.clearAllMocks();
+  state.owner = "synthetic-admin";
+  state.aal = "aal2";
   state.admin = true;
   state.authError = false;
   state.rejected.clear();
@@ -351,4 +371,72 @@ it("uses the installed SDK count header without expanding the row limit", async 
   expect(requests[0].method).toBe("GET");
   expect(requests[0].headers.get("prefer")).toContain("count=exact");
   expect(new URL(requests[0].url).searchParams.get("limit")).toBe("5000");
+});
+
+describe("private DNA archive", () => {
+  const path = "dna-report-2027-01-02-0100-b21c3bd5-7f6d-4058-bd32-d056f1a75bcb.md";
+  const file = { name: path, id: "id", metadata: { size: 123 }, created_at: "2027-01-02" };
+  const list = (items: unknown[]) => ({ ok: true, json: async () => items });
+
+  it("returns only report names for the current administrator and keeps the MCP filename contract", async () => {
+    const result = await generate();
+    expect(result.storagePath).toMatch(/^dna-report-\d{4}-\d{2}-\d{2}-\d{4}-[a-f0-9-]{36}\.md$/);
+    expect(state.fetch.mock.calls[0][0]).toBe(
+      "https://synthetic.invalid/storage/v1/object/dna-reports/synthetic-admin/" +
+        result.storagePath,
+    );
+    state.fetch.mockResolvedValueOnce(
+      list([file, { ...file, id: null }, { ...file, name: "dna-report-2026-01-01-0000.md" }]),
+    );
+    const { reports } = await listDnaReports();
+    expect(reports).toEqual([{ name: path, path, size: 123, createdAt: "2027-01-02" }]);
+    expect(JSON.parse(state.fetch.mock.calls[1][1].body).prefix).toBe("synthetic-admin");
+
+    state.fetch.mockResolvedValueOnce(list([file])).mockResolvedValueOnce({
+      ok: true,
+      text: async () => "demo report",
+    });
+    await expect(downloadDnaReport({ data: { path: reports[0].path } })).resolves.toEqual({
+      path,
+      markdown: "demo report",
+    });
+    expect(JSON.parse(state.fetch.mock.calls[2][1].body)).toMatchObject({
+      prefix: "synthetic-admin",
+      search: path,
+    });
+    expect(state.fetch.mock.calls[3][0]).toBe(
+      "https://synthetic.invalid/storage/v1/object/dna-reports/synthetic-admin/" + path,
+    );
+  });
+
+  it("removes only the selected object from its creator's folder", async () => {
+    state.fetch.mockResolvedValueOnce(list([file]));
+    await deleteDnaReport({ data: { path } });
+    expect(state.fetch.mock.calls[1][1].method).toBe("DELETE");
+    expect(JSON.parse(state.fetch.mock.calls[1][1].body)).toEqual({
+      prefixes: ["synthetic-admin/" + path],
+    });
+  });
+
+  it("keeps previously generated names unavailable to another administrator", async () => {
+    state.owner = "another-admin";
+    state.fetch.mockResolvedValueOnce(list([])).mockResolvedValueOnce(list([]));
+    await expect(downloadDnaReport({ data: { path } })).rejects.toThrow("التقرير غير متاح");
+    await expect(deleteDnaReport({ data: { path } })).rejects.toThrow("التقرير غير متاح");
+    expect(state.fetch).toHaveBeenCalledTimes(2);
+    for (const [url, options] of state.fetch.mock.calls) {
+      expect(url).toBe("https://synthetic.invalid/storage/v1/object/list/dna-reports");
+      expect(JSON.parse(options.body).prefix).toBe("another-admin");
+    }
+  });
+
+  it("requires a verified administrator for every report operation", async () => {
+    state.aal = "aal1";
+    await expect(generate()).rejects.toThrow("Forbidden");
+    await expect(listDnaReports()).rejects.toThrow("Forbidden");
+    await expect(downloadDnaReport({ data: { path } })).rejects.toThrow("Forbidden");
+    await expect(deleteDnaReport({ data: { path } })).rejects.toThrow("Forbidden");
+    expect(state.fetch).not.toHaveBeenCalled();
+    expect(state.from).not.toHaveBeenCalled();
+  });
 });
