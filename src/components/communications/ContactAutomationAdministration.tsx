@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { useAuth } from "@/lib/auth-context";
@@ -53,8 +53,16 @@ const labels: Record<ContactAdministrationState, [string, string]> = {
   owner_configuration_required: ["يلزم ضبط عنوان المالك", "Owner address configuration required"],
   awaiting_preparation: ["بانتظار تجهيز الإحالة", "Awaiting referral preparation"],
 };
+/** What is typed, searched for or said here belongs to one uninterrupted account. */
 export function ContactAutomationAdministration({ locale }: { locale: SupportedLocale }) {
-  const { user } = useAuth();
+  const { user, authContinuity } = useAuth();
+  const owner = JSON.stringify([user?.id, authContinuity.continuity]);
+  return <ContactRequests key={owner} locale={locale} />;
+}
+
+function ContactRequests({ locale }: { locale: SupportedLocale }) {
+  const auth = useAuth();
+  const { user } = auth;
   const load = useServerFn(getContactAutomationAdministration);
   const withdraw = useServerFn(withdrawContactProcessing);
   const closeManually = useServerFn(closeContactIntakeManually);
@@ -63,14 +71,64 @@ export function ContactAutomationAdministration({ locale }: { locale: SupportedL
   const [requestId, setRequestId] = useState<string | undefined>();
   const [message, setMessage] = useState("");
   const [saving, setSaving] = useState(false);
+  // The account may change before this screen is taken away. Whatever starts then would use the
+  // next account's session, and a read would keep its rows under this one.
+  const latestAuth = useRef(auth);
+  const shown = useRef(false);
+  const waiting = useRef<(() => void)[]>([]);
+  const wakeWaiting = () => waiting.current.splice(0).forEach((wake) => wake());
+  const isDrawnAuthCurrent = () =>
+    latestAuth.current.isAuthGenerationCurrent(latestAuth.current.authGeneration);
+  useLayoutEffect(() => {
+    latestAuth.current = auth;
+    wakeWaiting();
+  });
+  useLayoutEffect(() => {
+    shown.current = true;
+    return () => {
+      shown.current = false;
+      wakeWaiting();
+    };
+  }, []);
+  /**
+   * Starts something only while this screen belongs to the signed-in account, with nothing awaited
+   * between the check and the start. When the session has changed but is not drawn yet, the drawing
+   * decides: the same account goes on, and for another one nothing starts.
+   */
+  async function whileMine<T>(start: () => T) {
+    while (shown.current && !isDrawnAuthCurrent()) {
+      await new Promise<void>((resolve) => waiting.current.push(resolve));
+    }
+    return shown.current ? start() : undefined;
+  }
   const t = (ar: string, en: string) => (locale === "en" ? en : ar);
   const query = useQuery({
     queryKey: ["contact-administration", user?.id, requestId],
-    queryFn: () => load({ data: requestId ? { requestId } : {} }),
+    // Refresh, a restored connection and a read that waited for one all begin here.
+    queryFn: async (context) => {
+      const read = () => load({ data: requestId ? { requestId } : {} });
+      if (isDrawnAuthCurrent()) return read();
+      // Taking the signal lets a read that has to wait end together with this screen.
+      const { client, queryKey, signal } = context;
+      const rows = await whileMine(read);
+      if (rows) return rows;
+      // Nothing was asked: the saved rows stay as they were, with no failure recorded.
+      if (!signal.aborted) void client.cancelQueries({ queryKey, exact: true });
+      throw new Error("Contact requests belong to another account");
+    },
     enabled: !!user,
     retry: false,
     refetchOnWindowFocus: false,
   });
+  // Only a finished, successful read of the very number on screen can say that nothing was found.
+  // "idle" also leaves out saved data whose refresh is running or waiting for a connection.
+  const searchFoundNothing =
+    !!user &&
+    search.trim() === requestId &&
+    query.isSuccess &&
+    query.fetchStatus === "idle" &&
+    query.data.total === 0 &&
+    query.data.recent.length === 0;
   const state = (value: ContactAdministrationState) => labels[value][locale === "en" ? 1 : 0];
   const time = (value: string | null) =>
     value
@@ -85,19 +143,23 @@ export function ContactAutomationAdministration({ locale }: { locale: SupportedL
     setSaving(true);
     setMessage("");
     try {
-      await withdraw({ data: { requestId: id } });
-      await query.refetch();
-      setMessage(
-        t(
-          "تم تسجيل سحب الموافقة وإيقاف الإرسال اللاحق. الإرسال الذي بدأ بالفعل قد لا يمكن استرجاعه.",
-          "Consent withdrawal recorded; future sends stopped. A send already in progress may not be recallable.",
+      await whileMine(() => withdraw({ data: { requestId: id } }));
+      await whileMine(() => query.refetch());
+      await whileMine(() =>
+        setMessage(
+          t(
+            "تم تسجيل سحب الموافقة وإيقاف الإرسال اللاحق. الإرسال الذي بدأ بالفعل قد لا يمكن استرجاعه.",
+            "Consent withdrawal recorded; future sends stopped. A send already in progress may not be recallable.",
+          ),
         ),
       );
     } catch {
-      setMessage(
-        t(
-          "تعذر تسجيل السحب. لم نعتبره مكتملًا؛ أعد المحاولة.",
-          "Withdrawal could not be recorded. It is not complete; retry.",
+      await whileMine(() =>
+        setMessage(
+          t(
+            "تعذر تسجيل السحب. لم نعتبره مكتملًا؛ أعد المحاولة.",
+            "Withdrawal could not be recorded. It is not complete; retry.",
+          ),
         ),
       );
     } finally {
@@ -122,19 +184,23 @@ export function ContactAutomationAdministration({ locale }: { locale: SupportedL
     setSaving(true);
     setMessage("");
     try {
-      await closeManually({ data: input.data });
-      await query.refetch();
-      setMessage(
-        t(
-          "أُغلق الطلب للمعالجة اليدوية وسُجّل مرجع المراجعة. لم نعتبره مقبولًا في نظام المتابعة ولم نرسل متابعة آلية.",
-          "Closed for manual handling with the review reference recorded. No enquiry-system acceptance was asserted and no automatic follow-up was sent.",
+      await whileMine(() => closeManually({ data: input.data }));
+      await whileMine(() => query.refetch());
+      await whileMine(() =>
+        setMessage(
+          t(
+            "أُغلق الطلب للمعالجة اليدوية وسُجّل مرجع المراجعة. لم نعتبره مقبولًا في نظام المتابعة ولم نرسل متابعة آلية.",
+            "Closed for manual handling with the review reference recorded. No enquiry-system acceptance was asserted and no automatic follow-up was sent.",
+          ),
         ),
       );
     } catch {
-      setMessage(
-        t(
-          "تعذر الإغلاق. قد يكون إرسال الطلب لا يزال جاريًا؛ حدّث الحالة وراجعها.",
-          "Closure failed. A submission may still be in progress; refresh and review its status.",
+      await whileMine(() =>
+        setMessage(
+          t(
+            "تعذر الإغلاق. قد يكون إرسال الطلب لا يزال جاريًا؛ حدّث الحالة وراجعها.",
+            "Closure failed. A submission may still be in progress; refresh and review its status.",
+          ),
         ),
       );
     } finally {
@@ -221,6 +287,11 @@ export function ContactAutomationAdministration({ locale }: { locale: SupportedL
             {t("المعروض / الإجمالي", "Shown / total")}: {query.data.recent.length} /{" "}
             {query.data.total}
           </p>
+          {searchFoundNothing && (
+            <p role="status" className="rounded-lg border p-3">
+              {t("لا يوجد طلب ظاهر يطابق هذا البحث.", "No visible request matches this search.")}
+            </p>
+          )}
           {query.data.recent.map((row) => (
             <article key={row.id} className="space-y-2 rounded-lg border p-3">
               <p dir="ltr">
@@ -268,6 +339,7 @@ export function ContactAutomationAdministration({ locale }: { locale: SupportedL
                     />
                     <Button
                       variant="outline"
+                      className="h-auto min-h-9 max-w-full whitespace-normal py-1.5"
                       disabled={saving || row.inFlight}
                       onClick={() => void close(row.id)}
                     >
