@@ -222,6 +222,57 @@ describe("actual AuthProvider observation/incarnation fences", () => {
     emit("INITIAL_SESSION", session()); await jobs(); expect(actor()).toBe(UID_B); expect(latest.authGeneration).toBe(generation);
     expect(mocks.cookie).toHaveBeenCalledTimes(calls); expect(mocks.rpc).toHaveBeenCalledTimes(1);
   });
+  it("waits for sign-out before releasing the route and ignores a same-user focus event", async () => {
+    const first = mount();
+    await login();
+    act(() => { void latest.signOut(); });
+    expect(actor()).toBe("anonymous");
+    expect(latest.loading).toBe(true);
+    emit("SIGNED_IN", session());
+    act(() => { void latest.signOut(); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(mocks.signOut).toHaveBeenCalledExactlyOnceWith();
+    expect(actor()).toBe("anonymous");
+    expect(latest.loading).toBe(true);
+    await settle(signouts[0], { error: null });
+    expect(latest.loading).toBe(false);
+    expect(actor()).toBe("anonymous");
+    first.unmount();
+    mount();
+    await settle(boots.at(-1)!, { data: { session: null }, error: null });
+    expect(actor()).toBe("anonymous");
+    expect(latest.loading).toBe(false);
+  });
+  it.each(["returned", "rejected"])("offers a single retry after a %s sign-out failure", async mode => {
+    mount(); await login();
+    act(() => { void latest.signOut(); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    if (mode === "returned") await settle(signouts[0], { error: new Error("synthetic failure") });
+    else await fail(signouts[0]);
+    expect(screen.getByRole("alert")).toBeVisible();
+    expect(screen.queryByTestId("user")).toBeNull();
+    expect(document.body.textContent).not.toContain("synthetic failure");
+    act(() => { screen.getByRole("button").click(); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(mocks.signOut).toHaveBeenCalledTimes(2);
+    expect(latest.loading).toBe(true);
+    emit("SIGNED_OUT", null);
+    await settle(signouts[1], { error: null });
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(latest.loading).toBe(false);
+    expect(actor()).toBe("anonymous");
+  });
+  it("signals a slow sign-out without claiming success or duplicating it", async () => {
+    mount(); await login();
+    act(() => { void latest.signOut(); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(15_100); });
+    expect(screen.getByRole("status")).toBeVisible();
+    expect(latest.loading).toBe(true);
+    expect(mocks.signOut).toHaveBeenCalledTimes(1);
+    await settle(signouts[0], { error: null });
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(latest.loading).toBe(false);
+  });
   it("logout intent invalidates synchronously; a new login before deferred invocation prevents old SDK signOut", async () => {
     mount(); await login(); const old = latest.authGeneration; let pending!: Promise<void>;
     act(() => { pending = latest.signOut(); expect(latest.isAuthGenerationCurrent(old)).toBe(false); });

@@ -6,6 +6,7 @@ import { syncAccessTokenCookie } from "@/lib/auth-access-token-cookie";
 import { captureError, captureWarn } from "@/lib/error-capture";
 import { requestAccountWelcome } from "@/lib/account-welcome.functions";
 import { getDeviceId } from "@/lib/auth-device";
+import { SignOutNotice } from "@/components/SignOutNotice";
 
 // Silence cosmetic supabase-js refresh-token console noise (e.g. anonymous
 // visitors with a stale local token). Real auth errors still surface via
@@ -73,6 +74,7 @@ type AuthControl = {
 };
 
 export function AuthProvider({ children }: { children: ReactNode }) {
+  const [exitNotice, setExitNotice] = useState<"slow" | "failed" | null>(null);
   const [session, setSession] = useState<Session | null>(null);
   const [loading, setLoading] = useState(true);
   const [authError, setAuthError] = useState<AuthCtx["authError"]>(null);
@@ -122,6 +124,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setAuthError(null);
     let nonInitialObserved = false;
     let logoutIntent: AuthGeneration | null = null;
+    let leaving: { userId?: string; scope?: "local"; pending?: Promise<void> } | null = null;
+    let slowExit: ReturnType<typeof setTimeout> | undefined;
+    const finishExit = () => {
+      clearTimeout(slowExit);
+      leaving = null;
+      setExitNotice(null);
+    };
     const jobs = new Map<ReturnType<typeof setTimeout>, () => void>();
     const defer: AuthControl["defer"] = (captured, work, cancelled = () => {}) => {
       if (!current(captured)) { cancelled(); return () => {}; }
@@ -145,7 +154,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         try {
           const pending = scope === "local" ? supabase.auth.signOut({ scope: "local" }) : supabase.auth.signOut();
           // No cookie/state/log continuation: a later login must never be cleared here.
-          void Promise.resolve(pending).then(() => resolve(), reject);
+          void Promise.resolve(pending).then(result => {
+            if (result?.error) reject(result.error);
+            else resolve();
+          }, reject);
         } catch (error) { reject(error); }
       }, resolve);
     });
@@ -181,6 +193,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (!live() || observation.current !== seen) return;
       const invalid = !!nextSession?.access_token && nextSession.access_token.split(".").length !== 3;
       const nextSessionValue = invalid ? null : nextSession;
+      finishExit();
       // Never extend a stored session using the lifetime it had when first issued.
       const newlyIssued =
         (event === "SIGNED_IN" || event === "TOKEN_REFRESHED") &&
@@ -220,6 +233,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       defer,
       signOut: (expected, scope) => {
         if (!current(expected)) return Promise.resolve();
+        if (leaving?.pending) return leaving.pending;
+        const exit: NonNullable<typeof leaving> = leaving ?? { userId: currentSession.current?.user.id, scope };
+        leaving = exit;
+        setExitNotice(null);
         const seen = ++observation.current;
         const captured = rotate();
         forgetAttempt(currentSession.current?.user.id);
@@ -231,10 +248,27 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         // Intent invalidates synchronously, before any SDK promise or callback can complete.
         if (frame()) syncAccessTokenCookie(null);
         if (frame()) setSession(null);
-        if (frame()) setLoading(false);
+        // Keep route guards waiting until the SDK has actually signed out.
+        if (frame()) setLoading(true);
         if (frame()) setAuthError(null);
         if (frame()) setAuthGeneration(captured);
-        return sdkSignOut(captured, scope);
+        const ownsExit = () => current(captured) && leaving === exit;
+        const pending = sdkSignOut(captured, exit.scope);
+        exit.pending = pending;
+        slowExit = setTimeout(() => {
+          if (ownsExit() && exit.pending === pending) setExitNotice("slow");
+        }, 15_000);
+        void pending.then(() => {
+          if (!ownsExit()) return;
+          finishExit();
+          setLoading(false);
+        }, () => {
+          if (!ownsExit()) return;
+          clearTimeout(slowExit);
+          exit.pending = undefined;
+          setExitNotice("failed");
+        });
+        return pending;
       },
     };
     control.current = localControl;
@@ -247,6 +281,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // The initial SDK notification is another bootstrap source, never a rollback after a later event.
       if (event === "INITIAL_SESSION" && nonInitialObserved) return;
       if (event !== "INITIAL_SESSION") nonInitialObserved = true;
+      // The SDK can re-announce the same user on focus while sign-out is pending.
+      if (leaving && nextSession && nextSession.user.id === leaving.userId) return;
       // A refresh/initial snapshot cannot silently undo a local logout intent. Explicit sign-in is fresh.
       if (logoutIntent && nextSession && event !== "SIGNED_IN") return;
       publish(event === "SIGNED_OUT" ? null : nextSession, event, seen);
@@ -274,6 +310,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         clearClaims();
         if (control.current === localControl) control.current = null;
       }
+      clearTimeout(slowExit);
       for (const [handle, cancelled] of jobs) { clearTimeout(handle); cancelled(); }
       jobs.clear();
       sub.subscription.unsubscribe();
@@ -384,7 +421,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   return (
     <Ctx.Provider value={{ user: session?.user ?? null, session, loading, signOut,
       authGeneration, authContinuity, isAuthGenerationCurrent, authError }}>
-      {children}
+      {exitNotice === "failed" ? (
+        <SignOutNotice retry={signOut} />
+      ) : (
+        <>
+          {children}
+          {exitNotice === "slow" && <SignOutNotice />}
+        </>
+      )}
     </Ctx.Provider>
   );
 }
