@@ -124,7 +124,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setAuthError(null);
     let nonInitialObserved = false;
     let logoutIntent: AuthGeneration | null = null;
-    let leaving: { session: Session | null; scope?: "local"; pending?: Promise<void> } | null = null;
+    let leaving: { session: Session | null; scope?: "local"; pending?: Promise<void> } | null =
+      null;
     let slowExit: ReturnType<typeof setTimeout> | undefined;
     const finishExit = () => {
       clearTimeout(slowExit);
@@ -148,19 +149,32 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         cancelled();
       };
     };
-    const sdkSignOut = (captured: AuthGeneration, scope?: "local") => new Promise<void>((resolve, reject) => {
-      defer(captured, () => {
-        if (!current(captured)) { resolve(); return; }
-        try {
-          const pending = scope === "local" ? supabase.auth.signOut({ scope: "local" }) : supabase.auth.signOut();
-          // No cookie/state/log continuation: a later login must never be cleared here.
-          void Promise.resolve(pending).then(result => {
-            if (result?.error) reject(result.error);
-            else resolve();
-          }, reject);
-        } catch (error) { reject(error); }
-      }, resolve);
-    });
+    const sdkSignOut = (captured: AuthGeneration, scope?: "local") =>
+      new Promise<void>((resolve, reject) => {
+        defer(
+          captured,
+          () => {
+            if (!current(captured)) {
+              resolve();
+              return;
+            }
+            try {
+              const pending =
+                scope === "local"
+                  ? supabase.auth.signOut({ scope: "local" })
+                  : supabase.auth.signOut();
+              // No cookie/state/log continuation: a later login must never be cleared here.
+              void Promise.resolve(pending).then((result) => {
+                if (result?.error) reject(result.error);
+                else resolve();
+              }, reject);
+            } catch (error) {
+              reject(error);
+            }
+          },
+          resolve,
+        );
+      });
     const registerClaim = (userId: string, captured: AuthGeneration) => {
       if (!current(captured)) return;
       const old = claimPromises.current.get(userId);
@@ -234,7 +248,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       signOut: (expected, scope) => {
         if (!current(expected)) return Promise.resolve();
         if (leaving?.pending) return leaving.pending;
-        const exit: NonNullable<typeof leaving> = leaving ?? { session: currentSession.current, scope };
+        const exit: NonNullable<typeof leaving> = leaving ?? {
+          session: currentSession.current,
+          scope,
+        };
         leaving = exit;
         setExitNotice(null);
         const seen = ++observation.current;
@@ -258,16 +275,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         slowExit = setTimeout(() => {
           if (ownsExit() && exit.pending === pending) setExitNotice("slow");
         }, 15_000);
-        void pending.then(() => {
-          if (!ownsExit()) return;
-          finishExit();
-          setLoading(false);
-        }, () => {
-          if (!ownsExit()) return;
-          clearTimeout(slowExit);
-          exit.pending = undefined;
-          setExitNotice("failed");
-        });
+        void pending.then(
+          () => {
+            if (!ownsExit()) return;
+            finishExit();
+            setLoading(false);
+          },
+          () => {
+            if (!ownsExit()) return;
+            clearTimeout(slowExit);
+            exit.pending = undefined;
+            setExitNotice("failed");
+          },
+        );
         return pending;
       },
     };
@@ -282,7 +302,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (event === "INITIAL_SESSION" && nonInitialObserved) return;
       if (event !== "INITIAL_SESSION") nonInitialObserved = true;
       // A focus replay is not a new sign-in. A different session may belong to the same user.
-      if (leaving && nextSession && nextSession.access_token === leaving.session?.access_token) return;
+      if (leaving && nextSession && nextSession.access_token === leaving.session?.access_token)
+        return;
       // A refresh/initial snapshot cannot silently undo a local logout intent. Explicit sign-in is fresh.
       if (logoutIntent && nextSession && event !== "SIGNED_IN") return;
       publish(event === "SIGNED_OUT" ? null : nextSession, event, seen);
