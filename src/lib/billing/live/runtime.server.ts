@@ -35,7 +35,7 @@ export function liveRuntime(): LiveDeps {
     databaseLiveEnabled: async () =>
       (await liveRpc<boolean>("get_stripe_live_enabled", {})) === true,
     rpc: liveRpc,
-    stripe: async <T,>(
+    stripe: async <T>(
       path: string,
       options: {
         method?: "GET" | "POST" | "DELETE";
