@@ -333,8 +333,11 @@ export function createEndpoint(d: Dependencies) {
           if (!row || row.owner !== identity.userId || row.consumed)
             throw new McpFailure("MCP_APPROVAL_UNAVAILABLE", 404);
           if (!identity.admin) throw new McpFailure("MCP_ADMIN_MFA_REQUIRED", 403);
+          const entry = capabilityCatalog.find((item) => item.id === row.payload.operation);
           return json({
             kind: "operation",
+            description: entry?.description,
+            fixed: { ...entry?.forced, ...entry?.forcedData },
             title: row.payload.title,
             operation: row.payload.operation,
             input: approvalPreview(row.payload.input),

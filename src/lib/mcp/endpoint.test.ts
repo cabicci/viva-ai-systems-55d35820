@@ -318,6 +318,34 @@ describe("MCP HTTP protocol with the official client", () => {
       vi.unstubAllEnvs();
     }
   });
+  it("adds catalogue context to the display only and preserves the stored request", async () => {
+    const f = await setup();
+    const approval = randomToken(),
+      key = await hash(approval);
+    const payload = {
+      operation: "COM-REVIEW-REJECT",
+      grant: f.key,
+      approved: false,
+      input: { reason: "example" },
+      digest: "original",
+    };
+    await f.store.create("approval", key, f.user.userId, payload, Date.now() + 60000);
+    const res = await f.handler(
+      new Request(f.config.origin + "/api/mcp/consent?approval=" + approval, {
+        headers: { Authorization: "Bearer native-session" },
+      }),
+    );
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      operation: payload.operation,
+      input: payload.input,
+      description: expect.stringContaining("رفض الطلب"),
+      fixed: { status: "rejected" },
+      fingerprint: payload.digest,
+    });
+    expect((await f.store.read("approval", key))?.payload).toEqual(payload);
+    expect(f.dispatch).not.toHaveBeenCalled();
+  });
   it("does not let another account approve or inspect a prepared operation", async () => {
     const f = await setup(),
       approval = randomToken(),
