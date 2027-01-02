@@ -34,24 +34,52 @@ function readBrokerReply(data: unknown, requestId: string): BrokerReply | null {
   };
 }
 
+/** Keep failed writes in this session, including logout, until storage is writable again. */
+function localSessionStorage() {
+  const pending = new Map<string, string | null>();
+  const persist = (key: string, value: string | null) => {
+    try {
+      if (value === null) localStorage.removeItem(key);
+      else localStorage.setItem(key, value);
+      pending.delete(key);
+    } catch { /* Pending values override stale persisted data for this session. */ }
+  };
+  return {
+    read: (key: string): string | null | undefined => {
+      if (pending.has(key)) {
+        const value = pending.get(key)!;
+        persist(key, value);
+        return value;
+      }
+      try { return localStorage.getItem(key); } catch { return undefined; }
+    },
+    write: (key: string, value: string | null) => {
+      pending.set(key, value);
+      persist(key, value);
+    },
+  };
+}
+
 /** Undefined when the browser blocks storage, so Supabase keeps the session in memory. */
-function safeLocalStorage(): Storage | undefined {
+function safeLocalStorage(): PreviewAuthStorage | undefined {
   try {
     const storage = localStorage;
     // Storage at quota still holds a session to restore, so probe with a read.
     storage.getItem('__lovable_storage_probe__');
-    return storage;
+    const local = localSessionStorage();
+    return {
+      getItem: (key) => local.read(key) ?? null,
+      setItem: (key, value) => local.write(key, value),
+      removeItem: (key) => local.write(key, null),
+    };
   } catch {
     return undefined;
   }
 }
 
-/**
- * On a Lovable preview surface, broker the auth session to the editor over
- * postMessage so the project's preview surfaces share one login; else localStorage.
- */
-export function brokeredPreviewStorage(): PreviewAuthStorage | undefined {
-  if (typeof window === 'undefined') return undefined;
+/** Shared by the editor broker and the SSR cookie. Never infer trust from framing alone. */
+export function trustedEditorPreview() {
+  if (typeof window === "undefined" || location.protocol !== "https:") return undefined;
   const host = location.hostname;
   const PREVIEW_ZONES = ['lovableproject.com', 'lovableproject-dev.com', 'lovable.app', 'gpt-eng.com', 'gptengineer.run'];
   const onPreviewZone = PREVIEW_ZONES.some((z) => host === z || host.endsWith('.' + z));
@@ -59,29 +87,44 @@ export function brokeredPreviewStorage(): PreviewAuthStorage | undefined {
   // preview--<name> host can't smuggle another project's id.
   const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
   const projectId = onPreviewZone
-    ? (new RegExp('^(?:id-preview(?:-[a-z0-9]+)?|project)--(' + UUID + ')(?:-dev)?(?=\\.|$)', 'i').exec(host)?.[1]
-        ?? new RegExp('^live--(' + UUID + ')(?:-thr[_-][a-z0-9]+)?(?=\\.|$)', 'i').exec(host)?.[1]
-        ?? new RegExp('^(' + UUID + ')(?=[.-])', 'i').exec(host)?.[1])
+    ? (new RegExp(
+        "^(?:id-preview(?:-[a-z0-9]+)?|project)--(" + UUID + ")(?:-dev)?(?=\\.|$)",
+        "i",
+      ).exec(host)?.[1] ??
+      new RegExp("^live--(" + UUID + ")(?:-thr_[a-z0-9]+)?(?=\\.|$)", "i").exec(host)?.[1] ??
+      new RegExp("^(" + UUID + ")(?=[.-])", "i").exec(host)?.[1])
     : undefined;
   // lib.dom types window.parent and location.ancestorOrigins as always set, but a
   // detached frame has no parent and not every browser implements ancestorOrigins.
   const parentWindow = window.parent as Window | null;
   const framed = parentWindow !== null && parentWindow !== window;
-  if (!projectId || !framed) return safeLocalStorage();
+  if (!projectId || !framed) return undefined;
 
-  // Post only to the real editor ancestor, validated as a Lovable origin, so the
-  // session token can never reach an untrusted embedder.
   const dev = host.endsWith('.lovableproject-dev.com') || host.endsWith('.gpt-eng.com');
-  const EDITOR = dev
-    ? /^https:\/\/([a-z0-9-]+\.)*(lovable\.dev|gptengineer\.app)$|^http:\/\/localhost:3000$/
-    : /^https:\/\/([a-z0-9-]+\.)*(lovable\.dev|gptengineer\.app)$/;
-  const ancestorOrigins = location.ancestorOrigins as DOMStringList | undefined;
-  const ancestor = ancestorOrigins?.[0] ?? (document.referrer ? new URL(document.referrer).origin : '');
-  const editorOrigins = ancestor && EDITOR.test(ancestor)
-    ? [ancestor]
-    : (dev ? ['https://lovable.dev', 'http://localhost:3000'] : ['https://lovable.dev']);
+  let origin = location.ancestorOrigins?.[0];
+  if (!origin && document.referrer) {
+    try {
+      origin = new URL(document.referrer).origin;
+    } catch {
+      return undefined;
+    }
+  }
+  if (
+    origin !== "https://lovable.dev" &&
+    origin !== "https://gptengineer.app" &&
+    !(dev && origin === "http://localhost:3000")
+  )
+    return undefined;
+  return { projectId, parentWindow, origin };
+}
+
+export function brokeredPreviewStorage(): PreviewAuthStorage | undefined {
+  if (typeof window === 'undefined') return undefined;
+  const preview = trustedEditorPreview();
+  if (!preview) return safeLocalStorage();
+  const { projectId, parentWindow, origin } = preview;
   const TIMEOUT = 2000;
-  const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
+  const newId = () => Math.random().toString(36).slice(2) + Date.now().toString(36);
 
   const request = (type: BrokerRequestType, key: string, value?: string): Promise<BrokerReply | null> =>
     new Promise((resolve) => {
@@ -95,7 +138,7 @@ export function brokeredPreviewStorage(): PreviewAuthStorage | undefined {
         resolve(reply);
       };
       const onMessage = (e: MessageEvent<unknown>) => {
-        if (e.source !== parentWindow || !editorOrigins.includes(e.origin)) return;
+        if (e.source !== parentWindow || e.origin !== origin) return;
         const reply = readBrokerReply(e.data, requestId);
         if (reply) finish(reply);
       };
@@ -103,15 +146,16 @@ export function brokeredPreviewStorage(): PreviewAuthStorage | undefined {
       const timer = setTimeout(() => { finish(null); }, TIMEOUT);
       const msg: BrokerRequest = { type, requestId, projectId, key };
       if (value !== undefined) msg.value = value;
-      // targetOrigin per trusted editor origin, so a session token never reaches an arbitrary embedder.
-      for (const origin of editorOrigins) window.parent.postMessage(msg, origin);
+      parentWindow.postMessage(msg, origin);
     });
 
   // The editor may not be listening yet at the first getItem, so retry once.
   let firstGet = true;
   const RETRY_DELAY = 250;
   // Blocked third-party storage throws here; seeding must not break broker reads.
-  const readLocal = (key: string): string | null | undefined => { try { return localStorage.getItem(key); } catch { return undefined; } };
+  const localStorageFallback = localSessionStorage();
+  const readLocal = localStorageFallback.read;
+  const writeLocal = localStorageFallback.write;
 
   return {
     getItem: async (key) => {
@@ -128,32 +172,29 @@ export function brokeredPreviewStorage(): PreviewAuthStorage | undefined {
       if (res?.ok && res.value !== null) {
         if (res.value === '') {
           if (local !== undefined && readLocal(key) === local) {
-            try { localStorage.removeItem(key); } catch { /* blocked storage: the editor already revoked the session */ }
+            writeLocal(key, null);
           }
           return null;
         }
         // Seed this origin so a new tab, whose editor holds no session, stays signed in.
         if (local === null && readLocal(key) === null) {
-          try { localStorage.setItem(key, res.value); } catch { /* storage full: still return the editor's session */ }
+          writeLocal(key, res.value);
         }
         return res.value;
       }
       return readLocal(key) ?? null;
     },
     setItem: (key, value) => {
-      try { localStorage.setItem(key, value); } catch { /* blocked storage: the editor still gets the session */ }
+      writeLocal(key, value);
       return request('lovable-preview-auth:set', key, value).then((res) => {
         if (res?.ok && res.value !== null && readLocal(key) === value) {
-          try {
-            if (res.value === '') localStorage.removeItem(key);
-            else localStorage.setItem(key, res.value);
-          } catch { /* storage full: the editor still holds the session */ }
+          writeLocal(key, res.value === '' ? null : res.value);
         }
       });
     },
     removeItem: (key) => {
       const local = readLocal(key);
-      try { localStorage.removeItem(key); } catch { /* blocked storage: the editor still revokes the session */ }
+      writeLocal(key, null);
       return request('lovable-preview-auth:remove', key, local ?? undefined).then(() => {});
     },
   };
