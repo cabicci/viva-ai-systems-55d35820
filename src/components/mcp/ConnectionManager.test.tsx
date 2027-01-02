@@ -207,3 +207,110 @@ it("explains platform access on an existing connection without showing the phone
   expect(fetch).toHaveBeenCalledTimes(1);
   expect(fetch.mock.calls[0][1].method).toBe("GET");
 });
+
+it.each(["ar-EG", "ar-Gulf", "ar-MSA", "en"] as const)(
+  "reviews a lesson upload without sending it (%s)",
+  async (locale) => {
+    const name = "مقدمة-" + "a".repeat(110) + ".pdf";
+    const fetch = vi.fn().mockResolvedValueOnce(
+      Response.json({
+        kind: "operation",
+        operation: "ADM-CUR-UPLOAD",
+        title: "رفع أصل خاص للمنهج",
+        input: {
+          course: "c-123",
+          lesson: "l-5",
+          fileName: name,
+          mime: "application/pdf",
+          base64: { encoding: "base64", estimatedBytes: 512 },
+        },
+        expiresAt: "2030-01-10T10:05:00Z",
+        fingerprint: "review-digest",
+      }),
+    );
+    vi.stubGlobal("fetch", fetch);
+    render(
+      <LocaleProvider initialLocale={locale}>
+        <ConnectionManager administration params={{ approval: "file-review" }} />
+      </LocaleProvider>,
+    );
+    const en = locale === "en";
+    expect(await screen.findByText(name)).toBeVisible();
+    expect(screen.getByText(en ? /not be overwritten/ : /لن يحلّ محل ملف/)).toBeVisible();
+    expect(screen.getByText(en ? "Course ID" : "معرّف المنهج")).toBeVisible();
+    expect(screen.getByText("l-5")).toBeVisible();
+    expect(screen.getByText("application/pdf")).toBeVisible();
+    expect(screen.getByText(en ? "512 bytes" : "٥١٢ بايت")).toBeVisible();
+    expect(screen.getByText("review-digest")).toBeVisible();
+    expect(document.querySelector("time")).toHaveAttribute("datetime", "2030-01-10T10:05:00Z");
+    expect(document.querySelector("pre")).not.toBeVisible();
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(fetch.mock.calls[0][1].method).toBe("GET");
+  },
+);
+
+it.each([true, false])(
+  "shows the receipt order and submits only the original decision (%s)",
+  async (approve) => {
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(
+        Response.json({
+          kind: "operation",
+          operation: "PAY-RECEIPT-UP",
+          title: "إرفاق إيصال دفع يدوي",
+          input: {
+            orderId: "order-77",
+            mime: "image/png",
+            base64: { encoding: "base64", estimatedBytes: 22 },
+          },
+        }),
+      )
+      .mockResolvedValueOnce(Response.json({}));
+    vi.stubGlobal("fetch", fetch);
+    render(
+      <LocaleProvider initialLocale="ar-EG">
+        <ConnectionManager administration params={{ approval: "receipt-review" }} />
+      </LocaleProvider>,
+    );
+    expect(await screen.findByText(/قد يُرسل إشعار.*لا يؤكد استلام المبلغ/)).toBeVisible();
+    expect(screen.getByText("رقم الطلب")).toBeVisible();
+    expect(screen.getByText("order-77")).toBeVisible();
+    expect(screen.queryByText("اسم الملف")).toBeNull();
+    fireEvent.click(
+      screen.getByRole("button", { name: approve ? "أوافق على هذه العملية" : "رفض" }),
+    );
+    await screen.findByText(/تم حفظ اختيارك/);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({
+      kind: "operation",
+      id: "receipt-review",
+      approve,
+    });
+  },
+);
+
+it("explains a non-file change and distinguishes fixed values from the submitted ones", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValueOnce(
+      Response.json({
+        kind: "operation",
+        operation: "COM-MANAGE-ACCESS-EXTEND",
+        title: "تمديد صلاحية حق قائم",
+        description: "معرف الحق والمدة والسبب ← تحديث تاريخ انتهاء الوصول.",
+        fixed: { operation: "extend" },
+        input: { reason: "طلب المستفيد" },
+      }),
+    ),
+  );
+  render(
+    <LocaleProvider initialLocale="ar-EG">
+      <ConnectionManager administration params={{ approval: "access-review" }} />
+    </LocaleProvider>,
+  );
+  expect(await screen.findByText("تحديث تاريخ انتهاء الوصول.")).toBeVisible();
+  expect(screen.getByText("قيم محددة لهذه العملية")).toBeVisible();
+  expect(screen.getByText("extend")).toBeVisible();
+  expect(screen.getByText("طلب المستفيد")).toBeVisible();
+});

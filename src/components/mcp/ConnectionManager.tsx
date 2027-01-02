@@ -6,7 +6,9 @@ import { useAuth } from "@/lib/auth-context";
 import { supabase } from "@/integrations/supabase/client";
 import { ConnectionGuide } from "@/components/mcp/ConnectionGuide";
 
-type View = {
+import { OperationReview, type OperationView } from "./OperationReview";
+
+type View = OperationView & {
   kind: "authorization" | "operation" | "connections";
   clientName?: string;
   device?: {
@@ -18,11 +20,6 @@ type View = {
   needsAdminVerification?: boolean;
   scopes?: string[];
   resource?: string;
-  title?: string;
-  operation?: string;
-  input?: unknown;
-  fingerprint?: string;
-  expiresAt?: string;
   grants?: {
     id: string;
     client: string;
@@ -423,15 +420,7 @@ function ConnectionScreen({
             </>
           ) : view?.kind === "operation" ? (
             <>
-              <h2 className="text-xl">تأكيد: {view.title}</h2>
-              <p>راجع تفاصيل العملية. الموافقة تخص هذا الطلب فقط.</p>
-              <pre
-                dir="ltr"
-                className="max-h-96 overflow-auto whitespace-pre-wrap rounded border p-4"
-              >
-                {JSON.stringify(view.input, null, 2)}
-              </pre>
-              <p className="break-all text-sm">بصمة الطلب: {view.fingerprint}</p>
+              <OperationReview view={view} />
               <button disabled={busy} onClick={() => void decide(true)}>
                 أوافق على هذه العملية
               </button>{" "}
