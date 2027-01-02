@@ -163,7 +163,7 @@ describe("rolling acknowledgement allowance, independent of contact intake", () 
       "drizzle/migrations/0049_phone_administration.sql",
       "drizzle/migrations/0050_contact_automation.sql",
       "drizzle/migrations/0051_communications_drain_gate.sql",
-      "drizzle/proposed/contact_ack_limits_105.sql",
+      "drizzle/migrations/0113_contact_ack_limits_105.sql",
     ])
       await db.exec(readFileSync(filename, "utf8"));
   }, 30000);
