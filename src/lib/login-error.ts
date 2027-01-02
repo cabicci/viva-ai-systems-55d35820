@@ -2,6 +2,8 @@ import type { UiStringKey } from "@/lib/locale/ui-strings";
 
 export function loginErrorPresentation(error: unknown): { key: UiStringKey; canReset: boolean } {
   const detail = error && typeof error === "object" ? (error as Record<string, unknown>) : {};
+  if (detail.code === "user_banned")
+    return { key: "auth.login.error.accessClosed", canReset: false };
   if (detail.code === "invalid_credentials" || detail.code === "email_not_confirmed") {
     return { key: "auth.login.error.credentials", canReset: true };
   }

@@ -35,7 +35,7 @@ export function liveRuntime(): LiveDeps {
     databaseLiveEnabled: async () =>
       (await liveRpc<boolean>("get_stripe_live_enabled", {})) === true,
     rpc: liveRpc,
-    stripe: async <T>(
+    stripe: async <T,>(
       path: string,
       options: {
         method?: "GET" | "POST" | "DELETE";
@@ -69,6 +69,20 @@ export async function authenticateBearer(request: Request): Promise<LiveUser | n
     headers: { apikey: serviceHeaders().apikey, Authorization: auth },
   });
   if (!response.ok) return null;
+  const allowed = await fetch(
+    new URL("/rest/v1/rpc/masaarat_account_access", required("SUPABASE_URL")),
+    {
+      method: "POST",
+      redirect: "error",
+      headers: {
+        apikey: required("SUPABASE_PUBLISHABLE_KEY"),
+        Authorization: auth,
+        "Content-Type": "application/json",
+      },
+      body: "{}",
+    },
+  );
+  if (!allowed.ok) return null;
   const user = (await response.json()) as { id?: string; email?: string };
   return user.id && user.email ? { id: user.id, email: user.email } : null;
 }

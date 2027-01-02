@@ -54,6 +54,7 @@ export type AuthGeneration = Readonly<{ value: number }>;
 /** Local uninterrupted-principal observation for UI text only, never async authority or server-session identity. */
 export type AuthContinuity = Readonly<{ continuity: number }>;
 type AuthCtx = {
+  accessClosed?: boolean;
   user: User | null;
   session: Session | null;
   loading: boolean;
@@ -82,6 +83,7 @@ type AuthControl = {
 };
 
 export function AuthProvider({ children }: { children: ReactNode }) {
+  const [accessClosed, setAccessClosed] = useState(false);
   const [exitNotice, setExitNotice] = useState<"slow" | "failed" | null>(null);
   const [session, setSession] = useState<Session | null>(null);
   const [loading, setLoading] = useState(true);
@@ -282,6 +284,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           newlyIssued ? nextSessionValue?.expires_in : undefined,
         );
       }
+      if (frame() && nextSessionValue) setAccessClosed(false);
       if (frame()) setSession(nextSessionValue);
       if (frame()) setLoading(false);
       if (frame()) setAuthError(invalid ? "invalid_session" : error);
@@ -480,6 +483,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           .maybeSingle();
         if (!current()) return;
         if (error?.code === "PT403" && error.message === "ACCOUNT_ACCESS_CLOSED") {
+          setAccessClosed(true);
           void control.current?.signOut(captured, "local").catch(() => {
             /* SignOutNotice owns retry */
           });
@@ -559,6 +563,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   return (
     <Ctx.Provider
       value={{
+        accessClosed,
         user: session?.user ?? null,
         session,
         loading,

@@ -78,7 +78,9 @@ function LoginPage() {
   const latestReturn = useRef<ReturnIntent | null>(null);
   const [pendingReturn, setPendingReturn] = useState<{ intent: ReturnIntent } | null>(null);
   const owns = (intent: ReturnIntent) =>
-    alive.current && intent.active && latestReturn.current === intent &&
+    alive.current &&
+    intent.active &&
+    latestReturn.current === intent &&
     liveReturnKey.current === intent.key;
   const retire = (intent: ReturnIntent | null) => {
     if (!intent) return;
@@ -103,28 +105,49 @@ function LoginPage() {
   }, [returnKey]);
   useLayoutEffect(() => {
     const intent = latestReturn.current;
-    if (!intent || !owns(intent) || auth.loading ||
-      auth.authGeneration === intent.startedGeneration) return;
+    if (
+      !intent ||
+      !owns(intent) ||
+      auth.loading ||
+      auth.authGeneration === intent.startedGeneration
+    )
+      return;
     intent.publishedUsers.add(auth.user?.id ?? null);
-    if (intent.expectedUserId &&
-      [...intent.publishedUsers].some(id => id !== intent.expectedUserId)) retire(intent);
+    if (
+      intent.expectedUserId &&
+      [...intent.publishedUsers].some((id) => id !== intent.expectedUserId)
+    )
+      retire(intent);
   }, [auth.user?.id, auth.loading, auth.authGeneration]);
   useEffect(() => {
     const intent = pendingReturn?.intent;
-    if (!intent || !owns(intent) || !intent.expectedUserId ||
-      auth.loading || auth.authGeneration === intent.startedGeneration) return;
+    if (
+      !intent ||
+      !owns(intent) ||
+      !intent.expectedUserId ||
+      auth.loading ||
+      auth.authGeneration === intent.startedGeneration
+    )
+      return;
     if (
       auth.user?.id !== intent.expectedUserId ||
-      [...intent.publishedUsers].some(id => id !== intent.expectedUserId) ||
+      [...intent.publishedUsers].some((id) => id !== intent.expectedUserId) ||
       !auth.isAuthGenerationCurrent(auth.authGeneration)
-    ) { retire(intent); return; }
+    ) {
+      retire(intent);
+      return;
+    }
     retire(intent);
     if (intent.adminEntry === "verify") {
       setPassword("");
       setVerifyingUser(intent.expectedUserId);
     } else if (intent.adminEntry === "open") {
       openAdministration();
-    } else if (intent.search.paymentView && intent.search.order && intent.search.intent !== "kids") {
+    } else if (
+      intent.search.paymentView &&
+      intent.search.order &&
+      intent.search.intent !== "kids"
+    ) {
       navigate({
         to: intent.search.paymentView === "admin" ? "/admin/commerce" : "/payments",
         search: { order: intent.search.order, locale: intent.search.locale },
@@ -134,7 +157,6 @@ function LoginPage() {
       navigate(authReturnNavigation(intent.search));
     }
   }, [pendingReturn, auth, navigate, openAdministration]);
-
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -163,7 +185,7 @@ function LoginPage() {
       if (!owns(intent)) return;
       const userId = data.user.id;
       if (access.userId !== userId) throw new Error("Session changed");
-      if ([...intent.publishedUsers].some(id => id !== userId)) {
+      if ([...intent.publishedUsers].some((id) => id !== userId)) {
         retire(intent);
         return;
       }
@@ -184,7 +206,12 @@ function LoginPage() {
   if (verifyingUser && auth.user?.id === verifyingUser) {
     return (
       <AuthShell title={t("auth.login.title")} subtitle={t("auth.login.subtitle")}>
-        <AdminMfa key={verifyingUser} userId={verifyingUser} locale={locale} onVerified={openAdministration} />
+        <AdminMfa
+          key={verifyingUser}
+          userId={verifyingUser}
+          locale={locale}
+          onVerified={openAdministration}
+        />
       </AuthShell>
     );
   }
@@ -221,7 +248,13 @@ function LoginPage() {
             required
           />
         </div>
-        <Button type="submit" variant="hero" size="lg" className="w-full" disabled={loading || pendingReturn !== null}>
+        <Button
+          type="submit"
+          variant="hero"
+          size="lg"
+          className="w-full"
+          disabled={loading || pendingReturn !== null}
+        >
           {loading || pendingReturn !== null ? (
             t("auth.login.submitting")
           ) : (
@@ -236,6 +269,11 @@ function LoginPage() {
           </Button>
         )}
       </form>
+      {auth.accessClosed && !failure && (
+        <p role="status" className="mt-4 text-sm text-center text-muted-foreground">
+          {t("auth.login.error.accessClosed")}
+        </p>
+      )}
       {failure && (
         <div
           role="alert"
