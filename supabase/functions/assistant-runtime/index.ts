@@ -33,6 +33,13 @@ async function verifyJwt(req: Request): Promise<{ ok: true; userId: string } | {
       headers: { Authorization: authHeader, apikey: ANON },
     });
     if (!res.ok) return { ok: false };
+    const allowed = await fetch(new URL("/rest/v1/rpc/masaarat_account_access", SUPABASE_URL), {
+      method: "POST",
+      redirect: "error",
+      headers: { Authorization: authHeader, apikey: ANON, "Content-Type": "application/json" },
+      body: "{}",
+    });
+    if (!allowed.ok) return { ok: false };
     const u = await res.json();
     if (!u?.id) return { ok: false };
     return { ok: true, userId: u.id as string };
@@ -122,8 +129,13 @@ async function billingRpc(
         // Non-JSON error body — keep the generic message above.
       }
       console.error("[assistant-runtime] billing rpc failed", res.status);
-      return ["reserve_assistant_question", "settle_assistant_question", "assistant_question_provider_attempt"].includes(fnName)
-        ? questionRpcFailure(message) : { ok: false, status: res.status, error: message };
+      return [
+        "reserve_assistant_question",
+        "settle_assistant_question",
+        "assistant_question_provider_attempt",
+      ].includes(fnName)
+        ? questionRpcFailure(message)
+        : { ok: false, status: res.status, error: message };
     }
 
     const data = (await res.json()) as Record<string, unknown> | null;
@@ -247,8 +259,12 @@ async function localeSemanticRetrieve(
   }
 }
 
-const callLlm: AssistantRuntimeDeps["callLlm"] = (systemPrompt, userPrompt, modelKey, admittedSourceIds) =>
-  callDirectAssistantModel(systemPrompt, userPrompt, modelKey, fetch, admittedSourceIds);
+const callLlm: AssistantRuntimeDeps["callLlm"] = (
+  systemPrompt,
+  userPrompt,
+  modelKey,
+  admittedSourceIds,
+) => callDirectAssistantModel(systemPrompt, userPrompt, modelKey, fetch, admittedSourceIds);
 
 function buildRealDeps(): AssistantRuntimeDeps {
   return {

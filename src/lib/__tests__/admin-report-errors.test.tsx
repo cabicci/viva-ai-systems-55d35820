@@ -18,9 +18,11 @@ const state = vi.hoisted(() => ({
   rpc: vi.fn(),
   from: vi.fn(),
   list: vi.fn(),
+  change: vi.fn(),
   fetch: vi.fn(),
   limits: [] as Array<[string, number]>,
 }));
+vi.mock("@/lib/account-block.functions", () => ({ setAccountBlock: state.change }));
 vi.mock("@tanstack/react-start", () => ({
   useServerFn: (fn: unknown) => fn,
   createServerFn: () => {
@@ -480,4 +482,38 @@ it("overview uses marker-excluding exact count and refuses missing count", async
   expect((await (getAdminOverview as any)()).missionsSubmitted).toBe(7);
   state.reads.mission_submissions = { data: null, count: null, error: null };
   await expect((getAdminOverview as any)()).rejects.toThrow();
+});
+
+it("requires an explicit confirmation, refreshes the same list and supports unblocking", async () => {
+  state.change.mockReset();
+  const user = state.reads.users.data.users[0];
+  const expires = "2190-01-01T00:00:00Z";
+  state.change.mockImplementation(async ({ data }) => {
+    const blocked = data.action === "ban";
+    user.banned_until = blocked ? expires : null;
+    return { blocked, until: user.banned_until };
+  });
+  mount();
+  const trigger = await screen.findByRole("button", { name: "Block account" });
+  fireEvent.click(trigger);
+  const confirm = await screen.findByRole("dialog");
+  expect(within(confirm).getByText("synthetic@example.test")).toBeVisible();
+  fireEvent.click(within(confirm).getByRole("button", { name: "Cancel" }));
+  expect(state.change).not.toHaveBeenCalled();
+  fireEvent.click(trigger);
+  fireEvent.click(
+    within(await screen.findByRole("dialog")).getByRole("button", { name: "Confirm" }),
+  );
+  expect(await screen.findByRole("button", { name: "Unblock account" })).toBeVisible();
+  expect(state.change).toHaveBeenCalledExactlyOnceWith({
+    data: { action: "ban", target: user.id, expectedUntil: null },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Unblock account" }));
+  fireEvent.click(
+    within(await screen.findByRole("dialog")).getByRole("button", { name: "Confirm" }),
+  );
+  expect(await screen.findByRole("button", { name: "Block account" })).toBeVisible();
+  expect(state.change).toHaveBeenLastCalledWith({
+    data: { action: "unban", target: user.id, expectedUntil: expires },
+  });
 });

@@ -8,6 +8,22 @@ Deno.serve(async (request) => {
     apiKey = Deno.env.get("RESEND_API_KEY"),
     from = Deno.env.get("RESEND_FROM_EMAIL");
   if (!url || !key || !apiKey || !from) return new Response(null, { status: 503 });
+  if (request.method === "POST" && request.headers.get("Authorization")?.startsWith("Bearer ")) {
+    const publishable =
+      Deno.env.get("SUPABASE_ANON_KEY") ?? Deno.env.get("SUPABASE_PUBLISHABLE_KEY");
+    if (!publishable) return new Response(null, { status: 503 });
+    const allowed = await fetch(new URL("/rest/v1/rpc/masaarat_account_access", url), {
+      method: "POST",
+      redirect: "error",
+      headers: {
+        Authorization: request.headers.get("Authorization")!,
+        apikey: publishable,
+        "Content-Type": "application/json",
+      },
+      body: "{}",
+    });
+    if (!allowed.ok) return new Response(null, { status: 403 });
+  }
   const db = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
   return handleCommerceInvitations(request, db, (message) =>
     sendTransactionalEmail(

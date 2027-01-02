@@ -1,3 +1,4 @@
+import { AccountBlockControl } from "@/components/admin/AccountBlockControl";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -252,7 +253,10 @@ function AdminDashboard() {
               ) : (
                 <ul className="divide-y divide-border/60 text-sm">
                   {activity.data?.signups.map((s) => (
-                    <li key={s.id} className="py-2 flex items-center justify-between gap-3">
+                    <li
+                      key={s.id}
+                      className="py-2 flex flex-wrap items-center justify-between gap-3"
+                    >
                       <span className="truncate font-mono text-xs">
                         {s.email ?? s.id.slice(0, 8)}
                       </span>
@@ -392,6 +396,13 @@ function AdminDashboard() {
                     <span className="text-xs text-muted-foreground shrink-0">
                       {formatRelative(u.createdAt)}
                     </span>
+                    {userId && userId !== u.id && (
+                      <AccountBlockControl
+                        key={`${userId}-${u.id}-${u.bannedUntil ?? ""}`}
+                        row={u}
+                        refresh={users.refetch}
+                      />
+                    )}
                   </li>
                 ))}
               </ul>

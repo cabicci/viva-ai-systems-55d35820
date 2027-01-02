@@ -15,7 +15,9 @@ export type VerifiedRequestUser = {
   supabase: ReturnType<typeof createClient<Database>>;
 };
 
-export async function resolveVerifiedRequestUser(request: Request = getRequest()): Promise<VerifiedRequestUser | null> {
+export async function resolveVerifiedRequestUser(
+  request: Request = getRequest(),
+): Promise<VerifiedRequestUser | null> {
   const SUPABASE_URL = process.env.SUPABASE_URL;
   const SUPABASE_PUBLISHABLE_KEY = process.env.SUPABASE_PUBLISHABLE_KEY;
 
@@ -59,9 +61,20 @@ export async function resolveVerifiedRequestUser(request: Request = getRequest()
     return null;
   }
 
+  const active = await supabase.rpc("masaarat_account_access" as never);
+  const checkedAt: unknown = active.data;
+  if (active.error || typeof checkedAt !== "string" || !Number.isFinite(Date.parse(checkedAt)))
+    return null;
+
   return {
     userId: data.claims.sub,
     verifiedSecondFactor: data.claims.aal === "aal2",
     supabase,
   };
+}
+
+export async function requireActiveCaller() {
+  const request = getRequest();
+  if (!request.headers.get("Authorization")?.startsWith("Bearer ")) return;
+  if (!(await resolveVerifiedRequestUser(request))) throw new Error("Unauthorized");
 }
