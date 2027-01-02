@@ -4,7 +4,7 @@ import { RenewableGrants, renewableClient } from "./renewal.server";
 import { Authorization } from "./oauth.server";
 import { McpFailure, readConfig, type Config, type NativeIdentity, type Store } from "./contracts";
 import { databaseStore, verifyNative, renewNative, changeGrant } from "./runtime.server";
-import { hash } from "./crypto.server";
+import { decrypt, hash } from "./crypto.server";
 import { Operations, authorizeOperation } from "./operations.server";
 import { buildOperations, capabilityCatalog, hasOperation } from "./adapters.server";
 import type { AppFetch } from "./native-transport.server";
@@ -68,6 +68,49 @@ type Dependencies = {
   dispatch: AppFetch;
   renewal?: RenewableGrants;
 };
+
+const connectionList = z.array(
+  z.object({
+    id: z.string(),
+    client: z.string(),
+    scopes: z.array(z.string()),
+    expiresAt: z.string(),
+  }),
+);
+
+// Only check the stored envelope. Listing must never refresh or revoke a connection.
+async function listConnections({ store, config }: Dependencies, owner: string) {
+  const rows = connectionList.parse(await store.grants(owner));
+  const result = [];
+  const check = async (row: (typeof rows)[number]) => {
+    const entry = await store.read("grant", row.id).catch(() => undefined);
+    if (entry === undefined) return { ...row, status: "unknown" };
+    if (!entry || entry.consumed || entry.owner !== owner) return null;
+
+    const renewable = typeof entry.payload.generation === "number";
+    const envelope = renewable ? entry.payload.secret : entry.payload.encryptedSession;
+    if (typeof envelope !== "string") return { ...row, status: "unknown" };
+    try {
+      await decrypt(envelope, config.encryptionKey, renewable ? "session:" + row.id : row.id);
+      return row;
+    } catch (error) {
+      // A failed authentication tag is distinct from a temporary infrastructure failure.
+      const mismatch =
+        typeof error === "object" &&
+        error !== null &&
+        "name" in error &&
+        error.name === "OperationError";
+      return { ...row, status: mismatch ? "reconnect" : "unknown" };
+    }
+  };
+  // Bound parallel store reads even when the owner has many connections.
+  const batchSize = 4;
+  for (let i = 0; i < rows.length; i += batchSize) {
+    const checked = await Promise.all(rows.slice(i, i + batchSize).map(check));
+    for (const row of checked) if (row) result.push(row);
+  }
+  return result;
+}
 
 export function createEndpoint(d: Dependencies) {
   const auth = new Authorization(d.config, d.store, d.verifyNative, Date.now, d.renewal);
@@ -299,7 +342,7 @@ export function createEndpoint(d: Dependencies) {
             expiresAt: row.expiresAt,
           });
         }
-        return json({ kind: "connections", grants: await d.store.grants(identity.userId) });
+        return json({ kind: "connections", grants: await listConnections(d, identity.userId) });
       }
       if (request.headers.get("origin") !== d.config.origin)
         throw new McpFailure("MCP_ORIGIN_REJECTED", 403);
