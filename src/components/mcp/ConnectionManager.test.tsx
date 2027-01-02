@@ -64,6 +64,58 @@ it("shows the owner's scopes and revokes only the chosen connection", async () =
   });
 });
 
+it.each([
+  ["ar-EG", "متوقف — محتاج إعادة ربط"],
+  ["ar-MSA", "متوقف — يلزم إعادة الربط"],
+  ["ar-Gulf", "متوقف — يحتاج إعادة ربط"],
+  ["en", "Disconnected — reconnect required"],
+] as const)(
+  "replaces the lifetime of a stopped connection and keeps its cancel button (%s)",
+  async (locale, label) => {
+    const stopped = {
+      id: "a".repeat(43),
+      client: "masaarat-codex",
+      expiresAt: "infinity",
+      scopes: [],
+      status: "reconnect",
+    };
+    const pending = {
+      ...stopped,
+      id: "b".repeat(43),
+      client: "second",
+      status: "unknown",
+      expiresAt: "2032-01-15T10:30:00Z",
+    };
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(Response.json({ kind: "connections", grants: [stopped, pending] }))
+      .mockResolvedValueOnce(Response.json({ revoked: true }))
+      .mockResolvedValueOnce(Response.json({ kind: "connections", grants: [pending] }));
+    vi.stubGlobal("fetch", fetch);
+    render(
+      <LocaleProvider initialLocale={locale}>
+        <ConnectionManager administration />
+      </LocaleProvider>,
+    );
+    const card = (await screen.findByText(label)).closest("article")!;
+    expect(card).not.toHaveTextContent("اتصال متجدد");
+    expect(
+      screen.getByText(
+        locale === "en" ? "Could not verify connection status" : "تعذّر التحقق من حالة الاتصال",
+      ),
+    ).toBeVisible();
+    expect(document.querySelector("time")).toBeNull();
+    fireEvent.click(within(card).getByRole("button", { name: "إلغاء الاتصال" }));
+    await waitFor(() => expect(screen.queryByText(label)).toBeNull());
+    expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({
+      kind: "revoke",
+      id: stopped.id,
+      approve: false,
+    });
+    expect(screen.getByText("second")).toBeVisible();
+  },
+);
+
 const platformLabel =
   "قراءة معلومات المنصة العامة، ومعرّف حسابك، ورقم هاتفك الموثّق ووقت توثيقه إن وُجدا، وحالة طلب تواصل عند تقديم إثباته";
 

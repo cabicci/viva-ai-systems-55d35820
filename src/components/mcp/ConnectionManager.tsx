@@ -23,7 +23,13 @@ type View = {
   input?: unknown;
   fingerprint?: string;
   expiresAt?: string;
-  grants?: { id: string; client: string; scopes: string[]; expiresAt: string }[];
+  grants?: {
+    id: string;
+    client: string;
+    scopes: string[];
+    expiresAt: string;
+    status?: "reconnect" | "unknown";
+  }[];
 };
 const labels: Record<string, string> = {
   "platform:read":
@@ -122,6 +128,23 @@ const cairoExpiry = new Intl.DateTimeFormat("ar-EG", {
   dateStyle: "long",
   timeStyle: "short",
 });
+
+function ConnectionWarning({ status }: { status: "reconnect" | "unknown" }) {
+  const { locale } = useLocale();
+  const label = {
+    "ar-EG": "متوقف — محتاج إعادة ربط",
+    "ar-Gulf": "متوقف — يحتاج إعادة ربط",
+    "ar-MSA": "متوقف — يلزم إعادة الربط",
+    en: "Disconnected — reconnect required",
+  };
+  const unknown =
+    locale === "en" ? "Could not verify connection status" : "تعذّر التحقق من حالة الاتصال";
+  return (
+    <p role="status" className="font-semibold" dir="auto">
+      {status === "reconnect" ? label[locale] : unknown}
+    </p>
+  );
+}
 
 function ConnectionLifetime({ expiresAt }: { expiresAt: string }) {
   if (expiresAt === "infinity")
@@ -426,7 +449,11 @@ function ConnectionScreen({
                     <p className="text-sm text-muted-foreground">
                       معرّف الاتصال: <bdi>{g.id.slice(-8)}</bdi>
                     </p>
-                    <ConnectionLifetime expiresAt={g.expiresAt} />
+                    {g.status ? (
+                      <ConnectionWarning status={g.status} />
+                    ) : (
+                      <ConnectionLifetime expiresAt={g.expiresAt} />
+                    )}
                     <p>{g.scopes.map((s) => labels[s] ?? s).join("، ")}</p>
                     <button disabled={busy} onClick={() => void decide(false, g.id)}>
                       إلغاء الاتصال

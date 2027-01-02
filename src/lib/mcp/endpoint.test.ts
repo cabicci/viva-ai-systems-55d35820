@@ -175,6 +175,80 @@ describe("MCP HTTP protocol with the official client", () => {
       await client.close();
     }
   }, 30000);
+  it("checks old and current connections without renewing them or exposing stored data", async () => {
+    const f = await setup();
+    const url = f.config.origin + "/api/mcp/consent";
+    const headers = { Origin: f.config.origin, Authorization: "Bearer " + f.user.token };
+    const oldKey = "b".repeat(64);
+    const old = randomToken(),
+      renewable = randomToken(),
+      stale = randomToken();
+    for (const [id, key] of [
+      [old, oldKey],
+      [renewable, f.config.encryptionKey],
+      [stale, oldKey],
+    ]) {
+      const stored =
+        id === old
+          ? { encryptedSession: await encrypt("fixture", key, id) }
+          : {
+              generation: 0,
+              secret: await encrypt(
+                JSON.stringify({ access: "fixture", refresh: "fixture" }),
+                key,
+                "session:" + id,
+              ),
+            };
+      await f.store.create(
+        "grant",
+        id,
+        f.user.userId,
+        { clientId: "codex", scopes: ["platform:read"], ...stored },
+        f.user.expires * 1000,
+      );
+    }
+    const list = async () => (await (await f.handler(new Request(url, { headers }))).json()).grants;
+    const before = structuredClone(f.store.entries);
+    const grants = await list();
+    expect(grants.map((g: { id: string; status?: string }) => [g.id, g.status])).toEqual([
+      [f.key, undefined],
+      [old, "reconnect"],
+      [renewable, undefined],
+      [stale, "reconnect"],
+    ]);
+    for (const grant of grants) {
+      expect(Object.keys(grant).sort()).toEqual([
+        "client",
+        "expiresAt",
+        "id",
+        "scopes",
+        ...(grant.status ? ["status"] : []),
+      ]);
+    }
+    expect(f.store.entries).toEqual(before);
+    expect(f.verify).toHaveBeenCalledTimes(1);
+    expect(f.dispatch).not.toHaveBeenCalled();
+    const res = await f.handler(
+      new Request(url, {
+        method: "POST",
+        headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify({ kind: "revoke", id: old, approve: false }),
+      }),
+    );
+    expect(await res.json()).toEqual({ revoked: true });
+    expect(await list()).toEqual(grants.filter((g: { id: string }) => g.id !== old));
+  });
+
+  it("does not tell the owner to reconnect for a temporary store error", async () => {
+    const f = await setup();
+    vi.spyOn(f.store, "read").mockRejectedValueOnce(new Error("temporary"));
+    const response = await f.handler(
+      new Request(f.config.origin + "/api/mcp/consent", {
+        headers: { Authorization: "Bearer " + f.user.token },
+      }),
+    );
+    expect(await response.json()).toMatchObject({ grants: [{ id: f.key, status: "unknown" }] });
+  });
   it("retains owner revocation after loss of admin verification", async () => {
     const f = await setup();
     f.user.admin = false;
