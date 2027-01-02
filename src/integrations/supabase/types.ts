@@ -863,6 +863,8 @@ export type Database = {
       }
       contact_acknowledgement_outbox: {
         Row: {
+          ack_limited_at: string | null
+          ack_reserved_at: string | null
           automation_action: string
           automation_due_at: string | null
           automation_owner_html: string | null
@@ -902,6 +904,8 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          ack_limited_at?: string | null
+          ack_reserved_at?: string | null
           automation_action?: string
           automation_due_at?: string | null
           automation_owner_html?: string | null
@@ -940,6 +944,8 @@ export type Database = {
           text_body: string
         }
         Update: {
+          ack_limited_at?: string | null
+          ack_reserved_at?: string | null
           automation_action?: string
           automation_due_at?: string | null
           automation_owner_html?: string | null
